@@ -1,1066 +1,782 @@
-// Package main demonstrates how to use the GPA framework with MongoDB adapter
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/go-redis/redis/v8"
 	"github.com/lemmego/gpa"
-	"github.com/lemmego/gpa/gpamongo"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"github.com/lemmego/gpa/gparedis"
 )
 
 // =====================================
-// Domain Models with MongoDB Tags
+// Demo Models for Redis
 // =====================================
 
-// User represents a user entity for MongoDB
+// User represents a user entity optimized for Redis storage
 type User struct {
-	ID        primitive.ObjectID     `bson:"_id,omitempty" json:"id"`
-	Email     string                 `bson:"email" json:"email"`
-	Name      string                 `bson:"name" json:"name"`
-	Age       int                    `bson:"age" json:"age"`
-	Status    string                 `bson:"status" json:"status"`
-	Profile   UserProfile            `bson:"profile" json:"profile"`
-	Tags      []string               `bson:"tags,omitempty" json:"tags,omitempty"`
-	Metadata  map[string]interface{} `bson:"metadata,omitempty" json:"metadata,omitempty"`
-	CreatedAt time.Time              `bson:"created_at" json:"created_at"`
-	UpdatedAt time.Time              `bson:"updated_at" json:"updated_at"`
-
-	// Relationships (embedded or referenced)
-	Orders []Order `bson:"orders,omitempty" json:"orders,omitempty"`
+	ID          string            `json:"id"`
+	Username    string            `json:"username"`
+	Email       string            `json:"email"`
+	Profile     UserProfile       `json:"profile"`
+	Preferences map[string]string `json:"preferences"`
+	Tags        []string          `json:"tags"`
+	LastLogin   time.Time         `json:"last_login"`
+	CreatedAt   time.Time         `json:"created_at"`
 }
-
-func (u User) CollectionName() string { return "users" }
 
 // UserProfile represents nested user profile data
 type UserProfile struct {
-	Bio       string   `bson:"bio,omitempty" json:"bio,omitempty"`
-	Avatar    string   `bson:"avatar,omitempty" json:"avatar,omitempty"`
-	Interests []string `bson:"interests,omitempty" json:"interests,omitempty"`
-	Location  Location `bson:"location,omitempty" json:"location,omitempty"`
-	Verified  bool     `bson:"verified" json:"verified"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Age       int    `json:"age"`
+	Country   string `json:"country"`
+	Avatar    string `json:"avatar"`
 }
 
-// Location represents geographical location
-type Location struct {
-	Country   string  `bson:"country,omitempty" json:"country,omitempty"`
-	City      string  `bson:"city,omitempty" json:"city,omitempty"`
-	Latitude  float64 `bson:"latitude,omitempty" json:"latitude,omitempty"`
-	Longitude float64 `bson:"longitude,omitempty" json:"longitude,omitempty"`
+// Session represents user session data
+type Session struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+	IPAddress string    `json:"ip_address"`
+	UserAgent string    `json:"user_agent"`
+	Active    bool      `json:"active"`
 }
 
-// Order represents an order entity for MongoDB
-type Order struct {
-	ID              primitive.ObjectID `bson:"_id,omitempty" json:"id"`
-	UserID          primitive.ObjectID `bson:"user_id" json:"user_id"`
-	ProductName     string             `bson:"product_name" json:"product_name"`
-	Amount          float64            `bson:"amount" json:"amount"`
-	Currency        string             `bson:"currency" json:"currency"`
-	Status          string             `bson:"status" json:"status"`
-	Items           []OrderItem        `bson:"items" json:"items"`
-	ShippingAddress Address            `bson:"shipping_address" json:"shipping_address"`
-	OrderDate       time.Time          `bson:"order_date" json:"order_date"`
-	CreatedAt       time.Time          `bson:"created_at" json:"created_at"`
-	UpdatedAt       time.Time          `bson:"updated_at" json:"updated_at"`
-}
-
-func (o Order) CollectionName() string { return "orders" }
-
-// OrderItem represents an item within an order
-type OrderItem struct {
-	ProductID primitive.ObjectID `bson:"product_id" json:"product_id"`
-	Name      string             `bson:"name" json:"name"`
-	Quantity  int                `bson:"quantity" json:"quantity"`
-	Price     float64            `bson:"price" json:"price"`
-}
-
-// Address represents a shipping address
-type Address struct {
-	Street  string `bson:"street" json:"street"`
-	City    string `bson:"city" json:"city"`
-	State   string `bson:"state" json:"state"`
-	ZipCode string `bson:"zip_code" json:"zip_code"`
-	Country string `bson:"country" json:"country"`
-}
-
-// Product represents a product entity for MongoDB
+// Product represents a product in an e-commerce scenario
 type Product struct {
-	ID          primitive.ObjectID     `bson:"_id,omitempty" json:"id"`
-	Name        string                 `bson:"name" json:"name"`
-	Description string                 `bson:"description" json:"description"`
-	Price       float64                `bson:"price" json:"price"`
-	Currency    string                 `bson:"currency" json:"currency"`
-	Stock       int                    `bson:"stock" json:"stock"`
-	Category    string                 `bson:"category" json:"category"`
-	Tags        []string               `bson:"tags,omitempty" json:"tags,omitempty"`
-	Images      []string               `bson:"images,omitempty" json:"images,omitempty"`
-	Attributes  map[string]interface{} `bson:"attributes,omitempty" json:"attributes,omitempty"`
-	IsActive    bool                   `bson:"is_active" json:"is_active"`
-	CreatedAt   time.Time              `bson:"created_at" json:"created_at"`
-	UpdatedAt   time.Time              `bson:"updated_at" json:"updated_at"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Price       float64           `json:"price"`
+	Category    string            `json:"category"`
+	Tags        []string          `json:"tags"`
+	Metadata    map[string]string `json:"metadata"`
+	InStock     bool              `json:"in_stock"`
+	CreatedAt   time.Time         `json:"created_at"`
 }
 
-func (p Product) CollectionName() string { return "products" }
-
-// Category represents a product category for MongoDB
-type Category struct {
-	ID          primitive.ObjectID     `bson:"_id,omitempty" json:"id"`
-	Name        string                 `bson:"name" json:"name"`
-	Description string                 `bson:"description,omitempty" json:"description,omitempty"`
-	ParentID    *primitive.ObjectID    `bson:"parent_id,omitempty" json:"parent_id,omitempty"`
-	Path        []string               `bson:"path" json:"path"` // For hierarchical categories
-	Level       int                    `bson:"level" json:"level"`
-	IsActive    bool                   `bson:"is_active" json:"is_active"`
-	Metadata    map[string]interface{} `bson:"metadata,omitempty" json:"metadata,omitempty"`
-	CreatedAt   time.Time              `bson:"created_at" json:"created_at"`
-	UpdatedAt   time.Time              `bson:"updated_at" json:"updated_at"`
+// Analytics represents analytics event data
+type AnalyticsEvent struct {
+	ID        string                 `json:"id"`
+	EventType string                 `json:"event_type"`
+	UserID    string                 `json:"user_id"`
+	Data      map[string]interface{} `json:"data"`
+	Timestamp time.Time              `json:"timestamp"`
 }
-
-func (c Category) CollectionName() string { return "categories" }
-
-// =====================================
-// Service Layer for MongoDB
-// =====================================
-
-// UserService provides business logic for user operations
-type UserService struct {
-	userRepo     gpa.Repository
-	orderRepo    gpa.Repository
-	productRepo  gpa.Repository
-	categoryRepo gpa.Repository
-	provider     gpa.Provider
-}
-
-// NewUserService creates a new user service
-func NewUserService(provider gpa.Provider) *UserService {
-	return &UserService{
-		userRepo:     provider.RepositoryFor(&User{}),
-		orderRepo:    provider.RepositoryFor(&Order{}),
-		productRepo:  provider.RepositoryFor(&Product{}),
-		categoryRepo: provider.RepositoryFor(&Category{}),
-		provider:     provider,
-	}
-}
-
-// CreateUser creates a new user with validation
-func (s *UserService) CreateUser(ctx context.Context, user *User) error {
-	// Business logic validation
-	if user.Age < 18 {
-		return gpa.GPAError{
-			Type:    gpa.ErrorTypeValidation,
-			Message: "user must be at least 18 years old",
-		}
-	}
-
-	// Check if email already exists
-	exists, err := s.userRepo.Exists(ctx,
-		gpa.Where("email", gpa.OpEqual, user.Email))
-	if err != nil {
-		return fmt.Errorf("failed to check email existence: %w", err)
-	}
-	if exists {
-		return gpa.GPAError{
-			Type:    gpa.ErrorTypeDuplicate,
-			Message: "email already exists",
-		}
-	}
-
-	// Set default values
-	user.Status = "active"
-	user.CreatedAt = time.Now()
-	user.UpdatedAt = time.Now()
-	if user.Tags == nil {
-		user.Tags = []string{}
-	}
-	if user.Metadata == nil {
-		user.Metadata = make(map[string]interface{})
-	}
-
-	return s.userRepo.Create(ctx, user)
-}
-
-// GetUserByID retrieves a user by ID
-func (s *UserService) GetUserByID(ctx context.Context, userID primitive.ObjectID) (*User, error) {
-	var user User
-	err := s.userRepo.FindByID(ctx, userID, &user)
-	if err != nil {
-		return nil, fmt.Errorf("failed to find user: %w", err)
-	}
-	return &user, nil
-}
-
-// GetActiveUsers retrieves all active users with pagination
-func (s *UserService) GetActiveUsers(ctx context.Context, limit, offset int) ([]User, error) {
-	var users []User
-	err := s.userRepo.Query(ctx, &users,
-		gpa.Where("status", gpa.OpEqual, "active"),
-		gpa.OrderBy("created_at", gpa.OrderDesc),
-		gpa.Limit(limit),
-		gpa.Offset(offset),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query active users: %w", err)
-	}
-	return users, nil
-}
-
-// SearchUsers searches users by name, email, or tags
-func (s *UserService) SearchUsers(ctx context.Context, query string) ([]User, error) {
-	var users []User
-
-	// MongoDB supports more flexible text search
-	err := s.userRepo.Query(ctx, &users,
-		gpa.OrOption(
-			gpa.WhereCondition("name", gpa.OpRegex, "(?i)"+query), // Case-insensitive regex
-			gpa.WhereCondition("email", gpa.OpRegex, "(?i)"+query),
-			gpa.WhereCondition("tags", gpa.OpIn, []string{query}), // Search in tags array
-		),
-		gpa.Where("status", gpa.OpEqual, "active"),
-		gpa.OrderBy("name", gpa.OrderAsc),
-		gpa.Limit(50),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to search users: %w", err)
-	}
-	return users, nil
-}
-
-// UpdateUserProfile updates a user's profile using MongoDB's nested document updates
-func (s *UserService) UpdateUserProfile(ctx context.Context, userID primitive.ObjectID, profile UserProfile) error {
-	updates := map[string]interface{}{
-		"profile":    profile,
-		"updated_at": time.Now(),
-	}
-	return s.userRepo.UpdatePartial(ctx, userID, updates)
-}
-
-// AddUserTag adds a tag to a user's tags array
-func (s *UserService) AddUserTag(ctx context.Context, userID primitive.ObjectID, tag string) error {
-	// For now, use standard update operations
-	// Fetch current user first
-	var user User
-	err := s.userRepo.FindByID(ctx, userID, &user)
-	if err != nil {
-		return fmt.Errorf("failed to find user: %w", err)
-	}
-
-	// Check if tag already exists
-	for _, existingTag := range user.Tags {
-		if existingTag == tag {
-			return nil // Tag already exists
-		}
-	}
-
-	// Add tag to the slice
-	user.Tags = append(user.Tags, tag)
-	user.UpdatedAt = time.Now()
-
-	return s.userRepo.Update(ctx, &user)
-}
-
-// GetUsersByLocation finds users near a location using MongoDB geospatial queries
-func (s *UserService) GetUsersByLocation(ctx context.Context, lat, lon float64, maxDistance float64) ([]User, error) {
-	if mongoRepo, ok := s.userRepo.(*gpamongo.Repository); ok {
-		// Use MongoDB aggregation for geospatial search
-		pipeline := []map[string]interface{}{
-			{
-				"$match": map[string]interface{}{
-					"profile.location": map[string]interface{}{
-						"$near": map[string]interface{}{
-							"$geometry": map[string]interface{}{
-								"type":        "Point",
-								"coordinates": []float64{lon, lat},
-							},
-							"$maxDistance": maxDistance,
-						},
-					},
-					"status": "active",
-				},
-			},
-			{"$limit": 50},
-		}
-
-		var users []User
-		err := mongoRepo.Aggregate(ctx, pipeline, &users)
-		if err != nil {
-			return nil, fmt.Errorf("failed geospatial search: %w", err)
-		}
-		return users, nil
-	}
-
-	return nil, gpa.GPAError{
-		Type:    gpa.ErrorTypeUnsupported,
-		Message: "geospatial queries not supported",
-	}
-}
-
-// =====================================
-// MongoDB-Specific Aggregation Examples
-// =====================================
-
-// GetUserStatistics returns user statistics using MongoDB aggregation
-func (s *UserService) GetUserStatistics(ctx context.Context) (map[string]interface{}, error) {
-	if mongoRepo, ok := s.userRepo.(*gpamongo.Repository); ok {
-		pipeline := []map[string]interface{}{
-			{
-				"$group": map[string]interface{}{
-					"_id": nil,
-					"total_users": map[string]interface{}{
-						"$sum": 1,
-					},
-					"active_users": map[string]interface{}{
-						"$sum": map[string]interface{}{
-							"$cond": []interface{}{
-								map[string]interface{}{"$eq": []string{"$status", "active"}},
-								1,
-								0,
-							},
-						},
-					},
-					"average_age": map[string]interface{}{
-						"$avg": "$age",
-					},
-					"age_distribution": map[string]interface{}{
-						"$push": "$age",
-					},
-				},
-			},
-		}
-
-		var results []map[string]interface{}
-		err := mongoRepo.Aggregate(ctx, pipeline, &results)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get statistics: %w", err)
-		}
-
-		if len(results) > 0 {
-			return results[0], nil
-		}
-		return map[string]interface{}{}, nil
-	}
-
-	return nil, gpa.GPAError{
-		Type:    gpa.ErrorTypeUnsupported,
-		Message: "aggregation not supported",
-	}
-}
-
-// GetUsersByAgeGroup groups users by age ranges
-func (s *UserService) GetUsersByAgeGroup(ctx context.Context) ([]map[string]interface{}, error) {
-	if mongoRepo, ok := s.userRepo.(*gpamongo.Repository); ok {
-		pipeline := []map[string]interface{}{
-			{
-				"$match": map[string]interface{}{
-					"status": "active",
-				},
-			},
-			{
-				"$group": map[string]interface{}{
-					"_id": map[string]interface{}{
-						"$switch": map[string]interface{}{
-							"branches": []map[string]interface{}{
-								{
-									"case": map[string]interface{}{"$lt": []interface{}{"$age", 25}},
-									"then": "18-24",
-								},
-								{
-									"case": map[string]interface{}{"$lt": []interface{}{"$age", 35}},
-									"then": "25-34",
-								},
-								{
-									"case": map[string]interface{}{"$lt": []interface{}{"$age", 45}},
-									"then": "35-44",
-								},
-								{
-									"case": map[string]interface{}{"$lt": []interface{}{"$age", 55}},
-									"then": "45-54",
-								},
-							},
-							"default": "55+",
-						},
-					},
-					"count": map[string]interface{}{"$sum": 1},
-					"users": map[string]interface{}{
-						"$push": map[string]interface{}{
-							"name":  "$name",
-							"email": "$email",
-							"age":   "$age",
-						},
-					},
-				},
-			},
-			{
-				"$sort": map[string]interface{}{"_id": 1},
-			},
-		}
-
-		var results []map[string]interface{}
-		err := mongoRepo.Aggregate(ctx, pipeline, &results)
-		if err != nil {
-			return nil, fmt.Errorf("failed to group by age: %w", err)
-		}
-		return results, nil
-	}
-
-	return nil, gpa.GPAError{
-		Type:    gpa.ErrorTypeUnsupported,
-		Message: "aggregation not supported",
-	}
-}
-
-// =====================================
-// MongoDB Transaction Examples
-// =====================================
-
-// CreateUserWithFirstOrder creates a user and their first order in a transaction
-func (s *UserService) CreateUserWithFirstOrder(ctx context.Context, user *User, order *Order) error {
-	return s.userRepo.Transaction(ctx, func(tx gpa.Transaction) error {
-		// Create user first
-		if err := tx.Create(ctx, user); err != nil {
-			return fmt.Errorf("failed to create user: %w", err)
-		}
-
-		// Set the user ID for the order
-		order.UserID = user.ID
-		order.OrderDate = time.Now()
-		order.CreatedAt = time.Now()
-		order.UpdatedAt = time.Now()
-
-		// Create order
-		if err := tx.Create(ctx, order); err != nil {
-			return fmt.Errorf("failed to create order: %w", err)
-		}
-
-		return nil
-	})
-}
-
-// =====================================
-// Main Application
-// =====================================
 
 func main() {
-	// Initialize the application
-	app, err := NewApp()
-	if err != nil {
-		log.Fatalf("Failed to initialize app: %v", err)
-	}
-	defer app.Close()
+	fmt.Println("🚀 Redis Adapter Demo for Go Persistence API (GPA)")
+	fmt.Println("==================================================")
 
-	// Run examples
-	ctx := context.Background()
+	// Register the Redis provider
+	gpa.RegisterProvider("redis", &gparedis.Factory{})
 
-	// Basic CRUD operations
-	fmt.Println("=== Running Basic MongoDB CRUD Examples ===")
-	if err := runBasicCRUDExamples(ctx, app); err != nil {
-		log.Printf("Basic CRUD examples failed: %v", err)
-	}
-
-	// Document operations
-	fmt.Println("\n=== Running MongoDB Document Operations ===")
-	if err := runDocumentOperations(ctx, app); err != nil {
-		log.Printf("Document operations failed: %v", err)
-	}
-
-	// Array and nested document operations
-	fmt.Println("\n=== Running MongoDB Array & Nested Document Operations ===")
-	if err := runArrayAndNestedOperations(ctx, app); err != nil {
-		log.Printf("Array operations failed: %v", err)
-	}
-
-	// Aggregation examples
-	fmt.Println("\n=== Running MongoDB Aggregation Examples ===")
-	if err := runAggregationExamples(ctx, app); err != nil {
-		log.Printf("Aggregation examples failed: %v", err)
-	}
-
-	// Transaction examples
-	fmt.Println("\n=== Running MongoDB Transaction Examples ===")
-	if err := runTransactionExamples(ctx, app); err != nil {
-		log.Printf("Transaction examples failed: %v", err)
-	}
-
-	// Index and performance examples
-	fmt.Println("\n=== Running MongoDB Index Examples ===")
-	if err := runIndexExamples(ctx, app); err != nil {
-		log.Printf("Index examples failed: %v", err)
-	}
-}
-
-// =====================================
-// Application Setup
-// =====================================
-
-// App represents the main application
-type App struct {
-	provider    gpa.Provider
-	userService *UserService
-}
-
-// NewApp creates and initializes the application
-func NewApp() (*App, error) {
-	// MongoDB configuration
+	// Configuration for Redis
 	config := gpa.Config{
-		Driver:   "mongodb",
+		Driver:   "redis",
 		Host:     "localhost",
-		Port:     27017,
-		Database: "gpa_mongodb_example",
-
-		// MongoDB-specific options
+		Port:     6379,
+		Database: "0",
 		Options: map[string]interface{}{
-			"mongo": map[string]interface{}{
-				"max_pool_size": 10,
-				"min_pool_size": 1,
-				"max_idle_time": time.Minute * 30,
+			"redis": map[string]interface{}{
+				"dial_timeout":  time.Second * 5,
+				"read_timeout":  time.Second * 3,
+				"write_timeout": time.Second * 3,
 			},
 		},
-
-		// For authenticated MongoDB
-		// Username: "username",
-		// Password: "password",
-
-		// SSL configuration for MongoDB Atlas or secure deployments
-		// SSL: gpa.SSLConfig{
-		// 	Enabled: true,
-		// 	Mode:    "require",
-		// },
-	}
-
-	// For MongoDB Atlas (cloud)
-	if false { // Set to true to use MongoDB Atlas
-		config = gpa.Config{
-			Driver:        "mongodb",
-			ConnectionURL: "mongodb+srv://username:password@cluster.mongodb.net/database?retryWrites=true&w=majority",
-			Database:      "gpa_mongodb_example",
-		}
 	}
 
 	// Create provider
-	provider, err := gpa.NewProvider("mongodb", config)
+	provider, err := gpa.NewProvider("redis", config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create MongoDB provider: %w", err)
+		log.Fatalf("Failed to create Redis provider: %v", err)
 	}
+	defer provider.Close()
 
-	// Test connection
+	fmt.Printf("✅ Connected to Redis at %s:%d (DB: %s)\n", config.Host, config.Port, config.Database)
+
+	// Test provider health
 	if err := provider.Health(); err != nil {
-		return nil, fmt.Errorf("MongoDB health check failed: %w", err)
+		log.Fatalf("Redis health check failed: %v", err)
 	}
+	fmt.Println("✅ Redis health check passed")
 
-	fmt.Println("✅ Connected to MongoDB successfully!")
+	ctx := context.Background()
 
-	// Initialize services
-	userService := NewUserService(provider)
+	// Demo different aspects of Redis with GPA
+	demoBasicOperations(ctx, provider)
+	demoKeyValueOperations(ctx, provider)
+	demoRedisDataStructures(ctx, provider)
+	demoCaching(ctx, provider)
+	demoSessionManagement(ctx, provider)
+	demoRealTimeAnalytics(ctx, provider)
+	demoPubSub(ctx, provider)
+	demoStreams(ctx, provider)
 
-	return &App{
-		provider:    provider,
-		userService: userService,
-	}, nil
-}
-
-// Close closes the application and its resources
-func (app *App) Close() error {
-	fmt.Println("Closing MongoDB connection...")
-	return app.provider.Close()
+	fmt.Println("\n🎉 Redis Demo completed successfully!")
 }
 
 // =====================================
-// Example Functions
+// Basic GPA Repository Operations
 // =====================================
 
-// runBasicCRUDExamples demonstrates basic CRUD operations with MongoDB
-func runBasicCRUDExamples(ctx context.Context, app *App) error {
-	fmt.Println("1. Creating users with nested documents...")
+func demoBasicOperations(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n📝 Demo: Basic Repository Operations")
+	fmt.Println("-----------------------------------")
 
-	// Create users with nested profile data
+	userRepo := provider.RepositoryFor(&User{})
+
+	// Create users
 	users := []*User{
 		{
-			Name:  "Alice Johnson",
-			Email: "alice@example.com",
-			Age:   28,
-			Tags:  []string{"developer", "mongodb", "go"},
+			ID:       "user1",
+			Username: "alice",
+			Email:    "alice@example.com",
 			Profile: UserProfile{
-				Bio:       "Software developer passionate about databases",
-				Avatar:    "https://example.com/alice.jpg",
-				Interests: []string{"coding", "databases", "travel"},
-				Location: Location{
-					Country:   "USA",
-					City:      "San Francisco",
-					Latitude:  37.7749,
-					Longitude: -122.4194,
-				},
-				Verified: true,
+				FirstName: "Alice",
+				LastName:  "Johnson",
+				Age:       28,
+				Country:   "USA",
+				Avatar:    "https://example.com/avatars/alice.jpg",
 			},
-			Metadata: map[string]interface{}{
-				"source":           "signup",
-				"marketing_opt_in": true,
-				"referral_code":    "REF123",
+			Preferences: map[string]string{
+				"theme":      "dark",
+				"language":   "en",
+				"newsletter": "enabled",
 			},
+			Tags:      []string{"premium", "early-adopter"},
+			LastLogin: time.Now().Add(-time.Hour * 2),
+			CreatedAt: time.Now().Add(-time.Hour * 24 * 30),
 		},
 		{
-			Name:  "Bob Smith",
-			Email: "bob@example.com",
-			Age:   35,
-			Tags:  []string{"manager", "analytics"},
+			ID:       "user2",
+			Username: "bob",
+			Email:    "bob@example.com",
 			Profile: UserProfile{
-				Bio:       "Data analytics manager",
-				Interests: []string{"data", "analytics", "leadership"},
-				Location: Location{
-					Country: "Canada",
-					City:    "Toronto",
-				},
-				Verified: false,
+				FirstName: "Bob",
+				LastName:  "Smith",
+				Age:       35,
+				Country:   "Canada",
+				Avatar:    "https://example.com/avatars/bob.jpg",
 			},
-			Metadata: map[string]interface{}{
-				"source":      "referral",
-				"department":  "analytics",
-				"employee_id": "EMP001",
+			Preferences: map[string]string{
+				"theme":      "light",
+				"language":   "en",
+				"newsletter": "disabled",
 			},
+			Tags:      []string{"standard"},
+			LastLogin: time.Now().Add(-time.Minute * 30),
+			CreatedAt: time.Now().Add(-time.Hour * 24 * 15),
 		},
 	}
 
-	for _, user := range users {
-		if err := app.userService.CreateUser(ctx, user); err != nil {
-			return fmt.Errorf("failed to create user %s: %w", user.Name, err)
-		}
-		fmt.Printf("✅ Created user: %s (ID: %s)\n", user.Name, user.ID.Hex())
-	}
-
-	// Read user with nested data
-	fmt.Println("\n2. Reading user with nested documents...")
-	user, err := app.userService.GetUserByID(ctx, users[0].ID)
+	// Batch create
+	err := userRepo.CreateBatch(ctx, users)
 	if err != nil {
-		return fmt.Errorf("failed to get user: %w", err)
+		log.Printf("Error creating users: %v", err)
+		return
 	}
-	fmt.Printf("📖 Retrieved user: %s\n", user.Name)
-	fmt.Printf("   Bio: %s\n", user.Profile.Bio)
-	fmt.Printf("   Location: %s, %s\n", user.Profile.Location.City, user.Profile.Location.Country)
-	fmt.Printf("   Tags: %v\n", user.Tags)
-	fmt.Printf("   Metadata: %v\n", user.Metadata)
+	fmt.Printf("✅ Created %d users\n", len(users))
 
-	// Update nested document
-	fmt.Println("\n3. Updating nested profile...")
-	newProfile := UserProfile{
-		Bio:       "Senior Software Developer",
-		Avatar:    "https://example.com/alice-new.jpg",
-		Interests: []string{"coding", "databases", "travel", "photography"},
-		Location: Location{
-			Country:   "USA",
-			City:      "Seattle",
-			Latitude:  47.6062,
-			Longitude: -122.3321,
-		},
-		Verified: true,
-	}
-	if err := app.userService.UpdateUserProfile(ctx, user.ID, newProfile); err != nil {
-		return fmt.Errorf("failed to update profile: %w", err)
-	}
-	fmt.Printf("✅ Updated profile for user %s\n", user.Name)
-
-	// List users with filtering
-	fmt.Println("\n4. Listing active users...")
-	activeUsers, err := app.userService.GetActiveUsers(ctx, 10, 0)
+	// Find by ID
+	var retrievedUser User
+	err = userRepo.FindByID(ctx, "user1", &retrievedUser)
 	if err != nil {
-		return fmt.Errorf("failed to get active users: %w", err)
+		log.Printf("Error finding user: %v", err)
+		return
 	}
-	fmt.Printf("📋 Found %d active users:\n", len(activeUsers))
-	for _, u := range activeUsers {
-		fmt.Printf("   - %s (%s) from %s\n", u.Name, u.Email, u.Profile.Location.City)
+	fmt.Printf("✅ Retrieved user: %s (%s)\n", retrievedUser.Username, retrievedUser.Email)
+
+	// Update user
+	retrievedUser.LastLogin = time.Now()
+	retrievedUser.Preferences["last_activity"] = "redis_demo"
+	err = userRepo.Update(ctx, &retrievedUser)
+	if err != nil {
+		log.Printf("Error updating user: %v", err)
+		return
 	}
+	fmt.Println("✅ Updated user's last login")
 
-	return nil
-}
-
-// runDocumentOperations demonstrates MongoDB document-specific operations
-func runDocumentOperations(ctx context.Context, app *App) error {
-	fmt.Println("1. Document-based queries...")
-
-	userRepo := app.userService.userRepo
-	if mongoRepo, ok := userRepo.(*gpamongo.Repository); ok {
-		// Find by document (native MongoDB operation)
-		document := map[string]interface{}{
-			"profile.verified": true,
-			"age":              map[string]interface{}{"$gte": 25},
-		}
-
-		var users []User
-		err := mongoRepo.FindByDocument(ctx, document, &users)
-		if err != nil {
-			return fmt.Errorf("failed document query: %w", err)
-		}
-		fmt.Printf("📋 Found %d verified users over 25\n", len(users))
-
-		// Update using document
-		if len(users) > 0 {
-			updateDoc := map[string]interface{}{
-				"metadata.last_verified": time.Now(),
-				"updated_at":             time.Now(),
-			}
-			err = mongoRepo.UpdateDocument(ctx, users[0].ID, updateDoc)
-			if err != nil {
-				return fmt.Errorf("failed document update: %w", err)
-			}
-			fmt.Printf("✅ Updated verification timestamp for %s\n", users[0].Name)
-		}
-	}
-
-	fmt.Println("\n2. Complex nested queries...")
-
-	// Query users by nested location
-	var usersInUSA []User
-	err := userRepo.Query(ctx, &usersInUSA,
-		gpa.Where("profile.location.country", gpa.OpEqual, "USA"),
-		gpa.Where("status", gpa.OpEqual, "active"),
+	// Query with conditions
+	var activeUsers []User
+	err = userRepo.Query(ctx, &activeUsers,
+		gpa.Where("profile.country", gpa.OpEqual, "USA"),
+		gpa.Limit(10),
 	)
 	if err != nil {
-		return fmt.Errorf("failed nested query: %w", err)
+		log.Printf("Error querying users: %v", err)
+		return
 	}
-	fmt.Printf("🇺🇸 Found %d users in USA\n", len(usersInUSA))
+	fmt.Printf("✅ Found %d users from USA\n", len(activeUsers))
 
-	// Query by array content
-	var developersUsers []User
-	err = userRepo.Query(ctx, &developersUsers,
-		gpa.Where("tags", gpa.OpIn, []string{"developer"}),
-	)
+	// Count users
+	count, err := userRepo.Count(ctx)
 	if err != nil {
-		return fmt.Errorf("failed array query: %w", err)
+		log.Printf("Error counting users: %v", err)
+		return
 	}
-	fmt.Printf("👩‍💻 Found %d developers\n", len(developersUsers))
-
-	return nil
-}
-
-// runArrayAndNestedOperations demonstrates MongoDB array and nested operations
-func runArrayAndNestedOperations(ctx context.Context, app *App) error {
-	fmt.Println("1. Array operations...")
-
-	// Get first user to work with
-	users, err := app.userService.GetActiveUsers(ctx, 1, 0)
-	if err != nil || len(users) == 0 {
-		return fmt.Errorf("no users found for array operations")
-	}
-	user := users[0]
-
-	// Add tags to user
-	fmt.Printf("Adding tags to user %s...\n", user.Name)
-	tags := []string{"expert", "team-lead", "mentor"}
-	for _, tag := range tags {
-		if err := app.userService.AddUserTag(ctx, user.ID, tag); err != nil {
-			log.Printf("Warning: Failed to add tag %s: %v", tag, err)
-		}
-	}
-
-	// Verify tags were added
-	updatedUser, err := app.userService.GetUserByID(ctx, user.ID)
-	if err != nil {
-		return fmt.Errorf("failed to get updated user: %w", err)
-	}
-	fmt.Printf("✅ User now has tags: %v\n", updatedUser.Tags)
-
-	fmt.Println("\n2. Creating products with arrays...")
-
-	productRepo := app.userService.productRepo
-	products := []*Product{
-		{
-			Name:        "MacBook Pro",
-			Description: "Apple laptop for professionals",
-			Price:       2499.99,
-			Currency:    "USD",
-			Stock:       50,
-			Category:    "electronics",
-			Tags:        []string{"laptop", "apple", "professional", "high-end"},
-			Images:      []string{"macbook1.jpg", "macbook2.jpg", "macbook3.jpg"},
-			Attributes: map[string]interface{}{
-				"brand":       "Apple",
-				"model":       "MacBook Pro 16-inch",
-				"processor":   "M3 Pro",
-				"memory":      "32GB",
-				"storage":     "1TB SSD",
-				"screen_size": 16.2,
-				"color":       "Space Gray",
-				"warranty":    "1 year",
-			},
-			IsActive:  true,
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
-		},
-		{
-			Name:        "Wireless Headphones",
-			Description: "Premium noise-canceling headphones",
-			Price:       349.99,
-			Currency:    "USD",
-			Stock:       100,
-			Category:    "electronics",
-			Tags:        []string{"headphones", "wireless", "noise-canceling", "premium"},
-			Images:      []string{"headphones1.jpg", "headphones2.jpg"},
-			Attributes: map[string]interface{}{
-				"brand":           "Sony",
-				"model":           "WH-1000XM4",
-				"battery_life":    "30 hours",
-				"noise_canceling": true,
-				"wireless":        true,
-				"color":           "Black",
-			},
-			IsActive:  true,
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
-		},
-	}
-
-	for _, product := range products {
-		if err := productRepo.Create(ctx, product); err != nil {
-			return fmt.Errorf("failed to create product %s: %w", product.Name, err)
-		}
-		fmt.Printf("✅ Created product: %s (ID: %s)\n", product.Name, product.ID.Hex())
-	}
-
-	// Query products by tags
-	var laptops []Product
-	err = productRepo.Query(ctx, &laptops,
-		gpa.Where("tags", gpa.OpIn, []string{"laptop"}),
-		gpa.Where("is_active", gpa.OpEqual, true),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to query laptops: %w", err)
-	}
-	fmt.Printf("💻 Found %d laptops\n", len(laptops))
-
-	return nil
-}
-
-// runAggregationExamples demonstrates MongoDB aggregation pipeline
-func runAggregationExamples(ctx context.Context, app *App) error {
-	fmt.Println("1. User statistics aggregation...")
-
-	stats, err := app.userService.GetUserStatistics(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get statistics: %w", err)
-	}
-	fmt.Printf("📊 User Statistics:\n")
-	fmt.Printf("   Total Users: %.0f\n", stats["total_users"])
-	fmt.Printf("   Active Users: %.0f\n", stats["active_users"])
-	fmt.Printf("   Average Age: %.1f\n", stats["average_age"])
-
-	fmt.Println("\n2. Age group distribution...")
-	ageGroups, err := app.userService.GetUsersByAgeGroup(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get age groups: %w", err)
-	}
-	fmt.Printf("📊 Age Distribution:\n")
-	for _, group := range ageGroups {
-		fmt.Printf("   %s: %.0f users\n", group["_id"], group["count"])
-	}
-
-	fmt.Println("\n3. Product aggregation...")
-	productRepo := app.userService.productRepo
-	if mongoRepo, ok := productRepo.(*gpamongo.Repository); ok {
-		// Aggregate products by category
-		pipeline := []map[string]interface{}{
-			{
-				"$match": map[string]interface{}{
-					"is_active": true,
-				},
-			},
-			{
-				"$group": map[string]interface{}{
-					"_id":            "$category",
-					"total_products": map[string]interface{}{"$sum": 1},
-					"total_value": map[string]interface{}{"$sum": map[string]interface{}{
-						"$multiply": []string{"$price", "$stock"},
-					}},
-					"avg_price": map[string]interface{}{"$avg": "$price"},
-					"max_price": map[string]interface{}{"$max": "$price"},
-					"min_price": map[string]interface{}{"$min": "$price"},
-				},
-			},
-			{
-				"$sort": map[string]interface{}{"total_value": -1},
-			},
-		}
-
-		var categoryStats []map[string]interface{}
-		err = mongoRepo.Aggregate(ctx, pipeline, &categoryStats)
-		if err != nil {
-			return fmt.Errorf("failed product aggregation: %w", err)
-		}
-
-		fmt.Printf("📦 Product Statistics by Category:\n")
-		for _, stat := range categoryStats {
-			fmt.Printf("   %s: %v products, avg price: $%.2f, total value: $%.2f\n",
-				stat["_id"], stat["total_products"], stat["avg_price"], stat["total_value"])
-		}
-	}
-
-	return nil
-}
-
-// runTransactionExamples demonstrates MongoDB transactions
-func runTransactionExamples(ctx context.Context, app *App) error {
-	fmt.Println("1. Creating user with first order in transaction...")
-
-	user := &User{
-		Name:  "Transaction User",
-		Email: "transaction@example.com",
-		Age:   30,
-		Profile: UserProfile{
-			Bio:      "User created in transaction",
-			Verified: false,
-		},
-		Tags:      []string{"new", "transaction"},
-		Metadata:  map[string]interface{}{"created_in": "transaction"},
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-
-	order := &Order{
-		ProductName: "Laptop",
-		Amount:      999.99,
-		Currency:    "USD",
-		Status:      "pending",
-		Items: []OrderItem{
-			{
-				Name:     "MacBook Air",
-				Quantity: 1,
-				Price:    999.99,
-			},
-		},
-		ShippingAddress: Address{
-			Street:  "123 Main St",
-			City:    "New York",
-			State:   "NY",
-			ZipCode: "10001",
-			Country: "USA",
-		},
-	}
-
-	if err := app.userService.CreateUserWithFirstOrder(ctx, user, order); err != nil {
-		log.Printf("Transaction failed (may not be supported in standalone MongoDB): %v", err)
-		fmt.Println("⚠️  Transactions may require MongoDB replica set")
-		return nil
-	}
-
-	fmt.Printf("✅ Created user %s with order %s in transaction\n", user.Name, order.ID.Hex())
-
-	return nil
-}
-
-// runIndexExamples demonstrates MongoDB indexing
-func runIndexExamples(ctx context.Context, app *App) error {
-	fmt.Println("1. Creating indexes...")
-	userRepo := app.userService.userRepo
-	if mongoRepo, ok := userRepo.(*gpamongo.Repository); ok {
-		// Create text index for search
-		textIndex := bson.D{
-			{Key: "name", Value: "text"},
-			{Key: "email", Value: "text"},
-			{Key: "profile.bio", Value: "text"},
-		}
-		if err := mongoRepo.CreateIndex(ctx, textIndex, false); err != nil {
-			log.Printf("Warning: Failed to create text index: %v", err)
-		} else {
-			fmt.Println("✅ Created text search index")
-		}
-
-		// Create compound index
-		compoundIndex := bson.D{
-			{Key: "status", Value: 1},
-			{Key: "age", Value: 1},
-			{Key: "created_at", Value: -1},
-		}
-		if err := mongoRepo.CreateIndex(ctx, compoundIndex, false); err != nil {
-			log.Printf("Warning: Failed to create compound index: %v", err)
-		} else {
-			fmt.Println("✅ Created compound index")
-		}
-
-		// Create geospatial index
-		geoIndex := bson.D{
-			{Key: "profile.location", Value: "2dsphere"},
-		}
-		if err := mongoRepo.CreateIndex(ctx, geoIndex, false); err != nil {
-			log.Printf("Warning: Failed to create geo index: %v", err)
-		} else {
-			fmt.Println("✅ Created geospatial index")
-		}
-
-		// List all indexes
-		indexes, err := mongoRepo.ListIndexes(ctx)
-		if err != nil {
-			log.Printf("Warning: Failed to list indexes: %v", err)
-		} else {
-			fmt.Printf("📋 Total indexes: %d\n", len(indexes))
-			for _, index := range indexes {
-				if name, ok := index["name"]; ok {
-					fmt.Printf("   - %s\n", name)
-				}
-			}
-		}
-	}
-
-	return nil
+	fmt.Printf("✅ Total users in database: %d\n", count)
 }
 
 // =====================================
-// Configuration Examples
+// Key-Value Operations
 // =====================================
 
-// ExampleWithMongoDBAtlas shows how to configure MongoDB Atlas
-func ExampleWithMongoDBAtlas() gpa.Config {
-	return gpa.Config{
-		Driver:        "mongodb",
-		ConnectionURL: "mongodb+srv://username:password@cluster.mongodb.net/database?retryWrites=true&w=majority",
-		Database:      "production_db",
+func demoKeyValueOperations(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n🔑 Demo: Key-Value Operations")
+	fmt.Println("-----------------------------")
 
-		Options: map[string]interface{}{
-			"mongo": map[string]interface{}{
-				"max_pool_size": 20,
-				"min_pool_size": 5,
-				"max_idle_time": time.Hour,
-			},
+	repo := provider.RepositoryFor(&User{})
+	kvRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Simple key-value operations
+	config := map[string]interface{}{
+		"app_name":    "Redis GPA Demo",
+		"version":     "1.0.0",
+		"environment": "development",
+		"features": map[string]bool{
+			"dark_mode":     true,
+			"notifications": true,
+			"analytics":     false,
 		},
+	}
+
+	// Set configuration
+	err := kvRepo.Set(ctx, "app:config", config, 0)
+	if err != nil {
+		log.Printf("Error setting config: %v", err)
+		return
+	}
+	fmt.Println("✅ Stored application configuration")
+
+	// Get configuration
+	var retrievedConfig map[string]interface{}
+	err = kvRepo.Get(ctx, "app:config", &retrievedConfig)
+	if err != nil {
+		log.Printf("Error getting config: %v", err)
+		return
+	}
+	fmt.Printf("✅ Retrieved config: %s v%s\n",
+		retrievedConfig["app_name"], retrievedConfig["version"])
+
+	// Batch operations
+	userStats := map[string]interface{}{
+		"user:stats:user1":       map[string]int{"login_count": 42, "posts": 15},
+		"user:stats:user2":       map[string]int{"login_count": 28, "posts": 8},
+		"user:preferences:user1": map[string]string{"theme": "dark", "lang": "en"},
+	}
+
+	err = kvRepo.MSet(ctx, userStats, time.Hour*24)
+	if err != nil {
+		log.Printf("Error batch setting: %v", err)
+		return
+	}
+	fmt.Println("✅ Batch stored user statistics with 24h TTL")
+
+	// Increment counter
+	dailyLogins, err := kvRepo.Increment(ctx, "stats:daily_logins", 1)
+	if err != nil {
+		log.Printf("Error incrementing: %v", err)
+		return
+	}
+	fmt.Printf("✅ Daily logins count: %d\n", dailyLogins)
+
+	// Pattern matching
+	keys, err := kvRepo.Keys(ctx, "user:*")
+	if err != nil {
+		log.Printf("Error getting keys: %v", err)
+		return
+	}
+	fmt.Printf("✅ Found %d user-related keys\n", len(keys))
+}
+
+// =====================================
+// Redis Data Structures Demo
+// =====================================
+
+func demoRedisDataStructures(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n📊 Demo: Redis Data Structures")
+	fmt.Println("-------------------------------")
+
+	repo := provider.RepositoryFor(&User{})
+	redisRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Lists - Recent activity feed
+	fmt.Println("📝 Lists: Activity Feed")
+	activities := []interface{}{
+		"user1 logged in",
+		"user2 created a post",
+		"user1 liked a photo",
+		"user3 joined the platform",
+	}
+
+	for _, activity := range activities {
+		err := redisRepo.LPush(ctx, "activity:feed", activity)
+		if err != nil {
+			log.Printf("Error adding activity: %v", err)
+			continue
+		}
+	}
+
+	var recentActivities []string
+	err := redisRepo.LRange(ctx, "activity:feed", 0, 2, &recentActivities)
+	if err != nil {
+		log.Printf("Error getting activities: %v", err)
+	} else {
+		fmt.Printf("✅ Recent activities: %v\n", recentActivities)
+	}
+
+	// Sets - User tags/categories
+	fmt.Println("🏷️  Sets: User Tags")
+	premiumUsers := []interface{}{"user1", "user3", "user5"}
+	err = redisRepo.SAdd(ctx, "users:premium", premiumUsers...)
+	if err != nil {
+		log.Printf("Error adding to set: %v", err)
+	} else {
+		fmt.Println("✅ Added premium users to set")
+	}
+
+	isPremium, err := redisRepo.SIsMember(ctx, "users:premium", "user1")
+	if err != nil {
+		log.Printf("Error checking membership: %v", err)
+	} else {
+		fmt.Printf("✅ Is user1 premium? %t\n", isPremium)
+	}
+
+	// Hashes - User profiles
+	fmt.Println("🗃️  Hashes: User Profiles")
+	err = redisRepo.HSet(ctx, "profile:user1",
+		"name", "Alice Johnson",
+		"email", "alice@example.com",
+		"country", "USA",
+		"premium", "true",
+	)
+	if err != nil {
+		log.Printf("Error setting hash: %v", err)
+	} else {
+		fmt.Println("✅ Stored user profile in hash")
+	}
+
+	var profileData map[string]string
+	err = redisRepo.HGetAll(ctx, "profile:user1", &profileData)
+	if err != nil {
+		log.Printf("Error getting hash: %v", err)
+	} else {
+		fmt.Printf("✅ Retrieved profile: %s from %s\n",
+			profileData["name"], profileData["country"])
+	}
+
+	// Sorted Sets - Leaderboard
+	fmt.Println("🏆 Sorted Sets: User Scores")
+	scores := []redis.Z{
+		{Score: 1500, Member: "user1"},
+		{Score: 1200, Member: "user2"},
+		{Score: 1800, Member: "user3"},
+		{Score: 900, Member: "user4"},
+	}
+
+	err = redisRepo.ZAdd(ctx, "leaderboard:scores", scores...)
+	if err != nil {
+		log.Printf("Error adding scores: %v", err)
+	} else {
+		fmt.Println("✅ Added user scores to leaderboard")
+	}
+
+	var topUsers []string
+	err = redisRepo.ZRangeByScore(ctx, "leaderboard:scores", "1400", "+inf", &topUsers)
+	if err != nil {
+		log.Printf("Error getting top scores: %v", err)
+	} else {
+		fmt.Printf("✅ Top performers (>1400): %v\n", topUsers)
 	}
 }
 
-// ExampleWithLocalMongoDB shows how to configure local MongoDB
-func ExampleWithLocalMongoDB() gpa.Config {
-	return gpa.Config{
-		Driver:   "mongodb",
-		Host:     "localhost",
-		Port:     27017,
-		Database: "local_dev_db",
-		Username: "dev_user",
-		Password: "dev_password",
+// =====================================
+// Caching Demo
+// =====================================
 
-		Options: map[string]interface{}{
-			"mongo": map[string]interface{}{
-				"max_pool_size": 10,
-				"min_pool_size": 2,
-			},
+func demoCaching(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n💾 Demo: Caching with TTL")
+	fmt.Println("-------------------------")
+
+	repo := provider.RepositoryFor(&Product{})
+	kvRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Cache expensive computation results
+	expensiveResult := map[string]interface{}{
+		"computation_result": 42,
+		"processing_time_ms": 1500,
+		"algorithm_version":  "v2.1",
+		"cached_at":          time.Now(),
+	}
+
+	// Cache for 30 seconds
+	err := kvRepo.Set(ctx, "cache:expensive_computation", expensiveResult, time.Second*30)
+	if err != nil {
+		log.Printf("Error caching result: %v", err)
+		return
+	}
+	fmt.Println("✅ Cached computation result with 30s TTL")
+
+	// Check TTL
+	ttl, err := kvRepo.TTL(ctx, "cache:expensive_computation")
+	if err != nil {
+		log.Printf("Error checking TTL: %v", err)
+	} else {
+		fmt.Printf("✅ Cache TTL: %v\n", ttl.Round(time.Second))
+	}
+
+	// Cache product details
+	products := map[string]interface{}{
+		"product:1": Product{
+			ID:          "1",
+			Name:        "Redis Book",
+			Description: "Learn Redis with GPA",
+			Price:       29.99,
+			Category:    "books",
+			Tags:        []string{"redis", "database", "nosql"},
+			InStock:     true,
+			CreatedAt:   time.Now(),
 		},
+		"product:2": Product{
+			ID:          "2",
+			Name:        "GPA T-Shirt",
+			Description: "Official GPA merchandise",
+			Price:       19.99,
+			Category:    "apparel",
+			Tags:        []string{"gpa", "merchandise"},
+			InStock:     true,
+			CreatedAt:   time.Now(),
+		},
+	}
+
+	// Cache products for 1 hour
+	err = kvRepo.MSet(ctx, products, time.Hour)
+	if err != nil {
+		log.Printf("Error caching products: %v", err)
+	} else {
+		fmt.Printf("✅ Cached %d products with 1h TTL\n", len(products))
 	}
 }
 
-// ExampleWithMongoDBReplicaSet shows how to configure MongoDB replica set
-func ExampleWithMongoDBReplicaSet() gpa.Config {
-	return gpa.Config{
-		Driver:        "mongodb",
-		ConnectionURL: "mongodb://user:password@host1:27017,host2:27017,host3:27017/database?replicaSet=myReplicaSet",
-		Database:      "replica_db",
+// =====================================
+// Session Management Demo
+// =====================================
 
-		SSL: gpa.SSLConfig{
-			Enabled: true,
-			Mode:    "require",
+func demoSessionManagement(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n🔐 Demo: Session Management")
+	fmt.Println("---------------------------")
+
+	sessionRepo := provider.RepositoryFor(&Session{})
+	kvRepo, ok := sessionRepo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Create user sessions
+	sessions := []*Session{
+		{
+			ID:        "sess_" + generateID(),
+			UserID:    "user1",
+			Token:     "tok_" + generateID(),
+			ExpiresAt: time.Now().Add(time.Hour * 2),
+			IPAddress: "192.168.1.100",
+			UserAgent: "Mozilla/5.0 (Chrome)",
+			Active:    true,
 		},
-
-		Options: map[string]interface{}{
-			"mongo": map[string]interface{}{
-				"max_pool_size": 25,
-				"min_pool_size": 5,
-				"max_idle_time": time.Minute * 30,
-			},
+		{
+			ID:        "sess_" + generateID(),
+			UserID:    "user2",
+			Token:     "tok_" + generateID(),
+			ExpiresAt: time.Now().Add(time.Hour * 4),
+			IPAddress: "10.0.0.5",
+			UserAgent: "Mozilla/5.0 (Firefox)",
+			Active:    true,
 		},
 	}
+
+	// Store sessions with auto-expiry
+	for _, session := range sessions {
+		ttl := time.Until(session.ExpiresAt)
+		err := kvRepo.Set(ctx, "session:"+session.ID, session, ttl)
+		if err != nil {
+			log.Printf("Error storing session: %v", err)
+			continue
+		}
+
+		// Also store user->session mapping
+		err = kvRepo.Set(ctx, "user_session:"+session.UserID, session.ID, ttl)
+		if err != nil {
+			log.Printf("Error storing user session mapping: %v", err)
+		}
+	}
+	fmt.Printf("✅ Created %d user sessions with auto-expiry\n", len(sessions))
+
+	// Retrieve session by user
+	var sessionID string
+	err := kvRepo.Get(ctx, "user_session:user1", &sessionID)
+	if err != nil {
+		log.Printf("Error getting user session: %v", err)
+	} else {
+		var userSession Session
+		err = kvRepo.Get(ctx, "session:"+sessionID, &userSession)
+		if err != nil {
+			log.Printf("Error getting session: %v", err)
+		} else {
+			fmt.Printf("✅ Retrieved session for user1: %s (expires in %v)\n",
+				userSession.ID, time.Until(userSession.ExpiresAt).Round(time.Minute))
+		}
+	}
+
+	// Session activity tracking using sets
+	err = kvRepo.SAdd(ctx, "active_sessions:"+time.Now().Format("2006-01-02"), sessions[0].ID, sessions[1].ID)
+	if err != nil {
+		log.Printf("Error tracking session activity: %v", err)
+	} else {
+		fmt.Println("✅ Tracked daily active sessions")
+	}
+}
+
+// =====================================
+// Real-time Analytics Demo
+// =====================================
+
+func demoRealTimeAnalytics(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n📈 Demo: Real-time Analytics")
+	fmt.Println("----------------------------")
+
+	repo := provider.RepositoryFor(&AnalyticsEvent{})
+	kvRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Page view counters
+	pages := []string{"home", "products", "about", "contact"}
+	for _, page := range pages {
+		views, err := kvRepo.Increment(ctx, "analytics:pageviews:"+page, int64(10+len(page)))
+		if err != nil {
+			log.Printf("Error incrementing page views: %v", err)
+		} else {
+			fmt.Printf("✅ Page '%s' views: %d\n", page, views)
+		}
+	}
+
+	// User engagement metrics using sorted sets
+	engagementScores := []redis.Z{
+		{Score: 85.5, Member: "user1"},
+		{Score: 92.3, Member: "user2"},
+		{Score: 78.1, Member: "user3"},
+		{Score: 95.7, Member: "user4"},
+	}
+
+	err := kvRepo.ZAdd(ctx, "analytics:engagement:weekly", engagementScores...)
+	if err != nil {
+		log.Printf("Error storing engagement scores: %v", err)
+	} else {
+		fmt.Println("✅ Stored weekly engagement scores")
+	}
+
+	// Get top engaged users
+	var topEngaged []string
+	err = kvRepo.ZRangeByScore(ctx, "analytics:engagement:weekly", "90", "+inf", &topEngaged)
+	if err != nil {
+		log.Printf("Error getting top engaged users: %v", err)
+	} else {
+		fmt.Printf("✅ Highly engaged users (>90%%): %v\n", topEngaged)
+	}
+
+	// Store real-time events
+	events := []AnalyticsEvent{
+		{
+			ID:        generateID(),
+			EventType: "click",
+			UserID:    "user1",
+			Data: map[string]interface{}{
+				"element": "signup_button",
+				"page":    "home",
+				"x":       150,
+				"y":       300,
+			},
+			Timestamp: time.Now(),
+		},
+		{
+			ID:        generateID(),
+			EventType: "purchase",
+			UserID:    "user2",
+			Data: map[string]interface{}{
+				"product_id": "prod_123",
+				"amount":     29.99,
+				"currency":   "USD",
+			},
+			Timestamp: time.Now(),
+		},
+	}
+
+	for _, event := range events {
+		err := kvRepo.Set(ctx, "events:"+event.ID, event, time.Hour*24)
+		if err != nil {
+			log.Printf("Error storing event: %v", err)
+		}
+	}
+	fmt.Printf("✅ Stored %d analytics events\n", len(events))
+}
+
+// =====================================
+// Pub/Sub Demo
+// =====================================
+
+func demoPubSub(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n📡 Demo: Pub/Sub Messaging")
+	fmt.Println("--------------------------")
+
+	repo := provider.RepositoryFor(&User{})
+	redisRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Subscribe to channels
+	pubsub, err := redisRepo.Subscribe(ctx, "notifications", "alerts", "user_events")
+	if err != nil {
+		log.Printf("Error subscribing: %v", err)
+		return
+	}
+	defer pubsub.Close()
+	fmt.Println("✅ Subscribed to notification channels")
+
+	// Publish messages
+	messages := map[string]interface{}{
+		"notifications": map[string]interface{}{
+			"type":    "welcome",
+			"user_id": "user1",
+			"message": "Welcome to the platform!",
+		},
+		"alerts": map[string]interface{}{
+			"type":     "system",
+			"severity": "info",
+			"message":  "System maintenance scheduled for tonight",
+		},
+		"user_events": map[string]interface{}{
+			"event":   "login",
+			"user_id": "user2",
+			"time":    time.Now(),
+		},
+	}
+
+	for channel, message := range messages {
+		jsonMsg, _ := json.Marshal(message)
+		err := redisRepo.Publish(ctx, channel, string(jsonMsg))
+		if err != nil {
+			log.Printf("Error publishing to %s: %v", channel, err)
+		} else {
+			fmt.Printf("✅ Published message to '%s'\n", channel)
+		}
+	}
+
+	// Try to receive a message (with short timeout for demo)
+	msgCtx, cancel := context.WithTimeout(ctx, time.Millisecond*500)
+	defer cancel()
+
+	msg, err := pubsub.ReceiveMessage(msgCtx)
+	if err == nil {
+		fmt.Printf("✅ Received message on '%s': %s\n", msg.Channel, msg.Payload[:50]+"...")
+	} else {
+		fmt.Println("ℹ️  No messages received (this is normal in a demo)")
+	}
+}
+
+// =====================================
+// Streams Demo
+// =====================================
+
+func demoStreams(ctx context.Context, provider gpa.Provider) {
+	fmt.Println("\n🌊 Demo: Redis Streams")
+	fmt.Println("----------------------")
+
+	repo := provider.RepositoryFor(&User{})
+	redisRepo, ok := repo.(*gparedis.Repository)
+	if !ok {
+		fmt.Println("❌ Repository is not a Redis repository")
+		return
+	}
+
+	// Add events to stream
+	streamEvents := []map[string]interface{}{
+		{
+			"event":   "user_signup",
+			"user_id": "user1",
+			"email":   "alice@example.com",
+			"plan":    "premium",
+		},
+		{
+			"event":      "page_view",
+			"user_id":    "user1",
+			"page":       "/dashboard",
+			"session_id": "sess_123",
+		},
+		{
+			"event":    "purchase",
+			"user_id":  "user2",
+			"product":  "redis_book",
+			"amount":   "29.99",
+			"currency": "USD",
+		},
+	}
+
+	var streamIDs []string
+	for _, event := range streamEvents {
+		id, err := redisRepo.XAdd(ctx, "user_activity", event)
+		if err != nil {
+			log.Printf("Error adding to stream: %v", err)
+		} else {
+			streamIDs = append(streamIDs, id)
+			fmt.Printf("✅ Added event to stream: %s\n", id)
+		}
+	}
+
+	// Read from stream
+	streams := map[string]string{
+		"user_activity": "0", // Read from beginning
+	}
+
+	results, err := redisRepo.XRead(ctx, streams, 10, 0)
+	if err != nil {
+		log.Printf("Error reading stream: %v", err)
+	} else {
+		fmt.Printf("✅ Read %d entries from stream\n", len(results[0].Messages))
+
+		// Display first event
+		if len(results) > 0 && len(results[0].Messages) > 0 {
+			firstMsg := results[0].Messages[0]
+			fmt.Printf("   First event: %s - User %s\n",
+				firstMsg.Values["event"], firstMsg.Values["user_id"])
+		}
+	}
+}
+
+// Helper function to generate simple IDs
+func generateID() string {
+	return fmt.Sprintf("%d", time.Now().UnixNano())
 }
