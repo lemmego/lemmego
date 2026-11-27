@@ -37,9 +37,10 @@ type S3Storage struct {
 
 func New(bucket, region, accessKey, secretKey string, baseEndpoint string) (*S3Storage, error) {
 	sess, err := session.NewSession(&aws.Config{
-		Endpoint:    aws.String(baseEndpoint),
-		Region:      aws.String(region),
-		Credentials: credentials.NewStaticCredentials(accessKey, secretKey, ""),
+		Endpoint:         aws.String(baseEndpoint),
+		Region:           aws.String(region),
+		Credentials:      credentials.NewStaticCredentials(accessKey, secretKey, ""),
+		S3ForcePathStyle: aws.Bool(baseEndpoint != ""),
 	})
 
 	if err != nil {
