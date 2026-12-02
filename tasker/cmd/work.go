@@ -13,17 +13,11 @@ import (
 	"github.com/lemmego/tasker/supervisor"
 )
 
-type AppLike interface {
-	AddService(any)
-	Service(any) any
-}
-
-func WorkCommand(a AppLike) *cobra.Command {
+func WorkCommand(mgr *tasker.Manager) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tasker:work",
 		Short: "Start the tasker worker",
 		Run: func(cmd *cobra.Command, args []string) {
-			mgr := tasker.Global()
 			if mgr == nil {
 				slog.Error("no tasker manager configured")
 				os.Exit(1)
