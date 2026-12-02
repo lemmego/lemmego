@@ -52,7 +52,7 @@ var (
 )
 
 // Provide resolves configuration, opens the store and builds the server.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	section, _ := a.Config().Get("oauth").(config.M)
 
 	cfg, err := resolveConfig(p.Config, section)
@@ -87,9 +87,15 @@ func (p *Provider) Provide(a app.App) error {
 	p.resolved, p.store, p.server = cfg, store, server
 	p.mu.Unlock()
 
-	a.AddService(cfg)
-	a.AddService(store)
-	a.AddService(server)
+	if err := a.Register(cfg); err != nil {
+		return err
+	}
+	if err := a.Register(store); err != nil {
+		return err
+	}
+	if err := a.Register(server); err != nil {
+		return err
+	}
 	return nil
 }
 
