@@ -15,7 +15,7 @@ func SearchRoutes(a app.App) {
 }
 
 func runSearch(c app.Context) error {
-	finder, ok := app.Lookup[*search.Finder](c.App())
+	finder, ok := c.Services().Lookup[*search.Finder]()
 	if !ok {
 		return fmt.Errorf("no finder: add plugins.Search() to LoadProviders")
 	}

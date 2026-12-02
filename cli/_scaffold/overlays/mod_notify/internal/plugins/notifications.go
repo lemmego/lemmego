@@ -22,7 +22,7 @@ import (
 // exists.
 type NotificationsProvider struct{}
 
-func (p *NotificationsProvider) Provide(a app.App) error {
+func (p *NotificationsProvider) Provide(a *app.ProviderContext) error {
 	conn, ok := db.Resolve(a)
 	if !ok {
 		return fmt.Errorf("notify: no database connection, so the in-app " +
@@ -58,7 +58,9 @@ func (p *NotificationsProvider) Provide(a app.App) error {
 	// Registered here because it shares the store the channel writes
 	// through, and two stores over one table would be two caches of one
 	// truth.
-	a.AddService(dbchan.NewInbox(store))
+	if err := a.Register(dbchan.NewInbox(store)); err != nil {
+		return err
+	}
 	return nil
 }
 

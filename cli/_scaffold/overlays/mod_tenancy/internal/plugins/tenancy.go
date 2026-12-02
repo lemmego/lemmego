@@ -88,7 +88,7 @@ func Tenancy() app.Provider {
 
 // Provide fills in the connection-dependent fields, runs the two row-level
 // security checks, and then boots the module's provider.
-func (p *TenancyProvider) Provide(a app.App) error {
+func (p *TenancyProvider) Provide(a *app.ProviderContext) error {
 	conn, ok := apidb.Resolve(a)
 	if !ok {
 		return fmt.Errorf("tenancy: no database connection; list this provider after the connector")

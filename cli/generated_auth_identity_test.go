@@ -335,29 +335,38 @@ func TestGeneratedAuthProjectsCompile(t *testing.T) {
 	}
 }
 
-// replaceLocalModules points every github.com/lemmego/* requirement at the
-// corresponding directory in a monorepo checkout, so the generated project
-// builds against unreleased code.
+// replaceLocalModules points direct and transitive Lemmego dependencies at
+// the same checkout. A replacement for only the direct requirements can mix
+// an unreleased provider API with a released transitive provider.
 func replaceLocalModules(t *testing.T, gocmd, root, monorepo string) {
 	t.Helper()
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	entries, err := os.ReadDir(monorepo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range strings.Split(string(gomod), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.HasPrefix(fields[0], "github.com/lemmego/") {
+	args := []string{"mod", "edit"}
+	for _, entry := range entries {
+		dir := filepath.Join(monorepo, entry.Name())
+		gomod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		if err != nil {
 			continue
 		}
-		dir := filepath.Join(monorepo, strings.TrimPrefix(fields[0], "github.com/lemmego/"))
-		if _, err := os.Stat(dir); err != nil {
-			continue
+		for _, line := range strings.Split(string(gomod), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[0] == "module" && strings.HasPrefix(fields[1], "github.com/lemmego/") {
+				args = append(args, "-replace="+fields[1]+"="+dir)
+				break
+			}
 		}
-		cmd := exec.Command(gocmd, "mod", "edit", "-replace="+fields[0]+"="+dir)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("go mod edit: %v\n%s", err, out)
-		}
+	}
+	if len(args) == 2 {
+		t.Fatalf("no Lemmego modules under %s", monorepo)
+	}
+	cmd := exec.Command(gocmd, args...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go mod edit: %v\n%s", err, out)
 	}
 }
 

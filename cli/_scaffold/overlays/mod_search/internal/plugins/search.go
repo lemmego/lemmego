@@ -56,7 +56,7 @@ func Search() app.Provider {
 }
 
 // Provide fills in the importables and then boots the module's provider.
-func (p *SearchProvider) Provide(a app.App) error {
+func (p *SearchProvider) Provide(a *app.ProviderContext) error {
 	// What `lemmego run search:import` walks, one per index.
 	//
 	// Listed rather than discovered. Go has no equivalent of Laravel's model
