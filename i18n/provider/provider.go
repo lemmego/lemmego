@@ -103,7 +103,7 @@ type Provider struct {
 	app     app.App
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	catalog, err := p.Load()
 	if err != nil {
 		return err
@@ -118,7 +118,9 @@ func (p *Provider) Provide(a app.App) error {
 	// documentation records that Service keys on the dynamic type, so an
 	// interface-typed service has to go in and come out through
 	// Lookup/Get.
-	app.RegisterIfAbsent[app.Localizer](a, localizer{catalog.In(catalog.Default())})
+	if _, err := a.RegisterIfAbsent[app.Localizer](localizer{catalog.In(catalog.Default())}); err != nil {
+		return err
+	}
 
 	// The process-wide default, so a worker, a CLI command or a code path
 	// nobody thought about gets sentences rather than keys.

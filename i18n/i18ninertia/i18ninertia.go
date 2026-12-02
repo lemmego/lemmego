@@ -72,7 +72,7 @@ var ErrNoInertia = errors.New(
 // to run after the one that resolves the locale.
 type Provider struct{}
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := Share(a); err != nil {
 		return err
 	}
