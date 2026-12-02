@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lemmego/api/app"
 	"github.com/lemmego/api/config"
@@ -250,6 +251,16 @@ func New(t *testing.T, opts ...Option) *App {
 	}
 
 	a.engine = engine
+	if err := engine.Boot(); err != nil {
+		t.Fatalf("apptest: boot: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := engine.Shutdown(ctx); err != nil {
+			t.Errorf("apptest: shutdown: %v", err)
+		}
+	})
 	a.handler = engine.Handler()
 
 	// After the providers have run, because inertia.Provider decides
