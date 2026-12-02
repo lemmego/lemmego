@@ -29,7 +29,7 @@ func TestNewInertiaCompatibilityWrapperReturnsNilOnError(t *testing.T) {
 
 func TestProviderReturnsInitializationError(t *testing.T) {
 	p := &Provider{RootTemplate: filepath.Join(t.TempDir(), "missing.html")}
-	if err := p.Provide(app.Configure()); err == nil {
+	if err := app.Configure(app.WithProviders([]app.Provider{p})).Boot(); err == nil {
 		t.Fatal("Provider.Provide() error = nil, want initialization error")
 	}
 }

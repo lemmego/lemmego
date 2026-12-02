@@ -286,7 +286,7 @@ type Provider struct {
 	Options []Option
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	// Before anything reads the hot file. A production process that finds one
 	// points both its assets and its renderer at a dev server that is not
 	// running, and says nothing about it.
@@ -345,7 +345,9 @@ func (p *Provider) Provide(a app.App) error {
 			"strict", false)
 	}
 
-	a.AddService(inertia)
+	if err := a.Register(inertia); err != nil {
+		return err
+	}
 	a.Router().Use(inertia.Middleware)
 	return nil
 }
