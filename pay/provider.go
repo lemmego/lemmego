@@ -45,13 +45,15 @@ type Provider struct {
 	Livemode *bool
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	store := p.store(a)
 
 	if p.Gateway == nil {
 		slog.Info("pay: no gateway is configured, so paid features are disabled")
 		billing := New(nil, store)
-		a.AddService(billing)
+		if err := a.Register(billing); err != nil {
+			return err
+		}
 		SetGlobal(billing)
 		return nil
 	}
@@ -84,7 +86,9 @@ func (p *Provider) Provide(a app.App) error {
 		WithRevenueReader(p.Revenue),
 		WithLivemode(live),
 	)
-	a.AddService(billing)
+	if err := a.Register(billing); err != nil {
+		return err
+	}
 	SetGlobal(billing)
 	return nil
 }
