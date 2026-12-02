@@ -44,7 +44,7 @@ var _ app.Provider = (*Provider)(nil)
 // and a project that has not published a cache config has not asked for the
 // app to stop. Configuration that is present but wrong is a different matter
 // and is reported.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	appConfig, _ := a.Config().Get("cache").(config.M)
 
 	// An application usually has one Redis. Reading the shared connection
@@ -78,9 +78,13 @@ func (p *Provider) Provide(a app.App) error {
 	p.resolved, p.cache, p.store = cfg, c, store
 	p.mu.Unlock()
 
+	if err := a.Register(c); err != nil {
+		return err
+	}
+	if err := a.Register(cfg); err != nil {
+		return err
+	}
 	SetGlobal(c)
-	a.AddService(c)
-	a.AddService(cfg)
 
 	slog.Debug("cache: ready", "driver", cfg.Driver, "codec", cfg.Codec, "prefix", cfg.Prefix)
 	return nil

@@ -21,7 +21,8 @@ func TestProvideWithoutConfigurationStillWorks(t *testing.T) {
 	a := newTestApp(t, nil)
 
 	provider := &cache.Provider{Config: &cache.Config{Driver: "memory"}}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide() error = %v", err)
 	}
 	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
@@ -43,7 +44,8 @@ func TestProvideRejectsInvalidConfiguration(t *testing.T) {
 	a := newTestApp(t, config.M{"driver": "memcached"})
 
 	provider := &cache.Provider{}
-	err := provider.Provide(a)
+	a.WithProviders([]app.Provider{provider})
+	err := a.Boot()
 	if err == nil {
 		t.Fatal("Provide() accepted an unregistered driver")
 	}
@@ -55,7 +57,8 @@ func TestProvideInstallsTheGlobalAndTheService(t *testing.T) {
 
 	a := newTestApp(t, config.M{"driver": "memory", "prefix": "app:"})
 	provider := &cache.Provider{}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
@@ -80,7 +83,8 @@ func TestProvideInstallsTheGlobalAndTheService(t *testing.T) {
 func TestShutdownOnlyClearsItsOwnGlobal(t *testing.T) {
 	a := newTestApp(t, config.M{"driver": "memory"})
 	first := &cache.Provider{}
-	if err := first.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{first})
+	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +103,8 @@ func TestShutdownOnlyClearsItsOwnGlobal(t *testing.T) {
 func TestShutdownIsIdempotent(t *testing.T) {
 	a := newTestApp(t, config.M{"driver": "memory"})
 	provider := &cache.Provider{}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -184,7 +189,7 @@ func contains(haystack, needle string) bool {
 }
 
 // newTestApp builds an app carrying just the cache configuration.
-func newTestApp(t *testing.T, cacheConfig config.M) app.App {
+func newTestApp(t *testing.T, cacheConfig config.M) app.AppEngine {
 	t.Helper()
 
 	settings := config.M{}
