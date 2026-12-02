@@ -15,8 +15,8 @@ import (
 // the baseline every optional interface has to leave alone.
 type plain struct{ module modules.Module }
 
-func (p plain) Provide(app.App) error  { return nil }
-func (p plain) Module() modules.Module { return p.module }
+func (p plain) Provide(*app.ProviderContext) error { return nil }
+func (p plain) Module() modules.Module             { return p.module }
 
 // Two contribution kinds, each declared by its own consumer — which is the
 // whole mechanism. Neither type is known to the modules packages, and
