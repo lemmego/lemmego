@@ -57,6 +57,19 @@ thirty, and once your routes are registered there is no group left at all.
 `a.Router().Routes()` reports the whole table, which is what
 `lemmego/mcp`'s `list-routes` reads.
 
+## Binding the HTTP server
+
+Set `app.host` and `app.port` in configuration to choose the listener address.
+An empty host listens on all interfaces; `net.JoinHostPort` formatting keeps
+IPv6 addresses valid.
+
+```go
+config.Set("app", config.M{
+    "host": "127.0.0.1",
+    "port": 1490,
+})
+```
+
 ## The service container
 
 ```go

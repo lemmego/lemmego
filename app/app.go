@@ -754,8 +754,10 @@ func (a *application) Run() {
 		os.Exit(0)
 	}
 
+	host, _ := a.config.Get("app.host", "").(string)
+	port, _ := a.config.Get("app.port", 3000).(int)
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", a.config.Get("app.port", 3000)),
+		Addr:              listenAddress(host, port),
 		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
