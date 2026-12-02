@@ -91,7 +91,7 @@ type Provider struct {
 
 var _ app.Provider = (*Provider)(nil)
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	if p.Config.Hostnames.AppDomain == "" {
 		return errors.New("tenancy: no APP_DOMAIN configured; every host would resolve to the marketing surface")
 	}
