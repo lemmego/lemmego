@@ -18,6 +18,82 @@ that affect code you have already written.
 
 ## Breaking changes
 
+### `api` v0.17.0 — providers register through `ProviderContext`
+
+`app.Provider.Provide` now receives `*app.ProviderContext`. Custom providers
+must change their method signature and register finished services through that
+context. Registration returns errors for nil values, duplicate service types,
+and registration after startup, so return the error instead of allowing a
+panic or silently overwriting another provider's service.
+
+```go
+// Before
+func (p *Provider) Provide(a app.App) error {
+    a.Services().Register[*Cache](newCache())
+    return nil
+}
+
+// Now
+func (p *Provider) Provide(pc *app.ProviderContext) error {
+    return pc.Register[*Cache](newCache())
+}
+```
+
+Register an interface under the interface type that consumers request:
+
+```go
+return pc.Register[store.Connection](connection)
+```
+
+`App.Services()` and `Context.Services()` now expose a read-only `ServiceView`.
+Use `Lookup[T]` for optional dependencies, `Require[T]` when startup should
+return a missing-service error, and `MustGet[T]` only when absence is a
+programming error. `api/di` and `api/container` were removed; application
+services use the single registry owned by `app.App`. The `api/db` SQL
+connection contract remains in place.
+
+`Boot()` runs providers once and rolls back entered providers in reverse order
+on failure. `Run()` boots automatically and drains HTTP requests before
+shutdown; call `Shutdown(ctx)` explicitly when managing the server yourself.
+`apptest` now boots the test application and registers shutdown cleanup.
+
+The provider signature changed across the ecosystem. Upgrade these packages
+together with `api`:
+
+| Package | Version |
+|---|---:|
+| `api` | v0.17.0 |
+| `apptest` | v0.9.0 |
+| `auth` | v0.9.0 |
+| `authz` | v0.6.0 |
+| `broadcast` | v0.4.0 |
+| `bunconnector` | v0.4.0 |
+| `cache` | v0.5.0 |
+| `cli` | v0.19.1 |
+| `gpa` | v0.2.0 |
+| `gormconnector` | v0.4.0 |
+| `i18n` | v0.3.0 |
+| `inertia` | v0.7.0 |
+| `mail` | v0.5.0 |
+| `mcp` | v0.8.1 |
+| `media` | v0.3.0 |
+| `modules` | v0.2.0 |
+| `notify` | v0.6.0 |
+| `oauth2` | v0.5.0 |
+| `observe` | v0.12.0 |
+| `ormconnector` | v0.8.0 |
+| `pay` | v0.4.0 |
+| `queue` | v0.7.0 |
+| `search` | v0.4.0 |
+| `seo` | v0.7.0 |
+| `tasker` | v0.4.0 |
+| `tenancy` | v0.3.0 |
+
+The `cli` v0.19.1 scaffold pins this set, so new projects start on the
+updated provider API. Existing projects should update the framework modules
+they use and then run `go mod tidy` and `go test ./...`.
+
+
 ### `cli` v0.15.0 — the application listens on `1490`
 
 `APP_PORT` defaults to `1490` instead of `8080`. New projects get it; an
@@ -180,6 +256,7 @@ change; the feature is simply absent below the version given.
 
 | Feature | Needs |
 |---|---|
+| [Typed application services](/docs/core-concepts/service-container) | `api` v0.17.0 |
 | [`database` session driver](/docs/session#database) | `api` v0.6.5 |
 | [MCP server over stdio](/docs/mcp) | `cli` v0.5.5 |
 | [Named keys and constraints](/docs/migrations/schema-builder#keys-and-constraints) | `migration` v0.5.0 |
