@@ -3,9 +3,9 @@ module github.com/lemmego/mail
 go 1.27
 
 require (
-	github.com/lemmego/api v0.14.0
-	github.com/lemmego/queue v0.4.4
-	github.com/lemmego/tasker v0.3.4
+	github.com/lemmego/api v0.17.0
+	github.com/lemmego/queue v0.7.0
+	github.com/lemmego/tasker v0.4.0
 )
 
 require (

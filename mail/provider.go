@@ -46,7 +46,7 @@ type Provider struct {
 	Locale func(Context) string
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	templates := p.Templates
 	if templates == "" {
 		templates = config.MustEnv("MAIL_TEMPLATES", "resources/mail")
@@ -76,7 +76,9 @@ func (p *Provider) Provide(a app.App) error {
 	}
 
 	mailer := New(transport, renderer, from, opts...)
-	a.AddService(mailer)
+	if err := a.Register(mailer); err != nil {
+		return err
+	}
 	SetGlobal(mailer)
 
 	// Registered on every process, worker included: a worker needs the
