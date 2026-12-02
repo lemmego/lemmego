@@ -30,7 +30,7 @@ const TemplateKey = "seoHead"
 //
 // Call it immediately before inertia.Respond.
 func Share(c app.Context, m Meta) {
-	defaults, _ := app.Lookup[Defaults](c.App())
+	defaults, _ := c.Services().Lookup[Defaults]()
 	if m.Locale == "" {
 		m.Locale = OpenGraphLocale(c.Locale())
 	}

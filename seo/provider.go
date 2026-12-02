@@ -29,8 +29,10 @@ type Provider struct {
 	Sources func(a app.App) []Source
 }
 
-func (p *Provider) Provide(a app.App) error {
-	a.AddService(p.Defaults)
+func (p *Provider) Provide(a *app.ProviderContext) error {
+	if err := a.Register(p.Defaults); err != nil {
+		return err
+	}
 	if p.Sitemap != nil && p.Sources != nil {
 		p.Sitemap.Sources = append(p.Sitemap.Sources, p.Sources(a)...)
 	}
