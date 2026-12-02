@@ -611,3 +611,27 @@ func TestProviderRegistry_ConcurrentAccess(t *testing.T) {
 
 	// Should not crash - test passes if no race condition detected
 }
+
+func TestUnregisterOnlyRemovesOwnedProvider(t *testing.T) {
+	registry := &ProviderRegistry{providers: make(map[string]map[string]Provider)}
+	first := newMockProvider("gorm")
+	replacement := newMockProvider("gorm")
+	other := newMockProvider("bun")
+
+	registry.RegisterDefault(first)
+	registry.RegisterDefault(replacement)
+	registry.RegisterDefault(other)
+
+	if registry.Unregister("default", first) {
+		t.Fatal("an older owner removed its replacement")
+	}
+	if !registry.Unregister("default", replacement) {
+		t.Fatal("the owner could not remove its provider")
+	}
+	if got, err := registry.Get("bun"); err != nil || got != other {
+		t.Fatalf("unrelated provider = %v, %v", got, err)
+	}
+	if replacement.closed || other.closed {
+		t.Fatal("unregister closed a provider")
+	}
+}

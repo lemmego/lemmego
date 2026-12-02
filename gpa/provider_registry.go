@@ -163,6 +163,29 @@ func (r *ProviderRegistry) Remove(providerType, instanceName string) error {
 	return nil
 }
 
+// Unregister removes a binding only if it still holds expected. The owner
+// remains responsible for closing its provider. Identity requires a comparable
+// provider value, such as the pointers returned by the GPA adapters.
+func (r *ProviderRegistry) Unregister(instanceName string, expected Provider) bool {
+	value := reflect.ValueOf(expected)
+	if !value.IsValid() || !value.Comparable() || (value.Kind() == reflect.Pointer && value.IsNil()) {
+		return false
+	}
+	providerType := expected.ProviderInfo().Name
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	instances := r.providers[providerType]
+	current, ok := instances[instanceName]
+	if !ok || !reflect.ValueOf(current).Comparable() || current != expected {
+		return false
+	}
+	delete(instances, instanceName)
+	if len(instances) == 0 {
+		delete(r.providers, providerType)
+	}
+	return true
+}
+
 // RemoveAll closes and removes all providers from the registry
 func (r *ProviderRegistry) RemoveAll() error {
 	r.mutex.Lock()
