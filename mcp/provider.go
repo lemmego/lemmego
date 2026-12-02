@@ -27,7 +27,7 @@ type Provider struct {
 	Options []Option
 }
 
-func (p *Provider) Provide(a app.App) error { return nil }
+func (p *Provider) Provide(a *app.ProviderContext) error { return nil }
 
 func (p *Provider) AddCommands() []app.Command {
 	return []app.Command{

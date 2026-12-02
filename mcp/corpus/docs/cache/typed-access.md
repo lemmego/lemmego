@@ -36,7 +36,7 @@ posts, err := c.RememberAs(ctx, "recent", time.Hour, build)
 
 The `...As` suffix follows `session.GetAs` and `config.LookupAs`: a typed
 variant of a method that also exists untyped. The package-level functions take
-the plain names — `cache.Get[T]`, `cache.Remember[T]` — matching `app.Get[T]`.
+the plain names — `cache.Get[T]`, `cache.Remember[T]` — matching `Services().MustGet[T]`.
 
 ### The `found` return
 

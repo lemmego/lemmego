@@ -1,7 +1,7 @@
 ---
 title: ORM Overview
 type: docs
-prev: docs/frontend/vite
+prev: docs/frontend/mobile-contributions
 next: docs/orm/queries
 weight: 50
 sidebar:
@@ -79,7 +79,7 @@ func LoadProviders() []app.Provider {
 The connector reads the same `sql` configuration the other connectors read, opens the connection, and publishes `*orm.DB` to the service container:
 
 ```go
-db := app.Get[*orm.DB](a)   // or ormconnector.Get(a)
+db := a.Services().MustGet[*orm.DB]()   // or ormconnector.Get(a)
 ```
 
 It builds its DSN with the migration module's own `DataSource` and derives the ORM dialect from the same driver name, so the ORM and `lemmego migrate` always resolve the same database.

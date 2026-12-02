@@ -96,7 +96,7 @@ provider. See [Providers](/docs/core-concepts/provider-plugin-system).
 
 **Service container** — a box of ready-made objects, keyed by type. A
 provider puts the mail transport in; a handler takes it out with
-`app.Get[*mail.Mailer](a)`. It saves passing every dependency through every
+`a.Services().MustGet[*mail.Mailer]()`. It saves passing every dependency through every
 function.
 
 **Dependency injection** — handing a piece of code the things it needs rather

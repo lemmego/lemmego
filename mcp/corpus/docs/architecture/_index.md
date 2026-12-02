@@ -71,11 +71,11 @@ This provides a clear, immutable configuration pipeline where each step adds a c
 
 ### Provider/Plugin Pattern
 
-Services are registered via `Provider` implementations. Each provider has access to the full `App` instance during bootstrapping:
+Services are registered via `Provider` implementations. Each provider receives a `ProviderContext` during boot. It provides application configuration and typed service access, plus methods to register the services the provider creates:
 
 ```go
 type Provider interface {
-    Provide(a App) error
+    Provide(*ProviderContext) error
 }
 ```
 
@@ -95,8 +95,8 @@ Two middleware layers serve different purposes:
 Simple type-based service registry with generic retrieval:
 
 ```go
-a.AddService(myService)
-svc := app.Get[*MyService](a)
+return boot.Register(myService) // during Provide
+// Consumer: svc, ok := a.Services().Lookup[*MyService]()
 ```
 
 ### Repository Pattern

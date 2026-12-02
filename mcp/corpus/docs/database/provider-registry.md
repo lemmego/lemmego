@@ -64,7 +64,7 @@ gpa.Register[*gparedis.Provider]("cache", redisClient)
 ```go
 type DatabaseProvider struct{}
 
-func (p *DatabaseProvider) Provide(a app.App) error {
+func (p *DatabaseProvider) Provide(a *app.ProviderContext) error {
     cfg := a.Config()
     provider, err := gpagorm.NewProvider(gpa.Config{
         Host:     cfg.String("database.host"),

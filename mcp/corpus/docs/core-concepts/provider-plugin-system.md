@@ -38,20 +38,19 @@ Every provider implements this interface:
 
 ```go
 type Provider interface {
-    Provide(a App) error
+    Provide(*ProviderContext) error
 }
 ```
 
-The `Provide` method receives the full `App` instance and can access configuration, register services, and set up middleware:
+The `Provide` method receives a provider context for configuration, service registration, and middleware setup:
 
 ```go
 type MyProvider struct{}
 
-func (p *MyProvider) Provide(a app.App) error {
+func (p *MyProvider) Provide(a *app.ProviderContext) error {
     cfg := a.Config()
     svc := NewMyService(cfg)
-    a.AddService(svc)
-    return nil
+    return a.Register(svc)
 }
 ```
 

@@ -8,113 +8,56 @@ sidebar:
   open: true
 ---
 
-Your handler needs to send an email. The mail transport was built at startup,
-in a completely different file. How does your handler get hold of it?
+## Register and read services
 
-You could pass it down through every function between the two, which means
-every function in the middle takes an argument it does not use. Or you could
-build a new one inside the handler, which means a new connection per request
-and no way to swap it for a fake in a test.
-
-The **service container** is the third option: a box you put ready-made things
-into at startup and take them out of wherever you need them, keyed by their
-Go type.
+Providers register fully constructed services during boot. The registry stores
+one instance under each exact Go type for the life of the application.
 
 ```go
-// at startup, in a provider
-app.AddService(mailer)
-
-// later, in a handler
-mailer := app.Get[*mail.Mailer](a)
-```
-
-Because the key is the type, you get a `*mail.Mailer` back — no casting, and a
-typo is a compile error.
-
-## Adding services
-
-Register services via `app.AddService()`:
-
-```go
-type MyService struct {
-    // ...
-}
-
-func (p *MyProvider) Provide(a app.App) error {
-    svc := &MyService{}
-    a.AddService(svc)
-    return nil
+func (p *MailProvider) Provide(boot *app.ProviderContext) error {
+    return boot.Register[*Mailer](p.Mailer)
 }
 ```
 
-## Retrieving Services
-
-### Via the App Instance
+Register against an interface when consumers depend on that interface. The
+registration is keyed by the declared interface, so a lookup by implementation
+type will miss unless it was registered separately.
 
 ```go
-svc := a.Service(&MyService{}).(*MyService)
+return boot.Register[Sender](smtpSender)
 ```
 
-### Via the Generic Helper
+Use `Require[T]` while building a provider that depends on a service.
+Return its error from `Provide` so startup reports which provider and type
+are missing. List the provider that supplies the dependency first.
 
 ```go
-import "github.com/lemmego/api/app"
-
-svc := app.Get[*MyService](a)
-```
-
-The generic `Get[T]` helper composes with type safety:
-
-```go
-session := app.Get[*session.Session](a)
-filesystem := app.Get[*fs.FileSystem](a)
-```
-
-## Built-in Services
-
-The framework registers several services through its providers:
-
-| Service | Type | Provider |
-|---------|------|----------|
-| Session Manager | `*session.Session` | `session.Provider` |
-| File System | `*fs.FileSystem` | `fs.Provider` |
-| Database | `*orm.DB` | `ormconnector` |
-| Database | `*gorm.DB` / `*bun.DB` | `gormconnector` / `bunconnector` |
-| Inertia | `*inertia.Inertia` | `inertia.Provider` |
-| Auth | `*auth.Auth` | `auth.Provider` |
-
-## How It Works
-
-The container uses reflection to store services by their pointer type:
-
-```go
-type serviceContainer struct {
-    services map[reflect.Type]interface{}
-    mutex    sync.RWMutex
+sender, err := boot.Services().Require[Sender]()
+if err != nil {
+    return err
 }
-
-func (sc *serviceContainer) Add(service interface{}) {
-    t := reflect.TypeOf(service)
-    sc.services[t] = service
-}
-
-func (sc *serviceContainer) Get(service interface{}) error {
-    // Resolves the service by type and populates the provided pointer
-}
+return boot.Register(NewNotifier(sender))
 ```
 
-## When to Use
+Handlers and commands have a read view. Use `Lookup[T]` for a service
+that is genuinely optional. Use `Require[T]` when a missing dependency should
+be returned as an error, or `MustGet[T]` only when absence is a programming
+error. Prefer passing required dependencies into handlers when constructing them.
 
-Use the service container for:
-- Framework internals (session, filesystem, database connections)
-- Simple service registration where you need exactly one instance
-- Services that need to be available across the entire application
+```go
+sender, enabled := c.Services().Lookup[Sender]()
+```
 
-For more advanced DI needs (multiple lifetimes, auto-resolution of dependencies, scoped instances), see the [Dependency Injection](/docs/core-concepts/dependency-injection/) page.
+Duplicate registrations and nil values are errors. Use
+`RegisterIfAbsent[T]` only when the service is an intentional fallback.
+Providers that own resources implement `ShutdownProvider`. Cleanup runs
+in reverse order, including after partial startup.
 
-## Next steps
 
-- [Dependency injection](/docs/core-concepts/dependency-injection) — lifetimes,
-  automatic resolution and scoped containers.
-- [Provider & plugin system](/docs/core-concepts/provider-plugin-system) —
-  where services get registered.
+## Boot and shutdown
+
+Call `Boot()` once before serving requests. Concurrent calls share the same
+startup result. If a provider fails, already-entered providers are shut down
+in reverse order and cleanup errors are joined with the startup error. Call
+`Shutdown(ctx)` to stop the application explicitly; `Run()` also drains HTTP
+requests before shutdown.

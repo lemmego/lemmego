@@ -58,7 +58,7 @@ config.Set("sql", config.M{
 When GPA is disabled, the raw `*bun.DB` is registered as a service:
 
 ```go
-db := app.Get[*bun.DB](a)
+db := a.Services().MustGet[*bun.DB]()
 ```
 
 ## Supported Drivers

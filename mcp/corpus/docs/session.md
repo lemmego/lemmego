@@ -70,7 +70,7 @@ str := c.PopSessionString("notice")
 Outside a request, or for operations on the session itself, reach the manager:
 
 ```go
-sess := app.Get[*session.Session](a)
+sess := a.Services().MustGet[*session.Session]()
 
 err := sess.RenewToken(ctx)
 err := sess.Destroy(ctx)
@@ -216,7 +216,7 @@ Both are handled for you.
 If you manage sessions yourself, rotate at your own sign-in boundary:
 
 ```go
-sess := app.Get[*session.Session](a)
+sess := a.Services().MustGet[*session.Session]()
 
 if err := sess.RenewToken(ctx); err != nil {   // before storing the identity
     return err

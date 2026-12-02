@@ -86,7 +86,7 @@ func LoadProviders() []app.Provider {
 ### Access
 
 ```go
-filesys := app.Get[*fs.FileSystem](a)
+filesys := a.Services().MustGet[*fs.FileSystem]()
 
 // Get a specific disk
 disk, err := filesys.Disk("s3")

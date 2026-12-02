@@ -2,7 +2,7 @@
 title: Vite Integration
 type: docs
 prev: docs/frontend/inertia
-next: docs/orm/
+next: docs/frontend/mobile-contributions
 weight: 44
 sidebar:
   open: true

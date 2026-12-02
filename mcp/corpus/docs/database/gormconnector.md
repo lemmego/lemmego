@@ -77,7 +77,7 @@ The connector reads from your application configuration (set in `internal/config
 When GPA is disabled, `gormconnector` registers the raw `*gorm.DB` as a service:
 
 ```go
-db := app.Get[*gorm.DB](a)
+db := a.Services().MustGet[*gorm.DB]()
 ```
 
 ## Supported Drivers

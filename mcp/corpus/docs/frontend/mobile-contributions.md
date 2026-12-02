@@ -2,7 +2,7 @@
 title: Mobile Module Contributions
 type: docs
 prev: docs/frontend/vite
-next: docs/frontend/_index
+next: docs/orm/
 weight: 45
 sidebar:
   open: true

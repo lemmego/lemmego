@@ -60,7 +60,7 @@ the request. For anything that takes time, have the listener enqueue a
 Register listeners in your provider or bootstrap code:
 
 ```go
-func (p *MyProvider) Provide(a app.App) error {
+func (p *MyProvider) Provide(a *app.ProviderContext) error {
     a.On(app.ServerStarted, func(payload any) error {
         slog.Info("Server is now listening!")
         return nil
