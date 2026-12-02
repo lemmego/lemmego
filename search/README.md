@@ -70,7 +70,7 @@ No provider, no registration. `New` takes anything with `QueryContext` and
 module depends on no ORM.
 
 ```go
-search.New(app.Get[*orm.DB](a).SQLDB())   // lemmego/orm
+search.New(a.Services().MustGet[*orm.DB]().SQLDB())   // lemmego/orm
 search.New(gormDB.DB())                    // GORM
 ```
 

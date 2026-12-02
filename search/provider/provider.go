@@ -93,7 +93,7 @@ var (
 // is deliberately no lenient mode, for Build's reason: a cache that keeps
 // nothing is slow but correct, whereas a search that finds nothing looks like
 // an empty database and is the kind of outage somebody notices a week later.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	engine, err := p.resolve(a)
 	if err != nil {
 		return err
@@ -115,8 +115,12 @@ func (p *Provider) Provide(a app.App) error {
 	// interface another module would depend on. Registering only the
 	// concrete type would make this module's own seam unreachable from
 	// anything that does not import it.
-	a.Services().Register[*search.Finder](p.finder)
-	a.Services().Register[search.Engine](engine)
+	if err := a.Register[*search.Finder](p.finder); err != nil {
+		return err
+	}
+	if err := a.Register[search.Engine](engine); err != nil {
+		return err
+	}
 	return nil
 }
 
