@@ -2,7 +2,7 @@ module github.com/lemmego/pay
 
 go 1.27
 
-require github.com/lemmego/api v0.14.0
+require github.com/lemmego/api v0.17.0
 
 require (
 	github.com/a-h/templ v0.3.943 // indirect
