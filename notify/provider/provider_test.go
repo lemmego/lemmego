@@ -16,7 +16,8 @@ func TestProvideRegistersTheNotifier(t *testing.T) {
 	engine := app.Configure()
 	p := &provider.Provider{Channels: []notify.Channel{notifytest.NewRecorder("database")}}
 
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 
@@ -35,7 +36,8 @@ func TestProvideRefusesAnEmptyChannelList(t *testing.T) {
 	engine := app.Configure()
 	p := &provider.Provider{}
 
-	err := p.Provide(engine)
+	engine.WithProviders([]app.Provider{p})
+	err := engine.Boot()
 	if err == nil {
 		t.Fatal("a provider with no channels was accepted")
 	}
@@ -121,7 +123,8 @@ func TestEventsReachTheApplicationsEmitter(t *testing.T) {
 	recorder := notifytest.NewRecorder("database")
 	p := &provider.Provider{Channels: []notify.Channel{recorder}, Events: true}
 
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 

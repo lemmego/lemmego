@@ -37,7 +37,8 @@ func TestBothSinksAreCalled(t *testing.T) {
 		Events:    true,
 		EventSink: func(context.Context, notify.Event) { viaSink++ },
 	}
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	sendOne(t, engine)
@@ -88,7 +89,8 @@ func TestASinkThatPanicsDoesNotCostTheOtherOneItsEvent(t *testing.T) {
 			}
 		},
 	}
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	sendOne(t, engine)

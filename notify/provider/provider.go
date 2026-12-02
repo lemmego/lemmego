@@ -64,7 +64,7 @@ type Provider struct {
 	notifier *notify.Notifier
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	if len(p.Channels) == 0 {
 		// Refused rather than defaulted. A notifier with no channels accepts
 		// every Send, delivers nothing, and reports no error, because Via
@@ -98,7 +98,9 @@ func (p *Provider) Provide(a app.App) error {
 	}
 
 	p.notifier = notify.NewWithOptions(p.Channels, opts)
-	a.AddService(p.notifier)
+	if err := a.Register(p.notifier); err != nil {
+		return err
+	}
 	notify.SetGlobal(p.notifier)
 	return nil
 }
