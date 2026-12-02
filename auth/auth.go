@@ -104,7 +104,7 @@ func New() *Auth {
 	return &Auth{}
 }
 
-func (ap *Provider) Provide(a app.App) error {
+func (ap *Provider) Provide(a *app.ProviderContext) error {
 	slog.Debug("Registering Auth")
 
 	// An unconfigured &auth.Provider{} is valid and takes the defaults:
@@ -116,7 +116,11 @@ func (ap *Provider) Provide(a app.App) error {
 	var sess *session.Session
 	var jwtSecret string
 	if !ap.Opts.DisableSession {
-		sess = app.Get[*session.Session](a)
+		var err error
+		sess, err = a.Services().Require[*session.Session]()
+		if err != nil {
+			return fmt.Errorf("auth: add the session provider before auth in LoadProviders or set DisableSession: %w", err)
+		}
 	}
 	if ap.Opts.JwtSecret != "" {
 		jwtSecret = ap.Opts.JwtSecret
@@ -188,7 +192,9 @@ func (ap *Provider) Provide(a app.App) error {
 		return err
 	}
 
-	a.AddService(auth)
+	if err := a.Register(auth); err != nil {
+		return err
+	}
 	return nil
 }
 

@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/alexedwards/scs/v2 v2.8.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/lemmego/api v0.14.0
+	github.com/lemmego/api v0.17.0
 	golang.org/x/crypto v0.59.0
 )
 
