@@ -22,7 +22,8 @@ func booted(t *testing.T, p *provider.Provider) *observe.Recorder {
 	t.Setenv("OBSERVE_ENABLED", "true")
 
 	engine := app.Configure()
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	recorder := p.Recorder()
@@ -149,7 +150,8 @@ func TestAConfiguredExporterIsWiredAndClosed(t *testing.T) {
 
 	p := &provider.Provider{}
 	engine := app.Configure()
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	recorder := p.Recorder()
@@ -187,7 +189,7 @@ func TestABrokenExportEndpointRefusesToBoot(t *testing.T) {
 	// Whitespace trims to empty, which means "not configured" rather than
 	// "configured wrongly" — so this one boots with no sink.
 	p := &provider.Provider{}
-	if err := p.Provide(app.Configure()); err != nil {
+	if err := app.Configure(app.WithProviders([]app.Provider{p})).Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	t.Cleanup(func() { observe.SetDefault(nil); _ = p.Shutdown(context.Background()) })

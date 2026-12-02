@@ -132,7 +132,7 @@ var (
 // List it early in LoadProviders — after the database connector, whose
 // connection it borrows, and before anything whose queries you want
 // recorded. It does not create its tables; see AddPublishables.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	if !p.enabled(a) {
 		slog.Debug("observe: recording is off; set OBSERVE_ENABLED=true to turn it on")
 		return nil
@@ -181,12 +181,14 @@ func (p *Provider) Provide(a app.App) error {
 	p.recorder = recorder
 	p.mu.Unlock()
 
+	if err := a.Register(recorder); err != nil {
+		return err
+	}
+
 	// The default is what observe.Wrap and observe.RecordQuery find. They run
 	// from inside a database driver and from application code that has no
 	// route to the container, so there is nothing to hand a recorder to.
 	observe.SetDefault(recorder)
-
-	a.AddService(recorder)
 
 	// Installed on the router rather than returned from AddMiddlewares,
 	// because the router's own middleware runs after pattern matching — so a

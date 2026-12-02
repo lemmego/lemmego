@@ -56,7 +56,10 @@ func watching(t *testing.T, policies func(*authz.Registry)) *harness {
 	t.Cleanup(func() { _ = recorder.Close(context.Background()) })
 
 	engine := app.Configure()
-	engine.AddService(registry)
+	engine.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error { return p.Register(registry) })})
+	if err := engine.Boot(); err != nil {
+		t.Fatal(err)
+	}
 	return &harness{registry: registry, recorder: recorder, store: store, engine: engine}
 }
 
