@@ -38,12 +38,14 @@ type Provider struct {
 	PublicEntireDisk bool
 }
 
-func (fss *Provider) Provide(a app.App) error {
+func (fss *Provider) Provide(a *app.ProviderContext) error {
 	slog.Debug("Registering FS")
 	fm := fs.NewFileSystem()
 	fss.fm = fm
 	// Under the concrete type, for anything that wants api/fs itself...
-	a.AddService(fm)
+	if err := a.Register(fm); err != nil {
+		return err
+	}
 	// ...and under the core's interface, which is what App.FileSystem()
 	// resolves. The adapter exists because api/fs.Disk returns fsys.FS and
 	// the core declares its own identically-shaped Disk: Go needs the method
@@ -51,7 +53,9 @@ func (fss *Provider) Provide(a app.App) error {
 	// type of fsys.FS does not satisfy one of app.Disk even though every
 	// value it returns does. One method, and it keeps the AWS and Google
 	// Cloud SDKs out of every package that imports api/app.
-	app.RegisterIfAbsent[app.FileSystem](a, disks{fm})
+	if _, err := a.RegisterIfAbsent[app.FileSystem](disks{fm}); err != nil {
+		return err
+	}
 
 	if len(fss.Public) > 0 || fss.PublicEntireDisk {
 		prefix := fss.PublicPrefix

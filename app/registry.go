@@ -1,175 +1,115 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 )
 
-// ServiceRegistry stores application services by their registered type.
-// It is exposed through AppCore.Services for typed consumer access.
+var (
+	ErrInvalidService     = errors.New("invalid service registration")
+	ErrDuplicateService   = errors.New("service already registered")
+	ErrRegistrationClosed = errors.New("service registration is closed")
+)
+
+type registeredService struct {
+	value    any
+	provider string
+}
+
+// ServiceRegistry stores the finished services of one application.
 type ServiceRegistry struct {
 	mu       sync.RWMutex
-	services map[reflect.Type]any
+	services map[reflect.Type]registeredService
 }
 
 func newServiceRegistry() *ServiceRegistry {
-	return &ServiceRegistry{
-		mu:       sync.RWMutex{},
-		services: make(map[reflect.Type]any),
-	}
+	return &ServiceRegistry{services: make(map[reflect.Type]registeredService)}
 }
 
-// Register stores a service under the explicitly selected type T. T is
-// inferred from the value for ordinary concrete registration, or can be
-// specified to register an implementation under an interface type.
-func (r *ServiceRegistry) Register[T any](service T) {
-	typeOfService := reflect.TypeFor[T]()
-	serviceType := reflect.TypeOf(service)
-	if serviceType == nil {
-		panic("service cannot be nil")
-	}
-	if !serviceType.AssignableTo(typeOfService) {
-		panic("service does not implement registered type")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.services[typeOfService]; ok {
-		panic("service already registered")
-	}
-	r.services[typeOfService] = service
+// ServiceView gives consumers typed read access to the application's services.
+// Its zero value represents an empty registry.
+type ServiceView struct {
+	registry *ServiceRegistry
 }
 
-// RegisterIfAbsent stores service under T when nothing is registered there
-// yet, and reports whether it did.
-//
-// Unlike Register it never panics on a second registration. That is what a
-// seam registered by whichever of several interchangeable providers happens
-// to run first needs: two connectors in one application is a legitimate
-// wiring, and it should resolve deterministically rather than fail to boot.
-// The check and the write are under one lock, so concurrent registration
-// cannot produce two winners.
-func (r *ServiceRegistry) RegisterIfAbsent[T any](service T) bool {
-	typeOfService := reflect.TypeFor[T]()
-	serviceType := reflect.TypeOf(service)
-	if serviceType == nil {
-		panic("service cannot be nil")
-	}
-	if !serviceType.AssignableTo(typeOfService) {
-		panic("service does not implement registered type")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.services[typeOfService]; ok {
-		return false
-	}
-	r.services[typeOfService] = service
-	return true
-}
-
-// RegisterValue preserves concrete-type registration for dynamic callers.
-func (r *ServiceRegistry) RegisterValue(service any) {
-	if service == nil {
-		panic("service cannot be nil")
-	}
-	r.registerValue(reflect.TypeOf(service), service)
-}
-
-func (r *ServiceRegistry) registerValue(serviceType reflect.Type, service any) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.services[serviceType]; ok {
-		panic("service already registered")
-	}
-	r.services[serviceType] = service
-}
-
-func (r *ServiceRegistry) All() []any {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]any, 0, len(r.services))
-	for _, p := range r.services {
-		out = append(out, p)
-	}
-	return out
-}
-
-func (r *ServiceRegistry) GetValue(p any) (any, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	service, ok := r.services[reflect.TypeOf(p)]
-	return service, ok
-}
-
-// GetByType is more efficient - no need to create instance
-func (r *ServiceRegistry) GetByType(t reflect.Type) (any, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	service, ok := r.services[t]
-	return service, ok
-}
-
-// Lookup returns a typed service without panicking when it is absent or has
-// the wrong registered type.
-func (r *ServiceRegistry) Lookup[T any]() (T, bool) {
+// Lookup retrieves the service registered under exactly T.
+func (s ServiceView) Lookup[T any]() (T, bool) {
 	var zero T
-	service, ok := r.GetByType(reflect.TypeFor[T]())
+	if s.registry == nil {
+		return zero, false
+	}
+	s.registry.mu.RLock()
+	defer s.registry.mu.RUnlock()
+	entry, ok := s.registry.services[reflect.TypeFor[T]()]
 	if !ok {
 		return zero, false
 	}
-	typed, ok := service.(T)
-	return typed, ok
+	value, ok := entry.value.(T)
+	return value, ok
 }
 
-// MustGet returns a typed service or panics when it is unavailable.
-func (r *ServiceRegistry) MustGet[T any]() T {
-	service, ok := r.Lookup[T]()
+// Require retrieves the service or reports the exact missing type.
+func (s ServiceView) Require[T any]() (T, error) {
+	value, ok := s.Lookup[T]()
 	if !ok {
-		panic("service not registered")
+		return value, fmt.Errorf("%w: %v", ErrServiceNotFound, reflect.TypeFor[T]())
 	}
-	return service
+	return value, nil
 }
 
-// Has reports whether a service is registered under T.
-func (r *ServiceRegistry) Has[T any]() bool {
-	_, ok := r.GetByType(reflect.TypeFor[T]())
-	return ok
+// MustGet retrieves a required service or panics with the lookup error.
+func (s ServiceView) MustGet[T any]() T {
+	value, err := s.Require[T]()
+	if err != nil {
+		panic(err)
+	}
+	return value
 }
 
-// GetTyped preserves the existing package-level typed lookup helper.
-func GetTyped[T any](r *ServiceRegistry) (T, bool) {
-	return r.Lookup[T]()
+// GetTyped is the package form of ServiceView.Lookup.
+func GetTyped[T any](s ServiceView) (T, bool) {
+	return s.Lookup[T]()
 }
 
-// Remove unregisters a service
-func (r *ServiceRegistry) Remove(p Provider) bool {
+func (r *ServiceRegistry) clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t := reflect.TypeOf(p)
-	if _, exists := r.services[t]; exists {
-		delete(r.services, t)
+	clear(r.services)
+}
+
+func (p *ProviderContext) register(key reflect.Type, value any, fallback bool) (bool, error) {
+	if p == nil || p.registration == nil {
+		return false, fmt.Errorf("%w: %v", ErrRegistrationClosed, key)
+	}
+	registration := p.registration
+	registration.registry.mu.Lock()
+	defer registration.registry.mu.Unlock()
+	if !registration.open {
+		return false, fmt.Errorf("%s: %w for %v", registration.provider, ErrRegistrationClosed, key)
+	}
+	if isNilService(value) {
+		return false, fmt.Errorf("%s: %w: nil value for %v", registration.provider, ErrInvalidService, key)
+	}
+	if previous, ok := registration.registry.services[key]; ok {
+		if fallback {
+			return false, nil
+		}
+		return false, fmt.Errorf("%s: %w: %v (registered by %s)", registration.provider, ErrDuplicateService, key, previous.provider)
+	}
+	registration.registry.services[key] = registeredService{value: value, provider: registration.provider}
+	return true, nil
+}
+
+func isNilService(value any) bool {
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Invalid:
 		return true
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+		return v.IsZero()
+	default:
+		return false
 	}
-	return false
-}
-
-// Clear removes all providers
-func (r *ServiceRegistry) Clear() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.services = make(map[reflect.Type]any)
-}
-
-// Count returns the number of registered providers
-func (r *ServiceRegistry) Count() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.services)
-}
-
-// Has checks if a service type is registered
-func (r *ServiceRegistry) HasValue(p any) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	_, exists := r.services[reflect.TypeOf(p)]
-	return exists
 }

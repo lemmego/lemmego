@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -21,7 +22,8 @@ import (
 )
 
 type Provider struct {
-	sess *session.Session
+	sess      *session.Session
+	redisPool *redis.Pool
 }
 
 // defaultSessionFiles is where a file-backed session stores its data when the
@@ -37,7 +39,7 @@ const (
 	defaultRedisPort = 6379
 )
 
-func (s *Provider) Provide(a app.App) error {
+func (s *Provider) Provide(a *app.ProviderContext) error {
 	var sess *session.Session
 	cfg := a.Config()
 	cookie, lifetime := sessionOptions(cfg, a.InProduction())
@@ -89,6 +91,7 @@ func (s *Provider) Provide(a app.App) error {
 				return conn, nil
 			},
 		}
+		s.redisPool = pool
 		sess = session.New(redisstore.New(pool), cookie)
 
 	case session.DriverDatabase:
@@ -141,8 +144,23 @@ func (s *Provider) Provide(a app.App) error {
 	}
 
 	sess.Lifetime = lifetime
-	a.AddService(sess)
+	s.sess = sess
+	return a.Register(sess)
+}
 
+// Shutdown stops store maintenance before the connector closes any borrowed pool.
+func (s *Provider) Shutdown(context.Context) error {
+	if s.sess != nil {
+		if store, ok := s.sess.Store.(interface{ StopCleanup() }); ok {
+			store.StopCleanup()
+		}
+		s.sess = nil
+	}
+	if s.redisPool != nil {
+		pool := s.redisPool
+		s.redisPool = nil
+		return pool.Close()
+	}
 	return nil
 }
 

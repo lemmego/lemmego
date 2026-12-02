@@ -169,7 +169,6 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 				c.Set("_token", token)
 
 				// TODO: Find a way to share the token with inertia
-				//i, err := di.Resolve[*inertia.Inertia](c.App().Container())
 				//
 				//if err == nil && i != nil {
 				//	i.ShareProp("csrfToken", token)

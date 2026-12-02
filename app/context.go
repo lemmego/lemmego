@@ -49,6 +49,8 @@ type Context interface {
 	HttpProvider
 	// App returns the application instance
 	App() App
+	// Services returns the service view for this request’s app.
+	Services() ServiceView
 	// Next proceeds to the next middleware or handler in the chain
 	Next() error
 }
@@ -419,6 +421,13 @@ func (c *ctx) Render(r Renderer) error {
 
 func (c *ctx) App() App {
 	return c.app
+}
+
+func (c *ctx) Services() ServiceView {
+	if c.app == nil {
+		return ServiceView{}
+	}
+	return c.app.Services()
 }
 
 func (c *ctx) Request() *http.Request {

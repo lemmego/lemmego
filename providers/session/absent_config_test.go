@@ -16,7 +16,8 @@ func TestProvideWithoutAnySessionConfig(t *testing.T) {
 	a := app.Configure(app.WithConfig(config.M{}))
 
 	provider := &sessionprovider.Provider{}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide() with no session config error = %v", err)
 	}
 	if app.Get[*session.Session](a) == nil {
@@ -31,7 +32,8 @@ func TestProvideFileDriverWithoutAPath(t *testing.T) {
 	}))
 
 	provider := &sessionprovider.Provider{}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide() error = %v", err)
 	}
 }
@@ -46,7 +48,8 @@ func TestProvideRedisDriverWithoutAKeyvalueSection(t *testing.T) {
 	}))
 
 	provider := &sessionprovider.Provider{}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide() error = %v", err)
 	}
 	if app.Get[*session.Session](a) == nil {
@@ -59,7 +62,8 @@ func TestProvideRejectsAnUnknownDriver(t *testing.T) {
 		"session": config.M{"driver": "memcached"},
 	}))
 
-	err := (&sessionprovider.Provider{}).Provide(a)
+	a.WithProviders([]app.Provider{(&sessionprovider.Provider{})})
+	err := a.Boot()
 	if err == nil {
 		t.Fatal("Provide() accepted an unknown driver")
 	}

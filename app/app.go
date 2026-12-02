@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -82,9 +83,8 @@ type Bootstrapper interface {
 	// session wrapper in place. Run is this plus a listener and signal
 	// handling, so the handler under test is the handler that ships.
 	//
-	// It is not for production serving — Run owns the server's timeouts and
-	// graceful shutdown. Calling it twice re-registers routes on the same
-	// mux, which panics on a duplicate pattern, so call it once.
+	// Repeated calls return the same handler. Use Run for server timeouts
+	// and graceful shutdown.
 	Handler() http.Handler
 }
 
@@ -122,17 +122,8 @@ type AppCore interface {
 	// Env checks if the application is running in the specified environment
 	Env(environment string) bool
 
-	// AddService registers a service instance in the service container
-	AddService(service any)
-
-	// Service retrieves a service instance from the service container by the
-	// dynamic type of the argument, so it resolves concrete types only: a nil
-	// interface carries no type to key on. Use Services().Lookup[T]() (or the
-	// package-level Lookup[T]) when T is an interface.
-	Service(service any) any
-
-	// Services returns the typed application service registry.
-	Services() *ServiceRegistry
+	// Services returns a read view of this application's services.
+	Services() ServiceView
 
 	// GetHealthChecker returns the application's health checker.
 	//
@@ -153,6 +144,8 @@ type App interface {
 // AppEngine combines bootstrapping and core functionality.
 // It represents the complete application engine that can be configured and run.
 type AppEngine interface {
+	Boot() error
+	Shutdown(context.Context) error
 	Bootstrapper
 	AppCore
 }
@@ -161,17 +154,17 @@ type AppEngine interface {
 // framework lifecycle including configuration, routing, middleware, services,
 // and request handling.
 type application struct {
-	mu               sync.Mutex           // Mutex for thread-safe operations
-	config           config.Configuration // Application configuration
-	router           *httpRouter          // HTTP router for handling requests
-	routeCallbacks   []RouteCallback      // Route registration callbacks
-	commands         []Command            // CLI commands
-	middleware       []Handler            // Application-level middleware
-	httpMiddleware   []HTTPMiddleware     // HTTP-level middleware
-	errMap           ErrMap               // Application-level middleware
-	runningInConsole bool                 // True if running as CLI command
-	bootstrapped     bool                 // True if bootstrap phase completed
-	routesPopulated  bool                 // True once the route callbacks have run; see PopulateRoutes
+	mu                sync.Mutex           // Mutex for thread-safe operations
+	config            config.Configuration // Application configuration
+	router            *httpRouter          // HTTP router for handling requests
+	routeCallbacks    []RouteCallback      // Route registration callbacks
+	commands          []Command            // CLI commands
+	middleware        []Handler            // Application-level middleware
+	httpMiddleware    []HTTPMiddleware     // HTTP-level middleware
+	errMap            ErrMap               // Application-level middleware
+	runningInConsole  bool                 // True if running as CLI command
+	bootstrapped      atomic.Bool
+	routeCallbacksRun int
 
 	publishables    []*Publishable   // Assets and files that can be published
 	providers       []Provider       // Service providers for dependency injection
@@ -182,11 +175,16 @@ type application struct {
 	healthChecker *HealthChecker
 	healthOnce    sync.Once
 
+	lifecycleMu      sync.Mutex
+	bootAttempted    bool
+	bootErr          error
+	closed           bool
+	shutdownErr      error
+	startedProviders []Provider
+	handler          http.Handler
+
 	// Graceful shutdown tracking
-	activeRequests sync.WaitGroup // Tracks active HTTP requests
-	shutdownInit   sync.Once      // Ensures shutdown happens only once
-	shutdownSignal chan struct{}  // Signal to indicate shutdown has started
-	isShuttingDown bool           // Flag to indicate shutdown is in progress
+	isShuttingDown bool // Flag to indicate shutdown is in progress
 }
 
 func (a *application) On(event string, listener EventListener) {
@@ -267,26 +265,14 @@ func (a *application) Config() config.Configuration {
 	return a.config
 }
 
-func (a *application) AddService(service any) {
-	a.serviceRegistry.RegisterValue(service)
-}
-
-func (a *application) Service(service any) any {
-	val, ok := a.serviceRegistry.GetByType(reflect.TypeOf(service))
-	if !ok {
-		return nil
-	}
-	return val
-}
-
-func (a *application) Services() *ServiceRegistry {
-	return a.serviceRegistry
+func (a *application) Services() ServiceView {
+	return ServiceView{registry: a.serviceRegistry}
 }
 
 // WithConfig returns an OptFunc that sets the configuration map for the application.
-func WithConfig(config config.M) OptFunc {
+func WithConfig(values config.M) OptFunc {
 	return func(opts *Options) {
-		opts.Config = config
+		opts.Config = values
 	}
 }
 
@@ -381,7 +367,7 @@ func (a *application) RunningInConsole() bool {
 }
 
 func (a *application) Bootstrapped() bool {
-	return a.bootstrapped
+	return a.bootstrapped.Load()
 }
 
 // WithConfig sets the config map to the current config instance
@@ -440,29 +426,44 @@ func (a *application) registerCommands() error {
 	return rootCmd.Execute()
 }
 
-func (a *application) registerProviders() {
-	for _, provider := range a.providers {
-		if err := provider.Provide(a); err != nil {
-			panic(err)
-		}
-		if cp, ok := provider.(CommandProvider); ok {
-			a.commands = append(a.commands, cp.AddCommands()...)
-		}
-		if pp, ok := provider.(PublishableProvider); ok {
-			a.publishables = append(a.publishables, pp.AddPublishables()...)
-		}
-		if mp, ok := provider.(MiddlewareProvider); ok {
-			a.middleware = append(a.middleware, mp.AddMiddlewares()...)
-		}
-		if rp, ok := provider.(RouteProvider); ok {
-			a.routeCallbacks = append(a.routeCallbacks, rp.AddRoutes())
-		}
-		if ep, ok := provider.(ErrMapProvider); ok {
-			authErrMap := ep.AddErrMap()
-			maps.Copy(authErrMap, a.errMap)
-			a.errMap = authErrMap
+func (a *application) registerProviders() error {
+	for i, provider := range a.providers {
+		label := fmt.Sprintf("provider %d (%T)", i+1, provider)
+		a.startedProviders = append(a.startedProviders, provider)
+		if err := a.registerProvider(provider, label); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
 		}
 	}
+	return nil
+}
+
+func (a *application) registerProvider(provider Provider, label string) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("setup panicked (%T)", recovered)
+		}
+	}()
+	if err := a.provide(provider, label); err != nil {
+		return err
+	}
+	if cp, ok := provider.(CommandProvider); ok {
+		a.commands = append(a.commands, cp.AddCommands()...)
+	}
+	if pp, ok := provider.(PublishableProvider); ok {
+		a.publishables = append(a.publishables, pp.AddPublishables()...)
+	}
+	if mp, ok := provider.(MiddlewareProvider); ok {
+		a.middleware = append(a.middleware, mp.AddMiddlewares()...)
+	}
+	if rp, ok := provider.(RouteProvider); ok {
+		a.routeCallbacks = append(a.routeCallbacks, rp.AddRoutes())
+	}
+	if ep, ok := provider.(ErrMapProvider); ok {
+		authErrMap := ep.AddErrMap()
+		maps.Copy(authErrMap, a.errMap)
+		a.errMap = authErrMap
+	}
+	return nil
 }
 
 func (a *application) registerMiddlewares() {
@@ -487,11 +488,6 @@ func (a *application) registerMiddlewares() {
 // *read* the table — a `routes` command, lemmego/mcp's list-routes — had no way
 // to get it.
 //
-// Handler() is not the answer for an already-booted application, which is the
-// mistake this method replaces: Handler re-runs registerProviders, and a
-// provider that registers a service panics with "service already registered"
-// the second time. Handler is for an application that has not been booted.
-//
 // Safe to call more than once, and safe to call before serving: the callbacks
 // run at most once for the life of the application, so a later serveHandler
 // reuses what this built rather than registering everything twice.
@@ -505,11 +501,9 @@ func (a *application) PopulateRoutes() {
 // twice would double every route — and the second registration would also hit
 // the mux, where re-registering a pattern panics.
 func (a *application) runRouteCallbacks() {
-	if a.routesPopulated {
-		return
-	}
-	a.routesPopulated = true
-	for _, cb := range a.routeCallbacks {
+	for a.routeCallbacksRun < len(a.routeCallbacks) {
+		cb := a.routeCallbacks[a.routeCallbacksRun]
+		a.routeCallbacksRun++
 		cb(a)
 	}
 }
@@ -581,10 +575,6 @@ func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
 			return
 		}
 
-		// Track active request
-		app.activeRequests.Add(1)
-		defer app.activeRequests.Done()
-
 		slog.Debug("Handling request for route", "method", route.Method, "path", route.Path)
 		if route.router == nil {
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -650,10 +640,6 @@ func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
 		}
 	}
 
-	//if i, err := di.Resolve[*gonertia.Inertia](app.Container()); err == nil && i != nil {
-	//	return i.Middleware(http.HandlerFunc(fn)).ServeHTTP
-	//}
-
 	return fn
 }
 
@@ -711,21 +697,18 @@ func withSessionID(sess *session.Session, next http.Handler) http.Handler {
 // Handler boots the application and returns the handler Run would serve,
 // without binding a port. See the Bootstrapper interface for the contract.
 func (a *application) Handler() http.Handler {
-	if a.config == nil {
-		panic("main configuration is missing")
-	}
-	if a.config.Get("app") == nil {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.config == nil || a.config.Get("app") == nil {
 		panic("app configuration is missing")
 	}
-
-	a.Dispatch(ServicesRegistering)
-	a.registerProviders()
-	a.Dispatch(ServicesRegistered)
-
-	// Not publishing here: publish writes files into the project directory,
-	// which a test must not do as a side effect of booting.
-
-	return a.serveHandler()
+	if err := a.bootLocked(); err != nil {
+		panic(err)
+	}
+	if a.handler == nil {
+		a.handler = a.serveHandler()
+	}
+	return a.handler
 }
 
 func (a *application) Run() {
@@ -749,9 +732,10 @@ func (a *application) Run() {
 	// command that fails overnight still leaves a record.
 
 	// Register providers — this also collects commands, routes, middlewares, etc.
-	a.Dispatch(ServicesRegistering)
-	a.registerProviders()
-	a.Dispatch(ServicesRegistered)
+	if err := a.Boot(); err != nil {
+		slog.Error("application boot failed", "error", err)
+		os.Exit(1)
+	}
 
 	// Publish tagged assets
 	publish(a.publishables)
@@ -772,7 +756,7 @@ func (a *application) Run() {
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", a.config.Get("app.port", 3000)),
-		Handler:           a.serveHandler(),
+		Handler:           a.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -782,6 +766,7 @@ func (a *application) Run() {
 	// Start the server in a goroutine
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.shutDown()
 			log.Fatalf("listen: %s\n", err)
 		}
 	}()
@@ -853,57 +838,9 @@ func (a *application) HandleSignals(srv *http.Server) {
 }
 
 func (a *application) shutDown() {
-	if !a.RunningInConsole() {
-		slog.Info("Shutting down application...")
-
-		// Mark application as shutting down to reject new requests
-		a.mu.Lock()
-		a.isShuttingDown = true
-		a.mu.Unlock()
-	}
-
-	// Shutdown event emitter first to prevent new events
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	if err := a.eventRegistry.Shutdown(shutdownCtx); err != nil {
-		slog.Error("error shutting down event emitter", "error", err)
-	}
-
-	// Shut providers down in reverse, because that is the order their
-	// dependencies allow.
-	//
-	// LoadProviders is ordered so a provider comes after whatever it borrows
-	// — the connector before anything using its connection, the cache before
-	// a limiter over it. Tearing down in the same order closes the borrowed
-	// thing first, so the borrower's Shutdown runs against a closed pool. It
-	// is invisible for a provider that frees only its own state, and loses
-	// data for one that has anything to flush: lemmego/observe found this by
-	// reporting "sql: database is closed" while draining its last batch.
-	for i := len(a.providers) - 1; i >= 0; i-- {
-		provider := a.providers[i]
-		if shutdownProvider, ok := provider.(ShutdownProvider); ok {
-			if err := shutdownProvider.Shutdown(shutdownCtx); err != nil {
-				slog.Error("error shutting down provider", "provider", fmt.Sprintf("%T", provider), "error", err)
-			}
-		}
-	}
-
-	// Wait for active requests to complete (with timeout) — HTTP mode only
-	if !a.RunningInConsole() {
-		done := make(chan struct{})
-		go func() {
-			a.activeRequests.Wait()
-			close(done)
-		}()
-
-		select {
-		case <-done:
-			slog.Info("All active requests completed")
-		case <-time.After(10 * time.Second):
-			slog.Warn("Timeout waiting for active requests to complete")
-		case <-shutdownCtx.Done():
-			slog.Warn("Shutdown context cancelled while waiting for active requests")
-		}
+	if err := a.Shutdown(ctx); err != nil {
+		slog.Error("application shutdown failed", "error", err)
 	}
 }

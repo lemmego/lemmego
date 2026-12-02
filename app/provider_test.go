@@ -12,7 +12,7 @@ func TestLookupMissingServiceDoesNotPanic(t *testing.T) {
 
 func TestLookupRegisteredService(t *testing.T) {
 	a := Configure()
-	a.AddService("registered")
+	registerTestService(t, a, "registered")
 
 	value, ok := Lookup[string](a)
 	if !ok || value != "registered" {
@@ -28,7 +28,7 @@ func TestLookupRegisteredService(t *testing.T) {
 
 func TestLookupResolvesInterfaceKey(t *testing.T) {
 	a := Configure()
-	RegisterIfAbsent[testServiceContract](a, &testServiceImplementation{value: "seam"})
+	registerTestService[testServiceContract](t, a, &testServiceImplementation{value: "seam"})
 
 	service, ok := Lookup[testServiceContract](a)
 	if !ok {
@@ -44,7 +44,7 @@ func TestLookupResolvesInterfaceKey(t *testing.T) {
 
 func TestLookupStillResolvesConcreteKey(t *testing.T) {
 	a := Configure()
-	a.AddService(&testSvc{val: "concrete"})
+	registerTestService(t, a, &testSvc{val: "concrete"})
 
 	service, ok := Lookup[*testSvc](a)
 	if !ok || service.val != "concrete" {

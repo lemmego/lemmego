@@ -2,12 +2,12 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"reflect"
 )
 
 type Provider interface {
-	// Provide provides the events
-	Provide(a App) error
+	// Provide builds and registers services during application boot.
+	Provide(*ProviderContext) error
 }
 
 type CommandProvider interface {
@@ -37,7 +37,7 @@ type PublishableProvider interface {
 
 // ShutdownProvider is an optional interface that providers can implement
 // to perform cleanup when the application shuts down. Implementations should
-// be idempotent and safe to call multiple times.
+// be safe after partial setup, including an error returned from Provide.
 type ShutdownProvider interface {
 	// Shutdown performs cleanup operations when the application is shutting down.
 	// It receives a context for timeout control and should return any error that
@@ -46,30 +46,45 @@ type ShutdownProvider interface {
 	Shutdown(ctx context.Context) error
 }
 
-func Get[T any](a App) T {
-	value, ok := Lookup[T](a)
-	if !ok {
-		var zero T
-		panic(fmt.Sprintf("service %T is not registered", zero))
-	}
-	return value
+// ProviderContext exposes the running application's capabilities and a
+// registration handle valid for this provider's Provide call.
+type ProviderContext struct {
+	App
+	registration *providerRegistration
 }
 
-// Lookup returns a typed service when it is registered. Unlike Get, it does
-// not panic when an optional service is absent or has an unexpected type.
-//
-// T may be an interface. The lookup keys on the type parameter rather than on
-// a value's dynamic type, which is why it goes through the registry instead of
-// App.Service: a nil interface value carries no type, so reflect.TypeOf would
-// see nothing to key on and every interface lookup would miss.
+type providerRegistration struct {
+	registry *ServiceRegistry
+	provider string
+	open     bool // guarded by registry.mu
+}
+
+// Register publishes a finished service under exactly T.
+func (p *ProviderContext) Register[T any](value T) error {
+	_, err := p.register(reflect.TypeFor[T](), value, false)
+	return err
+}
+
+// RegisterIfAbsent publishes a fallback service if T has no binding.
+func (p *ProviderContext) RegisterIfAbsent[T any](value T) (bool, error) {
+	return p.register(reflect.TypeFor[T](), value, true)
+}
+
+// ProviderFunc adapts a setup function to Provider.
+type ProviderFunc func(*ProviderContext) error
+
+func (f ProviderFunc) Provide(p *ProviderContext) error {
+	return f(p)
+}
+
+// Get returns a required service or panics with its lookup error.
+func Get[T any](a App) T { return a.Services().MustGet[T]() }
+
+// Lookup returns a typed optional service.
 func Lookup[T any](a App) (T, bool) {
+	if a == nil {
+		var zero T
+		return zero, false
+	}
 	return a.Services().Lookup[T]()
-}
-
-// RegisterIfAbsent stores service under T when nothing is registered there
-// yet, and reports whether it did. T may be an interface, which is the point:
-// it is how a package registers an implementation under a shared seam without
-// the consumer having to know which concrete type provided it.
-func RegisterIfAbsent[T any](a App, service T) bool {
-	return a.Services().RegisterIfAbsent[T](service)
 }

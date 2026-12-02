@@ -15,7 +15,7 @@ import (
 
 type regressionProvider struct{}
 
-func (regressionProvider) Provide(App) error { return nil }
+func (regressionProvider) Provide(*ProviderContext) error { return nil }
 
 func TestConfigureRetainsProvidersAndErrMap(t *testing.T) {
 	provider := regressionProvider{}
@@ -67,7 +67,7 @@ func testErrorHandlerApp(t *testing.T, production bool) *application {
 
 	a := Configure().(*application)
 	manager := scs.New()
-	a.AddService(session.New(manager.Store, manager.Cookie))
+	registerTestService(t, a, session.New(manager.Store, manager.Cookie))
 	return a
 }
 
@@ -179,7 +179,7 @@ type recordingShutdown struct {
 	order *[]string
 }
 
-func (r *recordingShutdown) Provide(App) error { return nil }
+func (r *recordingShutdown) Provide(*ProviderContext) error { return nil }
 
 func (r *recordingShutdown) Shutdown(context.Context) error {
 	*r.order = append(*r.order, r.name)
@@ -204,6 +204,9 @@ func TestProvidersShutDownInReverse(t *testing.T) {
 	a, ok := engine.(*application)
 	if !ok {
 		t.Fatalf("Configure returned %T, want *application", engine)
+	}
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
 	}
 	a.shutDown()
 

@@ -60,28 +60,28 @@ thirty, and once your routes are registered there is no group left at all.
 ## The service container
 
 ```go
-a.AddService(mailer)                  // in a provider
-mailer := app.Get[*mail.Mailer](a)    // anywhere with the app
+return boot.Register(mailer) // inside Provide
+mailer, ok := c.Services().Lookup[*mail.Mailer]() // inside a handler
 ```
 
 Keyed by type, so there is nothing to name and nothing to spell wrong.
 
-**`app.Get` panics when the service is absent.** That is right for a
-dependency your application cannot run without, and wrong for one that is
-optional — if a page reads a service that a deployment chose not to register,
-the panic takes down every render. Check for it instead of assuming it.
+**`MustGet` panics when the service is absent.** Use it only for a required
+dependency whose absence means the application is misconfigured. For an
+optional service, use `Lookup` and handle the missing case. When startup
+requires a service, use `Require` and return its error from `Provide`.
 
 ## Providers
 
-A provider is a unit of setup. It is handed the application at boot and
-registers what it contributes.
+A provider is a unit of setup. It receives a `ProviderContext` at boot and registers fully constructed
+services. The context gives access to configuration and services already
+registered by earlier providers.
 
 ```go
 type MyProvider struct{}
 
-func (p *MyProvider) Provide(a app.App) error {
-    a.AddService(NewThing(a.Config()))
-    return nil
+func (p *MyProvider) Provide(a *app.ProviderContext) error {
+    return a.Register(NewThing(a.Config()))
 }
 ```
 
@@ -97,7 +97,12 @@ func LoadProviders() []app.Provider {
 }
 ```
 
-**The order is load-bearing.** A provider that borrows the application's
+**Call `Boot()` before serving requests. Startup runs once. If startup fails,
+providers that have started are shut down in reverse order, including the
+provider that returned the error. Call `Shutdown(ctx)` to stop the application
+explicitly; `Run()` drains active HTTP requests before shutdown.
+
+The order is load-bearing.** A provider that borrows the application's
 database connection has to come after the connector that registered it, and a
 provider that finds nothing registered does not usually fail loudly — it
 derives its own, and then you have two connections and one of them ignoring
@@ -108,7 +113,7 @@ Implement more interfaces to contribute more:
 
 | Interface | Contributes |
 |---|---|
-| `Provider` | `Provide(a App) error` — the one everything implements |
+| `Provider` | `Provide(*ProviderContext) error` — the one everything implements |
 | `RouteProvider` | `AddRoutes() RouteCallback` |
 | `MiddlewareProvider` | `AddMiddlewares() []Handler` |
 | `CommandProvider` | `AddCommands() []Command` |
@@ -158,7 +163,6 @@ that case.
 | `encryption` | symmetric encryption over your `APP_KEY` |
 | `logger` | the provider that owns `slog.SetDefault`, over [`lemmego/log`](https://github.com/lemmego/log) |
 | `fs`, `providers/fs` | storage disks over [`lemmego/fsys`](https://github.com/lemmego/fsys) |
-| `di`, `container` | service resolution |
 | `event` | the untyped in-process event emitter |
 | `utils` | small helpers, including `Bcrypt` |
 

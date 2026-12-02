@@ -20,6 +20,7 @@
 package logger
 
 import (
+	"errors"
 	"flag"
 	"log/slog"
 	"os"
@@ -64,7 +65,7 @@ type Provider struct {
 }
 
 // Provide builds the logger and installs it.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	env := &environment{}
 	opts := p.resolve(a, env)
 
@@ -77,8 +78,10 @@ func (p *Provider) Provide(a app.App) error {
 		return err
 	}
 
+	if err := a.Register(logger); err != nil {
+		return errors.Join(err, logger.Close())
+	}
 	log.SetDefault(logger)
-	a.AddService(logger)
 
 	// After the logger is installed, so a complaint about the configuration
 	// appears in the channel the application configured rather than on

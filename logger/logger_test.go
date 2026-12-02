@@ -68,7 +68,8 @@ func TestProvideInstallsTheDefaultLogger(t *testing.T) {
 	a := newApp(t, "development", false)
 	provider := &Provider{Options: log.Options{Channel: log.ChannelConsole, Console: out}}
 
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide: %v", err)
 	}
 
@@ -95,7 +96,8 @@ func TestProvideWritesTheConfiguredFile(t *testing.T) {
 	// Channel comes from the environment here, which only happens because it
 	// is also named explicitly: a test boot discards by default, see below.
 	provider := &Provider{Options: log.Options{Channel: log.ChannelFile}}
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide: %v", err)
 	}
 
@@ -137,7 +139,8 @@ func TestATestBootDiscards(t *testing.T) {
 			channel, log.ChannelNull)
 	}
 
-	if err := provider.Provide(a); err != nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err != nil {
 		t.Fatalf("Provide: %v", err)
 	}
 	slog.Info("this record has nowhere to go")
@@ -246,7 +249,8 @@ func TestAnUnopenablePathFailsTheBoot(t *testing.T) {
 		Path:    filepath.Join(blocked, "logs", "app.log"),
 	}}
 
-	if err := provider.Provide(a); err == nil {
+	a.WithProviders([]app.Provider{provider})
+	if err := a.Boot(); err == nil {
 		t.Fatal("Provide accepted a path it cannot write to")
 	}
 }

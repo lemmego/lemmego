@@ -29,7 +29,7 @@ import (
 func TestTheSessionIDIsOnTheContextBeforeHTTPMiddlewareRuns(t *testing.T) {
 	a := Configure().(*application)
 	manager := scs.New()
-	a.AddService(session.New(manager.Store, manager.Cookie))
+	registerTestService(t, a, session.New(manager.Store, manager.Cookie))
 
 	var seenByMiddleware, seenByHandler any
 	a.Router().Use(func(next http.Handler) http.Handler {

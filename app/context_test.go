@@ -79,9 +79,7 @@ func TestUploadWithoutFilenameUsesSafeNameDerivedFromContent(t *testing.T) {
 	request := multipartRequest(t, clientFilename, []byte("\x89PNG\r\n\x1a\ncontent"))
 	a := Configure()
 	disk := &uploadRecordingDisk{}
-	if !RegisterIfAbsent[FileSystem](a, uploadTestFileSystem{disk: disk}) {
-		t.Fatal("could not register the recording filesystem")
-	}
+	registerTestService[FileSystem](t, a, uploadTestFileSystem{disk: disk})
 	c := NewContext(a, httptest.NewRecorder(), request)
 
 	storedFile, err := c.Upload("file", "avatars")
@@ -109,9 +107,7 @@ func TestUploadWithoutFilenameAllowsEmptyContentWithSafeName(t *testing.T) {
 	request := multipartRequest(t, clientFilename, nil)
 	a := Configure()
 	disk := &uploadRecordingDisk{}
-	if !RegisterIfAbsent[FileSystem](a, uploadTestFileSystem{disk: disk}) {
-		t.Fatal("could not register the recording filesystem")
-	}
+	registerTestService[FileSystem](t, a, uploadTestFileSystem{disk: disk})
 	c := NewContext(a, httptest.NewRecorder(), request)
 
 	storedFile, err := c.Upload("file", "avatars")

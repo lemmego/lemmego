@@ -93,7 +93,8 @@ func TestProviderUsesApplicationConfigForRedis(t *testing.T) {
 			"port": port,
 		}}},
 	}))
-	if err := (&Provider{}).Provide(a); err != nil {
+	a.WithProviders([]app.Provider{(&Provider{})})
+	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
 

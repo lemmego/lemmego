@@ -88,8 +88,8 @@ func Has(a app.App) bool {
 // instead of a panic. The rule is that the first connector listed in
 // LoadProviders owns the seam, which matches the order providers already run
 // in. Connectors call this at the end of Provide.
-func Register(a app.App, c Connection) bool {
-	return app.RegisterIfAbsent[Connection](a, c)
+func Register(p *app.ProviderContext, c Connection) (bool, error) {
+	return p.RegisterIfAbsent[Connection](c)
 }
 
 // ParseDialect normalises the driver spellings that appear in configuration

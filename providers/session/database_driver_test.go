@@ -37,7 +37,7 @@ func (f *fakeConnection) SQLDB() *sql.DB      { return f.pool }
 func (f *fakeConnection) Dialect() db.Dialect { return f.dialect }
 func (f *fakeConnection) Name() string        { return f.name }
 
-func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.App {
+func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.AppEngine {
 	t.Helper()
 	pool, err := sql.Open("lemmego-session-idle", "")
 	if err != nil {
@@ -48,9 +48,10 @@ func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.App {
 	a := app.Configure(app.WithConfig(config.M{
 		"session": config.M{"driver": session.DriverDatabase},
 	}))
-	if !db.Register(a, &fakeConnection{pool: pool, dialect: dialect, name: name}) {
-		t.Fatal("db.Register() did not register the connection")
-	}
+	a.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error {
+		_, err := db.Register(p, &fakeConnection{pool: pool, dialect: dialect, name: name})
+		return err
+	})})
 	return a
 }
 
@@ -63,7 +64,8 @@ func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
 			a := appWithConnection(t, dialect, string(dialect))
 
 			provider := &sessionprovider.Provider{}
-			if err := provider.Provide(a); err != nil {
+			a.WithProviders([]app.Provider{provider})
+			if err := a.Boot(); err != nil {
 				t.Fatalf("Provide() with a %s connection error = %v", dialect, err)
 			}
 			sess := app.Get[*session.Session](a)
@@ -87,7 +89,8 @@ func TestDatabaseDriverWithoutAConnectionNamesTheOrdering(t *testing.T) {
 	}))
 
 	provider := &sessionprovider.Provider{}
-	err := provider.Provide(a)
+	a.WithProviders([]app.Provider{provider})
+	err := a.Boot()
 	if err == nil {
 		t.Fatal("Provide() with no registered connection returned no error")
 	}
@@ -105,7 +108,8 @@ func TestDatabaseDriverRefusesADialectWithNoStore(t *testing.T) {
 	a := appWithConnection(t, db.SQLServer, "mssql")
 
 	provider := &sessionprovider.Provider{}
-	err := provider.Provide(a)
+	a.WithProviders([]app.Provider{provider})
+	err := a.Boot()
 	if err == nil {
 		t.Fatal("Provide() with a sqlserver connection returned no error")
 	}
@@ -124,7 +128,8 @@ func TestUnknownDriverErrorListsTheDatabaseDriver(t *testing.T) {
 	}))
 
 	provider := &sessionprovider.Provider{}
-	err := provider.Provide(a)
+	a.WithProviders([]app.Provider{provider})
+	err := a.Boot()
 	if err == nil {
 		t.Fatal("Provide() with an unknown driver returned no error")
 	}

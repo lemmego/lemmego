@@ -136,7 +136,7 @@ type probeProvider struct {
 	publishables []*Publishable
 }
 
-func (p *probeProvider) Provide(a App) error {
+func (p *probeProvider) Provide(a *ProviderContext) error {
 	if p.onProvide != nil {
 		p.onProvide()
 	}

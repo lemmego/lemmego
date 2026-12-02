@@ -36,14 +36,18 @@ func TestResolveWithNoDatabase(t *testing.T) {
 }
 
 func TestRegisterIsFirstWins(t *testing.T) {
-	a := app.Configure()
 	first := &fakeConnection{name: "primary", dialect: SQLite}
-
-	if !Register(a, first) {
-		t.Fatal("the first Register should report that it stored the connection")
-	}
-	if Register(a, &fakeConnection{name: "secondary", dialect: Postgres}) {
-		t.Fatal("a second Register should report that it stored nothing")
+	a := app.Configure(app.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error {
+		if won, err := Register(p, first); !won || err != nil {
+			t.Errorf("first registration = %v, %v", won, err)
+		}
+		if won, err := Register(p, &fakeConnection{name: "secondary", dialect: Postgres}); won || err != nil {
+			t.Errorf("second registration = %v, %v", won, err)
+		}
+		return nil
+	})}))
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
 	}
 
 	conn, ok := Resolve(a)
