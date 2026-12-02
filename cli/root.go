@@ -34,6 +34,7 @@ func Execute() error {
 }
 
 func registerCommands() {
+	addDevFlags(devCmd)
 	newCmd.Flags().BoolVar(&enableExperimental, "exp", false, "Enable experimental features (GPA)")
 	newCmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Create a project without prompts")
 	newCmd.Flags().StringVar(&projectFlags.Module, "module", "", "Go module path for the new project")

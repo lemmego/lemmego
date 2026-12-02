@@ -2,6 +2,7 @@ APP_NAME=Lemmego
 APP_URL=http://localhost:1490
 APP_ENV=development
 APP_DEBUG=true
+APP_HOST=
 APP_PORT=1490
 
 # Filled in by `make appkey`, which signs sessions and cookies. Empty is not a

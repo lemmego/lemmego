@@ -55,6 +55,10 @@ var devCmd = &cobra.Command{
 	Use:   "dev",
 	Short: "Start the development server with hot reload",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		devEnv, templProxy, err := devServerOverrides(cmd)
+		if err != nil {
+			return err
+		}
 		ssrPort, err := standaloneRendererPort()
 		if err != nil {
 			return err
@@ -91,7 +95,7 @@ var devCmd = &cobra.Command{
 		// as current as the last `vite build --ssr`. A component change
 		// reaches the browser over HMR and the server-rendered document only
 		// after a rebuild.
-		var appEnv []string
+		appEnv := append([]string(nil), devEnv...)
 		ssrDisabled := devSSRDisabled()
 		if ssrDisabled {
 			appEnv = append(appEnv, "INERTIA_SSR="+strings.TrimSpace(os.Getenv("INERTIA_SSR")))
@@ -153,7 +157,7 @@ var devCmd = &cobra.Command{
 		// If templ files exist: templ generate --watch
 		if hasTemplFiles() {
 			EnsureBinary("templ")
-			processes = append(processes, startDevProcess("templ", ".", "templ", "generate", "--watch", "--proxy", "http://localhost:1490"))
+			processes = append(processes, startDevProcess("templ", ".", "templ", "generate", "--watch", "--proxy", templProxy))
 		}
 
 		fmt.Println()
@@ -163,6 +167,47 @@ var devCmd = &cobra.Command{
 		waitForShutdown(processes)
 		return nil
 	},
+}
+
+func addDevFlags(cmd *cobra.Command) {
+	cmd.Flags().String("host", "", "Host address for the application server")
+	cmd.Flags().Int("port", 0, "Port for the application server")
+}
+
+func devServerOverrides(cmd *cobra.Command) ([]string, string, error) {
+	var env []string
+	host := strings.TrimSpace(os.Getenv("APP_HOST"))
+	port := 1490
+	if value := strings.TrimSpace(os.Getenv("APP_PORT")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err == nil && parsed >= 1 && parsed <= 65535 {
+			port = parsed
+		}
+	}
+	if cmd.Flags().Changed("host") {
+		hostValue, _ := cmd.Flags().GetString("host")
+		host = strings.TrimSpace(hostValue)
+		if host == "" {
+			return nil, "", fmt.Errorf("--host must not be empty")
+		}
+		env = append(env, "APP_HOST="+hostValue)
+	}
+	if cmd.Flags().Changed("port") {
+		portValue, _ := cmd.Flags().GetInt("port")
+		if portValue < 1 || portValue > 65535 {
+			return nil, "", fmt.Errorf("--port must be from 1 to 65535, got %d", portValue)
+		}
+		port = portValue
+		env = append(env, "APP_PORT="+strconv.Itoa(portValue))
+	}
+
+	proxyHost := host
+	if proxyHost == "" || proxyHost == "0.0.0.0" || proxyHost == "::" {
+		proxyHost = "localhost"
+	} else {
+		proxyHost = strings.Trim(proxyHost, "[]")
+	}
+	return env, "http://" + net.JoinHostPort(proxyHost, strconv.Itoa(port)), nil
 }
 
 func startDevProcess(name string, dir string, command string, args ...string) devProcess {

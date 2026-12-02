@@ -82,6 +82,34 @@ var frameworks = map[string]plumbing{
 	},
 }
 
+func TestGeneratedInertiaShellFillsTheViewport(t *testing.T) {
+	tests := []struct {
+		name      string
+		frontend  FrontendPreset
+		framework string
+	}{
+		{name: "React", frontend: FrontendInertiaReact, framework: "react"},
+		{name: "Vue", frontend: FrontendInertiaVue, framework: "vue"},
+		{name: "Templ with React", frontend: FrontendTemplInertiaReact, framework: "react"},
+		{name: "Templ with Vue", frontend: FrontendTemplInertiaVue, framework: "vue"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := scaffoldContractProject(t, ProjectConfig{
+				Name:       "contractfullheight",
+				ModuleName: "example.com/contracts/fullheight",
+				Preset:     PresetMVC,
+				Frontend:   tt.frontend,
+			})
+			shell := readScaffoldFile(t, root, frameworks[tt.framework].shell)
+			if !strings.Contains(code(shell), "min-h-screen") {
+				t.Error("generated Inertia shell does not fill the viewport")
+			}
+		})
+	}
+}
+
 // TestTheLayoutResolverTestsForPresenceNotTruthiness.
 //
 // This is the one line in the frontend plumbing that is easy to "simplify"

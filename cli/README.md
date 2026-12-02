@@ -161,12 +161,18 @@ command for rotating the key later, when the database does work.
 ## `lemmego dev` — the development loop
 
 ```sh
-lemmego dev
+lemmego dev [--host address] [--port number]
 ```
 
 Starts Vite (if there is a `package.json`), then air, then `templ generate
 --watch` (if there are `.templ` files), with each process's output prefixed
 and coloured. Ctrl+C stops all of them.
+
+Use `--host` and `--port` to override the application's bind address for this
+run. For example, `lemmego dev --host 0.0.0.0 --port 8080` makes the app
+reachable on the local network. If omitted, the app uses `APP_HOST` and
+`APP_PORT` from its environment (the generated app defaults to all interfaces
+on port `1490`).
 
 **Vite goes first, and is waited for.** An Inertia project's server-side
 renderer is either the standalone SSR bundle or the Vite dev server. If the Go
