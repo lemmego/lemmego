@@ -26,7 +26,8 @@ func TestProvideRefusesAnEmptyOriginAllowlist(t *testing.T) {
 	engine := app.Configure()
 	p := &bprovider.Provider{}
 
-	err := p.Provide(engine)
+	engine.WithProviders([]app.Provider{p})
+	err := engine.Boot()
 	if err == nil {
 		t.Fatal("a provider with no origin allowlist was accepted")
 	}
@@ -288,7 +289,8 @@ func TestAnUnreachableBusFailsTheBoot(t *testing.T) {
 		},
 	}
 
-	err := p.Provide(engine)
+	engine.WithProviders([]app.Provider{p})
+	err := engine.Boot()
 	if err == nil {
 		t.Fatal("an unreachable bus was accepted, so this process would serve " +
 			"connections it cannot deliver to")
@@ -313,7 +315,8 @@ func TestABusThatCannotBeBuiltFailsTheBoot(t *testing.T) {
 		},
 	}
 
-	if err := p.Provide(engine); err == nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err == nil {
 		t.Fatal("a bus that could not be built was accepted")
 	}
 }
@@ -326,7 +329,8 @@ func TestNoBusIsTheInProcessMode(t *testing.T) {
 	})
 
 	p := &bprovider.Provider{AllowedOrigins: []string{"https://productshore.test"}}
-	if err := p.Provide(engine); err != nil {
+	engine.WithProviders([]app.Provider{p})
+	if err := engine.Boot(); err != nil {
 		t.Fatalf("a provider with no bus failed to boot: %v", err)
 	}
 	t.Cleanup(func() { p.Hub().Close() })

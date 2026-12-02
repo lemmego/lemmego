@@ -139,7 +139,7 @@ func OwnSubject(c app.Context, params Params) error {
 	return nil
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	if len(p.AllowedOrigins) == 0 {
 		return errors.New("broadcast: AllowedOrigins is required. A WebSocket " +
 			"is not subject to CORS, so without an allowlist any page on the " +
@@ -171,7 +171,9 @@ func (p *Provider) Provide(a app.App) error {
 	}
 	p.hub = broadcast.New(cfg)
 
-	a.AddService(p.hub)
+	if err := a.Register(p.hub); err != nil {
+		return err
+	}
 
 	if bus == nil {
 		slog.Info("broadcast: using the in-process bus — events reach only " +
