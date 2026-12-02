@@ -57,7 +57,7 @@ var (
 // A disk that cannot be resolved fails the boot. The alternative is an
 // application that serves upload forms and discovers at the first upload that
 // it has nowhere to put the file — and by then somebody has typed a post.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	store, err := p.store(a)
 	if err != nil {
 		return err
@@ -73,7 +73,9 @@ func (p *Provider) Provide(a app.App) error {
 		return err
 	}
 
-	a.AddService(manager)
+	if err := a.Register(manager); err != nil {
+		return err
+	}
 	return nil
 }
 
