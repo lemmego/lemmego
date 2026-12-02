@@ -18,11 +18,13 @@ type Provider struct {
 	Policies func(r *Registry)
 }
 
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	registry := NewRegistry()
 	if p.Policies != nil {
 		p.Policies(registry)
 	}
-	a.AddService(registry)
+	if err := a.Register(registry); err != nil {
+		return err
+	}
 	return nil
 }
