@@ -10,11 +10,35 @@ import (
 	"testing"
 
 	"github.com/lemmego/api/app"
+	"github.com/lemmego/api/shared"
 )
 
 func TestLoadTemplatesReturnsErrors(t *testing.T) {
 	if err := LoadTemplates(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("expected loading a missing template directory to fail")
+	}
+}
+
+func TestTemplateOptionsAndViewName(t *testing.T) {
+	data := map[string]any{"name": "Ada"}
+	floats := map[string]float64{"ratio": 1.5}
+	ints := map[string]int{"count": 2}
+	bools := map[string]bool{"enabled": true}
+	functions := template.FuncMap{"upper": strings.ToUpper}
+	validationErrors := shared.ValidationErrors{}
+
+	tmpl := NewTemplate(nil, "users/show.page.gohtml").
+		WithData(data).
+		WithFloatMap(floats).
+		WithIntMap(ints).
+		WithBoolMap(bools).
+		WithFuncMap(functions).
+		WithValidationErrors(validationErrors)
+	if tmpl.ViewName() != "users/show.page.gohtml" || tmpl.data["name"] != "Ada" ||
+		tmpl.floatMap["ratio"] != 1.5 || tmpl.intMap["count"] != 2 ||
+		!tmpl.boolMap["enabled"] || tmpl.funcMap["upper"] == nil ||
+		len(tmpl.validationErrors) != 0 {
+		t.Fatalf("template options were not retained: %#v", tmpl)
 	}
 }
 

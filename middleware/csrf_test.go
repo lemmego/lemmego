@@ -1,9 +1,60 @@
 package middleware
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
+
+	"github.com/lemmego/api/app"
+	"github.com/lemmego/api/config"
 )
+
+func csrfRequest(t *testing.T, method, path string, opts *CSRFOpts) *httptest.ResponseRecorder {
+	t.Helper()
+	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "csrf-test", "env": "test"}}).
+		WithMiddlewares([]app.Handler{VerifyCSRF(opts)}).
+		WithRoutes([]app.RouteCallback{func(a app.App) {
+			router := a.Router()
+			router.Get("/page", func(app.Context) error { return nil })
+			router.Get("/static/app.js", func(app.Context) error { return nil })
+			router.Post("/form", func(app.Context) error { return nil })
+			router.Post("/api/hooks", func(app.Context) error { return nil })
+		}})
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, httptest.NewRequest(method, path, nil))
+	return w
+}
+
+func TestVerifyCSRFAcceptsReadAndIssuesCookie(t *testing.T) {
+	w := csrfRequest(t, http.MethodGet, "/page", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	cookie := w.Result().Cookies()
+	if len(cookie) != 1 || cookie[0].Name != "XSRF-TOKEN" || cookie[0].Value == "" {
+		t.Fatalf("CSRF cookie = %#v, want a non-empty XSRF-TOKEN", cookie)
+	}
+}
+
+func TestVerifyCSRFSkipsStaticCookieAndRejectsUnsafeRequest(t *testing.T) {
+	static := csrfRequest(t, http.MethodGet, "/static/app.js", nil)
+	if got := static.Result().Cookies(); len(got) != 0 {
+		t.Fatalf("static response set cookies: %#v", got)
+	}
+
+	unsafe := csrfRequest(t, http.MethodPost, "/form", nil)
+	if unsafe.Code != 419 {
+		t.Fatalf("POST without a token status = %d, want 419", unsafe.Code)
+	}
+}
+
+func TestVerifyCSRFHonorsExcludedPaths(t *testing.T) {
+	w := csrfRequest(t, http.MethodPost, "/api/hooks", &CSRFOpts{ExcludePatterns: []string{"/api/.*"}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("excluded POST status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+}
 
 func TestShouldExcludePathConcurrentCacheAccess(t *testing.T) {
 	patterns := []string{`^/api/`, `^/hooks/.*`, `[invalid`}
