@@ -3,6 +3,7 @@ package routes
 import (
 	"github.com/lemmego/api/app"
 	"github.com/lemmego/api/config"
+	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/lemmego/internal/mailables"
 	"github.com/lemmego/mail"
 )
@@ -27,15 +28,9 @@ func MailRoutes(a app.App) {
 // reader's locale, their display name — has to be resolved before the
 // enqueue and not inside the job.
 func sendWelcome(c app.Context) error {
-	var body struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
-	}
-	if err := c.DecodeJSON(&body); err != nil {
-		return c.SetStatus(422).JSON(app.M{"error": "send a JSON body with name and email"})
-	}
-	if body.Email == "" {
-		return c.SetStatus(422).JSON(app.M{"error": "email is required"})
+	body, err := c.Inputs().Validate[inputs.SendWelcomeInput]()
+	if err != nil {
+		return err
 	}
 
 	msg := mailables.Welcome{

@@ -14,16 +14,16 @@ import (
     {{- end}}
 )
 
-// Bound by c.ParseInput, which picks a decoder from the request's
-// Content-Type: `json:` for a JSON body, `form:` for a form — URL-encoded,
-// multipart, or a query string on a request with no body.
+// Bound by c.Inputs().Validate[{{.InputName | toCamel}}Input](), which picks
+// a decoder from the request's Content-Type: `json:` for a JSON body, `form:`
+// for a form — URL-encoded, multipart, or a query string on a request without
+// a body.
 //
 // A file is a *multipart.FileHeader, the standard library's own type: it
 // carries the filename, the size and the headers, and Open() gives the
 // content. Use []*multipart.FileHeader for a field that takes several, which
 // binds a repeated key, `name[0]` and `name[]` alike.
 type {{.InputName | toCamel}}Input struct {
-    ctx      app.Context
 {{- range .Fields}}
     {{- if eq .Type "file"}}
     {{.Name | toCamel}} *multipart.FileHeader `json:"-" form:"{{.Name | toSnake}}"`
@@ -33,27 +33,17 @@ type {{.InputName | toCamel}}Input struct {
 {{- end}}
 }
 
-func New{{.InputName | toCamel}}Input(c app.Context) (*{{.InputName | toCamel}}Input, error) {
-    input := &{{.InputName | toCamel}}Input{}
-    err := c.ParseInput(input)
-    if err != nil {
-        return nil, err
-    }
-    input.ctx = c
-    return input, input.Validate()
-}
-
-func (i *{{.InputName | toCamel}}Input) Validate() error {
-    v := i.ctx.Validator()
+func (i *{{.InputName | toCamel}}Input) Validate(c app.Context) error {
+    v := c.Validator()
     {{- range .Fields}}
         {{- if and .Required .Unique}}
     v.Field("{{.Name | toSnake}}", i.{{.Name | toCamel}}).Required().
-        Check(db.Unique(i.ctx.App(), "{{.Table}}", "{{.Name | toSnake}}"))
+        Check(db.Unique(c.App(), "{{.Table}}", "{{.Name | toSnake}}"))
         {{- else if .Required}}
     v.Field("{{.Name | toSnake}}", i.{{.Name | toCamel}}).Required()
         {{- else if .Unique}}
     v.Field("{{.Name | toSnake}}", i.{{.Name | toCamel}}).
-        Check(db.Unique(i.ctx.App(), "{{.Table}}", "{{.Name | toSnake}}"))
+        Check(db.Unique(c.App(), "{{.Table}}", "{{.Name | toSnake}}"))
         {{- end}}
     {{- end}}
     // Err is a rule that could not run — a failed uniqueness lookup, say —

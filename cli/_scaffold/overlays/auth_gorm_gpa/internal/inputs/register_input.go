@@ -6,25 +6,14 @@ import (
 )
 
 type RegisterInput struct {
-	ctx                  app.Context
 	Name                 string `json:"name" form:"name"`
 	Email                string `json:"email" form:"email"`
 	Password             string `json:"password" form:"password"`
 	PasswordConfirmation string `json:"password_confirmation" form:"password_confirmation"`
 }
 
-func NewRegisterInput(c app.Context) (*RegisterInput, error) {
-	input := &RegisterInput{}
-	err := c.ParseInput(input)
-	if err != nil {
-		return nil, err
-	}
-	input.ctx = c
-	return input, input.Validate()
-}
-
-func (i *RegisterInput) Validate() error {
-	v := i.ctx.Validator()
+func (i *RegisterInput) Validate(c app.Context) error {
+	v := c.Validator()
 	v.Field("name", i.Name).Required().Max(255)
 	// Check, not Custom. Custom answers (bool, string) and so has no way to
 	// say "I could not tell": a uniqueness lookup that failed because the
@@ -32,7 +21,7 @@ func (i *RegisterInput) Validate() error {
 	// was told their email address was already in use. Check takes a rule
 	// that can also return an error, which v.Err reports separately below.
 	v.Field("email", i.Email).Required().Email().
-		Check(db.Unique(i.ctx.App(), "users", "email"))
+		Check(db.Unique(c.App(), "users", "email"))
 	v.Field("password", i.Password).Required().Min(8)
 	v.Field("password_confirmation", i.PasswordConfirmation).Required().Equals(i.Password)
 	// Err is a rule that could not run, as opposed to a value somebody can

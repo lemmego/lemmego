@@ -8,6 +8,7 @@ import (
 	"github.com/lemmego/api/config"
 	"github.com/lemmego/api/db"
 	"github.com/lemmego/lemmego/internal/billing"
+	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/pay"
 )
 
@@ -37,13 +38,9 @@ func startCheckout(c app.Context) error {
 		return fmt.Errorf("no billing: add plugins.Pay() to LoadProviders")
 	}
 
-	var body struct {
-		PriceID   string `json:"price_id"`
-		Email     string `json:"email"`
-		Reference string `json:"reference"`
-	}
-	if err := c.DecodeJSON(&body); err != nil {
-		return c.SetStatus(422).JSON(app.M{"error": "send price_id, email and reference"})
+	body, err := c.Inputs().Validate[inputs.StartCheckoutInput]()
+	if err != nil {
+		return err
 	}
 
 	base := config.MustEnv("APP_URL", "http://localhost:1490")
