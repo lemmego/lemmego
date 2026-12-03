@@ -60,7 +60,8 @@ The form binder also handles what a browser really sends: an unchecked box is ab
 
 ### Input Structs and Validation
 
-Define input structs with a `Validate()` method:
+Define input structs with a `Validate(app.Context)` method. The context is
+passed to validation so the input does not need to store it:
 
 ```go
 type CreateUserInput struct {
@@ -68,19 +69,11 @@ type CreateUserInput struct {
     Email string `json:"email" form:"email"`
 }
 
-func (i *CreateUserInput) Validate() error {
-    v := app.NewValidator()
+func (i *CreateUserInput) Validate(c app.Context) error {
+    v := c.Validator()
     v.Field("name", i.Name).Required().Max(255)
     v.Field("email", i.Email).Required().Email()
     return v.Validate()
-}
-
-func NewCreateUserInput(c app.Context) (*CreateUserInput, error) {
-    input := &CreateUserInput{}
-    if err := c.ParseInput(input); err != nil {
-        return nil, err
-    }
-    return input, input.Validate()
 }
 ```
 
@@ -88,7 +81,7 @@ Use with the handler:
 
 ```go
 func Store(c app.Context) error {
-    input, err := NewCreateUserInput(c)
+    input, err := c.Inputs().Validate[CreateUserInput]()
     if err != nil {
         return c.UnprocessableEntity(err)
     }
@@ -165,16 +158,18 @@ func UserStore(c app.Context) error {
 instead of an error. It takes the struct to decode into — the no-argument
 form does not compile.
 
-In practice the decode and the validation belong together, in a constructor
-beside the input type, so a handler gets one call and one error:
+`c.Inputs().Validate[T]()` binds and validates in one call. `T` must be a
+struct whose pointer implements `app.RequestInputValidator` (typically by
+defining `Validate(app.Context) error`). The generic result has type `T`:
 
 ```go
-func NewCreateUserInput(c app.Context) (*CreateUserInput, error) {
-    input := &CreateUserInput{ctx: c}
-    if err := c.ParseInput(input); err != nil {
-        return nil, err
+func UserStore(c app.Context) error {
+    input, err := c.Inputs().Validate[CreateUserInput]()
+    if err != nil {
+        return err
     }
-    return input, input.Validate()
+    // input is bound and validated
+    return c.JSON(app.M{"input": input})
 }
 ```
 

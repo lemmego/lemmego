@@ -77,10 +77,9 @@ A handler does three things. If it is doing a fourth, that fourth thing
 belongs somewhere else.
 
     func PostStoreHandler(ctx app.Context) error {
-        // NewPostInput parses the body and validates it in one call — it
-        // picks a decoder from the Content-Type and returns the validation
-        // error, so a handler never does either itself.
-        in, err := inputs.NewPostInput(ctx)
+        // Inputs validates the typed request body and returns the validation
+        // error, so a handler does not parse or validate it itself.
+        in, err := ctx.Inputs().Validate[inputs.PostInput]()
         if err != nil {
             return err
         }
@@ -93,9 +92,9 @@ belongs somewhere else.
         return ctx.JSON(app.M{"post": post})
     }
 
-Generate that input with `lemmego gen input post`. It writes
-`NewPostInput(c app.Context)`, which calls `c.ParseInput` and then its own
-`Validate()` built on `c.Validator()`.
+Generate that input with `lemmego gen input post`. It writes a `Validate`
+method that receives `app.Context`; use `ctx.Inputs().Validate[inputs.PostInput]()`
+to bind and validate it without a per-input constructor or stored context.
 
 What must **not** be in a handler:
 

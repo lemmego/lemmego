@@ -57,7 +57,7 @@ my-project/
 │   │   └── task_handler.go      # Example CRUD handler
 │   │
 │   ├── inputs/                  # Input validation structs
-│   │   └── task_input.go        # Example with Validate()
+│   │   └── task_input.go        # Example with Validate(app.Context)
 │   │
 │   ├── middleware/              # App-specific middleware
 │   │

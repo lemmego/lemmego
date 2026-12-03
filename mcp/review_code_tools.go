@@ -59,7 +59,8 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Name: "review-code",
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
-			"handlers/models/repos/services/inputs, layer-specific filenames, and custom internal directories. " +
+			"handlers/models/repos/services/inputs, typed request validation through c.Inputs().Validate[T](), " +
+			"layer-specific filenames, and custom internal directories. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
 }
@@ -168,6 +169,9 @@ func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 		if layer == "handlers" {
 			reviewHandlerFile(root, path, fset, file, out)
 		}
+		if layer == "inputs" {
+			reviewInputFile(root, path, fset, file, out)
+		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			fn, ok := node.(*ast.FuncDecl)
 			if !ok {
@@ -184,6 +188,90 @@ func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 		return nil
 	}
 	_ = filepath.Walk(dir, walker)
+}
+
+func reviewInputFile(root, path string, fset *token.FileSet, file *ast.File, out *reviewCodeOutput) {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			structType, ok := typeSpec.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, field := range structType.Fields.List {
+				if !isAppContextType(field.Type) {
+					continue
+				}
+				addReviewFinding(root, out, path, fset.Position(field.Pos()).Line, "input-context",
+					"request input stores app.Context; pass it to Validate(app.Context) and use c.Inputs().Validate[Input]()")
+			}
+		}
+	}
+
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "New") || !strings.HasSuffix(fn.Name.Name, "Input") {
+			continue
+		}
+		if hasRequestInputConstructorPattern(fn) {
+			addReviewFinding(root, out, path, fset.Position(fn.Pos()).Line, "input-constructor",
+				"constructor duplicates request binding and validation; call c.Inputs().Validate[Input]() from the handler")
+		}
+	}
+}
+
+func isAppContextType(expr ast.Expr) bool {
+	selector, ok := expr.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Context" {
+		return false
+	}
+	qualifier, ok := selector.X.(*ast.Ident)
+	return ok && qualifier.Name == "app"
+}
+
+func hasRequestInputConstructorPattern(fn *ast.FuncDecl) bool {
+	if fn.Type.Params == nil || fn.Body == nil {
+		return false
+	}
+	hasContextArg := false
+	for _, field := range fn.Type.Params.List {
+		if isAppContextType(field.Type) {
+			hasContextArg = true
+			break
+		}
+	}
+	if !hasContextArg {
+		return false
+	}
+	hasParse := false
+	hasValidate := false
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch selector.Sel.Name {
+		case "ParseInput":
+			hasParse = true
+		case "Validate":
+			if len(call.Args) == 0 {
+				hasValidate = true
+			}
+		}
+		return true
+	})
+	return hasParse && hasValidate
 }
 
 func reviewHandlerFile(root, path string, fset *token.FileSet, file *ast.File, out *reviewCodeOutput) {

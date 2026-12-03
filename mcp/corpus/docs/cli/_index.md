@@ -262,6 +262,9 @@ lemmego g input CreateOrder
 ```
 
 Supports validation rules: Required, Unique (with table/column spec).
+The generated input implements `Validate(app.Context)` and is bound and
+validated with `c.Inputs().Validate[inputs.CreateOrderInput]()`, without a
+per-input constructor or a stored context field.
 
 ### `lemmego gen form <name>`
 

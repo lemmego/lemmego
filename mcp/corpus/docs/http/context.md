@@ -33,6 +33,7 @@ type Context interface {
     HttpProvider
     App() App
     Next() error
+    Inputs() *InputBinder
 }
 ```
 
