@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -92,5 +94,79 @@ func TestCheckSurvivesAnApplicationWithNoConfiguration(t *testing.T) {
 	status := checker.Check(context.Background())
 	if status == nil || status.Status != "healthy" {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestHealthEndpointValidatesTimeoutAndMapsHealthToHTTP(t *testing.T) {
+	h := NewHealthChecker(nil)
+	h.RegisterCheck("optional", HealthCheck{CheckFunc: func(context.Context) error { return errors.New("cache offline") }})
+	handler := h.HealthCheckHandler()
+
+	bad := httptest.NewRecorder()
+	handler.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, "/health?timeout=soon", nil))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid timeout status = %d", bad.Code)
+	}
+
+	degraded := httptest.NewRecorder()
+	handler.ServeHTTP(degraded, httptest.NewRequest(http.MethodGet, "/health?timeout=1s", nil))
+	if degraded.Code != http.StatusOK || degraded.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("degraded response = %d %q", degraded.Code, degraded.Body.String())
+	}
+
+	h.InvalidateCache()
+	h.RegisterCheck("database", HealthCheck{Critical: true, CheckFunc: func(context.Context) error { return errors.New("database offline") }})
+	unhealthy := httptest.NewRecorder()
+	handler.ServeHTTP(unhealthy, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if unhealthy.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unhealthy response status = %d", unhealthy.Code)
+	}
+}
+
+func TestHealthLivenessReadinessAndCacheInvalidation(t *testing.T) {
+	h := NewHealthChecker(nil)
+	live := httptest.NewRecorder()
+	h.LivenessHandler().ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/live", nil))
+	if live.Code != http.StatusOK || live.Body.String() != `{"status":"ok"}` {
+		t.Fatalf("liveness = %d %q", live.Code, live.Body.String())
+	}
+
+	ready := httptest.NewRecorder()
+	h.ReadinessHandler().ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if ready.Code != http.StatusOK || ready.Body.String() != `{"status":"ready"}` {
+		t.Fatalf("readiness = %d %q", ready.Code, ready.Body.String())
+	}
+
+	h.SetCacheDuration(-1)
+	h.InvalidateCache()
+	h.RegisterCheck("database", HealthCheck{Critical: true, CheckFunc: func(context.Context) error { return errors.New("down") }})
+	notReady := httptest.NewRecorder()
+	h.ReadinessHandler().ServeHTTP(notReady, httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if notReady.Code != http.StatusServiceUnavailable || notReady.Body.String() != `{"status":"not_ready"}` {
+		t.Fatalf("unready = %d %q", notReady.Code, notReady.Body.String())
+	}
+
+	h.SetCacheDuration(0)
+	h.Check(context.Background())
+	if h.cachedStatus == nil {
+		t.Fatal("Check did not cache its result")
+	}
+	h.InvalidateCache()
+	if h.cachedStatus != nil {
+		t.Fatal("InvalidateCache left the cached result in place")
+	}
+	h.UnregisterCheck("database")
+	h.UnregisterCheck("missing")
+}
+
+func TestRegisterDefaultHealthChecksReportMissingServices(t *testing.T) {
+	h := NewHealthChecker(nil)
+	h.RegisterDefaultChecks()
+	status := h.Check(context.Background())
+	if status.Status != "unhealthy" || len(status.Checks) != 2 {
+		t.Fatalf("default checks status = %+v", status)
+	}
+	if status.Checks["filesystem"].Status != "fail" || status.Checks["session"].Status != "fail" {
+		t.Fatalf("default checks without providers = %+v", status.Checks)
 	}
 }

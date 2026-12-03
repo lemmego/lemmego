@@ -37,6 +37,33 @@ func TestGenerateRandomStringEmpty(t *testing.T) {
 	}
 }
 
+func TestPkgName(t *testing.T) {
+	type named struct{}
+	var value any = named{}
+	if got := PkgName(named{}); got != "github.com/lemmego/api/utils" {
+		t.Fatalf("PkgName(struct) = %q", got)
+	}
+	if got := PkgName(&named{}); got != "github.com/lemmego/api/utils" {
+		t.Fatalf("PkgName(pointer) = %q", got)
+	}
+	if got := PkgName(value); got != "github.com/lemmego/api/utils" {
+		t.Fatalf("PkgName(interface) = %q", got)
+	}
+	if got := PkgName(1); got != "" {
+		t.Fatalf("PkgName(builtin) = %q, want empty package path", got)
+	}
+}
+
+func TestNewPkgFindsFunctions(t *testing.T) {
+	pkg := NewPkg("github.com/lemmego/api/utils")
+	if !pkg.HasFunction("GenerateRandomString") {
+		t.Fatal("HasFunction missed an existing function")
+	}
+	if pkg.HasFunction("FunctionThatDoesNotExist") {
+		t.Fatal("HasFunction found a missing function")
+	}
+}
+
 func TestBcryptHashAndVerify(t *testing.T) {
 	password := "my-secret-password"
 	hash, err := Bcrypt(password)
@@ -122,6 +149,9 @@ func TestPrettyPrint(t *testing.T) {
 	}
 	if !strings.Contains(s, "name") || !strings.Contains(s, "test") {
 		t.Errorf("expected JSON with name/test, got %s", s)
+	}
+	if _, err := PrettyPrint(map[string]any{"bad": make(chan int)}); err == nil {
+		t.Fatal("PrettyPrint accepted a value JSON cannot encode")
 	}
 }
 

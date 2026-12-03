@@ -19,9 +19,8 @@ type Subject interface {
 // ConcreteSubject stores state of interest to ConcreteObserver objects
 // and sends notifications when its state changes
 type ConcreteSubject struct {
-	observers  []Observer
-	state      string
-	notifyChan chan string
+	observers []Observer
+	state     string
 }
 
 // Register adds an observer to the subject
@@ -60,31 +59,4 @@ type ConcreteObserver struct {
 // Update receives updates from the subject
 func (o *ConcreteObserver) Update(message string) {
 	fmt.Printf("%s received: %s\n", o.name, message)
-}
-
-func main() {
-	// Create subject
-	subject := &ConcreteSubject{
-		notifyChan: make(chan string),
-	}
-
-	// Create observers
-	observer1 := &ConcreteObserver{name: "Observer1"}
-	observer2 := &ConcreteObserver{name: "Observer2"}
-
-	// Register observers
-	subject.Register(observer1)
-	subject.Register(observer2)
-
-	// Change subject state which should trigger notifications
-	subject.SetState("New State")
-
-	// Unregister an observer
-	subject.Unregister(observer1)
-
-	// Change state again
-	subject.SetState("Another New State")
-
-	// Allow time for go routines to execute if you're running this in a synchronous context like main
-	<-make(chan struct{})
 }

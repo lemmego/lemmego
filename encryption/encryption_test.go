@@ -2,8 +2,29 @@ package encryption
 
 import (
 	"bytes"
+	"encoding/base64"
 	"testing"
 )
+
+func TestPackageEncryptionUsesTheConfiguredAppKey(t *testing.T) {
+	key := make([]byte, 32)
+	t.Setenv("APP_KEY", base64.StdEncoding.EncodeToString(key))
+
+	message, err := Encrypt([]byte("framework secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decrypt(message)
+	if err != nil || string(got) != "framework secret" {
+		t.Fatalf("Decrypt(package ciphertext) = %q, %v", got, err)
+	}
+	if _, err := Decrypt("not base64!"); err == nil {
+		t.Fatal("Decrypt accepted malformed base64")
+	}
+	if _, err := Decrypt(base64.StdEncoding.EncodeToString([]byte("short"))); err == nil {
+		t.Fatal("Decrypt accepted ciphertext shorter than a nonce")
+	}
+}
 
 func TestNewEncrypterInvalidKey(t *testing.T) {
 	_, err := NewEncrypter([]byte("short"))

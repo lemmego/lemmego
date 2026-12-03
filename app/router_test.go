@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -235,6 +236,57 @@ func TestRouterUtilMethods(t *testing.T) {
 		if route == nil {
 			t.Errorf("%s route was nil", name)
 		}
+	}
+}
+
+func TestRouterRegistersRemainingHTTPMethodsAndMiddleware(t *testing.T) {
+	r := testRouter()
+	r.UseBefore(func(c Context) error { return c.Next() })
+	r.UseAfter(func(c Context) error { return c.Next() })
+	routes := []*route{
+		r.Post("/post"), r.Put("/put"), r.Patch("/patch"), r.Delete("/delete"),
+		r.Connect("/connect"), r.Trace("/trace"),
+	}
+	for _, route := range routes {
+		if route.Method == "" || !r.HasRoute(route.Method, route.Path) {
+			t.Errorf("route not registered: %+v", route)
+		}
+	}
+	if got := len(r.Routes()); got != len(routes) {
+		t.Fatalf("Routes() returned %d routes, want %d", got, len(routes))
+	}
+
+	group := r.Group("/admin")
+	group.UseBefore(func(c Context) error { return c.Next() })
+	group.UseAfter(func(c Context) error { return c.Next() })
+	route := group.Put("/settings", func(c Context) error { return nil }).
+		UseAfter(func(c Context) error { return c.Next() })
+	if route.Path != "/admin/settings" || len(route.BeforeMiddleware) != 2 || len(route.AfterMiddleware) != 3 {
+		t.Fatalf("group route middleware/path = %+v", route)
+	}
+}
+
+func TestInputMiddlewareBindsFreshValueForEachRequest(t *testing.T) {
+	type input struct {
+		Name string `form:"name"`
+	}
+	shared := &input{Name: "unchanged"}
+	mw := Input(shared)
+	route := testRouter()
+	rt := route.Post("/input", mw(func(c Context) error {
+		got, ok := c.Get(HTTPInKey).(*input)
+		if !ok || got.Name != "Ada" {
+			t.Errorf("bound request input = %#v", c.Get(HTTPInKey))
+		}
+		return nil
+	}))
+	registerTestRoute(route, rt)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/input", strings.NewReader("name=Ada"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	route.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || shared.Name != "unchanged" {
+		t.Fatalf("Input middleware response = %d, captured value = %q", w.Code, shared.Name)
 	}
 }
 

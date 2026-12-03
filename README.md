@@ -1,5 +1,9 @@
 # lemmego/api
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/lemmego/api.svg)](https://pkg.go.dev/github.com/lemmego/api)
+[![Coverage Status](https://coveralls.io/repos/github/lemmego/api/badge.svg?branch=main)](https://coveralls.io/github/lemmego/api?branch=main)
+[![codecov](https://codecov.io/gh/lemmego/api/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/api)
+
 The core of [Lemmego](https://lemmego.org), a full-stack web framework for Go:
 routing, a request context, middleware, sessions, validation, configuration, a
 service container and the provider system every other module arrives through.
