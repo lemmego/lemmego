@@ -22,7 +22,7 @@ have to rediscover it.
 **macOS and Linux**
 
 ```sh
-curl -fsSL https://get.lemmego.org | sudo sh
+curl -fsSL https://get.lemmego.org | sh
 ```
 
 **Windows**
@@ -31,13 +31,27 @@ curl -fsSL https://get.lemmego.org | sudo sh
 irm https://get.lemmego.org/ps1 | iex
 ```
 
-Both resolve the newest GitHub release and take the same two overrides, so
+The installer checks for Go, Node.js and Air, and asks before installing each
+missing tool. It downloads stable Go and Node.js releases from their official
+sites and installs Air with `go install`. Downloads are checksum-verified and
+the tools are placed in a user-owned directory added to `PATH`. Go and Air are
+needed to run `lemmego dev`; Node.js is only needed for JavaScript frontends.
+You can decline any tool and install it later. Restart an existing terminal
+after installation so it reads the updated `PATH`.
+
+Both resolve the newest GitHub release and take the same installer options, so
 neither script needs editing when a version ships:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LEMMEGO_VERSION` | the latest release | Pin a version, e.g. `v0.4.1` |
-| `LEMMEGO_INSTALL_DIR` | `/usr/local/bin`, `C:\Windows\System32` | Where the binary lands |
+| `LEMMEGO_VERSION` | the latest release | Pin a version, e.g. `v0.19.3` |
+| `LEMMEGO_INSTALL_DIR` | `~/.local/bin`, `%LOCALAPPDATA%\Programs\Lemmego\bin` | Where the CLI binary lands |
+| `LEMMEGO_TOOLS_DIR` | `~/.local/share/lemmego`, `%LOCALAPPDATA%\Lemmego\tools` | Where Go, Node.js and Air are installed |
+| `LEMMEGO_INSTALL_MISSING_TOOLS` | unset (prompts) | Set to `1` to install every missing tool without prompting |
+
+The installer writes these directories to the user’s shell profile or Windows
+user `PATH`. On macOS and Linux it reads from `/dev/tty`, so the prompt still
+works when the script is piped from `curl`.
 
 **From source**
 

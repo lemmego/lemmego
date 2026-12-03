@@ -106,6 +106,38 @@ const (
 	modeCustom setupMode = "custom"
 )
 
+// optionalModulePicker presents only modules supported by the current answers.
+func optionalModulePicker(cfg *ProjectConfig) *huh.MultiSelect[Module] {
+	// Only these answers affect module availability. In particular, do not
+	// bind cfg.Modules: toggling an option must not trigger a refresh of the
+	// options list and move the caret.
+	bindings := struct {
+		EnableAuth  *bool
+		SQLDriver   *SQLDriver
+		CacheDriver *CacheDriver
+	}{
+		EnableAuth:  &cfg.EnableAuth,
+		SQLDriver:   &cfg.SQLDriver,
+		CacheDriver: &cfg.CacheDriver,
+	}
+
+	return huh.NewMultiSelect[Module]().
+		Title("Optional modules").
+		Description("Each adds its provider, its .env block and one worked example. Space to toggle.").
+		OptionsFunc(func() []huh.Option[Module] {
+			options := make([]huh.Option[Module], 0, len(AllModules))
+			for _, spec := range AllModules {
+				if spec.requires != nil && spec.requires(*cfg) != nil {
+					continue
+				}
+				options = append(options, huh.NewOption(
+					string(spec.name)+" — "+spec.summary, spec.name))
+			}
+			return options
+		}, bindings).
+		Value(&cfg.Modules)
+}
+
 // collectProjectConfig asks the questions.
 //
 // It is one form rather than several, so the user can page backwards through
@@ -264,32 +296,7 @@ func collectProjectConfig(dirname string, enableExperimental bool) *ProjectConfi
 				Value(&cfg.EnableMCP),
 		).WithHideFunc(custom),
 
-		huh.NewGroup(
-			huh.NewMultiSelect[Module]().
-				Title("Optional modules").
-				Description("Each adds its provider, its .env block and one worked example. Space to toggle.").
-				// Withdrawn rather than offered and refused, the way the SQL
-				// queue option already is: a module whose prerequisites this
-				// project does not meet is not in the list, so the form
-				// cannot produce a combination validate would turn down.
-				//
-				// The dependencies are on answers given earlier in this same
-				// form — authz on authentication, ratelimit on the cache,
-				// three of them on the database — which is why this group is
-				// last.
-				OptionsFunc(func() []huh.Option[Module] {
-					options := make([]huh.Option[Module], 0, len(AllModules))
-					for _, spec := range AllModules {
-						if spec.requires != nil && spec.requires(cfg) != nil {
-							continue
-						}
-						options = append(options, huh.NewOption(
-							string(spec.name)+" — "+spec.summary, spec.name))
-					}
-					return options
-				}, &cfg).
-				Value(&cfg.Modules),
-		).WithHideFunc(custom),
+		huh.NewGroup(optionalModulePicker(&cfg)).WithHideFunc(custom),
 	)
 
 	if err := form.Run(); err != nil {
