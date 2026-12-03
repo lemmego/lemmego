@@ -51,6 +51,8 @@ type Context interface {
 	App() App
 	// Services returns the service view for this request’s app.
 	Services() ServiceView
+	// Inputs returns a request-bound helper for decoding and validating typed inputs.
+	Inputs() *InputBinder
 	// Next proceeds to the next middleware or handler in the chain
 	Next() error
 }
@@ -376,6 +378,11 @@ func (c *ctx) Validate(body req.Validator) error {
 	}
 
 	return nil
+}
+
+// Inputs returns a request-bound helper for parsing and validating typed input.
+func (c *ctx) Inputs() *InputBinder {
+	return &InputBinder{context: c}
 }
 
 func (c *ctx) ParseInput(inputStruct any) error {

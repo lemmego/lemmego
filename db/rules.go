@@ -11,7 +11,7 @@ import (
 
 // Unique reports whether a column does not already hold a value.
 //
-//	v.Field("handle", i.Handle).Required().Check(db.Unique(i.ctx.App(), "users", "handle"))
+//	v.Field("handle", i.Handle).Required().Check(db.Unique(c.App(), "users", "handle"))
 //
 // It lives here rather than on the validator because the validator is in
 // api/app and this needs a connection, which api/db resolves — and api/db
