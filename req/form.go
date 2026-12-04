@@ -129,6 +129,12 @@ func DecodeForm(r *http.Request, inputStruct any) error {
 		if !ok {
 			continue
 		}
+		if decoder, ok := target.Field(i).Addr().Interface().(FormUnmarshaler); ok {
+			if err := decoder.UnmarshalForm(raw); err != nil {
+				return fmt.Errorf("req: %s: %w", name, err)
+			}
+			continue
+		}
 		if err := setField(target.Field(i), raw); err != nil {
 			return fmt.Errorf("req: %s: %w", name, err)
 		}

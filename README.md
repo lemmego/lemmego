@@ -39,6 +39,32 @@ it.
 
 You answer **once**. Pick the reply that fits and return it.
 
+## Partial-update inputs
+
+Use `req.Optional[T]` when an update must distinguish a field that was omitted
+from one explicitly set to `null`. `Present` is false for an omitted field;
+`Present` and `Null` are true for JSON `null`; otherwise `Value` holds the
+decoded value. Form fields use the same presence tracking, with an empty field
+represented as a present empty value.
+
+```go
+type UpdatePostInput struct {
+    Description req.Optional[string] `json:"description" form:"description"`
+}
+
+func (i *UpdatePostInput) Validate(c app.Context) error {
+    v := c.Validator()
+    if i.Description.Present && !i.Description.Null {
+        v.Field("description", i.Description.Value).Max(5000)
+    }
+    return v.Validate()
+}
+```
+
+An omitted field can leave stored data untouched, while an explicit JSON
+`null` can clear it. `Optional` is for request inputs; map it to the app's
+domain update semantics before persisting.
+
 ## Routing
 
 ```go
