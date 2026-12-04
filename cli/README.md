@@ -44,7 +44,7 @@ neither script needs editing when a version ships:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LEMMEGO_VERSION` | the latest release | Pin a version, e.g. `v0.19.3` |
+| `LEMMEGO_VERSION` | the latest release | Pin a version, e.g. `v0.19.5` |
 | `LEMMEGO_INSTALL_DIR` | `~/.local/bin`, `%LOCALAPPDATA%\Programs\Lemmego\bin` | Where the CLI binary lands |
 | `LEMMEGO_TOOLS_DIR` | `~/.local/share/lemmego`, `%LOCALAPPDATA%\Lemmego\tools` | Where Go, Node.js and Air are installed |
 | `LEMMEGO_INSTALL_MISSING_TOOLS` | unset (prompts) | Set to `1` to install every missing tool without prompting |
@@ -245,6 +245,22 @@ Frontend assets are rebuilt first **only for commands that serve HTTP**. A
 bare `run`, or one whose first argument is not a subcommand, rebuilds; a
 namespaced command (anything containing `:`) and `inspire`, `key`, `migrate`
 and `rollback` do not.
+
+## `lemmego mobile sync` — build the selected mobile contribution manifest
+
+An optional Go module can provide a `lemmego.mobile.json` manifest for its
+native screens, routes, permissions, and Expo configuration. From the app
+root, run:
+
+```sh
+lemmego mobile sync
+```
+
+The command discovers manifests from `go list -deps -json ./cmd/app`, so the
+output follows the Go packages selected for this build. It validates module
+requirements and module-local entry/config-plugin paths, then atomically writes
+the deterministic `.lemmego/mobile.generated.json` file. The generated file is
+build output; do not edit or commit it.
 
 ## `lemmego gen` — generate code
 

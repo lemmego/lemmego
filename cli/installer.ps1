@@ -5,7 +5,7 @@
 # The version is resolved from the latest GitHub release, so this script does
 # not need editing when a new version ships. Override it to pin:
 #
-#   $env:LEMMEGO_VERSION = "v0.19.3"
+#   $env:LEMMEGO_VERSION = "v0.19.5"
 #   $env:LEMMEGO_INSTALL_DIR = "$env:LOCALAPPDATA\Programs\Lemmego\bin"
 
 $ErrorActionPreference = "Stop"

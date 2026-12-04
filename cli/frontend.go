@@ -28,10 +28,15 @@ type frontendManifest struct {
 }
 
 type frontendPackage struct {
-	ImportPath string `json:"ImportPath"`
-	Dir        string `json:"Dir"`
-	Standard   bool   `json:"Standard"`
-	DepOnly    bool   `json:"DepOnly"`
+	ImportPath string           `json:"ImportPath"`
+	Dir        string           `json:"Dir"`
+	Standard   bool             `json:"Standard"`
+	DepOnly    bool             `json:"DepOnly"`
+	Module     frontendGoModule `json:"Module"`
+}
+
+type frontendGoModule struct {
+	Path string `json:"Path"`
 }
 
 type frontendContribution struct {

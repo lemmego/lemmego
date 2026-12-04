@@ -6,7 +6,7 @@
 # The version is resolved from the latest GitHub release, so this script does
 # not need editing when a new version ships. Override it to pin:
 #
-#   curl -fsSL https://get.lemmego.org | LEMMEGO_VERSION=v0.19.3 sh
+#   curl -fsSL https://get.lemmego.org | LEMMEGO_VERSION=v0.19.5 sh
 #   curl -fsSL https://get.lemmego.org | LEMMEGO_INSTALL_DIR="$HOME/.local/bin" sh
 set -eu
 
@@ -213,7 +213,7 @@ fi
 
 if [ -z "$VERSION" ]; then
     echo "Could not determine the latest version." >&2
-    echo "Set LEMMEGO_VERSION to install a specific one, e.g. LEMMEGO_VERSION=v0.19.3" >&2
+    echo "Set LEMMEGO_VERSION to install a specific one, e.g. LEMMEGO_VERSION=v0.19.5" >&2
     exit 1
 fi
 
