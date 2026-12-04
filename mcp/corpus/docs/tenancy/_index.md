@@ -81,6 +81,41 @@ what a session is. `SkipPrefixes` are paths that never need a tenant — built
 assets, health checks — and skipping them avoids a transaction per request for
 something that reads no rows.
 
+### Verified customer domains
+
+If tenants use their own domains, resolve only verified, active domain
+records. `HostResolver` receives a canonical host without a port and returns
+the tenant slug plus an optional application-defined kind:
+
+```go
+HostResolver: func(ctx context.Context, host string) (tenancy.HostResolution, bool, error) {
+    var result tenancy.HostResolution
+    err := sqlDB.QueryRowContext(ctx, `
+        SELECT tenants.slug, domains.type
+          FROM domains
+          JOIN tenants ON tenants.id = domains.tenant_id
+         WHERE domains.domain = ?
+           AND domains.is_verified = TRUE
+           AND domains.deleted_at IS NULL
+         LIMIT 1`, host,
+    ).Scan(&result.TenantSlug, &result.Kind)
+    if errors.Is(err, sql.ErrNoRows) {
+        return tenancy.HostResolution{}, false, nil
+    }
+    return result, err == nil, err
+},
+```
+
+Adapt the placeholder to your database driver. The resolver should return
+`found=false` for an ordinary host and an error only when the lookup could not
+answer. A lookup failure produces HTTP 503; an unregistered host remains a
+404. Hosts under the configured application domain keep their existing
+platform, console, reserved-label and tenant-subdomain behavior, so a custom
+domain record cannot shadow those surfaces. `Identification.HostKind` carries
+the returned kind to your application, for example to distinguish a customer
+portal from a help center. The tenant is still loaded through the normal
+registry, and protected routes still require membership authorization.
+
 A zero `Config.Hostnames.AppDomain` is refused rather than defaulted: resolving
 every host to one surface because nobody configured a domain is not a sensible
 default.
