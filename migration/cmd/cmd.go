@@ -9,7 +9,7 @@ import (
 var MigrateCmd = &cobra.Command{
 	Use:     "migrate",
 	Short:   "DB Schema Migration Tool",
-	Version: "0.9.0",
+	Version: "0.9.1",
 }
 
 // Execute ..
