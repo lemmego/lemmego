@@ -1,6 +1,7 @@
 package tenancy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -134,6 +135,11 @@ func (i Identifier) IsZero() bool { return i.Kind == KindNone }
 type Identification struct {
 	Surface hostname.Surface
 
+	// HostKind is the application-defined kind returned when a custom host
+	// resolves to a tenant, such as "web_portal" or "help_center". It is
+	// empty for the configured app domain and its subdomains.
+	HostKind string
+
 	// Tenant is zero on the platform, console and marketing surfaces,
 	// unless a header named one.
 	Tenant Identifier
@@ -146,7 +152,26 @@ var (
 
 	// ErrBadIdentifier means a header was present but unusable.
 	ErrBadIdentifier = errors.New("tenancy: unusable tenant identifier")
+
+	// ErrHostResolverUnavailable means the configured custom-host resolver
+	// could not determine whether a host belongs to a tenant. A provider must
+	// answer 503 rather than turn a database failure into a misleading 404.
+	ErrHostResolverUnavailable = errors.New("tenancy: custom-host resolution is unavailable")
 )
+
+// HostResolution is the tenant label and optional application-defined kind
+// returned by a custom-host lookup. TenantSlug is resolved again through the
+// Registry, so lifecycle status and tenant data remain authoritative there.
+type HostResolution struct {
+	TenantSlug string
+	Kind       string
+}
+
+// HostResolver maps a canonical host to a tenant. Return found=false for an
+// ordinary host; return an error only when the resolver could not answer.
+// The host is normalized and has no port. Implementations should only resolve
+// verified, active custom-host records.
+type HostResolver func(ctx context.Context, canonicalHost string) (HostResolution, bool, error)
 
 // Identify reads the host and the headers and returns the one tenant this
 // request is about.
@@ -175,13 +200,56 @@ func Identify(r *http.Request, cfg Config) (Identification, error) {
 	if err != nil {
 		return Identification{}, err
 	}
+	return identifyHost(r, cfg, host, "")
+}
 
+// IdentifyWithHostResolver first gives an application's custom-host registry
+// the canonical host. A match is still treated as a host-selected tenant, so
+// tenant headers cannot override it and Scoped still performs membership
+// authorisation. Ordinary hosts use Identify's configured domain rules.
+func IdentifyWithHostResolver(r *http.Request, cfg Config, resolver HostResolver) (Identification, error) {
+	cfg = cfg.WithDefaults()
+	host, err := hostname.Normalize(r.Host)
+	if err != nil {
+		return Identification{}, err
+	}
+
+	// The configured app domain owns its surfaces and reserved labels. A
+	// customer-host record must never shadow the platform or console, or turn
+	// an unknown nested app subdomain into a tenant host.
+	configured, err := hostname.Normalize(cfg.Hostnames.AppDomain)
+	if err != nil {
+		return Identification{}, err
+	}
+	appDomainHost := host == configured || strings.HasSuffix(host, "."+configured)
+	if appDomainHost || resolver == nil {
+		return Identify(r, cfg)
+	}
+
+	resolved, found, err := resolver(r.Context(), host)
+	if err != nil {
+		return Identification{}, fmt.Errorf("%w: %w", ErrHostResolverUnavailable, err)
+	}
+	if !found {
+		return Identify(r, cfg)
+	}
+	if strings.TrimSpace(resolved.TenantSlug) == "" {
+		return Identification{}, fmt.Errorf("%w: custom host resolver returned an empty tenant slug", ErrBadIdentifier)
+	}
+
+	return identifyHost(r, cfg, hostname.Result{
+		Surface: hostname.SurfaceTenant,
+		Slug:    strings.ToLower(strings.TrimSpace(resolved.TenantSlug)),
+	}, resolved.Kind)
+}
+
+func identifyHost(r *http.Request, cfg Config, host hostname.Result, hostKind string) (Identification, error) {
 	header, err := identifierFromHeaders(r.Header, cfg)
 	if err != nil {
 		return Identification{}, err
 	}
 
-	result := Identification{Surface: host.Surface}
+	result := Identification{Surface: host.Surface, HostKind: hostKind}
 
 	if host.Surface == hostname.SurfaceTenant {
 		fromHost := Identifier{Kind: KindSlug, Value: host.Slug, Source: SourceHost}

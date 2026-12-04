@@ -65,6 +65,11 @@ type Provider struct {
 	// Registry resolves identifiers and memberships.
 	Registry tenancy.Registry
 
+	// HostResolver optionally maps verified custom hosts to tenant slugs.
+	// The registry still loads the tenant, checks its lifecycle state and
+	// authorises membership; this callback identifies the host only.
+	HostResolver tenancy.HostResolver
+
 	// DB is the handle tenant transactions are opened on.
 	DB *orm.DB
 
@@ -164,9 +169,13 @@ func (p *Provider) resolve() app.HTTPMiddleware {
 				}
 			}
 
-			identification, err := tenancy.Identify(r, p.Config)
+			identification, err := tenancy.IdentifyWithHostResolver(r, p.Config, p.HostResolver)
 			if err != nil {
 				switch {
+				case errors.Is(err, tenancy.ErrHostResolverUnavailable):
+					slog.ErrorContext(r.Context(), "tenancy: custom-host lookup failed",
+						"error", err, "host", r.Host)
+					http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 				case errors.Is(err, hostname.ErrUnknownHost), errors.Is(err, hostname.ErrReserved),
 					errors.Is(err, hostname.ErrMalformed):
 					// 404, and deliberately not logged at error level.

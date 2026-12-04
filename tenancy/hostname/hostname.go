@@ -107,7 +107,7 @@ func Resolve(rawHost string, cfg Config) (Result, error) {
 		return Result{}, fmt.Errorf("%w: no app domain configured", ErrMalformed)
 	}
 
-	host, err := normalise(rawHost)
+	host, err := Normalize(rawHost)
 	if err != nil {
 		return Result{}, err
 	}
@@ -153,9 +153,10 @@ func Resolve(rawHost string, cfg Config) (Result, error) {
 	return Result{Surface: SurfaceTenant, Slug: label}, nil
 }
 
-// normalise lowercases, strips the port and the root dot, and rejects
-// anything that is not a hostname.
-func normalise(rawHost string) (string, error) {
+// Normalize lowercases a host, strips its port and root dot, and rejects
+// anything that is not a hostname. Use it before looking up an exact custom
+// host in a database so ports and DNS case cannot create separate tenants.
+func Normalize(rawHost string) (string, error) {
 	host := strings.TrimSpace(rawHost)
 	if host == "" {
 		return "", fmt.Errorf("%w: empty", ErrMalformed)

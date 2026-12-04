@@ -120,6 +120,46 @@ rules always misses is a configured surface label: set `ConsoleLabel: "portal"`
 and `portal` must become unregistrable, because `Resolve` answers the surface
 before it considers a tenant at all.
 
+### Verified custom hosts
+
+An application that serves tenants on customer-owned domains can provide a
+host resolver. The callback receives a canonical host (lowercase, without a
+port) and returns a tenant slug only for a verified, live domain:
+
+```go
+&provider.Provider{
+    Config:   cfg,
+    Registry: store,
+    DB:       db,
+    HostResolver: func(ctx context.Context, host string) (tenancy.HostResolution, bool, error) {
+        var result tenancy.HostResolution
+        err := sqlDB.QueryRowContext(ctx, `
+            SELECT tenants.slug, domains.type
+              FROM domains
+              JOIN tenants ON tenants.id = domains.tenant_id
+             WHERE domains.domain = ?
+               AND domains.is_verified = TRUE
+               AND domains.deleted_at IS NULL`, host,
+        ).Scan(&result.TenantSlug, &result.Kind)
+        if errors.Is(err, sql.ErrNoRows) {
+            return tenancy.HostResolution{}, false, nil
+        }
+        return result, err == nil, err
+    },
+}
+```
+
+The configured application domain and all of its subdomains keep their
+platform, console, reserved-label and tenant-subdomain behavior; a custom-host
+record cannot shadow them. For other hosts, the provider resolves the slug
+through the normal registry, so tenant status is re-read and authentication
+still runs before membership is checked.
+`Identification.HostKind` carries the application's domain type into the
+request, for example `web_portal` or `help_center`. A lookup error answers 503;
+an unregistered host falls through to the ordinary host rules and answers 404.
+The callback owns any caching and invalidation policy because only the
+application knows when its domain records change.
+
 ## The extension: PostgreSQL row-level security
 
 `rls` emits and verifies PostgreSQL row-level security.
