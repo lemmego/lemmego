@@ -234,6 +234,12 @@ type Guards struct {
 	// authentication, the tenant transaction, whatever loads the set.
 	Middleware []app.Handler
 
+	// APIMiddleware is the host's API-specific security stack. A host can use
+	// it to require bearer credentials and API scopes without changing the
+	// browser/session middleware used by web routes. Modules that contribute
+	// API routes should fail closed when this stack is absent.
+	APIMiddleware []app.Handler
+
 	// RequireModule and RequirePermission are the two per-route guards. A
 	// module names its own module and its own permission codes, so the host
 	// supplies the mechanism and the module supplies the policy.

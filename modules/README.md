@@ -143,6 +143,10 @@ wants, and arbitrary, which is not what a reader wants — "Attendance,
 Payroll, Scheduling" puts the thing people open every morning third because
 of a letter. Zero everywhere keeps alphabetical order.
 
+Each `NavigationItem` may also carry an optional `Section` label and a
+UI-neutral `Icon` key. The host controls section ordering and maps the icon key
+to its own icon library; this package does not render or interpret either one.
+
 ## Vocabulary is not translation
 
 A `Term` is what *this tenant* calls a thing — one customer's "guard" is

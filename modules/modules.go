@@ -129,6 +129,13 @@ type NavigationItem struct {
 	// Label is what the reader sees; Href is where it goes.
 	Label string
 	Href  string
+	// Section is an optional host-visible grouping label. The host decides how
+	// to order and render sections; the plugin only declares the destination
+	// for its links.
+	Section string
+	// Icon is a UI-neutral icon key the consuming application can map to its
+	// icon library. It is optional so existing plugins remain compatible.
+	Icon string
 
 	// Permission names the ability a reader needs for this link to appear.
 	// Blank means the link is shown to anybody who can see the module at

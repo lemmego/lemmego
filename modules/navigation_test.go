@@ -87,7 +87,7 @@ func TestNavigationIsFilteredThreeWays(t *testing.T) {
 // be a link that disappears when the wrong feature is switched off.
 func TestNavigationStampsTheOwningModule(t *testing.T) {
 	registry := registry(t, withNav("scheduling",
-		modules.NavigationItem{Label: "Shifts", Href: "/shifts", Module: "payroll"}))
+		modules.NavigationItem{Label: "Shifts", Href: "/shifts", Section: "Scheduling", Icon: "calendar-clock", Module: "payroll"}))
 
 	items := registry.NavigationFor(modules.NewSet("scheduling"), nil)
 	if len(items) != 1 {
@@ -95,6 +95,12 @@ func TestNavigationStampsTheOwningModule(t *testing.T) {
 	}
 	if items[0].Module != "scheduling" {
 		t.Errorf("item claims module %q, want %q", items[0].Module, "scheduling")
+	}
+	if items[0].Icon != "calendar-clock" {
+		t.Errorf("item icon = %q, want %q", items[0].Icon, "calendar-clock")
+	}
+	if items[0].Section != "Scheduling" {
+		t.Errorf("item section = %q, want %q", items[0].Section, "Scheduling")
 	}
 }
 

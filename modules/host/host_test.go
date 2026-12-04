@@ -149,6 +149,42 @@ func TestEnabledIsFalseWhenNothingWasLoaded(t *testing.T) {
 // WithSet and SetFrom are the default path, and they have to agree — the
 // Options.SetOf hook exists for an application that keeps the set elsewhere,
 // not as the only way in.
+func TestHostCanSupplyDistinctWebAndAPIMiddleware(t *testing.T) {
+	var webCalls, apiCalls int
+	guards := host.Guards{
+		Middleware: []app.Handler{func(c app.Context) error {
+			webCalls++
+			return c.Next()
+		}},
+		APIMiddleware: []app.Handler{func(c app.Context) error {
+			apiCalls++
+			return c.Next()
+		}},
+	}
+	a := apptest.New(t, apptest.WithRoutes(func(a app.App) {
+		admin := a.Router().Group("/admin")
+		admin.UseBefore(guards.Middleware...)
+		admin.Get("/", func(c app.Context) error {
+			return c.JSON(app.M{"ok": true})
+		})
+		api := a.Router().Group("/api")
+		api.UseBefore(guards.APIMiddleware...)
+		api.Get("/", func(c app.Context) error {
+			return c.JSON(app.M{"ok": true})
+		})
+	}))
+
+	if response := a.Get("/admin").Send(); response.StatusCode != http.StatusOK {
+		t.Fatalf("web route answered %d, want 200", response.StatusCode)
+	}
+	if response := a.Get("/api").Send(); response.StatusCode != http.StatusOK {
+		t.Fatalf("API route answered %d, want 200", response.StatusCode)
+	}
+	if webCalls != 1 || apiCalls != 1 {
+		t.Fatalf("web middleware ran %d times and API middleware ran %d times, want one each", webCalls, apiCalls)
+	}
+}
+
 func TestWithSetAndSetFromAgree(t *testing.T) {
 	a := apptest.New(t, apptest.WithRoutes(func(a app.App) {
 		a.Router().Get("/names", func(c app.Context) error {
