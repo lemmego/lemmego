@@ -52,8 +52,12 @@ func init() {
 Config files are auto-loaded via a blank import in `cmd/app/main.go`:
 
 ```go
-import _ "github.com/lemmego/lemmego/internal/configs"
+// Assuming go.mod declares: module example.com/my-project
+import _ "example.com/my-project/internal/configs"
 ```
+
+Replace `example.com/my-project` with the module path declared in your own
+`go.mod`; `internal/configs` belongs to your application.
 
 ### Reading Configuration
 

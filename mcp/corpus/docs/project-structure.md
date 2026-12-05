@@ -131,7 +131,8 @@ func main() {
 Configuration files use `init()` functions, triggered by a blank import in `main.go`:
 
 ```go
-import _ "github.com/lemmego/lemmego/internal/configs"
+// Assuming go.mod declares: module example.com/my-project
+import _ "example.com/my-project/internal/configs"
 ```
 
 ### Convention-Based Routing
