@@ -1,0 +1,64 @@
+package cli
+
+import (
+	"runtime/debug"
+)
+
+// version is stamped at build time by the release workflow:
+//
+//	-ldflags "-X lemmego.org/cli.version=v1.2.3"
+//
+// Do not replace this with a literal. A hardcoded version is always valid, so
+// it goes stale without anything failing: the number simply stops matching
+// the binary, and no test can tell. The only reliable version is one the
+// build supplies.
+var version string
+
+// resolveVersion reports the version to print for `lemmego --version`.
+//
+// Three sources, in descending order of trust:
+//
+//  1. the ldflags stamp, which is what a released binary carries;
+//  2. the module version baked into the binary, which is what `go install
+//     lemmego.org/cli/cmd@v1.2.3` produces;
+//  3. "dev", plus the commit when the toolchain recorded one.
+//
+// Reporting "dev" for a local build is the point. It is less informative than
+// a number and far more useful, because it cannot be wrong.
+func resolveVersion() string {
+	if version != "" {
+		return version
+	}
+
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+
+	// (devel) is what the main module's version reads as for anything but
+	// `go install pkg@version` — a local build, or a release binary compiled
+	// from a checkout without the stamp.
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+
+	var revision, modified string
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value
+		}
+	}
+	if revision == "" {
+		return "dev"
+	}
+	if len(revision) > 12 {
+		revision = revision[:12]
+	}
+	if modified == "true" {
+		return "dev+" + revision + ".dirty"
+	}
+	return "dev+" + revision
+}

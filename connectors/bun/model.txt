@@ -1,0 +1,11 @@
+package {{.PackageName}}
+
+{{if .UsesTime}}import "time"
+{{end}}
+type {{.ModelName | toCamel}} struct {
+{{- range .Fields}}
+    {{.Name | toCamel}} {{.Type}} `json:"{{.Name | toSnake}}" bun:"{{.Name | toSnake}}{{if .Primary}},pk,autoincrement{{end}}{{if .Required}},notnull{{end}}{{if .Unique}},unique{{end}}"`
+{{- end}}
+}
+
+{{.Appendable}}

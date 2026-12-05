@@ -1,0 +1,38 @@
+/*
+  source("../") restricts class-name detection to resources/.
+
+  Tailwind v4 otherwise walks the whole project tree looking for class names,
+  and a Lemmego project accumulates files it has no reason to read: the file
+  cache driver writes one per entry under storage/, and a real application was
+  measured at 83,000 of them, 315MB. Scanning those cost **9.6 seconds on
+  every stylesheet build** — in development that is every time Vite
+  invalidates the module, so the document answered in 60ms and the browser
+  then sat on a render-blocking <link> for nine seconds. Narrowing the base
+  makes the same build 0.054s.
+
+  `@source not "../../storage"` does not fix it — measured at 11.1s — because
+  the exclusion filters what the walk returns rather than preventing the walk.
+
+  resources/ rather than resources/js, so a class written in a template under
+  resources/views is still found. If you keep classes somewhere else, add it:
+  `@source "../../somewhere";`.
+*/
+@import "tailwindcss" source("../");
+
+@layer components {
+  .input {
+    @apply block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6;
+  }
+
+  .btn-primary {
+    @apply flex w-full justify-center rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-semibold leading-6 text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600;
+  }
+
+  .label-primary {
+    @apply block text-sm font-medium leading-6 text-gray-900;
+  }
+
+  .link-primary {
+    @apply font-semibold text-indigo-600 hover:text-indigo-500;
+  }
+}

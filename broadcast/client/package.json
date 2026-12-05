@@ -1,0 +1,38 @@
+{
+  "name": "@lemmego/broadcast",
+  "version": "0.2.2",
+  "description": "Browser client for lemmego/broadcast: server-sent events and WebSocket behind one contract.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "broadcast.ts",
+    "useBroadcast.ts",
+    "useBroadcastVue.ts"
+  ],
+  "exports": {
+    ".": "./broadcast.ts",
+    "./react": "./useBroadcast.ts",
+    "./vue": "./useBroadcastVue.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "vue": ">=3.4"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.4.5",
+    "vue": "^3.5.21"
+  }
+}

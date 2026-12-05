@@ -1,0 +1,33 @@
+package {{.PackageName}}
+
+import "lemmego.org/api/app"
+
+func {{.Name | toCamel}}IndexHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}CreateHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}ShowHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}StoreHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}EditHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}UpdateHandler(ctx app.Context) error {
+  return nil
+}
+
+func {{.Name | toCamel}}DeleteHandler(ctx app.Context) error {
+  return nil
+}
+
+{{.Appendable}}

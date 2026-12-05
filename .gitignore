@@ -1,0 +1,13 @@
+# Go build outputs
+*.test
+*.out
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/

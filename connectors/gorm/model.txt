@@ -1,0 +1,11 @@
+package {{.PackageName}}
+
+{{if .UsesTime}}import "time"
+{{end}}
+type {{.ModelName | toCamel}} struct {
+{{- range .Fields}}
+    {{.Name | toCamel}} {{.Type}} `json:"{{.Name | toSnake}}" db:"{{.Name | toSnake}}"`
+{{- end}}
+}
+
+{{.Appendable}}
