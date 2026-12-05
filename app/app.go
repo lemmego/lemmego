@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -31,6 +32,7 @@ import (
 	"github.com/lemmego/api/shared"
 
 	"github.com/lemmego/migration/cmd"
+	"github.com/spf13/cobra"
 )
 
 // M is a convenience type for map[string]any, commonly used for JSON responses
@@ -56,6 +58,7 @@ type Bootstrapper interface {
 
 	// WithCommands registers CLI commands with the application
 	WithCommands(commands []Command) Bootstrapper
+	WithPreBootCommands(commands []Command) Bootstrapper
 
 	// WithMiddlewares registers global middleware that runs before route handlers
 	WithMiddlewares(middlewares []Handler) Bootstrapper
@@ -159,6 +162,7 @@ type application struct {
 	router            *httpRouter          // HTTP router for handling requests
 	routeCallbacks    []RouteCallback      // Route registration callbacks
 	commands          []Command            // CLI commands
+	preBootCommands   []Command            // CLI commands dispatched before providers boot
 	middleware        []Handler            // Application-level middleware
 	httpMiddleware    []HTTPMiddleware     // HTTP-level middleware
 	errMap            ErrMap               // Application-level middleware
@@ -231,11 +235,12 @@ func (a *application) WithProviders(providers []Provider) Bootstrapper {
 // It allows specifying configuration, commands, routes, and providers during
 // application initialization.
 type Options struct {
-	Config    config.M        // Configuration map
-	Commands  []Command       // CLI commands to register
-	Routes    []RouteCallback // Route registration callbacks
-	Providers []Provider      // Service providers to register
-	ErrMap    ErrMap          // Service providers to register
+	Config          config.M        // Configuration map
+	Commands        []Command       // CLI commands to register
+	PreBootCommands []Command       // CLI commands dispatched before providers boot
+	Routes          []RouteCallback // Route registration callbacks
+	Providers       []Provider      // Service providers to register
+	ErrMap          ErrMap          // Service providers to register
 }
 
 // OptFunc is a function that modifies Options during application configuration.
@@ -281,6 +286,12 @@ func WithCommands(commands []Command) OptFunc {
 	return func(opts *Options) {
 		opts.Commands = commands
 	}
+}
+
+// WithPreBootCommands registers commands that run before providers are booted.
+// These commands must not depend on provider-registered services.
+func WithPreBootCommands(commands []Command) OptFunc {
+	return func(opts *Options) { opts.PreBootCommands = commands }
 }
 
 // WithRoutes returns an OptFunc that registers route callbacks with the application.
@@ -329,6 +340,7 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 	if opts.Commands != nil && len(opts.Commands) > 0 {
 		i.commands = append(i.commands, opts.Commands...)
 	}
+	i.preBootCommands = append(i.preBootCommands, opts.PreBootCommands...)
 
 	if opts.Routes != nil {
 		i.routeCallbacks = append(i.routeCallbacks, opts.Routes...)
@@ -397,6 +409,11 @@ func (a *application) WithHTTPMiddlewares(httpMiddlewares []HTTPMiddleware) Boot
 // WithCommands registers the commands
 func (a *application) WithCommands(commands []Command) Bootstrapper {
 	a.commands = commands
+	return a
+}
+
+func (a *application) WithPreBootCommands(commands []Command) Bootstrapper {
+	a.preBootCommands = append(a.preBootCommands, commands...)
 	return a
 }
 
@@ -721,6 +738,13 @@ func (a *application) Run() {
 	if a.config.Get("app") == nil {
 		panic("app configuration is missing")
 	}
+	if a.RunningInConsole() && a.hasPreBootCommand(os.Args[1:]) {
+		if err := a.registerPreBootCommands(); err != nil {
+			slog.Error("pre-boot command failed", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 
 	// Quietening a command's logs is logger.Provider's job, not this one's.
 	//
@@ -775,6 +799,34 @@ func (a *application) Run() {
 	slog.Info(fmt.Sprintf("%s is running on port %d, Press Ctrl+C to close the server...", a.config.Get("app.name", "Lemmego"), a.config.Get("app.port", 3000)))
 	a.Dispatch(ServerStarted)
 	a.HandleSignals(srv)
+}
+
+func (a *application) hasPreBootCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, factory := range a.preBootCommands {
+		command := factory(a)
+		if command == nil {
+			continue
+		}
+		fields := strings.Fields(command.Use)
+		if len(fields) > 0 && fields[0] == args[0] {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *application) registerPreBootCommands() error {
+	root := &cobra.Command{Use: "fieldbubble", SilenceUsage: true}
+	for _, factory := range a.preBootCommands {
+		if command := factory(a); command != nil {
+			root.AddCommand(command)
+		}
+	}
+	root.SetArgs(os.Args[1:])
+	return root.Execute()
 }
 
 func (a *application) HandleSignals(srv *http.Server) {
