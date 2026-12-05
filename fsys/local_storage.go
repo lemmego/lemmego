@@ -3,7 +3,6 @@ package fsys
 import (
 	"fmt"
 	"io"
-	"log"
 	"mime/multipart"
 	"os"
 	"path"
@@ -247,8 +246,11 @@ func (ls *LocalStorage) Upload(file multipart.File, header *multipart.FileHeader
 		}
 	}
 
-	data, _ := io.ReadAll(file)
-	err := ls.Write(path.Join(dir, header.Filename), data)
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fmt.Errorf("could not read uploaded file: %w", err)
+	}
+	err = ls.Write(path.Join(dir, header.Filename), data)
 	if err != nil {
 		return nil, fmt.Errorf("could not write file: %w", err)
 	}
@@ -256,12 +258,7 @@ func (ls *LocalStorage) Upload(file multipart.File, header *multipart.FileHeader
 	if storedFile, err := ls.Open(path.Join(dir, header.Filename)); err != nil {
 		return nil, fmt.Errorf("could not open file: %w", err)
 	} else {
-		defer func() {
-			err := storedFile.Close()
-			if err != nil {
-				log.Println("Uploaded file could not be closed", "Error:", err)
-			}
-		}()
+		// The caller owns the returned descriptor and must close it.
 		return storedFile, nil
 	}
 }

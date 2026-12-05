@@ -1,5 +1,8 @@
 # Lemmego
 
+[![Coveralls](https://coveralls.io/repos/github/lemmego/lemmego/badge.svg?branch=main)](https://coveralls.io/github/lemmego/lemmego?branch=main)
+[![Codecov](https://codecov.io/gh/lemmego/lemmego/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/lemmego)
+
 Lemmego is a full-stack Go framework. Its Go packages live in one module,
 `lemmego.org`, so applications can import the parts they use without managing
 a separate module version for every package.

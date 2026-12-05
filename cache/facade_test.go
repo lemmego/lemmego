@@ -129,3 +129,48 @@ func TestFacadeTagsAreIsolated(t *testing.T) {
 		t.Fatalf("tagged read = %q, %v, %v", got, found, err)
 	}
 }
+
+func TestFacadeCoversTheRemainingTypedAndCounterOperations(t *testing.T) {
+	store := memory.New(memory.Config{Prefix: "test:"})
+	t.Cleanup(func() { _ = store.Close() })
+	cache.SetGlobal(cache.New(store))
+	t.Cleanup(func() { cache.SetGlobal(nil) })
+	ctx := context.Background()
+
+	if err := cache.PutForever(ctx, "permanent", "value"); err != nil {
+		t.Fatal(err)
+	}
+	values, err := cache.GetMany[string](ctx, []string{"permanent", "missing"})
+	if err != nil || values["permanent"] != "value" || len(values) != 1 {
+		t.Fatalf("GetMany() = %#v, %v", values, err)
+	}
+	if added, err := cache.Add(ctx, "one-time", 1, time.Minute); err != nil || !added {
+		t.Fatalf("first Add() = %v, %v", added, err)
+	}
+	if added, err := cache.Add(ctx, "one-time", 2, time.Minute); err != nil || added {
+		t.Fatalf("duplicate Add() = %v, %v", added, err)
+	}
+	if value, err := cache.RememberForever(ctx, "forever", func(context.Context) (string, error) {
+		return "computed", nil
+	}); err != nil || value != "computed" {
+		t.Fatalf("RememberForever() = %q, %v", value, err)
+	}
+	if value, found, err := cache.Pull[int](ctx, "one-time"); err != nil || !found || value != 1 {
+		t.Fatalf("Pull() = %d, %v, %v", value, found, err)
+	}
+	if found, err := cache.Has(ctx, "one-time"); err != nil || found {
+		t.Fatalf("Has() after Pull() = %v, %v", found, err)
+	}
+	if value, err := cache.Increment(ctx, "counter", 5); err != nil || value != 5 {
+		t.Fatalf("Increment() = %d, %v", value, err)
+	}
+	if value, err := cache.Decrement(ctx, "counter", 2); err != nil || value != 3 {
+		t.Fatalf("Decrement() = %d, %v", value, err)
+	}
+	if err := cache.Tags("group").Flush(ctx); err != nil {
+		t.Fatalf("tagged Flush() = %v", err)
+	}
+	if lock := cache.NewLock("facade", time.Minute); lock == nil {
+		t.Fatal("NewLock() returned nil")
+	}
+}

@@ -100,7 +100,7 @@ func checkFormToken(c app.Context, presented string) bool {
 // safe by construction, which is also the model Passport uses.
 func (p *Provider) showClients(c app.Context) error {
 	server, owner, err := p.managementContext(c)
-	if err != nil {
+	if err != nil || server == nil {
 		return err
 	}
 
@@ -160,7 +160,7 @@ func (p *Provider) renderClientsPage(c app.Context, server *Server, owner string
 // createClient registers a client owned by the signed-in user.
 func (p *Provider) createClient(c app.Context) error {
 	server, owner, err := p.managementContext(c)
-	if err != nil {
+	if err != nil || server == nil {
 		return err
 	}
 	if !checkFormToken(c, c.Request().PostFormValue("_oauth_form")) {
@@ -240,7 +240,7 @@ func (p *Provider) createClient(c app.Context) error {
 // issued to it.
 func (p *Provider) revokeClient(c app.Context) error {
 	server, owner, err := p.managementContext(c)
-	if err != nil {
+	if err != nil || server == nil {
 		return err
 	}
 	if !checkFormToken(c, c.Request().PostFormValue("_oauth_form")) {

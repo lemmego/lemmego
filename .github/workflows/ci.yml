@@ -25,6 +25,15 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       PGHOST: 127.0.0.1
       PGPORT: 5432
@@ -39,7 +48,7 @@ jobs:
       NOTIFY_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_OWNER_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_APP_DSN: postgres://lemmego_test_app:lemmego_test_app@127.0.0.1:5432/postgres?sslmode=disable
-      MONGODB_TEST_URL: mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=250ms
+      MONGODB_TEST_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=500
       REDIS_TEST_URL: redis://127.0.0.1:1
     steps:
       - uses: actions/checkout@v4
@@ -64,4 +73,34 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test -race -count=1 ./...
+        # GPa adapter examples are compile-checked by `go test ./...`, but are
+        # standalone sample programs rather than library packages with runtime
+        # tests. Keep them out of the library coverage denominator.
+        run: |
+          coverpkg=$(go list ./... | grep -v '^lemmego.org/gpa/examples/' | paste -sd, -)
+          if ! go test -race -count=1 -covermode=atomic -coverpkg="$coverpkg" -coverprofile=coverage.out ./... > /tmp/lemmego-test.log 2>&1; then
+            cat /tmp/lemmego-test.log
+            exit 1
+          fi
+          echo "All packages passed. Coverage profile generated."
+      - name: Upload coverage to Coveralls
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: coverallsapp/github-action@v2
+        env:
+          COVERALLS_REPO_TOKEN: ${{ secrets.COVERALLS_REPO_TOKEN }}
+        with:
+          file: coverage.out
+          format: golang
+      - name: Upload coverage to Codecov
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: codecov/codecov-action@v5
+        with:
+          files: coverage.out
+          disable_search: true
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Check total coverage
+        run: |
+          coverage=$(go tool cover -func=coverage.out | awk '$1 == "total:" { gsub("%", "", $3); print $3 }')
+          echo "Total statement coverage: ${coverage}%"
+          awk -v coverage="$coverage" 'BEGIN { if (coverage < 80) exit 1 }'

@@ -3,6 +3,7 @@ package gpabun
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 	"github.com/uptrace/bun/extra/bundebug"
+	"github.com/uptrace/bun/schema"
 	"lemmego.org/gpa"
 )
 
@@ -647,7 +649,10 @@ func (r *Repository[T]) DropTable(ctx context.Context) error {
 // CreateIndex creates a database index on the specified fields
 func (r *Repository[T]) CreateIndex(ctx context.Context, fields []string, unique bool) error {
 	var entity T
-	query := r.db.NewCreateIndex().Model(&entity)
+	identity := reflect.TypeOf(entity).PkgPath() + ":" + reflect.TypeOf(entity).Name() + ":" + strings.Join(fields, "\x00")
+	sum := sha256.Sum256([]byte(identity))
+	indexName := fmt.Sprintf("idx_%s_%x", strings.ToLower(reflect.TypeOf(entity).Name()), sum[:6])
+	query := r.db.NewCreateIndex().Model(&entity).IndexExpr("?", schema.Ident(indexName))
 	if unique {
 		query = query.Unique()
 	}

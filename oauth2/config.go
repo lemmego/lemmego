@@ -252,7 +252,8 @@ func applyDuration(section config.M, key string, into *time.Duration) error {
 	case time.Duration:
 		*into = value
 	case string:
-		if strings.TrimSpace(value) == "" {
+		value = strings.TrimSpace(value)
+		if value == "" {
 			return nil
 		}
 		parsed, err := time.ParseDuration(value)
