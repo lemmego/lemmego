@@ -22,7 +22,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
           goarch: ${{ matrix.goarch }}
-          project_path: "./cmd"
+          project_path: "./cli/cmd"
           binary_name: "lemmego"
           compress_assets: 'OFF'
           # Stamp the tag into the binary. Without this the version has to be
