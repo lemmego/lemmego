@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/migration"
 
 	// Imported HERE, in a test file, and deliberately not in sqlite.go.

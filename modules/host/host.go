@@ -17,7 +17,7 @@
 //
 // So a Plugin declares only its Module, and each further contribution is an
 // OPTIONAL interface that the owning concern declares in its own package and
-// type-asserts for. That is the idiom api/app already uses for its seven
+// type-asserts for. That is the idiom app already uses for its seven
 // provider interfaces, and it has the properties the struct did not: this
 // package imports nothing it does not own, a new kind of contribution is
 // purely additive, and a module that contributes nothing but routes
@@ -47,7 +47,7 @@ import (
 	"context"
 	"fmt"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 
 	"lemmego.org/modules"
 )

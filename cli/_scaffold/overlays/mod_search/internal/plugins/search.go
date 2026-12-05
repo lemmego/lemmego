@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/lemmego/lemmego/internal/searchable"
-	"lemmego.org/api/app"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/db"
 	"lemmego.org/search"
 	searchprovider "lemmego.org/search/provider"
 

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/migration"
 
 	// In a test file, never in libsql.go, for the reason sqlite.go records at

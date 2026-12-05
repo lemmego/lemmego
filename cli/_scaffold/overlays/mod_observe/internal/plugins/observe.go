@@ -3,8 +3,8 @@ package plugins
 import (
 	"crypto/subtle"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/observe"
 	observeprovider "lemmego.org/observe/provider"
 )

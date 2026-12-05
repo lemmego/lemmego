@@ -86,9 +86,9 @@ func TestTheMiddlewareCorrelatesEverythingUnderOneRequest(t *testing.T) {
 
 // TestFlushAndHijackSurviveTheWrapper.
 //
-// This framework has paid for this twice. api/middleware's responseRecorder
+// This framework has paid for this twice. middleware's responseRecorder
 // promoted only three methods, so every event stream answered 500 "streaming
-// not supported"; and api/app's tracing writer had a hand-written Hijack with
+// not supported"; and app's tracing writer had a hand-written Hijack with
 // the wrong signature, so it never satisfied http.Hijacker at all under a
 // comment claiming it did.
 func TestFlushAndHijackSurviveTheWrapper(t *testing.T) {

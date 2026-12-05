@@ -171,7 +171,7 @@ the JWKS, so tokens it signed keep verifying until they expire.
 ## Persistence
 
 The store is written against `database/sql` and a dialect, resolved through
-`api/db`:
+`db`:
 
 ```go
 conn, ok := db.Resolve(a)      // whichever ORM opened the connection

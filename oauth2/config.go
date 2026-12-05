@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // RevocationMode says how much work each authenticated request does to find

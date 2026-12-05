@@ -1,8 +1,8 @@
 package plugins
 
 import (
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	mediaprovider "lemmego.org/media/provider"
 )
 

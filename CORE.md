@@ -1,0 +1,267 @@
+# Lemmego Core
+
+[![Go Reference](https://pkg.go.dev/badge/lemmego.org/app.svg)](https://pkg.go.dev/lemmego.org/app)
+[![Coverage Status](https://coveralls.io/repos/github/lemmego/lemmego/badge.svg?branch=main)](https://coveralls.io/github/lemmego/lemmego?branch=main)
+[![codecov](https://codecov.io/gh/lemmego/lemmego/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/lemmego)
+
+The core of [Lemmego](https://lemmego.org), a full-stack web framework for Go:
+routing, a request context, middleware, sessions, validation, configuration, a
+service container and the provider system every other module arrives through.
+
+> ⚠️ Pre-1.0 and under active development. Minor versions may change public
+> APIs.
+
+You rarely add this by hand — `lemmego new` generates a project that already
+depends on it. Full documentation is at
+[lemmego.org/docs](https://lemmego.org/docs).
+
+## A handler
+
+```go
+import "lemmego.org/app"
+
+func Show(c app.Context) error {
+    id := c.Param("id")
+
+    post, err := repos.Post(c.App()).FindByID(c.RequestContext(), id)
+    if err != nil {
+        return c.NotFound(err)
+    }
+
+    return c.JSON(app.M{"post": post})
+}
+```
+
+A handler is `func(c app.Context) error`. One value carries everything about
+the request and every way of replying, and returning an error is how you hand
+a failure to the framework's error mapping rather than writing a response for
+it.
+
+You answer **once**. Pick the reply that fits and return it.
+
+## Partial-update inputs
+
+Use `req.Optional[T]` when an update must distinguish a field that was omitted
+from one explicitly set to `null`. `Present` is false for an omitted field;
+`Present` and `Null` are true for JSON `null`; otherwise `Value` holds the
+decoded value. Form fields use the same presence tracking, with an empty field
+represented as a present empty value.
+
+```go
+type UpdatePostInput struct {
+    Description req.Optional[string] `json:"description" form:"description"`
+}
+
+func (i *UpdatePostInput) Validate(c app.Context) error {
+    v := c.Validator()
+    if i.Description.Present && !i.Description.Null {
+        v.Field("description", i.Description.Value).Max(5000)
+    }
+    return v.Validate()
+}
+```
+
+An omitted field can leave stored data untouched, while an explicit JSON
+`null` can clear it. `Optional` is for request inputs; map it to the app's
+domain update semantics before persisting.
+
+## Routing
+
+```go
+func WebRoutes(a app.App) {
+    r := a.Router()
+
+    r.Get("/", handlers.Home)
+    r.Post("/posts", handlers.Store)
+
+    admin := r.Group("/admin")
+    admin.UseBefore(auth.Protected, middleware.AdminOnly)
+    admin.Get("/users", handlers.Users)
+}
+```
+
+A group is a path prefix and a list of middleware, stamped onto each route as
+you register it — so `UseBefore` on thirty admin routes is one line instead of
+thirty, and once your routes are registered there is no group left at all.
+
+`a.Router().Routes()` reports the whole table, which is what
+`lemmego/mcp`'s `list-routes` reads.
+
+## Binding the HTTP server
+
+Set `app.host` and `app.port` in configuration to choose the listener address.
+An empty host listens on all interfaces; `net.JoinHostPort` formatting keeps
+IPv6 addresses valid.
+
+```go
+config.Set("app", config.M{
+    "host": "127.0.0.1",
+    "port": 1490,
+})
+```
+
+## The service container
+
+```go
+return boot.Register(mailer) // inside Provide
+mailer, ok := c.Services().Lookup[*mail.Mailer]() // inside a handler
+```
+
+Keyed by type, so there is nothing to name and nothing to spell wrong.
+
+**`MustGet` panics when the service is absent.** Use it only for a required
+dependency whose absence means the application is misconfigured. For an
+optional service, use `Lookup` and handle the missing case. When startup
+requires a service, use `Require` and return its error from `Provide`.
+
+## Providers
+
+A provider is a unit of setup. It receives a `ProviderContext` at boot and registers fully constructed
+services. The context gives access to configuration and services already
+registered by earlier providers.
+
+```go
+type MyProvider struct{}
+
+func (p *MyProvider) Provide(a *app.ProviderContext) error {
+    return a.Register(NewThing(a.Config()))
+}
+```
+
+```go
+// bootstrap/providers.go
+func LoadProviders() []app.Provider {
+    return []app.Provider{
+        &logger.Provider{},
+        &ormconnector.Provider{},
+        &session.Provider{},
+        &fs.Provider{},
+    }
+}
+```
+
+**Call `Boot()` before serving requests. Startup runs once. If startup fails,
+providers that have started are shut down in reverse order, including the
+provider that returned the error. Call `Shutdown(ctx)` to stop the application
+explicitly; `Run()` drains active HTTP requests before shutdown.
+
+The order is load-bearing.** A provider that borrows the application's
+database connection has to come after the connector that registered it, and a
+provider that finds nothing registered does not usually fail loudly — it
+derives its own, and then you have two connections and one of them ignoring
+your configuration. The session provider's `database` driver takes its dialect
+from your registered connection, so it has to come after the connector too.
+
+Implement more interfaces to contribute more:
+
+| Interface | Contributes |
+|---|---|
+| `Provider` | `Provide(*ProviderContext) error` — the one everything implements |
+| `RouteProvider` | `AddRoutes() RouteCallback` |
+| `MiddlewareProvider` | `AddMiddlewares() []Handler` |
+| `CommandProvider` | `AddCommands() []Command` |
+| `PublishableProvider` | `AddPublishables() []*Publishable` — files copied into the project, such as a migration |
+| `ShutdownProvider` | `Shutdown(ctx) error` |
+| `ErrMapProvider` | `AddErrMap() ErrMap` — how an error becomes a response |
+
+A module ships its migration as a publishable rather than creating tables at
+boot, so the schema is yours to read, edit, roll back and find in
+`schema_migrations`.
+
+## Middleware
+
+```go
+func AdminOnly(c app.Context) error {
+    user, ok := auth.UserAs[*models.User](c)
+    if !ok || !user.IsStaff {
+        return c.Forbidden(errors.New("staff only"))
+    }
+    return c.Next()
+}
+```
+
+Middleware is an ordinary `app.Handler`. Call `c.Next()` to continue, or
+return a response to stop the request there.
+
+`UseBefore` and `UseAfter` on the router or a group apply it to a set of
+routes; passing it to the route itself applies it to one.
+
+**`UseBefore` prepends**, so middleware registered that way runs ahead of the
+middleware listed on an individual route. If a shell or layout middleware
+reads the current user, it will see a signed-out request on a signed-in one
+unless the authentication middleware ran first — resolve the user lazily in
+that case.
+
+## The packages
+
+| Package | What it holds |
+|---|---|
+| `app` | the application, the router, `Context`, the container, health checks, events |
+| `config` | environment-based configuration; `MustEnv` and the `config.M` map |
+| `req` | binding and validating input — JSON, URL-encoded, multipart |
+| `res` | rendering templates |
+| `db` | connection management, plus the `Unique` and `Exists` validation rules |
+| `session` | sessions over scs, with `memory`, `file`, `redis` and `database` drivers |
+| `middleware` | request logging, recovery, CSRF, tracing |
+| `encryption` | symmetric encryption over your `APP_KEY` |
+| `logger` | the provider that owns `slog.SetDefault`, over [`lemmego/log`](https://lemmego.org/log) |
+| `fs`, `providers/fs` | storage disks over [`lemmego/fsys`](https://lemmego.org/fsys) |
+| `event` | the untyped in-process event emitter |
+| `utils` | small helpers, including `Bcrypt` |
+
+### Two notes on `config`
+
+`config.MustEnv` treats a variable that is **present and empty** as a
+decision, and **panics** on a value it cannot parse. So a stray `FOO=` line in
+a production `.env` chooses the empty value rather than your default, and a
+typo in a number takes the process down before anything can log why. Read the
+variable directly where "absent" and "empty" should mean the same thing.
+
+### One note on events
+
+`app.Dispatch`/`app.On` is **untyped and synchronous on the calling
+goroutine**, and a listener's error is logged rather than returned. It is
+right for observability — a counter, a log line — and wrong for slow work.
+Enqueue a job instead.
+
+## Health checks
+
+```go
+a.GetHealthChecker().RegisterCheck("database", app.HealthCheck{
+    Name:      "database",
+    CheckFunc: checkDB,
+    Critical:  true,
+})
+```
+
+`app/health.go` supplies the checker and
+`HealthCheckHandler`, `LivenessHandler` and `ReadinessHandler` — but it
+registers **no routes**. Your application mounts them, which a scaffolded
+project does at `/health`, `/livez` and `/readyz`.
+
+`RegisterDefaultChecks` covers the filesystem and the session store only, so a
+database check is yours to add. Register a check as critical only when your
+site is useless without it: a readiness probe that fails on something
+non-essential pulls every instance out of rotation for a site that still
+serves pages.
+
+## Testing
+
+```bash
+go test ./...
+GOWORK=off go test ./...   # as a published module
+```
+
+For testing an application built on this, use
+[`lemmego/apptest`](https://lemmego.org/apptest), which boots the real
+application against a scratch Postgres schema.
+
+## Contributing
+
+Pull requests are welcome. For major changes, please open an issue first to
+discuss what you would like to change, and please update tests as
+appropriate.
+
+## License
+
+[MIT](https://choosealicense.com/licenses/mit/)

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 )
 
 type emptyInput struct{}

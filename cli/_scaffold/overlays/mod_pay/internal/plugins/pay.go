@@ -2,9 +2,9 @@ package plugins
 
 import (
 	"github.com/lemmego/lemmego/internal/billing"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/pay"
 	paystripe "lemmego.org/pay/stripe"
 )

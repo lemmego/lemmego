@@ -3,8 +3,8 @@ package plugins
 import (
 	"fmt"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/broadcast"
 	redisbus "lemmego.org/broadcast/bus/redis"
 	broadcastprovider "lemmego.org/broadcast/provider"

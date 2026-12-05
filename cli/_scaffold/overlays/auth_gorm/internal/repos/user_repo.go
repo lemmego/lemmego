@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/lemmego/lemmego/internal/models"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

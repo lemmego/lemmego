@@ -1,7 +1,7 @@
 package configs
 
 import (
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func init() {

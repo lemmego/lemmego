@@ -4,7 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // Every App gets its own cache namespace, unless WithSharedCache says

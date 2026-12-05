@@ -1,8 +1,8 @@
 // Package provider wires a notifier into an application.
 //
 // It is a subpackage rather than part of notify, and that is the whole point:
-// importing api/app pulls in api's own dependency closure — a Postgres driver
-// among them, through api/db — so a root package that offered the provider
+// importing app pulls in api's own dependency closure — a Postgres driver
+// among them, through db — so a root package that offered the provider
 // would charge every consumer for it. lemmego/log's 289 modules were the same
 // mistake. The root package is standard library only, and a test holds that
 // line; everything that needs the container lives here.
@@ -14,7 +14,7 @@ import (
 	"io"
 	"log/slog"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/notify"
 )
 

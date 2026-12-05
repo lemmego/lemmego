@@ -1,11 +1,11 @@
 // Package provider wires search into a Lemmego application.
 //
 // It is a subpackage rather than part of search, for the reason lemmego/log's
-// 289 modules recorded: importing api/app pulls in api's whole dependency
+// 289 modules recorded: importing app pulls in api's whole dependency
 // closure, so a root package that offered the provider would charge every
 // consumer for it. search's root is the standard library and nothing else,
 // and deps_test.go asserts both halves of that — this package does reach
-// api/app, and the root does not.
+// app, and the root does not.
 //
 //	bootstrap/providers.go
 //
@@ -24,8 +24,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 
 	"lemmego.org/search"
 )
@@ -177,7 +177,7 @@ func (p *Provider) resolveConfig(a app.App) *search.Config {
 	// by a configuration file that does not mention it — and read directly
 	// rather than through config.MustEnv, which treats a present-and-empty
 	// variable as a decision and panics on a value it cannot parse. Both of
-	// those have bitten this framework: api/logger and mail each worked
+	// those have bitten this framework: logger and mail each worked
 	// around them, and `SEARCH_ENGINE=` choosing nothing would be a boot
 	// failure explained by nothing.
 	if v, ok := block["engine"].(string); ok && v != "" {

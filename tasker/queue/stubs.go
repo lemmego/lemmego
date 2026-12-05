@@ -5,7 +5,7 @@ const ConfigStub = `package configs
 import (
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func init() {

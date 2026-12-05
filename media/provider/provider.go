@@ -1,7 +1,7 @@
 // Package provider wires a [media.Manager] into a lemmego application.
 //
-// It lives in a subpackage for the reason lemmego/log recorded: api/app
-// reaches api/db and therefore a SQL driver, so a root package that offered
+// It lives in a subpackage for the reason lemmego/log recorded: app
+// reaches db and therefore a SQL driver, so a root package that offered
 // the provider would charge every consumer for the framework in order to
 // resize an image. The root imports the standard library and
 // golang.org/x/image, and a test asserts it.
@@ -14,7 +14,7 @@ import (
 	"os"
 	"strconv"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/fsys"
 
 	"lemmego.org/media"
@@ -48,7 +48,7 @@ var (
 	// discovered: lemmego/fsys.FS satisfies media.Store with no adapter, so
 	// an application hands over the disk it already has and the root package
 	// never imports fsys. This assertion belongs here because the provider
-	// already depends on fsys through api/app, and the root must not.
+	// already depends on fsys through app, and the root must not.
 	_ media.Store = (fsys.FS)(nil)
 )
 
@@ -94,7 +94,7 @@ func (p *Provider) store(a app.App) (media.Store, error) {
 	manager := a.FileSystem()
 	if manager == nil {
 		return nil, errors.New("media: the application has no FileSystem, so " +
-			"there is no disk to write renditions to — register api/providers/fs " +
+			"there is no disk to write renditions to — register providers/fs " +
 			"before this provider, or set StoreFor")
 	}
 

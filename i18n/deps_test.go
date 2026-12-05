@@ -14,9 +14,9 @@ import (
 // consumer importing only the core inherited 289 modules for a package that
 // formats text. Moving the provider out took it to 2.
 //
-// Here the specific temptation is api/app. A translator is read from a
+// Here the specific temptation is app. A translator is read from a
 // request, so declaring From(c app.Context) in this package reads as the
-// obvious design — and api/app reaches api/db and therefore a SQL driver, so
+// obvious design — and app reaches db and therefore a SQL driver, so
 // that one line would charge a worker rendering a mail subject for a Postgres
 // driver. The second temptation is lemmego/inertia, which would charge the
 // same worker for gonertia and cannot even be satisfied from inside api:
@@ -62,7 +62,7 @@ func TestTheRootIsTheStandardLibraryPlusXText(t *testing.T) {
 		if strings.Contains(first, ".") {
 			t.Errorf("the root package depends on %s.\n"+
 				"Only the standard library, golang.org/x/text/language and "+
-				"golang.org/x/text/feature/plural belong here. If it is api/app, it "+
+				"golang.org/x/text/feature/plural belong here. If it is app, it "+
 				"belongs in i18n/provider. If it is lemmego/inertia, it belongs in "+
 				"i18n/i18ninertia — and it cannot live in api at all, because inertia "+
 				"requires api.", dep)
@@ -104,8 +104,8 @@ func dependencies(t *testing.T, pkg string) []string {
 // non-standard packages whatever the module file says.
 func TestTheProviderIsWhereTheApiDependencyLives(t *testing.T) {
 	deps := dependencies(t, "./provider")
-	if !slices.Contains(deps, "lemmego.org/api/app") {
-		t.Error("i18n/provider does not depend on api/app, so either the provider is " +
+	if !slices.Contains(deps, "lemmego.org/app") {
+		t.Error("i18n/provider does not depend on app, so either the provider is " +
 			"not wired to the container or this test is in the wrong place")
 	}
 
@@ -137,7 +137,7 @@ func TestTheDeniedListIsNotVacuous(t *testing.T) {
 //
 // lemmego/inertia requires lemmego/api, so the Inertia half of this feature
 // could never have lived inside api — that edge only goes one way, which is
-// why the provider is here rather than at api/providers/i18n. Having paid for
+// why the provider is here rather than at providers/i18n. Having paid for
 // the split, the cost has to stay where it was put: the root and the provider
 // must not reach inertia or gonertia, so a worker rendering a mail subject
 // links neither.
@@ -153,9 +153,9 @@ func TestOnlyI18nInertiaReachesInertia(t *testing.T) {
 	}
 
 	// gonertia is denied for the root alone, and the asymmetry is a finding
-	// about api rather than a concession here: api/app imports gonertia
+	// about api rather than a concession here: app imports gonertia
 	// directly, in app.go and context.go, so it is already among the core's
-	// 257 packages and anything importing api/app inherits it. Denying it to
+	// 257 packages and anything importing app inherits it. Denying it to
 	// the provider would be denying api's own dependency. The root imports no
 	// api, so there it is a real line.
 	for _, dep := range dependencies(t, ".") {

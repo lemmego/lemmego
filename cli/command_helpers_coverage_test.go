@@ -157,7 +157,7 @@ func TestPureCommandDecisions(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cmd", "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/api/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !isLemmegoProject() {
@@ -280,7 +280,7 @@ func TestBuildCommandRunsExpectedSteps(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cmd", "app", "resources", "js"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/api/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "resources", "js"), 0o755); err != nil {
@@ -338,7 +338,7 @@ func TestRunCommandForwardsApplicationArguments(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cmd", "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/api/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -471,7 +471,7 @@ func TestResolveProjectPathsUsesProjectOutputAndFallbacks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cmd", "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/api/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cmd", "app", "main.go"), []byte("package main\n\nimport \"lemmego.org/app\"\n\nvar _ app.Context\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(root, "bin")

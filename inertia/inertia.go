@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/romsar/gonertia/v3"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 const ViteHotPath = "./public/hot"

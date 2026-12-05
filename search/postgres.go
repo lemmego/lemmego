@@ -261,7 +261,7 @@ func (p *Postgres) MultiSearch(ctx context.Context, reqs []SearchRequest) ([]Sea
 
 // Compile-time proof that this engine satisfies the contract. This is the
 // class of bug a declaration cannot get wrong, and it is exactly what the
-// Hijack signature in api/app/tracing.go needed and did not have.
+// Hijack signature in app/tracing.go needed and did not have.
 var (
 	_ Engine   = (*Postgres)(nil)
 	_ Searcher = (*Postgres)(nil)

@@ -1,7 +1,7 @@
 package bootstrap
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"github.com/lemmego/lemmego/internal/routes"
 )
 

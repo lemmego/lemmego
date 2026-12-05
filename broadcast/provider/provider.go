@@ -1,7 +1,7 @@
 // Package provider wires broadcast into a Lemmego application.
 //
 // It is a subpackage rather than part of broadcast, for the reason
-// lemmego/log's 289 modules recorded: importing api/app pulls in api's own
+// lemmego/log's 289 modules recorded: importing app pulls in api's own
 // dependency closure, so a root package that offered the provider would
 // charge every consumer for it — including lemmego/notify, which wants
 // nothing but the Event type. cache put its provider in its root and
@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 
 	"lemmego.org/broadcast"

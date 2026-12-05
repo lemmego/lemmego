@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 )
 
 // SQLStore persists protocol state in the application's database.

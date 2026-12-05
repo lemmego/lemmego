@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // The scaffold default is file, not memory: the CLI and the server are

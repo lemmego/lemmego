@@ -18,7 +18,7 @@ import (
 	"net/http"
 
 	gonertia "github.com/romsar/gonertia/v3"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/i18n"
 	"lemmego.org/inertia"
 )

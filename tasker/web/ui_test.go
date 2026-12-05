@@ -177,7 +177,7 @@ func TestTheStreamWorksBehindAWrappingWriter(t *testing.T) {
 	srv := httptest.NewServer(wrapped)
 	defer srv.Close()
 
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/events", nil)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestTheStreamSaysSomethingImmediately(t *testing.T) {
 	defer srv.Close()
 
 	started := time.Now()
-	res, err := http.Get(srv.URL + "/api/events")
+	res, err := http.Get(srv.URL + "/events")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestAFailedStatsReadDoesNotDropTheStream(t *testing.T) {
 	srv := httptest.NewServer(openServer(t, broken))
 	defer srv.Close()
 
-	res, err := http.Get(srv.URL + "/api/events")
+	res, err := http.Get(srv.URL + "/events")
 	if err != nil {
 		t.Fatal(err)
 	}

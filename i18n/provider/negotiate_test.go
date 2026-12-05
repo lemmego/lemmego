@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/i18n"
 	"lemmego.org/i18n/provider"
 )
@@ -298,7 +298,7 @@ func TestTheLocaleReachesMailsOwnSeam(t *testing.T) {
 	}
 }
 
-// TestTheCatalogueIsFoundFromASubdirectory is api/config's findEnvFile
+// TestTheCatalogueIsFoundFromASubdirectory is config's findEnvFile
 // lesson, applied to the one other thing this framework reads from a relative
 // path at boot.
 //

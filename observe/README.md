@@ -141,7 +141,7 @@ func LoadHTTPMiddlewares() []app.HTTPMiddleware {
 }
 ```
 
-What you get back is the stack. `api/middleware.Recoverer` delegates to chi's,
+What you get back is the stack. `middleware.Recoverer` delegates to chi's,
 which prints the stack to stderr through its own pretty-printer — not through
 slog, so no log watcher sees it, and not into any store, so by the time
 somebody asks what happened the only copy has scrolled. observe could see the

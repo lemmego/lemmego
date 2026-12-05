@@ -81,7 +81,7 @@ why the list and the types live together where a reviewer sees both.
 | Channel | Package | Needs |
 |---|---|---|
 | `database` | `notify/channel/database` | a `Store`; stdlib only |
-| `database` (SQL) | `notify/channel/database/sqlstore` | an `api/db.Connection` |
+| `database` (SQL) | `notify/channel/database/sqlstore` | an `db.Connection` |
 | `mail` | `notify/channel/mail` | a `*mail.Mailer` |
 | `broadcast` | `notify/channel/broadcast` | a four-primitive `Publisher` |
 

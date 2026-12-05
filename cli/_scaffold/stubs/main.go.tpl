@@ -4,9 +4,9 @@ import (
 	"log"
 	"os"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/res"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/res"
 	"github.com/lemmego/lemmego/bootstrap"
 	_ "github.com/lemmego/lemmego/internal/configs"
 	_ "github.com/lemmego/lemmego/internal/migrations"

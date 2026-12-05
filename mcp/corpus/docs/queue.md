@@ -247,7 +247,7 @@ All endpoints are mounted under `/tasker/`, and every one of them is behind
 | `POST` | `/tasker/api/queues/{queue}/resume` | Resume a queue |
 | `GET` | `/tasker/api/workers` | Connected nodes |
 | `GET` | `/tasker/api/metrics/jobs` | Per-job-type metrics |
-| `GET` | `/tasker/api/events` | SSE real-time stream |
+| `GET` | `/tasker/events` | SSE real-time stream |
 | `POST` | `/tasker/api/prune` | Prune old jobs |
 
 ## Configuration

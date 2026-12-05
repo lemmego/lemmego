@@ -2,8 +2,8 @@ package plugins
 
 import (
 	"github.com/lemmego/lemmego/internal/models"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/auth"
 	"lemmego.org/oauth2"
 )

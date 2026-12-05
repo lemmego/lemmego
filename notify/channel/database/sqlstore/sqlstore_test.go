@@ -8,7 +8,7 @@ import (
 
 	_ "github.com/glebarez/go-sqlite"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/notify/channel/database"
 	"lemmego.org/notify/channel/database/sqlstore"
 )

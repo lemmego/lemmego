@@ -133,7 +133,7 @@ func MyHandler(c app.Context) error {
 Render Go HTML templates using the `res` package:
 
 ```go
-import "lemmego.org/api/res"
+import "lemmego.org/res"
 
 func MyHandler(c app.Context) error {
     tmpl := res.NewTemplate(c, "index.page.gohtml")

@@ -3,7 +3,7 @@ package templ
 import (
 	"github.com/a-h/templ"
 	"io"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"net/http"
 )
 

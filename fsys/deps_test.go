@@ -9,7 +9,7 @@ import (
 // TestTheRootIsTheStandardLibraryOnly pins the whole point of the driver
 // subpackages.
 //
-// This package is imported by api/fs, api/providers/fs and media/provider,
+// This package is imported by fs, providers/fs and media/provider,
 // and through them by every application built on the framework. While the S3
 // and GCS drivers lived here, all of them linked both cloud SDKs whether or
 // not they had ever seen a bucket: measured on a trivial program, importing

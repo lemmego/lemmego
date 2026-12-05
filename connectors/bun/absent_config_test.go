@@ -3,7 +3,7 @@ package bunconnector
 import (
 	"testing"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // The scaffold writes no options key for the mysql or pgsql connections, and

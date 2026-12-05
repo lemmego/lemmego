@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/cache"
 )

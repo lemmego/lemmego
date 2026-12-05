@@ -8,7 +8,7 @@ import (
 
 	_ "github.com/lib/pq"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 )
 
 // SQLite proves the logic; Postgres proves the SQL. Only this test exercises

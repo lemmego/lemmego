@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/cli"
 	"lemmego.org/fsys"
 

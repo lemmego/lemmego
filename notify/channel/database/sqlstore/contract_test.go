@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/notify/channel/database"
 	"lemmego.org/notify/channel/database/sqlstore"
 	"lemmego.org/notify/channel/database/storetest"

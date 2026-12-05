@@ -3,7 +3,7 @@ package routes
 import (
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/ratelimit"
 )
 

@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 	"lemmego.org/notify/channel/database/sqlstore"
 )

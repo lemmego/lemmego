@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // checkContext carries everything Check reads: the request, its headers, the

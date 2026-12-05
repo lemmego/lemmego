@@ -5,7 +5,7 @@ import (
 	"strconv"
 
 	"github.com/lemmego/lemmego/internal/searchable"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/search"
 )
 

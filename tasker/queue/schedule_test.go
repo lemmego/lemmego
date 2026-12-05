@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/scheduler"
 )

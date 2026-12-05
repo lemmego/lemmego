@@ -3,14 +3,14 @@ package provider_test
 import (
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/i18n"
 )
 
-// This package is the only one that imports both api/app and lemmego/i18n,
+// This package is the only one that imports both app and lemmego/i18n,
 // which makes it the only place these two can be compared.
 //
-// They hold the same English twice on purpose: api/app keeps a Go map so a
+// They hold the same English twice on purpose: app keeps a Go map so a
 // validator reads as sentences with no translator registered and no i18n in
 // go.mod, and i18n embeds the JSON so a translator can override one message
 // and keep the rest. The duplication is what keeps api from depending on
@@ -20,24 +20,24 @@ import (
 func TestEveryBuiltinKeyIsInTheCatalogue(t *testing.T) {
 	builtin := app.BuiltinValidationMessages()
 	if len(builtin) < 40 {
-		t.Fatalf("api/app has %d built-in messages, which is too few to be the real "+
+		t.Fatalf("app has %d built-in messages, which is too few to be the real "+
 			"set — this test is not reading what it thinks it is", len(builtin))
 	}
 
 	for key, want := range builtin {
 		text, forms, ok := i18n.BuiltinMessage(key)
 		if !ok {
-			t.Errorf("api/app has %q and i18n's catalogue does not, so an application "+
+			t.Errorf("app has %q and i18n's catalogue does not, so an application "+
 				"that publishes the catalogue loses that message", key)
 			continue
 		}
 		if forms != nil {
 			t.Errorf("%q is a plural message in i18n's catalogue and a plain string in "+
-				"api/app, so the two cannot render the same sentence", key)
+				"app, so the two cannot render the same sentence", key)
 			continue
 		}
 		if text != want {
-			t.Errorf("%q differs:\n  api/app: %q\n  i18n:    %q", key, want, text)
+			t.Errorf("%q differs:\n  app: %q\n  i18n:    %q", key, want, text)
 		}
 	}
 }
@@ -52,7 +52,7 @@ func TestEveryCatalogueKeyTheValidatorNeedsIsInApi(t *testing.T) {
 			continue
 		}
 		if _, ok := builtin[key]; !ok {
-			t.Errorf("i18n's catalogue has %q and api/app's floor does not, so an "+
+			t.Errorf("i18n's catalogue has %q and app's floor does not, so an "+
 				"application with no translator registered would see the raw key", key)
 		}
 	}
@@ -67,7 +67,7 @@ func isApiGroup(key string) bool {
 	return false
 }
 
-// TestTheTwoSubstitutersAgree drives api/app's copy and i18n's over the same
+// TestTheTwoSubstitutersAgree drives app's copy and i18n's over the same
 // adversarial table.
 //
 // Both implement the same two rules — longest placeholder first, and never
@@ -115,7 +115,7 @@ func TestTheTwoSubstitutersAgree(t *testing.T) {
 			fromApi := app.Interpolate(tc.text, tc.repl)
 
 			if fromApi != fromI18n {
-				t.Errorf("the two substituters disagree on %q:\n  api/app: %q\n  i18n:    %q",
+				t.Errorf("the two substituters disagree on %q:\n  app: %q\n  i18n:    %q",
 					tc.text, fromApi, fromI18n)
 			}
 		})
@@ -123,7 +123,7 @@ func TestTheTwoSubstitutersAgree(t *testing.T) {
 }
 
 // TestTheCatalogueCoversTheHttpStatuses pairs with the sentinels in
-// api/app/errors.go, which are never themselves localised.
+// app/errors.go, which are never themselves localised.
 func TestTheCatalogueCoversTheHttpStatuses(t *testing.T) {
 	for _, status := range []string{"400", "401", "403", "404", "405", "419", "422", "500"} {
 		key := "http." + status

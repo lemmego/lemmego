@@ -94,7 +94,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET "+s.p("/api/metrics/jobs"), s.handleJobMetrics)
 	s.mux.HandleFunc("GET "+s.p("/api/metrics/queues"), s.handleQueueMetrics)
 	s.mux.HandleFunc("POST "+s.p("/api/prune"), s.handlePrune)
-	s.mux.HandleFunc("GET "+s.p("/api/events"), s.handleEvents)
+	s.mux.HandleFunc("GET "+s.p("/events"), s.handleEvents)
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -419,7 +419,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// The server's write deadline is not the stream's. api/app sets one on
+	// The server's write deadline is not the stream's. app sets one on
 	// http.Server, so without clearing it the connection dies partway through
 	// and the browser reconnects in a loop; a stream owns its own lifetime.
 	// Best-effort: a writer that cannot do this still works, it just ends at

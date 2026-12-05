@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"

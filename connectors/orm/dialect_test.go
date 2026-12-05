@@ -3,7 +3,7 @@ package ormconnector
 import (
 	"testing"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 )
 

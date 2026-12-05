@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/authz"
 	"lemmego.org/observe"

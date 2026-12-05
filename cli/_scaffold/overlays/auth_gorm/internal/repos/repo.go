@@ -3,7 +3,7 @@ package repos
 import (
 	"gorm.io/gorm"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 func getDB(a app.App) *gorm.DB {

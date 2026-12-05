@@ -10,7 +10,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/lemmego/lemmego/internal/models"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

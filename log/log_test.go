@@ -361,7 +361,7 @@ func (c *capturing) count() int {
 // Only ChannelStack built a Fanout before, so there was nowhere to add a
 // handler on the channels most deployments actually use — and a consumer
 // would have reached around with a second slog.SetDefault, which breaks the
-// single-owner rule this package and api/logger are both built on.
+// single-owner rule this package and logger are both built on.
 func TestExtraHandlersReceiveEveryChannel(t *testing.T) {
 	for _, channel := range []string{
 		ChannelConsole, ChannelJSON, ChannelFile, ChannelStack,

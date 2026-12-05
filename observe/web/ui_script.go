@@ -463,7 +463,7 @@ function openEntry(id){
 }
 
 function openRequest(id){
-  fetch('api/requests/'+encodeURIComponent(id))
+  fetch('requests/'+encodeURIComponent(id))
     .then(function(r){ return r.json(); })
     .then(function(body){
       var entries = (body.data || []).slice().reverse();  /* oldest first: a request is a sequence */

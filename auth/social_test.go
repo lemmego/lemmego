@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"errors"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"strings"
 	"testing"
 )

@@ -1,7 +1,7 @@
 package repos
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/orm"
 )
 

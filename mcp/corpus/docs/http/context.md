@@ -236,7 +236,7 @@ c.Write([]byte("raw data"))
 ### Go Templates
 
 ```go
-import "lemmego.org/api/res"
+import "lemmego.org/res"
 
 tmpl := res.NewTemplate(c, "index.page.gohtml")
 tmpl = tmpl.WithData(map[string]any{"title": "Hello"})

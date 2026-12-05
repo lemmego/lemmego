@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"reflect"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // UserLoader turns the identifier a verified credential carries into the

@@ -71,7 +71,7 @@ sidebar:
 
 | Module | Path | Description |
 |--------|------|-------------|
-| `api` | `lemmego.org/api` | Core framework |
+| `api` | `lemmego.org` | Core framework |
 | `auth` | `lemmego.org/auth` | Authentication |
 | `cli` | `lemmego.org/cli` | CLI tool |
 | `fsys` | `lemmego.org/fsys` | File system abstraction |

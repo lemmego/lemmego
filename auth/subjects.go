@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 
 	"lemmego.org/auth/subject"
 )

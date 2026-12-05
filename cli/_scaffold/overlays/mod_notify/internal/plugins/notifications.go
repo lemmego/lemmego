@@ -3,8 +3,8 @@ package plugins
 import (
 	"fmt"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/db"
 	"lemmego.org/notify"
 	dbchan "lemmego.org/notify/channel/database"
 	"lemmego.org/notify/channel/database/sqlstore"

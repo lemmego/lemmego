@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // materialiseRouteTable makes the routing table readable from a CLI command.

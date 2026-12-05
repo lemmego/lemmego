@@ -4,7 +4,7 @@ package configs
 // project scaffolded by the CLI and one that ran
 // `lemmego publish --tags=search-config` get the same file.
 
-import "lemmego.org/api/config"
+import "lemmego.org/config"
 
 func init() {
 	config.Set("search", config.M{

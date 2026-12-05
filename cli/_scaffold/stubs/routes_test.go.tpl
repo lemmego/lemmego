@@ -3,7 +3,7 @@ package routes_test
 import (
 	"testing"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/apptest"
 
 	"{{.ModuleName}}/bootstrap"

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"sync"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 )
 
 // Provider wires the OAuth2 authorization server into the application

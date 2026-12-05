@@ -12,7 +12,7 @@ import (
 	"time"
 
 	mysql "github.com/go-sql-driver/mysql"
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 type Config struct {

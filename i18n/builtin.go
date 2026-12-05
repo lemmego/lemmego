@@ -17,7 +17,7 @@ var builtinFS embed.FS
 // A module's provider hands these to the publishing machinery so that
 // `lemmego run publish --tags=i18n` writes them into resources/lang for
 // editing — which is what Laravel's lang:publish does, and needs no new
-// command here because api/app/publish.go already refuses to overwrite a file
+// command here because app/publish.go already refuses to overwrite a file
 // somebody has edited.
 func Builtin() fs.FS {
 	sub, err := fs.Sub(builtinFS, "catalog")

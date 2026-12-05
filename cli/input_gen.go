@@ -34,7 +34,7 @@ type InputConfig struct {
 }
 
 // HasUnique reports whether any field needs a uniqueness check, so the
-// template imports api/db only when it will use it. An unused import does not
+// template imports db only when it will use it. An unused import does not
 // compile, so importing it unconditionally would emit a file that does not
 // build.
 func (c InputConfig) HasUnique() bool {
@@ -76,7 +76,7 @@ func (ig *InputGenerator) Generate(appendable ...[]byte) error {
 		"PackageName": packageName,
 		"InputName":   ig.name,
 		"Fields":      ig.fields,
-		// The template imports api/db only when a field needs a uniqueness
+		// The template imports db only when a field needs a uniqueness
 		// check, because an unused import does not compile.
 		"HasUnique": InputConfig{Fields: ig.fields}.HasUnique(),
 	}

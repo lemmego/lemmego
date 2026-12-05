@@ -265,7 +265,7 @@ must then send the `X-CSRF-Token` header matching the `tasker_csrf` cookie.
 | `GET` | `/tasker/api/workers` | Connected nodes |
 | `GET` | `/tasker/api/metrics/jobs` | Per-job-type metrics |
 | `GET` | `/tasker/api/metrics/queues` | Per-queue metrics |
-| `GET` | `/tasker/api/events` | SSE real-time events |
+| `GET` | `/tasker/events` | SSE real-time events |
 | `POST` | `/tasker/api/prune` | Prune old jobs |
 
 ## CLI Commands

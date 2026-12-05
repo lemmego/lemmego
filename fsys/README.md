@@ -16,9 +16,9 @@ url, err := disk.GetUrl("uploads/report.pdf")
 ```
 
 In a Lemmego application you rarely construct one of these yourself.
-`api/providers/fs` builds them from your configured disks, and
+`providers/fs` builds them from your configured disks, and
 `c.App().FileSystem().Disk(name)` hands you an `app.Disk` — the same eleven
-methods, declared in `api/app` so the core does not link the cloud SDKs.
+methods, declared in `app` so the core does not link the cloud SDKs.
 Reach for the constructors directly in a test, a CLI command, or a program
 that is not a Lemmego application.
 
@@ -60,8 +60,8 @@ store, err := s3.New(bucket, region, accessKey, secretKey, baseEndpoint)
 store, err := gcs.New(projectID, bucket, serviceAccountKey)
 ```
 
-**Why the split.** This package is imported by `api/fs`,
-`api/providers/fs` and `media/provider`, and through them by every
+**Why the split.** This package is imported by `fs`,
+`providers/fs` and `media/provider`, and through them by every
 application on the framework. While S3 and GCS lived in the root, all of them
 linked both cloud SDKs whether or not they had ever seen a bucket. Measured on
 a trivial program, importing this package was the difference between 58

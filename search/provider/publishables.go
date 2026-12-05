@@ -3,8 +3,8 @@ package provider
 import (
 	"path/filepath"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/utils"
+	"lemmego.org/app"
+	"lemmego.org/utils"
 )
 
 // TagConfig is what `lemmego run publish --tags` selects this module's
@@ -12,7 +12,7 @@ import (
 //
 // Namespaced, because --tags is a hard selector: `lemmego run publish
 // --tags=config` would sweep in every other module that ever publishes one,
-// and api/app/publish.go errors on a tag nothing offers — so a bare name is
+// and app/publish.go errors on a tag nothing offers — so a bare name is
 // both too wide and unverifiable.
 const TagConfig = "search-config"
 

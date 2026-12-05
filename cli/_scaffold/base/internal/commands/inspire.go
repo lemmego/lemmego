@@ -3,7 +3,7 @@ package commands
 import (
 	"fmt"
 	"github.com/spf13/cobra"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"math/rand"
 	"time"
 )

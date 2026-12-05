@@ -3,7 +3,7 @@ package mail
 import (
 	"fmt"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/queue"
 )

@@ -3,9 +3,9 @@ package bootstrap
 import (
 	"net/http"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/res"
-	"lemmego.org/api/shared"
+	"lemmego.org/app"
+	"lemmego.org/res"
+	"lemmego.org/shared"
 )
 
 // isInertia reports whether the request came from Inertia, which requires an

@@ -14,7 +14,7 @@
 // boot without database credentials, so the step printed "Generating app key"
 // and then panicked, and every new project started life with no key at all.
 //
-// So: standard library only, no api/app, and a dependency test that keeps it
+// So: standard library only, no app, and a dependency test that keeps it
 // that way.
 package install
 

@@ -33,7 +33,7 @@ import (
 	"sync"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // Version is reported to the client in the server handshake.

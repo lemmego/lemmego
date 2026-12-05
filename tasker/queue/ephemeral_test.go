@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // A queue on an in-memory database accepts jobs and loses every one of them on

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/cache"
 	_ "lemmego.org/cache/store/file"
 )

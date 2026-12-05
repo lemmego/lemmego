@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

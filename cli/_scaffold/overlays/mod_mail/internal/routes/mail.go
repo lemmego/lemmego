@@ -3,8 +3,8 @@ package routes
 import (
 	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/lemmego/internal/mailables"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/mail"
 )
 

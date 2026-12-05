@@ -162,7 +162,7 @@ type Options struct {
 	// They are folded in for every channel, not only stack. There is no other
 	// way to add one: Logger.Handler is read-only, and wrapping it afterwards
 	// with a second slog.SetDefault would break the single-owner rule that
-	// this package and api/logger are both built on.
+	// this package and logger are both built on.
 	//
 	// An Extra handler is held to the same contract as any other: Handle is
 	// given a cloned record, so retaining its attrs past the call means

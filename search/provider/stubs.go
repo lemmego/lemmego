@@ -10,7 +10,7 @@ package provider
 // the engine name.
 const ConfigStub = `package configs
 
-import "lemmego.org/api/config"
+import "lemmego.org/config"
 
 func init() {
 	config.Set("search", config.M{

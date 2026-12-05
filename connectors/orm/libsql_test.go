@@ -3,7 +3,7 @@ package ormconnector
 import (
 	"testing"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 	"lemmego.org/orm"
 )
@@ -107,7 +107,7 @@ func TestParseDialectKnowsLibSQL(t *testing.T) {
 }
 
 // migration duplicates db.ParseDialect's alias table, because api requires
-// migration and importing api/db there would be a cycle. This module imports
+// migration and importing db there would be a cycle. This module imports
 // both, so it is where the duplication is kept honest.
 func TestMigrationAndParseDialectAgreeOnEverySpelling(t *testing.T) {
 	for _, spelling := range []string{

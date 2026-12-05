@@ -5,7 +5,7 @@ import (
 
 	"github.com/lemmego/lemmego/internal/notifications"
 	"github.com/lemmego/lemmego/internal/plugins"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/notify"
 	dbchan "lemmego.org/notify/channel/database"
 )

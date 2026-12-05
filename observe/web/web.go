@@ -91,7 +91,7 @@ func (s *Server) p(path string) string { return s.prefix + path }
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+s.p("/"), s.handleDashboard)
 	s.mux.HandleFunc("GET "+s.p("/api/entries"), s.handleEntries)
-	s.mux.HandleFunc("GET "+s.p("/api/requests/{id}"), s.handleRequest)
+	s.mux.HandleFunc("GET "+s.p("/requests/{id}"), s.handleRequest)
 	s.mux.HandleFunc("GET "+s.p("/api/entries/{id}"), s.handleEntry)
 	s.mux.HandleFunc("GET "+s.p("/api/stats"), s.handleStats)
 	s.mux.HandleFunc("GET "+s.p("/api/tail"), s.handleTail)

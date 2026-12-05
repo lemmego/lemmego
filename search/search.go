@@ -71,7 +71,7 @@
 // This package is the standard library and nothing else. An engine needing a
 // client library lives in its own package, registered from an init and
 // reached through search/engines, the way database/sql drivers are;
-// search/provider is where the api/app dependency lives. deps_test.go asserts
+// search/provider is where the app dependency lives. deps_test.go asserts
 // both halves.
 package search
 

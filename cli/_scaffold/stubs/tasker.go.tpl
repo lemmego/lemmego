@@ -4,7 +4,7 @@ import (
 	"os"
 	"time"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func init() {

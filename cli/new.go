@@ -171,9 +171,9 @@ func generateAppKey(dirPath string) {
 	fmt.Println("> Generating app key...")
 
 	// Thirty-two random bytes, base64 encoded — the same thing
-	// api/utils.GenerateKey produces. Reimplemented over the standard library
+	// utils.GenerateKey produces. Reimplemented over the standard library
 	// rather than imported, because the CLI does not depend on the framework
-	// and should not start: api/app reaches 300 packages, and this is four
+	// and should not start: app reaches 300 packages, and this is four
 	// lines of crypto/rand.
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -217,7 +217,7 @@ func generateOAuthKeys(dirPath string) {
 	//
 	// Reimplemented over the standard library rather than calling
 	// oauth2.WriteKey, because the CLI does not depend on the framework and
-	// should not start: oauth2 reaches api/app, and this is crypto/rsa,
+	// should not start: oauth2 reaches app, and this is crypto/rsa,
 	// crypto/x509 and encoding/pem.
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

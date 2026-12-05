@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"lemmego.org/api/utils"
+	"lemmego.org/utils"
 )
 
 type User struct {

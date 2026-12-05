@@ -27,7 +27,7 @@ import (
 // DefaultTable is where entries live. Override it with [WithTable].
 const DefaultTable = "observe_entries"
 
-// Dialect names a SQL flavour. The spellings match lemmego/api/db's, so a
+// Dialect names a SQL flavour. The spellings match lemmego/db's, so a
 // caller can pass one straight through.
 type Dialect string
 

@@ -1,7 +1,7 @@
 package inputs
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 type LoginInput struct {

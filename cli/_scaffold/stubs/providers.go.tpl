@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	{{- end}}
-	"lemmego.org/api/app"
-	"lemmego.org/api/logger"
-	"lemmego.org/api/providers/fs"
-	"lemmego.org/api/providers/session"
+	"lemmego.org/app"
+	"lemmego.org/logger"
+	"lemmego.org/providers/fs"
+	"lemmego.org/providers/session"
 {{- if .HasDatabase}}
 	// The database/sql driver, for its side effect. Registering one is the
 	// application's choice: migration, queue and ormconnector used to import
@@ -33,10 +33,10 @@ import (
 	_ "lemmego.org/fsys/s3"
 	{{- end}}
 	{{- if and .UseMCP (not .EnableAuth)}}
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	{{- end}}
 	{{- if .EnableAuth}}
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/auth"
 	{{- if .HasQueue}}
 	"github.com/lemmego/lemmego/internal/models"

@@ -3,7 +3,7 @@ package authz
 import (
 	"errors"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

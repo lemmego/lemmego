@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	apidb "lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	apidb "lemmego.org/db"
 	"lemmego.org/auth"
 	"lemmego.org/orm"
 	"lemmego.org/tenancy"

@@ -376,9 +376,9 @@ func TestScaffoldProjectSQLiteCreated(t *testing.T) {
 
 func TestVersionLookup(t *testing.T) {
 	td := templateData{versions: map[string]string{
-		"lemmego.org/api": "v0.1.26",
+		"lemmego.org": "v0.1.26",
 	}}
-	v := td.Version("lemmego.org/api")
+	v := td.Version("lemmego.org")
 	if v != "v0.1.26" {
 		t.Errorf("expected v0.1.26, got %s", v)
 	}

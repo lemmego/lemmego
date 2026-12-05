@@ -16,7 +16,7 @@ import (
 // repository has the same guard in notify and media for the same reason.
 //
 // It also keeps the package importable by lemmego/cli, which deliberately
-// keeps api/app out of its graph: that package alone reaches several hundred
+// keeps app out of its graph: that package alone reaches several hundred
 // dependencies.
 func TestInstallerDoesNotDependOnTheFramework(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
@@ -25,8 +25,8 @@ func TestInstallerDoesNotDependOnTheFramework(t *testing.T) {
 	}
 
 	forbidden := []string{
-		"lemmego.org/api/app",
-		"lemmego.org/api/config",
+		"lemmego.org/app",
+		"lemmego.org/config",
 		"github.com/modelcontextprotocol/go-sdk",
 		"github.com/spf13/cobra",
 	}

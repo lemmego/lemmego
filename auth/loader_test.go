@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // A deleted account is an ordinary event, not a fault. It is a 401, and the

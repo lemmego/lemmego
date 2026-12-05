@@ -14,7 +14,7 @@ two ways to log the same thing, and library code calls `slog` whatever an
 application prefers — so half the lines in a file would come from the facade
 nobody chose.
 
-`lemmego/log` plus the `api/logger` provider is **the one owner of
+`lemmego/log` plus the `logger` provider is **the one owner of
 `slog.SetDefault`**. Calling `slog.SetDefault` anywhere else in an application
 takes the configured handler away, and the symptom is formatting that silently
 reverts.
@@ -61,7 +61,7 @@ This module depends on nothing outside the standard library, and that is load
 bearing: every other package wants to import a logger, framework modules
 included. If it needed `app.Provider` it would drag the framework's whole
 dependency tree into a package whose job is formatting text. So do not add a
-framework import here — put anything that needs `app.App` in `api/logger`.
+framework import here — put anything that needs `app.App` in `logger`.
 
 ## Reading logs back
 

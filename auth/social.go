@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"strings"
 )
 

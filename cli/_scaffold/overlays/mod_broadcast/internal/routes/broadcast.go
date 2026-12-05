@@ -3,7 +3,7 @@ package routes
 import (
 	"fmt"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/broadcast"
 	broadcastprovider "lemmego.org/broadcast/provider"
 )

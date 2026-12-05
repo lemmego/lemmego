@@ -182,7 +182,7 @@ scaffolded project whose database credentials are not filled in cannot boot.
 Which is exactly when you are wiring up your editor.
 
 So `mcp/install` is a separate package importing **only the standard
-library** — no `api/app`, no MCP SDK, no cobra — which is what lets
+library** — no `app`, no MCP SDK, no cobra — which is what lets
 `lemmego/cli` import it without pulling the framework into a CLI that keeps it
 out. `install/deps_test.go` measures that rather than trusting it.
 

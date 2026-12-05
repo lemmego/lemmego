@@ -30,14 +30,14 @@ build can leave out of the binary entirely.
 |---|---|---|
 | `modules` | **standard library only** | `Module`, `Registry`, `Set`, `Term`, the dependency graph, navigation filtering |
 | `modules/store` | `orm` | per-tenant enablement, settings and term overrides, plus the DDL |
-| `modules/host` | `api/app` | `Plugin`, `Contributors`, `RequireModule`, `Guards` |
+| `modules/host` | `app` | `Plugin`, `Contributors`, `RequireModule`, `Guards` |
 
 The split is enforced by `deps_test.go` in **both** directions — the root
 reaches nothing outside the standard library, the store reaches the ORM and
 not the framework, the host seam reaches the framework and not the ORM — and
 it is measured rather than intended because the application this came from
 had exactly this coupling and nobody saw it. One 1.1 KB file declared the
-plugin interface, imported `api/app` for it, and thereby dragged a web server
+plugin interface, imported `app` for it, and thereby dragged a web server
 into the registry *and* into the two packages that imported the registry. An
 import added in the wrong file is invisible until somebody profiles a binary.
 
@@ -57,7 +57,7 @@ or not.
 
 So a `Plugin` declares only its `Module()`, and each further contribution is
 an **optional interface the owning concern declares in its own package** and
-type-asserts for — the idiom `api/app` already uses for its seven provider
+type-asserts for — the idiom `app` already uses for its seven provider
 interfaces.
 
 ```go

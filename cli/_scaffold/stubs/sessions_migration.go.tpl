@@ -17,7 +17,7 @@ func init() {
 // The sessions table, for SESSION_DRIVER=database.
 //
 // Written as raw SQL rather than through the schema builder because the schema
-// is not this project's to choose: api/providers/session hands the connection
+// is not this project's to choose: providers/session hands the connection
 // to one of the scs SQL stores, and each issues fixed SQL against fixed column
 // names and types. The builder would produce the house conventions — an id,
 // timestamps — and a table the store cannot query.

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	{{end}}
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func init() {

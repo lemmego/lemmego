@@ -26,7 +26,7 @@ const exampleGoMod = `module example.com/app
 go 1.27
 
 require (
-	lemmego.org/api v0.7.0
+	lemmego.org v0.7.0
 	lemmego.org/apptest v0.2.5
 	lemmego.org/inertia v0.2.4
 	lemmego.org/migration v0.5.1
@@ -190,7 +190,7 @@ func TestSkillsFollowTheProjectsModules(t *testing.T) {
 }
 
 func TestSkillsAreNotWrittenForAbsentModules(t *testing.T) {
-	dir := project(t, "module example.com/app\n\ngo 1.27\n\nrequire lemmego.org/api v0.7.0\n")
+	dir := project(t, "module example.com/app\n\ngo 1.27\n\nrequire lemmego.org v0.7.0\n")
 
 	if _, err := install.Run(install.Options{
 		Dir:    dir,

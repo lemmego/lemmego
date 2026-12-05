@@ -10,7 +10,7 @@ sidebar:
 
 ## When to use it
 
-Reach for `api/db` when you are writing a package that needs its own tables —
+Reach for `db` when you are writing a package that needs its own tables —
 a queue, an OAuth2 server, a session store — and cannot know which SQL layer
 the application chose.
 
@@ -28,7 +28,7 @@ different database from the rest of the application.
 ## The seam
 
 ```go
-import "lemmego.org/api/db"
+import "lemmego.org/db"
 
 conn, ok := db.Resolve(a)
 if !ok {

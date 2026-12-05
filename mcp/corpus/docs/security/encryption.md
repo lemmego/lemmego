@@ -43,7 +43,7 @@ This replaces the `APP_KEY` value in your `.env` file with a new 32-byte random 
 ## Basic Usage
 
 ```go
-import "lemmego.org/api/encryption"
+import "lemmego.org/encryption"
 ```
 
 ### Encrypt

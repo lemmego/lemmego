@@ -27,7 +27,7 @@ func TestInputTemplateUsesARuleThatExists(t *testing.T) {
 	stub := inputStub
 
 	// vField has no Unique method and never has. The rule it needs lives in
-	// api/db, reached through vField.Check.
+	// db, reached through vField.Check.
 	if strings.Contains(stub, ").Unique(") {
 		t.Error("input.txt generates .Unique(...), which does not exist on vField")
 	}
@@ -43,10 +43,10 @@ func TestInputTemplateUsesARuleThatExists(t *testing.T) {
 	if !strings.Contains(stub, "v.Err()") {
 		t.Error("input.txt does not check Validator.Err, so a failed lookup is reported as a taken value")
 	}
-	// api/db must be imported only when it is used; an unused import does not
+	// db must be imported only when it is used; an unused import does not
 	// compile.
 	if !strings.Contains(stub, "{{- if .HasUnique}}") {
-		t.Error("input.txt imports api/db unconditionally, which does not compile for an input with no unique field")
+		t.Error("input.txt imports db unconditionally, which does not compile for an input with no unique field")
 	}
 }
 

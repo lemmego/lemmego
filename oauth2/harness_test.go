@@ -2,7 +2,7 @@ package oauth2
 
 import (
 	"crypto/rsa"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"net/url"
 	"sync"
 	"testing"

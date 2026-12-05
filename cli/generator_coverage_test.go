@@ -82,7 +82,7 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	}}).Generate(); err != nil {
 		t.Fatal(err)
 	}
-	if got := assertGoSource(t, "generated/inputs/user_input.go"); !strings.Contains(got, "multipart.FileHeader") || !strings.Contains(got, "api/db") {
+	if got := assertGoSource(t, "generated/inputs/user_input.go"); !strings.Contains(got, "multipart.FileHeader") || !strings.Contains(got, "db") {
 		t.Fatalf("input output missing conditional imports: %s", got)
 	}
 

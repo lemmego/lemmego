@@ -35,7 +35,7 @@ framework modules included. If it needed a web framework for an
   and that is the direction that should exist: the framework should use the
   logger.
 
-So the lifecycle wiring lives outside this module, in `api/logger`. You do not
+So the lifecycle wiring lives outside this module, in `logger`. You do not
 need to write it — register `&logger.Provider{}` and set the `LOG_*`
 variables. It is about twenty lines if you ever want your own: read
 configuration, honour "running in console", call `SetDefault` once.

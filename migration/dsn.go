@@ -15,8 +15,8 @@ var (
 // dialectAliases maps the driver names people write in configuration onto the
 // three dialects this module generates DDL for.
 //
-// It duplicates api/db.ParseDialect on purpose: api requires this module, so
-// importing api/db here would be a cycle. ormconnector imports both and pins
+// It duplicates db.ParseDialect on purpose: api requires this module, so
+// importing db here would be a cycle. ormconnector imports both and pins
 // the two vocabularies together with a test, which is the arrangement that
 // keeps the duplication honest.
 //

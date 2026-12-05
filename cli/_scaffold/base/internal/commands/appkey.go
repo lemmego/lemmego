@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/api/app"
-	"lemmego.org/api/utils"
+	"lemmego.org/app"
+	"lemmego.org/utils"
 )
 
 var AppKeyCommand = func(a app.App) *cobra.Command {

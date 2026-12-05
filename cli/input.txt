@@ -8,9 +8,9 @@ import (
       {{- break}}
       {{- end}}
     {{- end}}
-    "lemmego.org/api/app"
+    "lemmego.org/app"
     {{- if .HasUnique}}
-    "lemmego.org/api/db"
+    "lemmego.org/db"
     {{- end}}
 )
 

@@ -6,9 +6,9 @@ import (
 
 	"github.com/lemmego/lemmego/internal/billing"
 	"github.com/lemmego/lemmego/internal/inputs"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/pay"
 )
 

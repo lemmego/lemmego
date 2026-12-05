@@ -10,7 +10,7 @@ import (
 //
 // It is measured rather than intended because the application this code came
 // from had exactly this coupling and nobody saw it: one 1.1 KB file declared
-// the plugin interface, imported api/app for it, and thereby dragged the
+// the plugin interface, imported app for it, and thereby dragged the
 // whole framework into the registry — and into the two packages that
 // imported the registry, neither of which had any business linking a web
 // server. An import added in the wrong file is invisible until somebody
@@ -29,14 +29,14 @@ func TestTheRootPackageIsStandardLibraryOnly(t *testing.T) {
 }
 
 // The store reaches the ORM and nothing above it. A migration that pulled in
-// api/app would pull in a web server.
+// app would pull in a web server.
 func TestTheStoreReachesTheORMAndNotTheFramework(t *testing.T) {
 	var reachesORM bool
 	for _, pkg := range deps(t, "lemmego.org/modules/store") {
 		switch {
 		case pkg == "lemmego.org/orm":
 			reachesORM = true
-		case strings.HasPrefix(pkg, "lemmego.org/api"),
+		case strings.HasPrefix(pkg, "lemmego.org/app"),
 			strings.HasPrefix(pkg, "lemmego.org/inertia"):
 			t.Errorf("the store reaches %s; it must stay framework-free", pkg)
 		}
@@ -54,7 +54,7 @@ func TestTheHostSeamReachesTheFrameworkAndNotTheORM(t *testing.T) {
 	var reachesApp bool
 	for _, pkg := range deps(t, "lemmego.org/modules/host") {
 		switch {
-		case pkg == "lemmego.org/api/app":
+		case pkg == "lemmego.org/app":
 			reachesApp = true
 		case pkg == "lemmego.org/orm":
 			t.Errorf("the host seam reaches %s; the store is where persistence lives, "+
@@ -62,7 +62,7 @@ func TestTheHostSeamReachesTheFrameworkAndNotTheORM(t *testing.T) {
 		}
 	}
 	if !reachesApp {
-		t.Error("the host seam does not reach api/app, so this test is not measuring " +
+		t.Error("the host seam does not reach app, so this test is not measuring " +
 			"what it claims")
 	}
 }

@@ -3,7 +3,7 @@
 // Everything needing the framework lives here rather than in the root, which
 // is what keeps observe.Wrap and observe.RecordQuery usable from a program
 // that is not a Lemmego application — and keeps a consumer of the root from
-// inheriting api/app's dependency tree. observe/deps_test.go measures that
+// inheriting app's dependency tree. observe/deps_test.go measures that
 // rather than trusting it.
 package provider
 
@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/observe"
 	"lemmego.org/observe/export"
 	"lemmego.org/observe/store/memory"

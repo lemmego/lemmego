@@ -37,11 +37,11 @@ handler — a gate that lives on the route is visible in the routing table, and
 | --- | --- | --- |
 | `modules` | **standard library only** | `Module`, `Registry`, `Set`, `Term`, the graph, navigation filtering |
 | `modules/store` | `orm` | per-tenant enablement, settings, term overrides, the DDL |
-| `modules/host` | `api/app` | `Plugin`, `Contributors`, `RequireModule`, `Guards` |
+| `modules/host` | `app` | `Plugin`, `Contributors`, `RequireModule`, `Guards` |
 
 The split is enforced by `deps_test.go` in **both** directions. Do not add an
 import that crosses it: one 1.1 KB file declaring the plugin interface imported
-`api/app` for it and thereby dragged a web server into the registry and into
+`app` for it and thereby dragged a web server into the registry and into
 everything importing the registry. An import added in the wrong file is
 invisible until somebody profiles a binary.
 

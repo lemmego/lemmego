@@ -12,9 +12,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/session"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/session"
 )
 
 var (

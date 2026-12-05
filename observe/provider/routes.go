@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/observe/web"
 )
 

@@ -18,7 +18,7 @@ import (
 // --- module-api -------------------------------------------------------------
 
 type moduleAPIInput struct {
-	Module string `json:"module" jsonschema:"a lemmego module name such as cache, orm, or api/app"`
+	Module string `json:"module" jsonschema:"a lemmego module name such as cache, orm, or app"`
 	Symbol string `json:"symbol,omitempty" jsonschema:"one exported name to show in full"`
 }
 
@@ -82,7 +82,7 @@ func (s *Server) moduleAPI(ctx context.Context, _ *sdk.CallToolRequest, in modul
 	return text(b.String()), out, nil
 }
 
-// normaliseModulePath lets an agent say "cache" or "api/app" instead of the
+// normaliseModulePath lets an agent say "cache" or "app" instead of the
 // full import path, because it will, and refusing a short name teaches it to
 // guess the long one.
 func normaliseModulePath(name string) string {
@@ -106,7 +106,7 @@ func moduleVersion(pkg string) string {
 	best := ""
 	version := ""
 	for _, dep := range info.Deps {
-		// Longest matching prefix, so api/app resolves to api rather than to
+		// Longest matching prefix, so app resolves to api rather than to
 		// an unrelated module that happens to share a shorter prefix.
 		if strings.HasPrefix(pkg, dep.Path) && len(dep.Path) > len(best) {
 			best, version = dep.Path, dep.Version

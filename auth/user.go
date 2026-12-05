@@ -1,6 +1,6 @@
 package auth
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 const (
 	// UserKey is where the loaded user is put on the request context.

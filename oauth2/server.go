@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // Context is the context protocol operations take. It is an alias so callers

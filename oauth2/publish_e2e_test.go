@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/oauth2"
 )
 

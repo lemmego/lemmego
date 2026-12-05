@@ -2,7 +2,7 @@ package bootstrap
 
 import (
 	"github.com/lemmego/lemmego/internal/commands"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 func LoadCommands() []app.Command {

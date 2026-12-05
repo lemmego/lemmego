@@ -245,7 +245,7 @@ func (s3s *S3Storage) Upload(file multipart.File, header *multipart.FileHeader, 
 
 // init makes the driver available to fsys.Open once this package is imported.
 //
-// The settings are the keys api/fs already reads from a disk's configuration,
+// The settings are the keys fs already reads from a disk's configuration,
 // so an application that moves from constructing this directly to selecting
 // it by name changes nothing but the import.
 func init() {

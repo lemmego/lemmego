@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 
 	"lemmego.org/modules"
 	"lemmego.org/modules/host"

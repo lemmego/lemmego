@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const lemmegoIndicator = "lemmego.org/api/app"
+const lemmegoIndicator = "lemmego.org/app"
 
 var runCmd = &cobra.Command{
 	Use:                "run [args]",

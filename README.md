@@ -5,7 +5,7 @@ Lemmego is a full-stack Go framework. Its Go packages live in one module,
 a separate module version for every package.
 
 ```sh
-go get lemmego.org/api/app
+go get lemmego.org/app
 ```
 
 The command resolves the `lemmego.org` module. Package paths remain focused:
@@ -16,7 +16,7 @@ for example, applications import `lemmego.org/auth`,
 
 | Area | Import paths |
 | --- | --- |
-| Core and tooling | `lemmego.org/api/...`, `lemmego.org/apptest`, `lemmego.org/cli` |
+| Core and tooling | `lemmego.org/app`, `lemmego.org/config`, `lemmego.org/db`, `lemmego.org/req`, `lemmego.org/res`, `lemmego.org/middleware`, `lemmego.org/session`, `lemmego.org/providers/...`, `lemmego.org/apptest`, `lemmego.org/cli` |
 | Identity and access | `lemmego.org/auth`, `lemmego.org/authz`, `lemmego.org/oauth2`, `lemmego.org/rbac`, `lemmego.org/tenancy`, `lemmego.org/modules` |
 | Persistence | `lemmego.org/orm`, `lemmego.org/migration`, `lemmego.org/gpa`, `lemmego.org/gpa/adapters/{bun,gorm,mongo,orm,redis}`, `lemmego.org/connectors/{bun,gorm,orm}` |
 | Application services | `lemmego.org/broadcast`, `lemmego.org/cache`, `lemmego.org/fsys`, `lemmego.org/i18n`, `lemmego.org/mail`, `lemmego.org/media`, `lemmego.org/notify`, `lemmego.org/pay`, `lemmego.org/ratelimit`, `lemmego.org/search`, `lemmego.org/seo`, `lemmego.org/tasker`, `lemmego.org/tasker/queue` |

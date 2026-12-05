@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/notify"
 	"lemmego.org/notify/notifytest"
 	"lemmego.org/notify/provider"

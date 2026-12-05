@@ -1,6 +1,6 @@
 package inputs
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 type SendWelcomeInput struct {
 	Name  string `json:"name" form:"name"`

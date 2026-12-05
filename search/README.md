@@ -76,7 +76,7 @@ search.New(gormDB.DB())                    // GORM
 
 The root package is **the standard library and nothing else** — a dependency
 test asserts it, both ways. An engine that needs a client library lives in its
-own package, and `search/provider` is where the `api/app` dependency lives.
+own package, and `search/provider` is where the `app` dependency lives.
 The root reaches 126 packages; the provider reaches 259.
 
 ## Four things here are not conveniences

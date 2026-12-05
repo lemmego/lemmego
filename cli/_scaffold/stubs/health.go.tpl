@@ -7,9 +7,9 @@ import (
 	"time"
 
 {{end}}
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 {{- if .HasDatabase}}
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 {{- end}}
 )
 

@@ -1,8 +1,8 @@
 package bootstrap
 
 import (
-	"lemmego.org/api/app"
-	"lemmego.org/api/middleware"
+	"lemmego.org/app"
+	"lemmego.org/middleware"
 )
 
 func LoadHTTPMiddlewares() []app.HTTPMiddleware {

@@ -1,7 +1,7 @@
 package authz
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // resourceKey is where Owns leaves what it loaded. Namespaced, because

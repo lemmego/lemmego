@@ -1,7 +1,7 @@
 // Package observehttp recovers from a panic and records it before answering.
 //
 // It replaces the recovering middleware an application already installs —
-// in a Lemmego application, api/middleware.Recoverer, which is three lines
+// in a Lemmego application, middleware.Recoverer, which is three lines
 // delegating to chi's. That one writes the stack to stderr through its own
 // pretty-printer and nowhere else: not through slog, so a log watcher never
 // sees it, and not into any store, so by the time somebody asks what

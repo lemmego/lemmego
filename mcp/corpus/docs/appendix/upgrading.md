@@ -49,7 +49,7 @@ return pc.Register[store.Connection](connection)
 Use `Lookup[T]` for optional dependencies, `Require[T]` when startup should
 return a missing-service error, and `MustGet[T]` only when absence is a
 programming error. `api/di` and `api/container` were removed; application
-services use the single registry owned by `app.App`. The `api/db` SQL
+services use the single registry owned by `app.App`. The `db` SQL
 connection contract remains in place.
 
 `Boot()` runs providers once and rolls back entered providers in reverse order
@@ -211,7 +211,7 @@ built-in English. An application that never registers a localization provider
 behaves exactly as it did before.
 
 Nothing else changes. Validation messages, HTTP error text and the
-`api/db` rule messages are keys internally now, and the English they resolve
+`db` rule messages are keys internally now, and the English they resolve
 to is byte-identical.
 
 ### `migration` v0.1.24 — `--step` counts migrations
@@ -273,7 +273,7 @@ Modules share no release train, so bump the ones you use and let the module
 graph settle the rest:
 
 ```shell
-go get -u lemmego.org/api@latest
+go get -u lemmego.org@v0.2.0
 go mod tidy
 go build ./...
 ```

@@ -45,7 +45,7 @@ func (j *alwaysFailingJob) Handle(context.Context) error {
 
 // A job the system accepted and will now never do is the most important thing
 // a queue has to say, and it was said at Info — below the level a worker
-// prints on a container platform, where api/logger raises a command's console
+// prints on a container platform, where logger raises a command's console
 // to warn. So the one line naming *why* the work was abandoned, error
 // included, could not reach the logs: the queue dashboard showed jobs cycling
 // and the deployment's log was empty.

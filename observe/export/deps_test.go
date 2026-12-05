@@ -33,7 +33,7 @@ func TestTheExporterIsTheStandardLibraryOnly(t *testing.T) {
 		if strings.Contains(first, ".") {
 			t.Errorf("observe/export depends on %s.\n"+
 				"Only the standard library and observe's root belong here. If "+
-				"this is api/app it belongs in observe/provider; if it is a "+
+				"this is app it belongs in observe/provider; if it is a "+
 				"client for a particular collector, it belongs in its own "+
 				"package so an application that does not use that collector "+
 				"does not link it.", dep)

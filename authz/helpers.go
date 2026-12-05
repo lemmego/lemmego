@@ -1,7 +1,7 @@
 package authz
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

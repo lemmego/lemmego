@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 func TestRoutePatternAndWebFactoryUseResolvedPrefix(t *testing.T) {

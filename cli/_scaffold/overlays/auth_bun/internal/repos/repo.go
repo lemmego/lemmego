@@ -3,7 +3,7 @@ package repos
 import (
 	"github.com/uptrace/bun"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 func getDB(a app.App) *bun.DB {

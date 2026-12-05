@@ -14,8 +14,8 @@ import (
 // out took it to 2.
 //
 // So the rule here is stricter than "no mail, no SQL": the root may import
-// nothing outside the standard library at all. Even api/app is too much,
-// because api/app reaches api/db and therefore a Postgres driver — which the
+// nothing outside the standard library at all. Even app is too much,
+// because app reaches db and therefore a Postgres driver — which the
 // first version of this test caught, and which is why notify.Provider lives
 // in notify/provider instead.
 //

@@ -3,7 +3,7 @@ package configs
 import (
 	"fmt"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 // One Redis connection, shared.

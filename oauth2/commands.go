@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // AddCommands contributes the oauth:* commands.

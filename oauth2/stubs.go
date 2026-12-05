@@ -8,7 +8,7 @@ package oauth2
 const ConfigStub = `package configs
 
 import (
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func init() {

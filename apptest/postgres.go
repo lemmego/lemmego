@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/migration"
 
 	// The Postgres driver, registered by this package rather than by the
@@ -42,7 +42,7 @@ import (
 // order.
 //
 // **The server comes from the application's own configuration**, which under
-// a test binary means .env.test — see api/config. There is no separate
+// a test binary means .env.test — see config. There is no separate
 // environment variable naming a database, and that is the point: two ways to
 // say which server to use is two things that can disagree. The previous
 // APPTEST_POSTGRES_DSN did disagree, in a way worth recording, because it

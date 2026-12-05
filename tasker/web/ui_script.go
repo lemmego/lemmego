@@ -665,7 +665,7 @@ function live(on){
   }
   if (stream) return;
   try {
-    stream = new EventSource('api/events');
+    stream = new EventSource('events');
   } catch (err) {
     /* No EventSource is survivable: the panels all fetch on their own. */
     el('status').textContent = '';

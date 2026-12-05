@@ -15,7 +15,7 @@ import (
 //
 // This guard found the defect it was written for on its first run. The
 // loader registry started out here, importing auth for UserLoader and
-// therefore api/app — and handoff, which imports this package in order to
+// therefore app — and handoff, which imports this package in order to
 // sign a subject into a token, transitively linked the whole web framework
 // in order to compute an HMAC. It lives in auth as auth.Populations now,
 // which is the side of the line app.Context belongs on.

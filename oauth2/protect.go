@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

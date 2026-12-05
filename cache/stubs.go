@@ -4,7 +4,7 @@ package cache
 // `lemmego publish --tags=config`, and written by `lemmego new`.
 const ConfigStub = `package configs
 
-import "lemmego.org/api/config"
+import "lemmego.org/config"
 
 func init() {
 	config.Set("cache", config.M{

@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/session"
+	"lemmego.org/app"
+	"lemmego.org/session"
 	"lemmego.org/auth"
 )
 

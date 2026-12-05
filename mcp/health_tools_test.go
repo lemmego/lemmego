@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 func TestHealthMaterializesRoutesBeforeChecking(t *testing.T) {

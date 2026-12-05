@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/lemmego/lemmego/internal/models"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/orm"
 )

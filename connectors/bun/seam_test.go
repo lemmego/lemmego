@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
-	"lemmego.org/api/db/dbtest"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
+	"lemmego.org/db/dbtest"
 )
 
 // Provide must publish the connection under the seam in both modes. Whether

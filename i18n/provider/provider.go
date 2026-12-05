@@ -1,7 +1,7 @@
 // Package provider wires lemmego/i18n into an application.
 //
-// It is a subpackage rather than the module root because it imports api/app,
-// which reaches api/db and therefore a SQL driver. A worker rendering a mail
+// It is a subpackage rather than the module root because it imports app,
+// which reaches db and therefore a SQL driver. A worker rendering a mail
 // subject imports the root and pays for none of that — see i18n/deps_test.go,
 // which fails if the split stops being real.
 package provider
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/i18n"
 )
 
@@ -114,7 +114,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// container, and a context with no application would hand it nil.
 	p.app = a
 
-	// Registered under the interface, not the concrete type: api/app's own
+	// Registered under the interface, not the concrete type: app's own
 	// documentation records that Service keys on the dynamic type, so an
 	// interface-typed service has to go in and come out through
 	// Lookup/Get.
@@ -344,7 +344,7 @@ func (l localizer) For(locale string) app.Translator { return l.Translator.For(l
 
 // AddPublishables offers the framework's own English for editing.
 //
-// This is Laravel's lang:publish with no new command: api/app/publish.go
+// This is Laravel's lang:publish with no new command: app/publish.go
 // already has the --tags selector and already refuses to overwrite a file
 // somebody has edited, so `lemmego run publish --tags=i18n` is the whole
 // feature.
@@ -393,7 +393,7 @@ const TagCatalog = "i18n"
 // variable exists, so a stray "I18N_PATH=" line in a production .env is a
 // decision rather than a default — and it panics on a value it cannot parse,
 // which would take the process down before anything could log why. Both have
-// been closed in this repository twice already, in api/logger and in mail,
+// been closed in this repository twice already, in logger and in mail,
 // which is a sign about the helper's shape rather than about its callers.
 func env(key string) string {
 	value, ok := os.LookupEnv(key)
@@ -418,7 +418,7 @@ func splitLocales(value string) []string {
 
 // locate resolves a relative catalogue path by searching upward.
 //
-// This is api/config's findEnvFile, for the same reason and against the same
+// This is config's findEnvFile, for the same reason and against the same
 // failure. `go test ./internal/...` runs each package with the working
 // directory set to that package, so a relative "resources/lang" does not
 // exist from there — and because a missing catalogue directory is

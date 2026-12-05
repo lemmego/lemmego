@@ -57,7 +57,7 @@ a prefix needs every redirect in the application to re-prefix itself, and a
 `Location` rewriter that mishandles a cross-origin target is an open redirect.
 
 `i18n/i18ninertia` shares the catalogue with the browser as a `once` prop, so
-the same message set is available both sides. `api/app` declares a two-method
+the same message set is available both sides. `app` declares a two-method
 `Translator` interface, so the framework core depends on none of this.
 
 ## Check first

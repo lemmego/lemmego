@@ -1,7 +1,7 @@
 package plugins
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	i18nprovider "lemmego.org/i18n/provider"
 )
 

@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 	"lemmego.org/pay"
 )
 

@@ -1,6 +1,6 @@
 // Package sqlstore keeps notifications in the application's own database.
 //
-// It takes an api/db.Connection rather than opening anything, so it shares
+// It takes an db.Connection rather than opening anything, so it shares
 // the pool the application's ORM already uses — orm.Open wraps a *sql.DB it
 // is handed, and both ormconnector and gormconnector register that pool as
 // the db.Connection — and so the dialect travels with the connection instead
@@ -19,7 +19,7 @@ package sqlstore
 import (
 	"fmt"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 )
 
 // DefaultTable is where notifications live unless a prefix moves them.

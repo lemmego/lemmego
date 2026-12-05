@@ -11,7 +11,7 @@ import (
 // hostname, identify, authorize, rls and pgstore are the parts an application
 // wires into middleware, and they are also the parts worth testing
 // exhaustively and reusing from a command-line tool or a migration. If any of
-// them imports api/app or orm, every consumer of the resolution logic links
+// them imports app or orm, every consumer of the resolution logic links
 // the whole framework, and the split that makes this package cheap to reason
 // about is gone — measured rather than intended, because an import added in
 // the wrong file is invisible until somebody profiles a binary.
@@ -22,7 +22,7 @@ import (
 func TestTheRootPackageDoesNotReachTheFramework(t *testing.T) {
 	// Every package but the provider. rls is reached from a migration and
 	// pgstore from a registry, and neither has any business linking the
-	// framework — a migration that pulls in api/app pulls in a web server.
+	// framework — a migration that pulls in app pulls in a web server.
 	for _, pkg := range []string{
 		"lemmego.org/tenancy",
 		"lemmego.org/tenancy/hostname",
@@ -35,7 +35,7 @@ func TestTheRootPackageDoesNotReachTheFramework(t *testing.T) {
 		}
 		for _, line := range strings.Split(string(out), "\n") {
 			switch {
-			case strings.HasPrefix(line, "lemmego.org/api"),
+			case strings.HasPrefix(line, "lemmego.org/app"),
 				strings.HasPrefix(line, "lemmego.org/orm"),
 				strings.HasPrefix(line, "lemmego.org/inertia"):
 				t.Errorf("%s reaches %s; it must stay framework-free", pkg, line)
@@ -52,7 +52,7 @@ func TestThisPackageDoesReachTheFramework(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	if !strings.Contains(string(out), "lemmego.org/api/app") {
-		t.Error("the provider does not reach api/app, so this test is not measuring what it claims")
+	if !strings.Contains(string(out), "lemmego.org/app") {
+		t.Error("the provider does not reach app, so this test is not measuring what it claims")
 	}
 }

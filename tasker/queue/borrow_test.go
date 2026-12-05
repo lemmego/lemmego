@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"lemmego.org/api/db"
+	"lemmego.org/db"
 )
 
 type fakeConn struct {

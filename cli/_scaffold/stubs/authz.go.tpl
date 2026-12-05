@@ -1,7 +1,7 @@
 package plugins
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/authz"
 {{- if .HasModule "authz"}}
 	"github.com/lemmego/lemmego/internal/policies"

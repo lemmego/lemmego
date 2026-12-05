@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // MaxWebhookBody bounds what a webhook delivery may send.

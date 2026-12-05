@@ -3,7 +3,7 @@ package oauth2
 import (
 	"net/http"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // AddRoutes mounts the server.

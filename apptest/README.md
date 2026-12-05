@@ -161,7 +161,7 @@ when the test ends. Tests do not see each other's rows and can run in any
 order.
 
 Under a test binary that configuration comes from `.env.test`, which
-`api/config` loads *instead of* `.env` — so a suite points itself at a test
+`config` loads *instead of* `.env` — so a suite points itself at a test
 database by having the file, not by remembering a variable.
 
 ```ini

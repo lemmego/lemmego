@@ -154,7 +154,7 @@ func TestARequestViewCarriesItsRepetitions(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/observe/api/requests/r1", nil))
+	server.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/observe/requests/r1", nil))
 
 	var body struct {
 		Data        []observe.Entry      `json:"data"`

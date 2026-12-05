@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/migration"
 )
 

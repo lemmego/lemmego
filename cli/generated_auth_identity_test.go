@@ -176,7 +176,7 @@ func generateTemplComponents(t *testing.T, root string) {
 // compiled in exactly one shape.
 //
 // That is how both templ+inertia presets came to generate a project that
-// could not compile: web.go.tpl imported api/app once per frontend condition,
+// could not compile: web.go.tpl imported app once per frontend condition,
 // and those two presets satisfy two conditions at once. The offline checks
 // could not have caught it with the preset present either — parser.ParseFile
 // tolerates a duplicate import, and the unused-import check keys on the

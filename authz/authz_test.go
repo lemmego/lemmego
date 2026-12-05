@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/apptest"
 	"lemmego.org/auth"
 )

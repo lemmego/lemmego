@@ -1,6 +1,6 @@
 package authz
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 // Provider registers the application's rules.
 //

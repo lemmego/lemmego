@@ -32,7 +32,7 @@ var (
 // database/sql drivers do, so that a deployment links only the storage it
 // actually uses. That is the whole point of the arrangement: this root
 // package is the standard library only, and serving S3 and GCS from it meant
-// every consumer — every application, and api/fs along with it — linked both
+// every consumer — every application, and fs along with it — linked both
 // cloud SDKs whether or not it had ever seen a bucket. Measured on a trivial
 // program, that was the difference between 58 packages and 691.
 //

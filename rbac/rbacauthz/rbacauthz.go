@@ -40,7 +40,7 @@ package rbacauthz
 import (
 	"context"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/authz"
 
 	"lemmego.org/rbac"

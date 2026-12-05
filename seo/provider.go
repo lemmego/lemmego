@@ -1,6 +1,6 @@
 package seo
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 // Provider registers the site-wide defaults and, optionally, the sitemap
 // routes.

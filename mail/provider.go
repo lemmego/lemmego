@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
+	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/queue"
 )

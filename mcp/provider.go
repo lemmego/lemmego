@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // Provider registers the `mcp:serve` command on an application.

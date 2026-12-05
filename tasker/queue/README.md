@@ -147,7 +147,7 @@ This creates a config file with env-var-driven defaults for all tasker settings.
 ## Dependencies
 
 - `lemmego.org/tasker` — core job system
-- `lemmego.org/api` — lemmego framework interfaces
+- `lemmego.org` — lemmego framework interfaces
 - `github.com/spf13/cobra` — CLI commands
 
 No GPA dependency. The driver manages its own connection pool directly.

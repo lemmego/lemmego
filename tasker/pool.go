@@ -280,7 +280,7 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 			// Error, not Info. This is work the system accepted and will now
 			// never do, and the attached error is the only record of why.
 			// Info put it below the level a worker prints on a container
-			// platform — api/logger raises a command's console to warn — so
+			// platform — logger raises a command's console to warn — so
 			// the dashboard showed jobs cycling while the deployment's log
 			// stayed empty.
 			logger.Error("job failed permanently", "error", result.err,

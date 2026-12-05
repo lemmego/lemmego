@@ -191,10 +191,10 @@ var deliberateHolds = map[string]string{
 // It needs the network, so an offline run skips rather than fails: breaking
 // `go test ./...` on a plane would get the test deleted, and CI is where this
 // has to hold. The failure is therefore CI's to report.
-func TestUnifiedModulePinIsInitialVersion(t *testing.T) {
+func TestUnifiedModulePinUsesFlattenedAPIVersion(t *testing.T) {
 	pins := scaffoldPins(t)
-	if got := pins["lemmego.org"]; got != "v0.1.0" {
-		t.Fatalf("lemmego.org pin = %q, want v0.1.0", got)
+	if got := pins["lemmego.org"]; got != "v0.2.0" {
+		t.Fatalf("lemmego.org pin = %q, want v0.2.0", got)
 	}
 	for path := range pins {
 		if strings.HasPrefix(path, "lemmego.org/") {

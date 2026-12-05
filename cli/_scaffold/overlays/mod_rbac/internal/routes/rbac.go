@@ -1,7 +1,7 @@
 package routes
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/authz"
 	"lemmego.org/orm"

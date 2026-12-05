@@ -99,7 +99,7 @@ oauth2: this application has no database, and an OAuth2 server cannot run withou
 
 It works with any SQL connector — the Lemmego ORM, GORM or Bun, with or
 without GPA — because it resolves the connection through
-[`api/db`](/docs/database/connection-seam) rather than through an ORM.
+[`db`](/docs/database/connection-seam) rather than through an ORM.
 
 ## Implementation notes
 

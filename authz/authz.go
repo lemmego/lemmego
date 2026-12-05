@@ -24,7 +24,7 @@ import (
 	"reflect"
 	"sync"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

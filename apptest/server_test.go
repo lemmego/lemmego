@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 )
 

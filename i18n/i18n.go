@@ -20,7 +20,7 @@
 // request. A worker renders a mail subject; a CLI command prints a message; a
 // test wants two strings and no application. Declaring From(c app.Context)
 // here would read as the obvious design and would charge every one of those
-// for api/app — which reaches api/db and therefore a SQL driver. So the
+// for app — which reaches db and therefore a SQL driver. So the
 // app.Provider lives in i18n/provider, and the Inertia prop in
 // i18n/i18ninertia, which cannot live in api at all: lemmego/inertia requires
 // lemmego/api, so that edge only goes one way.

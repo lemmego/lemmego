@@ -3,8 +3,8 @@ package oauth2
 import (
 	"path/filepath"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/utils"
+	"lemmego.org/app"
+	"lemmego.org/utils"
 )
 
 // Publish tags, namespaced by the module.

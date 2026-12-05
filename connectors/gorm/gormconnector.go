@@ -13,9 +13,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/gorm"
 )

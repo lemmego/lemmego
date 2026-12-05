@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/alexedwards/scs/v2/memstore"
-	"lemmego.org/api/session"
+	"lemmego.org/session"
 )
 
 // newSessionAuth returns an Auth backed by a real session manager over an

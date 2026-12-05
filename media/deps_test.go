@@ -45,7 +45,7 @@ func TestTheRootIsTheStandardLibraryPlusXImage(t *testing.T) {
 				"If this is lemmego/fsys, it is the import the Store interface "+
 				"exists to avoid: fsys serves S3 and GCS from the same package, "+
 				"so depending on it charges every consumer for two cloud SDKs. "+
-				"If it is api/app, it belongs in media/provider.", dep)
+				"If it is app, it belongs in media/provider.", dep)
 		}
 	}
 }
@@ -57,8 +57,8 @@ func TestTheProviderIsWhereTheFrameworkDependencyLives(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing the provider's dependencies: %v", err)
 	}
-	if !strings.Contains(string(out), "lemmego.org/api/app") {
-		t.Error("media/provider does not depend on api/app, so either the " +
+	if !strings.Contains(string(out), "lemmego.org/app") {
+		t.Error("media/provider does not depend on app, so either the " +
 			"provider is not wired to the container or this test is in the " +
 			"wrong place")
 	}

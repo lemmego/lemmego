@@ -35,7 +35,7 @@ Application Code
       |
       v
 +------------------+
-|  fs.FileSystem   |  <-- Multi-disk manager (api/fs)
+|  fs.FileSystem   |  <-- Multi-disk manager (fs)
 +------------------+
       |
       v
@@ -173,7 +173,7 @@ import such as _ "lemmego.org/fsys/s3"
 ```
 
 The arrangement exists because the alternative was worse. Serving S3 and GCS
-from the root package meant every application — and `api/fs` with it — linked
+from the root package meant every application — and `fs` with it — linked
 both cloud SDKs whether or not it had ever seen a bucket. Measured on a trivial
 program, that was the difference between **58 packages and 691**. Local and
 memory are in the root and cost nothing, so they need no import.

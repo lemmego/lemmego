@@ -36,7 +36,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/observe"
 )
 

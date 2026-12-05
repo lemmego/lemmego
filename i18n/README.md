@@ -174,7 +174,7 @@ cat.Mount("authz", catalogFS, "lang")   // authz::errors.forbidden
 An application overrides any of them at
 `resources/lang/vendor/authz/<locale>/errors.json`, which needs no new command:
 the module's provider returns those files from `AddPublishables`, so
-`lemmego run publish --tags=i18n` lays them out and `api/app/publish.go`
+`lemmego run publish --tags=i18n` lays them out and `app/publish.go`
 already refuses to overwrite an edited one. Overriding one message keeps the
 rest, and **load order does not matter** — the two live in separate maps
 consulted in order rather than one map merged on load.
@@ -230,7 +230,7 @@ allowed to go instead:
 
 The second cannot live in `api` at all: `lemmego/inertia` requires
 `lemmego/api`, so that edge only goes one way. And `api` does not depend on
-this module — `api/app` declares a two-method `Translator` interface that
+this module — `app` declares a two-method `Translator` interface that
 `*i18n.Translator` satisfies structurally, which keeps the CLDR tables out of
 every binary that never translates anything and avoids a module cycle.
 

@@ -30,14 +30,14 @@ func TestTheRootPackageIsStandardLibraryOnly(t *testing.T) {
 // The store reaches the ORM and must NOT reach the framework.
 //
 // A migration runs this schema and a command-line tool syncs the catalogue
-// through it, and neither has any business linking api/app — a migration that
+// through it, and neither has any business linking app — a migration that
 // pulls in a web server is a migration that cannot run in a container built
 // to do one job.
 func TestTheStoreDoesNotReachTheFramework(t *testing.T) {
 	var sawORM bool
 	for _, line := range deps(t, "lemmego.org/rbac/rbacstore") {
 		switch {
-		case strings.HasPrefix(line, "lemmego.org/api"),
+		case strings.HasPrefix(line, "lemmego.org/app"),
 			strings.HasPrefix(line, "lemmego.org/authz"),
 			strings.HasPrefix(line, "lemmego.org/inertia"):
 			t.Errorf("the store reaches %s; it must stay framework-free", line)
@@ -57,14 +57,14 @@ func TestTheAuthzBridgeDoesReachTheFramework(t *testing.T) {
 	var sawApp, sawAuthz bool
 	for _, line := range deps(t, "lemmego.org/rbac/rbacauthz") {
 		switch line {
-		case "lemmego.org/api/app":
+		case "lemmego.org/app":
 			sawApp = true
 		case "lemmego.org/authz":
 			sawAuthz = true
 		}
 	}
 	if !sawApp || !sawAuthz {
-		t.Errorf("the authz bridge reaches api/app=%v authz=%v, so this test is not "+
+		t.Errorf("the authz bridge reaches app=%v authz=%v, so this test is not "+
 			"measuring what it claims", sawApp, sawAuthz)
 	}
 	// It must not drag in the database, though: an application that wants

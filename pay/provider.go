@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // Provider builds the application's Billing.

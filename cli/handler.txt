@@ -1,6 +1,6 @@
 package {{.PackageName}}
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 func {{.Name | toCamel}}IndexHandler(ctx app.Context) error {
   return nil

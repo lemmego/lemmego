@@ -1,8 +1,8 @@
 package inputs
 
 import (
-	"lemmego.org/api/app"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/db"
 )
 
 type RegisterInput struct {

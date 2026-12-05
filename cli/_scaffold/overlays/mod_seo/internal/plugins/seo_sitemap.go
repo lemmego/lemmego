@@ -3,7 +3,7 @@ package plugins
 import (
 	"context"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/seo"
 )
 

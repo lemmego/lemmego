@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // The keys the built-in rules deny with.
@@ -54,7 +54,7 @@ func Catalogue() fs.FS {
 
 // builtinMessages is the English floor.
 //
-// The same shape api/app uses for its validation messages, and for the same
+// The same shape app uses for its validation messages, and for the same
 // reason: a module that keyed its messages and then needed a translator
 // registered to say anything would have made every project depend on i18n to
 // get a sentence out of a 403. Parsed from the embedded file rather than
@@ -112,7 +112,7 @@ const TagCatalogue = "authz-i18n"
 // `lemmego run publish --tags=authz-i18n` writes it to
 // resources/lang/vendor/authz/en/errors.json, which is where an application's
 // catalogue looks for an override of a mounted module — so editing the file is
-// the whole mechanism, and api/app/publish.go already refuses to overwrite one
+// the whole mechanism, and app/publish.go already refuses to overwrite one
 // somebody has changed.
 func (p *Provider) AddPublishables() []*app.Publishable {
 	data, err := fs.ReadFile(Catalogue(), "en/errors.json")
@@ -131,7 +131,7 @@ func (p *Provider) AddPublishables() []*app.Publishable {
 // Read directly rather than through config.MustEnv, which treats a variable
 // that is present and empty as a decision — so a stray "I18N_PATH=" line in a
 // production .env would publish to "/vendor/authz/...", at the filesystem
-// root. That helper's shape has invited this in api/logger and in mail
+// root. That helper's shape has invited this in logger and in mail
 // already.
 func langPath() string {
 	if value, ok := os.LookupEnv("I18N_PATH"); ok {

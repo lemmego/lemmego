@@ -102,7 +102,7 @@ The database, cache and queue each have a **None**. Choosing it removes the
 dependency from `go.mod`, the provider from `bootstrap/providers.go`, the
 configuration file from `internal/configs/`, and the environment variables
 from `.env.example`. A project with all three set to none requires only
-`lemmego.org/api`.
+`lemmego.org`.
 
 Sessions and storage have a driver choice but no None. The HTTP server wraps
 its router in the session manager, and sessions carry the CSRF token,

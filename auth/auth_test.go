@@ -1,14 +1,14 @@
 package auth
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"testing"
 	"time"
 
 	"errors"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 )
 
 func TestLoginRequiresHashedPassword(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/observe"
 )
 

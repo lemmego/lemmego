@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"lemmego.org/api/config"
+	"lemmego.org/config"
 	"lemmego.org/migration"
 )
 

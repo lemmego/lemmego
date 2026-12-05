@@ -25,7 +25,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/observe"
 )
 

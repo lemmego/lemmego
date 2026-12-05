@@ -1,9 +1,9 @@
 package bootstrap
 
 import (
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	{{- if eq .Preset "mvc"}}
-	"lemmego.org/api/middleware"
+	"lemmego.org/middleware"
 	{{- end}}
 	{{- if .HasModule "seo"}}
 	"lemmego.org/seo"

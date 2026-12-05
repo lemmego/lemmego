@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // ClientRow is one client as the management page shows it.

@@ -3,7 +3,7 @@ package seo
 import (
 	"strings"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/inertia"
 )
 

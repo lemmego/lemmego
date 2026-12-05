@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 )
 
 // URL is one entry in a sitemap.

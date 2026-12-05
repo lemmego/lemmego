@@ -1,6 +1,6 @@
 package configs
 
-import "lemmego.org/api/config"
+import "lemmego.org/config"
 
 func init() {
 	config.Set("app", config.M{

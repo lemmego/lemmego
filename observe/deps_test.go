@@ -14,9 +14,9 @@ import (
 // OpenTelemetry, gRPC — for a package that formats text. Moving the provider
 // out took it to 2.
 //
-// Here the temptation is api/app. Recording what an application did is what
+// Here the temptation is app. Recording what an application did is what
 // this package is for, so reaching for the application reads as the obvious
-// design — and api/app reaches api/db and therefore a SQL driver, which is
+// design — and app reaches db and therefore a SQL driver, which is
 // how notify's own guard caught the same mistake. Keeping it out is also what
 // makes observe.Wrap and observe.RecordQuery usable from a program that is
 // not a Lemmego application at all, which is the entire answer to "what about
@@ -39,8 +39,8 @@ func TestTheRootIsTheStandardLibraryOnly(t *testing.T) {
 		first, _, _ := strings.Cut(dep, "/")
 		if strings.Contains(first, ".") {
 			t.Errorf("the root package depends on %s.\n"+
-				"Only the standard library belongs here. If this is api/app, "+
-				"it belongs in observe/provider — api/app reaches api/db and "+
+				"Only the standard library belongs here. If this is app, "+
+				"it belongs in observe/provider — app reaches db and "+
 				"so a SQL driver, and it would also stop Wrap and RecordQuery "+
 				"being usable outside a Lemmego application. If it is a "+
 				"watcher's module (orm, cache, tasker, mail), it belongs in "+

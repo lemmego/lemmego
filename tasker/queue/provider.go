@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"lemmego.org/api/app"
-	"lemmego.org/api/config"
-	"lemmego.org/api/db"
+	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/cmd"
 	"lemmego.org/tasker/driver/redisdriver"

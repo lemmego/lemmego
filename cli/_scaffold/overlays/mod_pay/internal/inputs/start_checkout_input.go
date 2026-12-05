@@ -1,6 +1,6 @@
 package inputs
 
-import "lemmego.org/api/app"
+import "lemmego.org/app"
 
 type StartCheckoutInput struct {
 	PriceID   string `json:"price_id" form:"price_id"`

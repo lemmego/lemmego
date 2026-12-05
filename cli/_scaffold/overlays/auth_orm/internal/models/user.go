@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"lemmego.org/api/utils"
+	"lemmego.org/utils"
 )
 
 // The orm tags name the primary key, which the ORM needs in order to address

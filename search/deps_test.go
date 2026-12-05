@@ -67,8 +67,8 @@ func TestTheProviderIsWhereTheApiDependencyLives(t *testing.T) {
 	}
 
 	deps := dependencies(t, "./provider")
-	if !strings.Contains(strings.Join(deps, "\n"), "lemmego.org/api/app") {
-		t.Error("search/provider does not depend on api/app, so either the " +
+	if !strings.Contains(strings.Join(deps, "\n"), "lemmego.org/app") {
+		t.Error("search/provider does not depend on app, so either the " +
 			"provider is not wired to the container or this test is in the " +
 			"wrong place")
 	}
@@ -150,7 +150,7 @@ func assertStandardLibraryOnly(t *testing.T, pkg string) {
 				"that needs a client library belongs in its own package under "+
 				"search/engine/, registered from an init and reached through "+
 				"search/engines — the way database/sql drivers and "+
-				"cache/store/* are. If it is api/app, it belongs in "+
+				"cache/store/* are. If it is app, it belongs in "+
 				"search/provider.", pkg, dep)
 		}
 	}

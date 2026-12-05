@@ -10,7 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/observe"
 	observememory "lemmego.org/observe/store/memory"
 	"lemmego.org/observe/watch/observeview"

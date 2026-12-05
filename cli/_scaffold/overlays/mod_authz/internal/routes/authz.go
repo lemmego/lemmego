@@ -3,7 +3,7 @@ package routes
 import (
 	"github.com/lemmego/lemmego/internal/models"
 	"github.com/lemmego/lemmego/internal/policies"
-	"lemmego.org/api/app"
+	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/authz"
 )
