@@ -253,7 +253,10 @@ var scaffoldVersionURL = fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s
 var scaffoldTarballURL = fmt.Sprintf("https://api.github.com/repos/%s/%s/tarball/%s", scaffoldRepoOwner, scaffoldRepoName, scaffoldRepoBranch)
 
 func embeddedScaffoldOnly() bool {
-	return os.Getenv("LEMMEGO_SCAFFOLD_SOURCE") == "embedded"
+	// The scaffold ships in the same versioned module as the CLI. Loading a
+	// separate repository's latest templates can make an older CLI execute a
+	// template whose data contract it does not implement.
+	return true
 }
 
 // scaffoldCache returns the path to the local scaffold cache directory.
