@@ -10,7 +10,7 @@
 #   curl -fsSL https://get.lemmego.org | LEMMEGO_INSTALL_DIR="$HOME/.local/bin" sh
 set -eu
 
-REPO="lemmego/cli"
+REPO="lemmego/lemmego"
 BIN_NAME="lemmego"
 INSTALL_DIR="${LEMMEGO_INSTALL_DIR:-$HOME/.local/bin}"
 TOOLS_DIR="${LEMMEGO_TOOLS_DIR:-$HOME/.local/share/lemmego}"

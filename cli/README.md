@@ -1,8 +1,8 @@
-# lemmego/cli
+# Lemmego CLI
 
 [![Go Reference](https://pkg.go.dev/badge/lemmego.org/cli.svg)](https://pkg.go.dev/lemmego.org/cli)
-[![Coverage Status](https://coveralls.io/repos/github/lemmego/cli/badge.svg?branch=main)](https://coveralls.io/github/lemmego/cli?branch=main)
-[![codecov](https://codecov.io/gh/lemmego/cli/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/cli)
+[![Coverage Status](https://coveralls.io/repos/github/lemmego/lemmego/badge.svg?branch=main)](https://coveralls.io/github/lemmego/lemmego?branch=main)
+[![codecov](https://codecov.io/gh/lemmego/lemmego/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/lemmego)
 
 The `lemmego` binary. It generates a new project, generates code inside one,
 and runs the development loop for it.
