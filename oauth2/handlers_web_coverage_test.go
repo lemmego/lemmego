@@ -139,3 +139,51 @@ func TestDevicePagesAndRateLimitKey(t *testing.T) {
 		t.Fatalf("forwarded rate-limit key = %q", got)
 	}
 }
+
+func TestDeviceConfirmationAndDecisionsRenderTheirCompletedPages(t *testing.T) {
+	for _, decision := range []string{"approve", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			h := newHarness(t)
+			client := h.publicClient("browser", GrantDeviceCode)
+			issued, err := h.server.AuthorizeDevice(ctxOf(t), client, url.Values{"scope": {"read"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var shown DeviceData
+			provider := &Provider{
+				server: h.server,
+				DeviceView: func(_ io.Writer, data DeviceData) error {
+					shown = data
+					return nil
+				},
+			}
+			confirm, confirmationResponse := newOAuthWebContext(http.MethodGet,
+				"/oauth/device?user_code="+url.QueryEscape(issued.UserCode), nil, nil)
+			confirm.Set("_token", "csrf-token")
+			if err := provider.showDeviceForm(confirm); err != nil {
+				t.Fatal(err)
+			}
+			if confirmationResponse.Code != http.StatusOK || shown.ClientName != client.Name ||
+				shown.FormAction != h.server.cfg.RoutePrefix+"/device" || shown.CSRFToken != "csrf-token" ||
+				len(shown.Scopes) != 1 || shown.Scopes[0].Name != "read" || shown.Scopes[0].Description != "Read your things" {
+				t.Fatalf("confirmation status=%d data=%#v", confirmationResponse.Code, shown)
+			}
+
+			form, response := newOAuthWebContext(http.MethodPost, "/oauth/device", url.Values{
+				"user_code": {issued.UserCode}, "decision": {decision},
+			}, nil)
+			form.Set(ownerKey, "worker-42")
+			if err := provider.submitDeviceCode(form); err != nil {
+				t.Fatal(err)
+			}
+			want := "You can go back to your device now."
+			if decision == "deny" {
+				want = "The request was refused."
+			}
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+				t.Fatalf("completion status=%d body=%s, want %q", response.Code, response.Body.String(), want)
+			}
+		})
+	}
+}

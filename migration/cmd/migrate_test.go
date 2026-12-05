@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,6 +115,57 @@ func TestGetDSNTreatsAnEmptyUnpooledURLAsAbsent(t *testing.T) {
 	if got != pooled {
 		t.Errorf("GetDSN() = %q, want %q", got, pooled)
 	}
+}
+
+func TestGetDriverUsesFlagThenEnvironmentAndRequiresAValue(t *testing.T) {
+	t.Setenv("DB_DRIVER", "postgres")
+	cmd := &cobra.Command{Use: "migrate"}
+	cmd.Flags().String("driver", "", "")
+	got, err := GetDriver(cmd)
+	if err != nil || got != "postgres" {
+		t.Fatalf("GetDriver() = %q, %v; want environment value", got, err)
+	}
+	if err := cmd.Flags().Set("driver", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = GetDriver(cmd)
+	if err != nil || got != "sqlite" {
+		t.Fatalf("GetDriver() = %q, %v; want flag value", got, err)
+	}
+	t.Setenv("DB_DRIVER", "")
+	if err := cmd.Flags().Set("driver", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDriver(cmd); err == nil {
+		t.Fatal("GetDriver() accepted an absent driver")
+	}
+}
+
+func TestCreateCommandHandlesPathSelection(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("MIGRATIONS_DIR", root)
+	newCommand := func(paths []string) *cobra.Command {
+		cmd := &cobra.Command{Use: "create", Run: migrateCreateCmd.Run}
+		cmd.Flags().StringSlice("path", paths, "")
+		return cmd
+	}
+
+	newCommand(nil).Run(newCommand(nil), nil)
+
+	multiple := newCommand([]string{"one", "two"})
+	multiple.Run(multiple, []string{"create_example"})
+
+	selected := newCommand([]string{"tenant"})
+	selected.Run(selected, []string{"create_tenant_table"})
+	if _, err := os.Stat(filepath.Join(root, "tenant")); err != nil {
+		t.Fatalf("selected migration directory was not created: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "tenant"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("selected migration files = %d, %v", len(entries), err)
+	}
+	invalidPath := newCommand([]string{"../outside"})
+	invalidPath.Run(invalidPath, []string{"create_invalid"})
 }
 
 func TestMigrateFreshCommandIsRegisteredWithDatabaseFlags(t *testing.T) {

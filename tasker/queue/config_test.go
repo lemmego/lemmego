@@ -2,6 +2,7 @@ package queue
 
 import (
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,126 @@ func TestLibSQLIsCanonicalisedToSQLite(t *testing.T) {
 	// validateConfig can name it.
 	if got := canonicalSQLDriver("nonsense"); got != "nonsense" {
 		t.Errorf("canonicalSQLDriver(nonsense) = %q, want it handed through", got)
+	}
+}
+
+func TestInferSQLDriverRecognizesSupportedDSNForms(t *testing.T) {
+	for dsn, want := range map[string]string{
+		" postgres://db/app ":            "postgres",
+		"postgresql://db/app":            "postgres",
+		"user@tcp(db:3306)/app":          "mysql",
+		"user@unix(/tmp/mysql.sock)/app": "mysql",
+		":memory:":                       "sqlite",
+		"file:app.db?mode=memory":        "sqlite",
+		"./app.sqlite":                   "sqlite",
+		"./app.db":                       "sqlite",
+		"opaque-dsn":                     "",
+	} {
+		if got := inferSQLDriver(dsn); got != want {
+			t.Errorf("inferSQLDriver(%q) = %q, want %q", dsn, got, want)
+		}
+	}
+}
+
+func TestWorkerConfigAcceptsSupportedMapShapesAndRejectsBadEntries(t *testing.T) {
+	for _, value := range []any{
+		map[string]int{"default": 2},
+		config.M{"mail": 3},
+		map[string]any{"reports": 4},
+	} {
+		workers, ok := workerConfig(value)
+		if !ok || len(workers) != 1 {
+			t.Errorf("workerConfig(%T) = %#v, %v", value, workers, ok)
+		}
+	}
+	for _, value := range []any{
+		"not a map",
+		config.M{"mail": "three"},
+		map[string]any{"reports": int64(4)},
+	} {
+		if workers, ok := workerConfig(value); ok || workers != nil {
+			t.Errorf("workerConfig(%T) = %#v, %v; want rejection", value, workers, ok)
+		}
+	}
+}
+
+func TestApplyExplicitCopiesAllNonZeroProviderSettings(t *testing.T) {
+	cfg := DefaultConfig()
+	explicit := &Config{
+		Driver: "redis", DSN: "redis://queue", DriverName: "pgx",
+		TablePrefix: "jobs_", RoutePrefix: "/jobs", MaxOpenConns: 41, MaxIdleConns: 12,
+		ConnMaxLifetime: time.Minute, RedisAddr: "redis.internal:6380", RedisPass: "secret",
+		RedisDB: 2, RedisPoolSize: 8, RedisPrefix: "jobs:", DefaultQueue: "mail",
+		DefaultMaxAttempts: 7, Workers: map[string]int{"mail": 4}, EnableAutoscale: true,
+		HeartbeatInterval: 2, RequeueInterval: 3, RequeueTimeout: 4, PruneInterval: 5,
+		PruneAfterHours: 6,
+	}
+	cfg.applyExplicit(explicit)
+	if !reflect.DeepEqual(cfg, explicit) {
+		t.Fatalf("applyExplicit() = %#v, want %#v", cfg, explicit)
+	}
+}
+
+func TestAutoFillDatabaseSelectsAndRejectsConnections(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.DriverName = "postgres"
+	connections := config.M{
+		"default": config.M{"driver": "sqlite", "database": "default.db"},
+		"primary": config.M{"driver": "postgresql", "database": "primary", "host": "db.internal"},
+	}
+	if err := cfg.autoFillDatabase(config.M{"default": "default", "connections": connections}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DriverName != "postgres" || !strings.Contains(cfg.DSN, "/primary") {
+		t.Fatalf("driver selection ignored DriverName: %#v", cfg)
+	}
+
+	missing := DefaultConfig()
+	if err := missing.autoFillDatabase(config.M{"default": "missing", "connections": connections}); err == nil {
+		t.Fatal("missing default connection was accepted")
+	}
+
+	unsupported := DefaultConfig()
+	if err := unsupported.autoFillDatabase(config.M{
+		"default": "oracle", "connections": config.M{"oracle": config.M{"driver": "oracle"}},
+	}); err == nil {
+		t.Fatal("unsupported SQL driver was accepted")
+	}
+
+	redis := DefaultConfig()
+	redis.Driver = " REDIS "
+	redis.DSN = "redis://explicit"
+	if err := redis.autoFillDatabase(nil); err != nil || redis.Driver != "redis" || !redis.dsnExplicit {
+		t.Fatalf("explicit Redis config = %#v, %v", redis, err)
+	}
+}
+
+func TestNormalizeAndValidateRejectsInvalidRedisAndSQLSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*Config)
+	}{
+		{name: "root route", set: func(c *Config) { c.Driver, c.RoutePrefix = "redis", "/" }},
+		{name: "empty queue", set: func(c *Config) { c.Driver, c.DefaultQueue = "redis", "" }},
+		{name: "blank worker name", set: func(c *Config) { c.Driver, c.Workers = "redis", map[string]int{" ": 1} }},
+		{name: "zero workers", set: func(c *Config) { c.Driver, c.Workers = "redis", map[string]int{"default": 0} }},
+		{name: "nonpositive intervals", set: func(c *Config) { c.Driver, c.RequeueInterval = "redis", 0 }},
+		{name: "empty Redis address", set: func(c *Config) { c.Driver, c.RedisAddr = "redis", "" }},
+		{name: "negative Redis database", set: func(c *Config) { c.Driver, c.RedisDB = "redis", -1 }},
+		{name: "negative Redis pool", set: func(c *Config) { c.Driver, c.RedisPoolSize = "redis", -1 }},
+		{name: "unsupported SQL driver", set: func(c *Config) { c.Driver, c.DriverName, c.DSN = "sql", "oracle", "db" }},
+		{name: "empty DSN", set: func(c *Config) { c.Driver, c.DriverName, c.DSN = "sql", "sqlite", "" }},
+		{name: "negative pool", set: func(c *Config) { c.Driver, c.DriverName, c.DSN, c.MaxOpenConns = "sql", "sqlite", "db", -1 }},
+		{name: "idle pool too large", set: func(c *Config) {
+			c.Driver, c.DriverName, c.DSN, c.MaxOpenConns, c.MaxIdleConns = "sql", "sqlite", "db", 1, 2
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tc.set(cfg)
+			if err := cfg.normalizeAndValidate(); err == nil {
+				t.Fatal("invalid configuration was accepted")
+			}
+		})
 	}
 }

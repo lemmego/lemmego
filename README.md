@@ -1,46 +1,141 @@
-# Lemmego
+<h1 align="center"><img src="lemmego-wordmark.svg" width="280" alt="Lemmego" /></h1>
 
 [![Coveralls](https://coveralls.io/repos/github/lemmego/lemmego/badge.svg?branch=main)](https://coveralls.io/github/lemmego/lemmego?branch=main)
 [![Codecov](https://codecov.io/gh/lemmego/lemmego/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/lemmego)
 
-Lemmego is a full-stack Go framework. Its Go packages live in one module,
-`lemmego.org`, so applications can import the parts they use without managing
-a separate module version for every package.
+Lemmego is a full-stack Go framework for building web applications and APIs.
+It includes routing, validation, database tools, authentication, sessions,
+queues, storage, and frontend integrations. These capabilities share one Go
+module, `lemmego.org`; your app only compiles the packages it imports.
+
+## Quick start
+
+### 1. Install the Lemmego CLI
+
+On macOS or Linux:
 
 ```sh
-go get lemmego.org/app
+curl -fsSL https://get.lemmego.org | sh
 ```
 
-The command resolves the `lemmego.org` module. Package paths remain focused:
-for example, applications import `lemmego.org/auth`,
-`lemmego.org/orm`, or `lemmego.org/tasker/queue`.
+On Windows PowerShell:
 
-## Packages
+```powershell
+irm https://get.lemmego.org/ps1 | iex
+```
 
-| Area | Import paths |
-| --- | --- |
-| Core and tooling | `lemmego.org/app`, `lemmego.org/config`, `lemmego.org/db`, `lemmego.org/req`, `lemmego.org/res`, `lemmego.org/middleware`, `lemmego.org/session`, `lemmego.org/providers/...`, `lemmego.org/apptest`, `lemmego.org/cli` |
-| Identity and access | `lemmego.org/auth`, `lemmego.org/authz`, `lemmego.org/oauth2`, `lemmego.org/rbac`, `lemmego.org/tenancy`, `lemmego.org/modules` |
-| Persistence | `lemmego.org/orm`, `lemmego.org/migration`, `lemmego.org/gpa`, `lemmego.org/gpa/adapters/{bun,gorm,mongo,orm,redis}`, `lemmego.org/connectors/{bun,gorm,orm}` |
-| Application services | `lemmego.org/broadcast`, `lemmego.org/cache`, `lemmego.org/fsys`, `lemmego.org/i18n`, `lemmego.org/mail`, `lemmego.org/media`, `lemmego.org/notify`, `lemmego.org/pay`, `lemmego.org/ratelimit`, `lemmego.org/search`, `lemmego.org/seo`, `lemmego.org/tasker`, `lemmego.org/tasker/queue` |
-| Frontend and operations | `lemmego.org/inertia`, `lemmego.org/templ`, `lemmego.org/log`, `lemmego.org/observe`, `lemmego.org/mcp` |
-
-Adapter and connector families are grouped under their parent package. Other
-capabilities keep short, top-level import paths.
-
-## Install the CLI
+The installer offers to set up Go and Air, which are needed to run the
+development server. Node.js is only needed for JavaScript frontends. Open a new
+terminal after installation, then check that the CLI is available:
 
 ```sh
-go install lemmego.org/cli/cmd@latest
+lemmego --version
 ```
 
-Then scaffold an application with `lemmego new`. See the
-[CLI guide](cli/README.md) and the [Lemmego documentation](https://lemmego.github.io).
+### 2. Scaffold an application
 
-## Versioning
+```sh
+lemmego new hello-world
+```
 
-The Go packages share one version, tagged from this repository. Applications
-still compile only the imported package dependency graph; the module's other
-packages do not get linked into the resulting binary merely because they share
-the module.
+Choose **Quick start** for a conventional MVC app with SQLite, or **Customise**
+to select a REST API, database, ORM, cache, queue, session store, storage disk,
+and frontend. Enter a Go module path such as `github.com/you/hello-world` when
+prompted. The command creates the `hello-world` directory and prepares its Go
+and frontend dependencies.
 
+### 3. Set up the database
+
+```sh
+cd hello-world
+lemmego run migrate up
+```
+
+The Quick start preset uses SQLite, so you do not need to install or start a
+database server. If you chose another database, configure its connection in
+`.env` before running migrations.
+
+### 4. Start the development server
+
+```sh
+lemmego dev
+```
+
+Open [http://localhost:1490](http://localhost:1490). The dev command runs the Go
+server with hot reload and starts the frontend and template watchers when the
+project uses them. Press `Ctrl+C` to stop it.
+
+### 5. Generate application code
+
+Use the CLI generators to add common files, then edit them for your app:
+
+```sh
+lemmego gen model post
+lemmego gen handlers post
+lemmego gen input post
+lemmego gen migration create_posts_table
+```
+
+Generated Go code goes under `internal/`; frontend files go under
+`resources/` or `templates/`. After adding your schema to the generated
+migration, apply it with `lemmego run migrate up`. The `gen` command also has a
+form generator; see the [CLI guide](cli/README.md) for all generators.
+
+### 6. Test and build
+
+Run the app's tests, then build its frontend assets for deployment:
+
+```sh
+go test ./...
+lemmego build
+```
+
+During development, `lemmego dev` keeps the server and frontend watchers
+running. Use `lemmego run <command>` to run application commands such as
+`migrate`, `appkey`, and scheduled tasks. The [CLI guide](cli/README.md)
+explains each command and its options.
+
+## What you can build
+
+Lemmego provides packages for:
+
+- **Web and API foundations:** routing, middleware, request validation,
+  templates, and Inertia with React or Vue.
+- **Data and background work:** ORM, migrations, database adapters, cache,
+  search, queues, and scheduled tasks.
+- **Application features:** authentication, OAuth2, authorization, tenancy,
+  billing, notifications, mail, media, and file storage.
+- **Operations:** structured logging, health checks, observability, and MCP
+  tools.
+
+The [documentation](https://lemmego.github.io) has task-based guides. Start with
+the [CLI guide](cli/README.md), or browse the package API on
+[pkg.go.dev](https://pkg.go.dev/lemmego.org).
+
+## Use a package in an existing Go app
+
+Add the module, then import the package you need:
+
+```sh
+go get lemmego.org/auth
+```
+
+```go
+import "lemmego.org/auth"
+```
+
+All packages share a version tagged from this repository. Sharing the module
+does not link unused packages into your application's binary.
+
+## Contributing
+
+Run the checks from the repository root:
+
+```sh
+go build ./...
+go vet ./...
+go test ./...
+```
+
+See the [CLI guide](cli/README.md) for the development setup and available
+commands.
