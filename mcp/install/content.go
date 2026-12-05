@@ -254,7 +254,9 @@ func sortedKeys[V any](m map[string]V) []string {
 // at a command that does not exist, and the editor showed a red cross with no
 // reason given.
 type ServerWiring struct {
-	// ModuleRequired reports whether go.mod requires lemmego.org/mcp.
+	// ModuleRequired reports whether go.mod requires the framework module that
+	// provides lemmego.org/mcp. In the monorepo that is the root lemmego.org
+	// module; older split-module projects may require the package path itself.
 	ModuleRequired bool
 	// ProviderRegistered reports whether the provider appears in
 	// bootstrap/providers.go.
@@ -277,7 +279,13 @@ func DetectServerWiring(dir string) ServerWiring {
 	var wiring ServerWiring
 
 	if body, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
-		wiring.ModuleRequired = strings.Contains(string(body), serverModulePath)
+		for _, line := range strings.Split(string(body), "\n") {
+			fields := strings.Fields(strings.TrimSpace(line))
+			if len(fields) > 0 && (fields[0] == frameworkModulePath || fields[0] == serverModulePath) {
+				wiring.ModuleRequired = true
+				break
+			}
+		}
 	}
 
 	// The conventional location first, then a short search, because a project
@@ -300,6 +308,7 @@ func DetectServerWiring(dir string) ServerWiring {
 }
 
 const serverModulePath = "lemmego.org/mcp"
+const frameworkModulePath = "lemmego.org"
 
 // WiringInstructions is what to tell somebody whose project cannot serve yet.
 //

@@ -318,7 +318,8 @@ func TestResultReportsEachPathOnce(t *testing.T) {
 // that does not exist, and the editor showed a red cross with no reason —
 // which is exactly what happened on the first real project it was run in.
 func TestDetectServerWiringReportsAProjectThatCannotServe(t *testing.T) {
-	dir := project(t, exampleGoMod) // no mcp requirement, no providers.go
+	goModWithoutFramework := strings.Replace(exampleGoMod, "\tlemmego.org v0.7.0\n", "", 1)
+	dir := project(t, goModWithoutFramework) // no framework requirement, no providers.go
 
 	wiring := install.DetectServerWiring(dir)
 	if wiring.ModuleRequired {
@@ -348,6 +349,26 @@ func TestDetectServerWiringRecognisesAWiredProject(t *testing.T) {
 	wiring := install.DetectServerWiring(dir)
 	if !wiring.ModuleRequired || !wiring.ProviderRegistered || !wiring.Complete() {
 		t.Errorf("a wired project was reported as incomplete: %+v", wiring)
+	}
+	if instructions := install.WiringInstructions(wiring); instructions != "" {
+		t.Errorf("instructions were produced for a working project:\n%s", instructions)
+	}
+}
+
+func TestDetectServerWiringRecognisesMonolithicFrameworkRequirement(t *testing.T) {
+	dir := project(t, exampleGoMod)
+	if err := os.MkdirAll(filepath.Join(dir, "bootstrap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	providers := "package bootstrap\n\nimport lemmegomcp \"lemmego.org/mcp\"\n\n" +
+		"func LoadProviders() []app.Provider { return []app.Provider{&lemmegomcp.Provider{}} }\n"
+	if err := os.WriteFile(filepath.Join(dir, "bootstrap", "providers.go"), []byte(providers), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wiring := install.DetectServerWiring(dir)
+	if !wiring.ModuleRequired || !wiring.ProviderRegistered || !wiring.Complete() {
+		t.Errorf("monolithic framework requirement was reported as incomplete: %+v", wiring)
 	}
 	if instructions := install.WiringInstructions(wiring); instructions != "" {
 		t.Errorf("instructions were produced for a working project:\n%s", instructions)
