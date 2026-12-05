@@ -3,9 +3,53 @@ package gormconnector
 import (
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestGormGeneratorCommandsCreateFiles(t *testing.T) {
+	root := t.TempDir()
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	if err := os.WriteFile("go.mod", []byte("module example.com/gorm-command\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	model := genGormModelCmd(nil)
+	model.SetArgs([]string{"operator"})
+	if err := model.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "internal", "models", "operator.go")); err != nil {
+		t.Fatalf("model command did not create the model: %v", err)
+	}
+
+	repo := genGormRepoCmd(nil)
+	repo.SetArgs([]string{"operator"})
+	if err := repo.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "internal", "repos", "operator_repo.go")); err != nil {
+		t.Fatalf("repository command did not create the repository: %v", err)
+	}
+
+	missingModel := genGormModelCmd(nil)
+	if err := missingModel.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	missingRepo := genGormRepoCmd(nil)
+	if err := missingRepo.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestModelGeneratorRender(t *testing.T) {
 	model := NewModelGenerator(&ModelConfig{

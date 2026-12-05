@@ -1,6 +1,7 @@
 package bunconnector
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,39 @@ func TestBunConnectionConstructors(t *testing.T) {
 	if _, err := NewBunConnection(gpa.Config{Driver: "unsupported"}); err == nil {
 		t.Fatal("unsupported driver should fail")
 	}
+
+	for _, cfg := range []gpa.Config{
+		{Driver: "postgres", Host: "localhost", Username: "app", Database: "app"},
+		{Driver: "postgresql", Host: "localhost", Username: "app", Database: "app"},
+		{Driver: "mysql", ConnectionURL: "root:secret@tcp(localhost:3306)/app"},
+		{Driver: "mysql", Host: "localhost", Port: 3306, Username: "root", Database: "app"},
+	} {
+		connection, err := NewBunConnection(cfg)
+		if err != nil {
+			t.Fatalf("%s connection: %v", cfg.Driver, err)
+		}
+		if err := connection.DB.Close(); err != nil {
+			t.Fatalf("close %s: %v", cfg.Driver, err)
+		}
+	}
+}
+
+func TestBunOpenMySQLAndNilProviderShutdown(t *testing.T) {
+	for _, cfg := range []gpa.Config{
+		{ConnectionURL: "root:secret@tcp(localhost:3306)/app"},
+		{Username: "root", Password: "secret", Host: "localhost", Port: 3306, Database: "app"},
+	} {
+		db, err := openMySQL(cfg)
+		if err != nil {
+			t.Fatalf("openMySQL: %v", err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (&Provider{}).Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown without an opened database: %v", err)
+	}
 }
 
 func TestBunProviderOptionsAndModelGeneration(t *testing.T) {
@@ -74,11 +108,47 @@ func TestBunProviderOptionsAndModelGeneration(t *testing.T) {
 	if generated, err := os.ReadFile(filepath.Join("internal", "models", "worker.go")); err != nil || !strings.Contains(string(generated), "// extension") {
 		t.Fatalf("generated model = %q, err=%v", generated, err)
 	}
+	if err := model.Generate([]byte("// updated extension")); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewRepoGenerator(&RepoConfig{Name: "worker"})
 	if err := repo.Generate([]byte("// repository extension")); err != nil {
 		t.Fatal(err)
 	}
-	if generated, err := os.ReadFile(filepath.Join("internal", "repos", "worker_repo.go")); err != nil || !strings.Contains(string(generated), "// repository extension") {
+	if err := repo.Generate([]byte("// updated repository extension")); err != nil {
+		t.Fatal(err)
+	}
+	if generated, err := os.ReadFile(filepath.Join("internal", "repos", "worker_repo.go")); err != nil || !strings.Contains(string(generated), "// updated repository extension") {
 		t.Fatalf("generated repository = %q, err=%v", generated, err)
+	}
+}
+
+func TestBunGeneratorsReturnWriteErrors(t *testing.T) {
+	root := t.TempDir()
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	if err := os.WriteFile("go.mod", []byte("module example.com/bun-errors\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll("internal", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("internal/models", []byte("blocks directory creation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewModelGenerator(&ModelConfig{Name: "worker"}).Generate(); err == nil {
+		t.Fatal("model generator should report a write failure when its parent path is a file")
+	}
+	if err := os.WriteFile("internal/repos", []byte("blocks directory creation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewRepoGenerator(&RepoConfig{Name: "worker"}).Generate(); err == nil {
+		t.Fatal("repository generator should report a write failure when its parent path is a file")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/db/dbtest"
+	"lemmego.org/gpa"
 )
 
 // Provide must publish the connection under the seam in both modes. Whether
@@ -59,6 +60,27 @@ func TestProvideRegistersConnection(t *testing.T) {
 			if conn.SQLDB() != p.SQLDB() {
 				t.Error("the registered connection is not the connector's own pool")
 			}
+			if useGPA && Get(a) == nil {
+				t.Error("Get did not return the GPA provider registered in the service container")
+			}
 		})
+	}
+}
+
+func TestProvideUsesExplicitGPAConfig(t *testing.T) {
+	config.Set("sql", config.M{
+		"default":     "sqlite",
+		"connections": config.M{"sqlite": config.M{"driver": "sqlite", "database": ":memory:"}},
+	})
+	a := app.Configure()
+	p := &Provider{config: gpa.Config{Driver: "sqlite", Database: filepath.Join(t.TempDir(), "override.sqlite"), Host: "override"}}
+	a.WithProviders([]app.Provider{p})
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
+	connection, ok := db.Resolve(a)
+	if !ok || connection.SQLDB() != p.SQLDB() {
+		t.Fatal("the explicit GPA configuration did not build and register the connection")
 	}
 }

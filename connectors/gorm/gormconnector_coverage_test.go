@@ -1,10 +1,12 @@
 package gormconnector
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"lemmego.org/gpa"
@@ -43,7 +45,7 @@ func TestGormDSNBuildersAndSupportedDrivers(t *testing.T) {
 func TestGormConnectionSupportsSQLiteAndRejectsUnknownDriver(t *testing.T) {
 	connection, err := NewGormConnection(gpa.Config{
 		Driver: "sqlite", Database: filepath.Join(t.TempDir(), "orm.db"),
-		MaxOpenConns: 3, MaxIdleConns: 2,
+		MaxOpenConns: 3, MaxIdleConns: 2, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Second,
 		Options: map[string]any{"gorm": map[string]any{"log_level": "silent", "singular_table": true}},
 	})
 	if err != nil {
@@ -59,6 +61,49 @@ func TestGormConnectionSupportsSQLiteAndRejectsUnknownDriver(t *testing.T) {
 	}
 	if _, err := NewGormConnection(gpa.Config{Driver: "unknown"}); err == nil {
 		t.Fatal("unsupported driver should fail")
+	}
+}
+
+func TestGormConnectionReportsUnavailableNetworkDrivers(t *testing.T) {
+	for _, cfg := range []gpa.Config{
+		{Driver: "postgres", Host: "127.0.0.1", Port: 1, Username: "test", Database: "test"},
+		{Driver: "mysql", ConnectionURL: "test:test@tcp(127.0.0.1:1)/test"},
+		{Driver: "sqlserver", ConnectionURL: "sqlserver://test:test@127.0.0.1:1?database=test"},
+	} {
+		t.Run(cfg.Driver, func(t *testing.T) {
+			if _, err := NewGormConnection(cfg); err == nil {
+				t.Fatal("expected the unavailable local database to return a connection error")
+			}
+		})
+	}
+}
+
+func TestGormConnectionAliasesAndLogLevels(t *testing.T) {
+	for _, level := range []string{"silent", "error", "warn", "info", "unrecognized"} {
+		t.Run(level, func(t *testing.T) {
+			connection, err := NewGormConnection(gpa.Config{
+				Driver: "sqlite3", Database: filepath.Join(t.TempDir(), "gorm.db"),
+				Options: map[string]any{"gorm": map[string]any{
+					"log_level": level, "singular_table": false,
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sqlDB, err := connection.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sqlDB.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestGormProviderShutdownWithoutConnection(t *testing.T) {
+	if err := (&Provider{}).Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown without an opened database: %v", err)
 	}
 }
 
@@ -92,14 +137,50 @@ func TestGormProviderOptionsAndModelGeneration(t *testing.T) {
 	if err := model.Generate([]byte("// extension")); err != nil {
 		t.Fatal(err)
 	}
-	if generated, err := os.ReadFile(filepath.Join("internal", "models", "worker.go")); err != nil || !strings.Contains(string(generated), "// extension") {
+	if err := model.Generate([]byte("// updated extension")); err != nil {
+		t.Fatal(err)
+	}
+	if generated, err := os.ReadFile(filepath.Join("internal", "models", "worker.go")); err != nil || !strings.Contains(string(generated), "// updated extension") {
 		t.Fatalf("generated model = %q, err=%v", generated, err)
 	}
 	repo := NewRepoGenerator(&RepoConfig{Name: "worker"})
 	if err := repo.Generate([]byte("// repository extension")); err != nil {
 		t.Fatal(err)
 	}
-	if generated, err := os.ReadFile(filepath.Join("internal", "repos", "worker_repo.go")); err != nil || !strings.Contains(string(generated), "// repository extension") {
+	if err := repo.Generate([]byte("// updated repository extension")); err != nil {
+		t.Fatal(err)
+	}
+	if generated, err := os.ReadFile(filepath.Join("internal", "repos", "worker_repo.go")); err != nil || !strings.Contains(string(generated), "// updated repository extension") {
 		t.Fatalf("generated repository = %q, err=%v", generated, err)
+	}
+}
+
+func TestGormGeneratorsReturnWriteErrors(t *testing.T) {
+	root := t.TempDir()
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldDir) })
+	if err := os.WriteFile("go.mod", []byte("module example.com/gorm-errors\n\ngo 1.24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll("internal", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("internal/models", []byte("blocks directory creation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewModelGenerator(&ModelConfig{Name: "worker"}).Generate(); err == nil {
+		t.Fatal("model generator should report a write failure when its parent path is a file")
+	}
+	if err := os.WriteFile("internal/repos", []byte("blocks directory creation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewRepoGenerator(&RepoConfig{Name: "worker"}).Generate(); err == nil {
+		t.Fatal("repository generator should report a write failure when its parent path is a file")
 	}
 }

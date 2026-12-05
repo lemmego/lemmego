@@ -188,6 +188,9 @@ func TestProviderRegistersGPAProvider(t *testing.T) {
 	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
 	}
+	if Get(engine) != provider.DB() {
+		t.Fatal("Get did not return the ORM handle registered by the provider")
+	}
 	resolved, err := gpa.Get[*gpaorm.Provider]()
 	if err != nil {
 		t.Fatal(err)
