@@ -51,7 +51,10 @@ jobs:
         with:
           node-version: 22
       - name: Create the tenancy test role
-        run: psql "$MODULES_POSTGRES_DSN" -c "CREATE ROLE lemmego_test_app LOGIN PASSWORD 'lemmego_test_app'"
+        run: |
+          psql "$MODULES_POSTGRES_DSN" -c "CREATE ROLE lemmego_test_app LOGIN PASSWORD 'lemmego_test_app'"
+          psql "$MODULES_POSTGRES_DSN" -c "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lemmego_test_app"
+          psql "$MODULES_POSTGRES_DSN" -c "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO lemmego_test_app"
       - name: Check module files
         run: |
           go mod tidy
