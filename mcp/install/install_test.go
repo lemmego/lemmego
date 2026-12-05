@@ -356,7 +356,7 @@ func TestDetectServerWiringRecognisesAWiredProject(t *testing.T) {
 }
 
 func TestDetectServerWiringRecognisesMonolithicFrameworkRequirement(t *testing.T) {
-	dir := project(t, exampleGoMod)
+	dir := project(t, "module example.com/app\n\ngo 1.27\n\nrequire lemmego.org v0.2.2\n")
 	if err := os.MkdirAll(filepath.Join(dir, "bootstrap"), 0o755); err != nil {
 		t.Fatal(err)
 	}

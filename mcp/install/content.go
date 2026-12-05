@@ -281,6 +281,9 @@ func DetectServerWiring(dir string) ServerWiring {
 	if body, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
 		for _, line := range strings.Split(string(body), "\n") {
 			fields := strings.Fields(strings.TrimSpace(line))
+			if len(fields) > 0 && fields[0] == "require" {
+				fields = fields[1:]
+			}
 			if len(fields) > 0 && (fields[0] == frameworkModulePath || fields[0] == serverModulePath) {
 				wiring.ModuleRequired = true
 				break

@@ -253,7 +253,7 @@ func TestMCPInstallIsIdempotent(t *testing.T) {
 // different things.
 func TestMCPInstallWarnsWhenTheProjectCannotServe(t *testing.T) {
 	resetMCPFlags(t)
-	dir := mcpProject(t) // go.mod has no lemmego/mcp, and there is no providers.go
+	dir := mcpProject(t) // the framework is present, but there is no providers.go
 	chdirForTest(t, dir)
 
 	stdout := captureStdout(t, func() {
@@ -264,7 +264,7 @@ func TestMCPInstallWarnsWhenTheProjectCannotServe(t *testing.T) {
 
 	for _, want := range []string{
 		"cannot serve MCP yet",
-		"go get lemmego.org/mcp",
+		"Register the provider",
 		"&lemmegomcp.Provider{}",
 	} {
 		if !strings.Contains(stdout, want) {
