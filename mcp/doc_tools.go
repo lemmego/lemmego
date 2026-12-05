@@ -93,6 +93,9 @@ func normaliseModulePath(name string) string {
 	if strings.Contains(name, ".") {
 		return name // already an import path
 	}
+	if name == "api" {
+		return "lemmego.org/app" // legacy name; the current core package is app
+	}
 	return "lemmego.org/" + strings.TrimPrefix(name, "lemmego/")
 }
 

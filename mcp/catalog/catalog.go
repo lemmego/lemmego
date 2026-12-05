@@ -91,7 +91,7 @@ func (m Module) Path() string {
 // the exact problem this package exists to solve.
 var All = []Module{
 	// Core.
-	{Name: "api", Category: Core, Docs: "core-concepts", Provider: false,
+	{Name: "app", Category: Core, Docs: "core-concepts", Provider: false,
 		Summary: "The framework core: routing, context, middleware, DI container, sessions, config, validation."},
 	{Name: "cli", Category: Core, Docs: "cli",
 		Summary: "The `lemmego` binary: generates a new project, generates code inside one, and runs it."},
@@ -199,6 +199,8 @@ func ByName(name string) (Module, bool) {
 	name = strings.TrimPrefix(strings.TrimSpace(strings.ToLower(name)), "github.com/lemmego/")
 	name = strings.TrimPrefix(name, "lemmego.org/")
 	switch name {
+	case "api":
+		name = "app"
 	case "gpa/adapters/orm":
 		name = "gpaorm"
 	case "gpa/adapters/gorm":

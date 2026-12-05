@@ -69,6 +69,12 @@ func TestDocumentationTextHelpersHandleHeadersSectionsAndTruncation(t *testing.T
 }
 
 func TestModuleAPINormalizesShortNamesAndReportsGoDocErrors(t *testing.T) {
+	if got := normaliseModulePath("api"); got != "lemmego.org/app" {
+		t.Fatalf("legacy core module name = %q, want lemmego.org/app", got)
+	}
+	if got := normaliseModulePath("app"); got != "lemmego.org/app" {
+		t.Fatalf("core module path = %q", got)
+	}
 	if got := normaliseModulePath(" cache "); got != "lemmego.org/cache" {
 		t.Fatalf("short module path = %q", got)
 	}

@@ -122,6 +122,20 @@ func TestTheInvisibleModulesAreFindable(t *testing.T) {
 	}
 }
 
+func TestCoreModuleUsesCurrentPackageName(t *testing.T) {
+	module, ok := catalog.ByName("app")
+	if !ok {
+		t.Fatal("app is not in the catalogue")
+	}
+	if got := module.Path(); got != "lemmego.org/app" {
+		t.Errorf("app path = %q", got)
+	}
+	legacy, ok := catalog.ByName("api")
+	if !ok || legacy.Name != "app" || legacy.Path() != "lemmego.org/app" {
+		t.Errorf("legacy api alias = %+v, %t; want app at lemmego.org/app", legacy, ok)
+	}
+}
+
 // TestMatchNarrowsOnEveryTerm keeps a two-word query from widening.
 func TestMatchNarrowsOnEveryTerm(t *testing.T) {
 	all := len(catalog.Match(""))

@@ -16,7 +16,7 @@ import (
 // worth writing down. An exemption with no reason is how a gap becomes
 // permanent.
 var exemptFromASkill = map[string]string{
-	"api": "the framework core itself — covered by lemmego-conventions and by " +
+	"app": "the framework core itself — covered by lemmego-conventions and by " +
 		"most of the documentation site",
 	"cli": "covered by lemmego-conventions, which is where the generators and " +
 		"the project layout belong",
