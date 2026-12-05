@@ -122,35 +122,18 @@ func requireGo(t *testing.T) {
 func writeHarness(t *testing.T, root string) {
 	t.Helper()
 
-	// The published migration module by default, which is what a project
-	// publishing this stub actually resolves — and a replace onto the sibling
-	// checkout only when there is one.
-	//
-	// It used to always write that replace, computed as filepath.Abs("..") +
-	// "/migration", which assumes this module sits beside its siblings in the
-	// monorepo working tree. In a checkout of this repository alone — which is
-	// what CI does, because every module here is its own repository — the
-	// directory does not exist and the whole harness fails to resolve. The
-	// test passed for everyone who happened to have the monorepo and failed
-	// for everyone else, and this is the first CI run that has ever existed
-	// here to say so.
-	replace := ""
-	if repo, err := filepath.Abs(".."); err == nil {
-		sibling := filepath.Join(repo, "migration")
-		if _, err := os.Stat(filepath.Join(sibling, "go.mod")); err == nil {
-			replace = "\nreplace lemmego.org/migration => " + sibling + "\n"
-		}
-	}
-
+	// Migration is a package inside the published root framework module.
+	// Resolve it as an external consumer would, so this checks the vanity path,
+	// released module tag, and the generated file's imports together.
 	write(t, filepath.Join(root, "go.mod"), `module stubcheck
 
 go 1.27
 
 require (
 	github.com/glebarez/go-sqlite v1.22.0
-	lemmego.org/migration v0.1.24
+	lemmego.org v0.1.0
 )
-`+replace)
+`)
 
 	write(t, filepath.Join(root, "main.go"), `package main
 
