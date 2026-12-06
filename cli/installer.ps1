@@ -10,7 +10,7 @@
 
 $ErrorActionPreference = "Stop"
 
-$repo = "lemmego/cli"
+$repo = "lemmego/lemmego"
 $installDir = if ($env:LEMMEGO_INSTALL_DIR) { $env:LEMMEGO_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\Lemmego\bin" }
 $toolsRoot = if ($env:LEMMEGO_TOOLS_DIR) { $env:LEMMEGO_TOOLS_DIR } else { Join-Path $env:LOCALAPPDATA "Lemmego\tools" }
 $toolsBin = Join-Path $toolsRoot "bin"

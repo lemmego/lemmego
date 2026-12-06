@@ -6,11 +6,11 @@
 # The version is resolved from the latest GitHub release, so this script does
 # not need editing when a new version ships. Override it to pin:
 #
-#   curl -fsSL https://get.lemmego.org | LEMMEGO_VERSION=v0.19.5 sh
+#   curl -fsSL https://get.lemmego.org | LEMMEGO_VERSION=v0.2.4 sh
 #   curl -fsSL https://get.lemmego.org | LEMMEGO_INSTALL_DIR="$HOME/.local/bin" sh
 set -eu
 
-REPO="lemmego/cli"
+REPO="lemmego/lemmego"
 BIN_NAME="lemmego"
 INSTALL_DIR="${LEMMEGO_INSTALL_DIR:-$HOME/.local/bin}"
 TOOLS_DIR="${LEMMEGO_TOOLS_DIR:-$HOME/.local/share/lemmego}"
