@@ -14,8 +14,9 @@ import (
 const lemmegoIndicator = "lemmego.org/app"
 
 var runCmd = &cobra.Command{
-	Use:                "run [args]",
+	Use:                "run [--build-frontend] [args]",
 	Short:              "Run the Lemmego application with optional arguments",
+	Long:               "Run without arguments to build frontend assets and start the app. Prefix a subcommand with --build-frontend to build its assets first.",
 	DisableFlagParsing: true,
 	Run: func(cmd *cobra.Command, args []string) {
 		if !isLemmegoProject() {
@@ -23,8 +24,11 @@ var runCmd = &cobra.Command{
 			return
 		}
 
-		// Only build frontend assets for commands that serve HTTP
-		if needsFrontend(args) {
+		buildFrontend := needsFrontend(args)
+		if len(args) > 0 && args[0] == "--build-frontend" {
+			args = args[1:]
+		}
+		if buildFrontend {
 			syncFrontendIfProject()
 			if hasTemplFiles() {
 				EnsureBinary("templ")
@@ -77,23 +81,7 @@ func buildRunCommand(args []string) *exec.Cmd {
 }
 
 func needsFrontend(args []string) bool {
-	if len(args) == 0 {
-		return true
-	}
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		if strings.Contains(a, ":") {
-			return false
-		}
-		switch a {
-		case "inspire", "key", "migrate", "rollback":
-			return false
-		}
-		break
-	}
-	return true
+	return len(args) == 0 || args[0] == "--build-frontend"
 }
 
 // Function to check if the current directory is a Lemmego project

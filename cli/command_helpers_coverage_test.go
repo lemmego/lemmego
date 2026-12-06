@@ -97,12 +97,15 @@ func TestPureCommandDecisions(t *testing.T) {
 		want bool
 	}{
 		{nil, true},
-		{[]string{"--verbose", "serve"}, true},
+		{[]string{"--verbose", "serve"}, false},
 		{[]string{"migrate", "up"}, false},
 		{[]string{"rollback"}, false},
 		{[]string{"key"}, false},
 		{[]string{"cache:clear"}, false},
-		{[]string{"serve"}, true},
+		{[]string{"serve"}, false},
+		{[]string{"server-install"}, false},
+		{[]string{"--build-frontend", "serve"}, true},
+		{[]string{"serve", "--build-frontend"}, false},
 	} {
 		if got := needsFrontend(test.args); got != test.want {
 			t.Errorf("needsFrontend(%v) = %v, want %v", test.args, got, test.want)
