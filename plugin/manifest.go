@@ -15,6 +15,11 @@ import (
 // ManifestSchemaVersion is the current JSON manifest schema version.
 const ManifestSchemaVersion = 1
 
+const (
+	KindIntegration   = "integration"
+	KindFeatureModule = "feature-module"
+)
+
 var (
 	pluginIDPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	capabilityPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,127}$`)
@@ -26,6 +31,7 @@ var (
 type Manifest struct {
 	Schema              int      `json:"schema"`
 	ID                  string   `json:"id"`
+	Kind                string   `json:"kind,omitempty"`
 	Name                string   `json:"name"`
 	Description         string   `json:"description,omitempty"`
 	Developer           string   `json:"developer"`
@@ -45,6 +51,9 @@ func (m Manifest) Validate() error {
 	}
 	if !pluginIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("plugin id must be a lowercase slug of 2-63 letters, digits, or hyphens")
+	}
+	if m.Kind != "" && m.Kind != KindIntegration && m.Kind != KindFeatureModule {
+		return fmt.Errorf("plugin kind must be %q or %q", KindIntegration, KindFeatureModule)
 	}
 	if strings.TrimSpace(m.Name) == "" || strings.TrimSpace(m.Developer) == "" || strings.TrimSpace(m.DeveloperEmail) == "" || strings.TrimSpace(m.GoModule) == "" || strings.TrimSpace(m.MinFrameworkVersion) == "" {
 		return fmt.Errorf("plugin manifest requires name, developer, developerEmail, goModule, and minFrameworkVersion")
@@ -77,6 +86,15 @@ func (m Manifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// EffectiveKind returns the declared plugin kind, defaulting older manifests
+// to an integration provider.
+func (m Manifest) EffectiveKind() string {
+	if m.Kind == "" {
+		return KindIntegration
+	}
+	return m.Kind
 }
 
 // ValidateModule confirms that the manifest names the module declared by the

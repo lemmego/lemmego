@@ -87,6 +87,11 @@ func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *tes
 	if strings.Contains(source, "example.com/acme/unavailable") {
 		t.Fatalf("plugin with an unavailable required capability was included:\n%s", source)
 	}
+	for _, declaration := range []string{"func LinkedModulePlugins() []host.Plugin", "func LinkedModuleRegistry() (*modules.Registry, error)"} {
+		if !strings.Contains(source, declaration) {
+			t.Errorf("generated plugin wiring is missing %q:\n%s", declaration, source)
+		}
+	}
 }
 
 func TestRequireLinkedPluginHookExplainsMissingBootstrap(t *testing.T) {

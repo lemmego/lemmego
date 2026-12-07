@@ -27,6 +27,7 @@ var pluginNew = &cobra.Command{
 		m.GoModule, _ = cmd.Flags().GetString("module")
 		m.MinFrameworkVersion, _ = cmd.Flags().GetString("min-framework")
 		m.Description, _ = cmd.Flags().GetString("description")
+		m.Kind, _ = cmd.Flags().GetString("kind")
 		m.Capabilities, _ = cmd.Flags().GetStringSlice("capability")
 		m.Requires, _ = cmd.Flags().GetStringSlice("requires")
 		m.OptionalRequires, _ = cmd.Flags().GetStringSlice("optional-requires")
@@ -114,7 +115,10 @@ var pluginNew = &cobra.Command{
 			return err
 		}
 		pkg := strings.ReplaceAll(args[0], "-", "")
-		provider := fmt.Sprintf("package %s\n\nimport \"lemmego.org/app\"\n\n// Provider contributes %s to a Lemmego application.\ntype Provider struct{}\n\nfunc New() app.Provider { return &Provider{} }\n\nfunc (*Provider) Provide(*app.ProviderContext) error { return nil }\n", pkg, m.Name)
+		provider := integrationProviderSource(pkg, m.Name)
+		if m.EffectiveKind() == lemmegoplugin.KindFeatureModule {
+			provider = featureModuleProviderSource(pkg, strings.ReplaceAll(args[0], "-", "_"), m.Name, m.Description)
+		}
 		if err := os.WriteFile(filepath.Join(temporary, "provider.go"), []byte(provider), 0o644); err != nil {
 			return err
 		}
@@ -128,6 +132,14 @@ var pluginNew = &cobra.Command{
 		fmt.Fprintf(cmd.OutOrStdout(), "Created %s. See https://lemmego.org/docs/core-concepts/plugins/\n", dir)
 		return nil
 	},
+}
+
+func integrationProviderSource(pkg, name string) string {
+	return fmt.Sprintf("package %s\n\nimport \"lemmego.org/app\"\n\n// Provider contributes %s to a Lemmego application.\ntype Provider struct{}\n\nfunc New() app.Provider { return &Provider{} }\n\nfunc (*Provider) Provide(*app.ProviderContext) error { return nil }\n", pkg, name)
+}
+
+func featureModuleProviderSource(pkg, moduleName, name, description string) string {
+	return fmt.Sprintf("package %s\n\nimport (\n\t\"lemmego.org/app\"\n\t\"lemmego.org/modules\"\n\t\"lemmego.org/modules/host\"\n)\n\n// Provider contributes the %s tenant feature.\ntype Provider struct{}\n\nvar _ host.Plugin = (*Provider)(nil)\n\nfunc New() host.Plugin { return &Provider{} }\n\nfunc (*Provider) Provide(*app.ProviderContext) error { return nil }\n\nfunc (*Provider) Module() modules.Module {\n\treturn modules.Module{Name: %q, Title: %q, Description: %q}\n}\n", pkg, name, moduleName, name, description)
 }
 
 func promptPluginList(cmd *cobra.Command, reader *bufio.Reader, label string) ([]string, error) {

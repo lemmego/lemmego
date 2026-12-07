@@ -11,6 +11,7 @@ func init() {
 	pluginNew.Flags().String("module", "", "Go module path (for example github.com/acme/my-plugin)")
 	pluginNew.Flags().String("min-framework", "", "Minimum Lemmego version, such as v0.2.3")
 	pluginNew.Flags().String("description", "", "Short plugin description")
+	pluginNew.Flags().String("kind", "integration", "Plugin kind: integration or feature-module")
 	pluginNew.Flags().StringSlice("capability", nil, "Capability provided by this plugin (repeatable)")
 	pluginNew.Flags().StringSlice("requires", nil, "Capability required by this plugin (repeatable)")
 	pluginNew.Flags().StringSlice("optional-requires", nil, "Optional capability used when available (repeatable)")

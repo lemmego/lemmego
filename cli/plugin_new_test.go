@@ -63,3 +63,39 @@ func TestPluginNewRejectsInvalidManifestBeforeWritingFiles(t *testing.T) {
 		t.Fatalf("invalid plugin left a directory behind: %v", err)
 	}
 }
+
+func TestPluginNewScaffoldsFeatureModuleContract(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	if err := pluginNew.Flags().Set("kind", "feature-module"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pluginNew.Flags().Set("kind", "integration") })
+	input := "Audit trail\nAcme\nplugins@example.com\nexample.com/acme/audit-trail\nv0.2.6\n\n\n\n\n"
+	pluginNew.SetIn(strings.NewReader(input))
+	t.Cleanup(func() { pluginNew.SetIn(nil) })
+	if err := pluginNew.RunE(pluginNew, []string{"audit-trail"}); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(root, "plugins", "audit-trail")
+	manifestData, err := os.ReadFile(filepath.Join(pluginDir, pluginManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest PluginManifest
+	if err = json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Kind != "feature-module" {
+		t.Fatalf("scaffolded kind = %q", manifest.Kind)
+	}
+	provider, err := os.ReadFile(filepath.Join(pluginDir, "provider.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"host.Plugin", "Module() modules.Module", `Name: "audit_trail"`} {
+		if !strings.Contains(string(provider), want) {
+			t.Errorf("feature module provider is missing %q:\n%s", want, provider)
+		}
+	}
+}
