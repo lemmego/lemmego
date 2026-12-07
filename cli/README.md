@@ -282,9 +282,13 @@ marketplace origin with `--marketplace` when installing from a local or
 self-hosted marketplace.
 
 Declare runtime capabilities with repeatable `--capability`, `--requires`,
-`--optional-requires`, and `--after` flags on `plugin new`. Required
-capabilities let generated provider wiring warn and skip plugins whose selected
-database, persistence, or framework modules are unavailable.
+`--requires-any`, `--optional-requires`, and `--after` flags on `plugin new`.
+`--requires` is an all-of list. Each repeatable `--requires-any` value is a
+comma-separated alternative group, and every group must have at least one
+available capability. This lets a plugin support several persistence or queue
+adapters without requiring every adapter in the same application. Generated
+provider wiring warns and skips a plugin whose requirements are unavailable.
+Alternative groups use manifest schema 2 and require Lemmego v0.2.8 or newer.
 When these flags are omitted, `plugin new` asks for the provided, required, and
 optional host capabilities and provider ordering. Go package dependencies stay
 in the plugin module's `go.mod`; Go downloads those when the host adds the plugin.

@@ -108,7 +108,7 @@ func syncLinkedPlugins() error {
 			fmt.Fprintf(os.Stderr, "warning: plugin %q is not included because provider %q did not load\n", id, missingAfter)
 			continue
 		}
-		if !hasMetadata && (len(manifest.Requires) > 0 || len(manifest.OptionalRequires) > 0) {
+		if !hasMetadata && (len(manifest.Requires) > 0 || len(manifest.RequiresAny) > 0 || len(manifest.OptionalRequires) > 0) {
 			fmt.Fprintf(os.Stderr, "warning: project capability metadata is missing; capability requirements for plugin %q could not be checked\n", id)
 		} else {
 			missing := ""
@@ -120,6 +120,11 @@ func syncLinkedPlugins() error {
 			}
 			if missing != "" {
 				fmt.Fprintf(os.Stderr, "warning: plugin %q requires unavailable capability %q; its provider will not load\n", id, missing)
+				continue
+			}
+			unavailableGroup := unavailableCapabilityGroup(manifest.RequiresAny, capabilities)
+			if unavailableGroup != nil {
+				fmt.Fprintf(os.Stderr, "warning: plugin %q requires one of [%s]; none are available, so its provider will not load\n", id, strings.Join(unavailableGroup, ", "))
 				continue
 			}
 			for _, requirement := range manifest.OptionalRequires {
@@ -153,6 +158,22 @@ func syncLinkedPlugins() error {
 	}
 	if setChanged {
 		return writePluginSet(set)
+	}
+	return nil
+}
+
+func unavailableCapabilityGroup(groups [][]string, available map[string]bool) []string {
+	for _, group := range groups {
+		found := false
+		for _, capability := range group {
+			if available[capability] {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return group
+		}
 	}
 	return nil
 }

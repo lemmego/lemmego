@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,10 @@ var pluginNew = &cobra.Command{
 		m.Kind, _ = cmd.Flags().GetString("kind")
 		m.Capabilities, _ = cmd.Flags().GetStringSlice("capability")
 		m.Requires, _ = cmd.Flags().GetStringSlice("requires")
+		alternativeGroups, _ := cmd.Flags().GetStringArray("requires-any")
+		for _, group := range alternativeGroups {
+			m.RequiresAny = append(m.RequiresAny, strings.Split(group, ","))
+		}
 		m.OptionalRequires, _ = cmd.Flags().GetStringSlice("optional-requires")
 		m.After, _ = cmd.Flags().GetStringSlice("after")
 		nameDefault := strings.ReplaceAll(args[0], "-", " ")
@@ -46,7 +51,7 @@ var pluginNew = &cobra.Command{
 		}{
 			{"Plugin name", &m.Name, nameDefault, askName},
 			{"Developer name", &m.Developer, "", false}, {"Developer email", &m.DeveloperEmail, "", false},
-			{"Go module path", &m.GoModule, "", false}, {"Minimum Lemmego version (for example v0.2.3)", &m.MinFrameworkVersion, "", false},
+			{"Go module path", &m.GoModule, "", false}, {"Minimum Lemmego version (for example v0.2.8 when using alternative capabilities)", &m.MinFrameworkVersion, "", false},
 		} {
 			if !field.ask && strings.TrimSpace(*field.value) != "" {
 				continue
@@ -84,6 +89,16 @@ var pluginNew = &cobra.Command{
 				return err
 			}
 			*field.value = values
+		}
+		if !cmd.Flags().Changed("requires-any") {
+			groups, err := promptCapabilityAlternatives(cmd, reader)
+			if err != nil {
+				return err
+			}
+			m.RequiresAny = groups
+		}
+		if len(m.RequiresAny) == 0 {
+			m.Schema = 1
 		}
 		if err := validatePluginManifest(m); err != nil {
 			return err
@@ -132,6 +147,32 @@ var pluginNew = &cobra.Command{
 		fmt.Fprintf(cmd.OutOrStdout(), "Created %s. See https://lemmego.org/docs/core-concepts/plugins/\n", dir)
 		return nil
 	},
+}
+
+func promptCapabilityAlternatives(cmd *cobra.Command, reader *bufio.Reader) ([][]string, error) {
+	var groups [][]string
+	for {
+		fmt.Fprint(cmd.OutOrStdout(), "Alternative host capability group (comma-separated; blank when done): ")
+		line, err := reader.ReadString('\n')
+		if err != nil && len(line) == 0 {
+			if errors.Is(err, io.EOF) {
+				return groups, nil
+			}
+			return nil, err
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			return groups, nil
+		}
+		values := strings.Split(line, ",")
+		for index := range values {
+			values[index] = strings.TrimSpace(values[index])
+		}
+		groups = append(groups, values)
+		if err != nil {
+			return groups, nil
+		}
+	}
 }
 
 func integrationProviderSource(pkg, name string) string {

@@ -14,6 +14,7 @@ func init() {
 	pluginNew.Flags().String("kind", "integration", "Plugin kind: integration or feature-module")
 	pluginNew.Flags().StringSlice("capability", nil, "Capability provided by this plugin (repeatable)")
 	pluginNew.Flags().StringSlice("requires", nil, "Capability required by this plugin (repeatable)")
+	pluginNew.Flags().StringArray("requires-any", nil, "Alternative capability group; repeat for each required group (for example persistence:orm,persistence:gorm)")
 	pluginNew.Flags().StringSlice("optional-requires", nil, "Optional capability used when available (repeatable)")
 	pluginNew.Flags().StringSlice("after", nil, "Plugin ID whose provider must run first (repeatable)")
 	pluginCmd.AddCommand(pluginNew, pluginAdd, pluginRemove, pluginValidate, pluginLink, pluginUnlink, pluginSync, pluginPackage, pluginPublish)

@@ -34,7 +34,7 @@ func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *tes
 	root := mcpProject(t)
 	chdirForTest(t, root)
 	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
-	writeFixtureFile(t, filepath.Join(root, ".lemmego", "project.json"), `{"schema":1,"capabilities":["host:database"]}`)
+	writeFixtureFile(t, filepath.Join(root, ".lemmego", "project.json"), `{"schema":1,"capabilities":["host:database","persistence:orm","queue:database"]}`)
 
 	plugins := map[string]PluginManifest{
 		"base": {
@@ -42,9 +42,9 @@ func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *tes
 			GoModule: "example.com/acme/base", MinFrameworkVersion: "v0" + ".1.0", Capabilities: []string{"feature:billing"},
 		},
 		"consumer": {
-			Schema: 1, ID: "consumer", Name: "Consumer", Developer: "Acme", DeveloperEmail: "plugins@example.com",
-			GoModule: "example.com/acme/consumer", MinFrameworkVersion: "v0" + ".1.0", Requires: []string{"feature:billing"},
-			OptionalRequires: []string{"feature:mail"}, After: []string{"base"},
+			Schema: 2, ID: "consumer", Name: "Consumer", Developer: "Acme", DeveloperEmail: "plugins@example.com",
+			GoModule: "example.com/acme/consumer", MinFrameworkVersion: "v0" + ".2.8", Requires: []string{"feature:billing"},
+			RequiresAny: [][]string{{"persistence:orm", "persistence:gorm"}, {"queue:redis", "queue:database"}}, OptionalRequires: []string{"feature:mail"}, After: []string{"base"},
 		},
 		"unavailable": {
 			Schema: 1, ID: "unavailable", Name: "Unavailable", Developer: "Acme", DeveloperEmail: "plugins@example.com",
@@ -87,10 +87,48 @@ func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *tes
 	if strings.Contains(source, "example.com/acme/unavailable") {
 		t.Fatalf("plugin with an unavailable required capability was included:\n%s", source)
 	}
+	if !strings.Contains(source, "example.com/acme/consumer") {
+		t.Fatalf("plugin with one available alternative capability was excluded:\n%s", source)
+	}
 	for _, declaration := range []string{"func LinkedModulePlugins() []host.Plugin", "func LinkedModuleRegistry() (*modules.Registry, error)"} {
 		if !strings.Contains(source, declaration) {
 			t.Errorf("generated plugin wiring is missing %q:\n%s", declaration, source)
 		}
+	}
+}
+
+func TestSyncLinkedPluginsExcludesPluginWhenNoAlternativeCapabilityIsAvailable(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
+	writeFixtureFile(t, filepath.Join(root, ".lemmego", "project.json"), `{"schema":1,"capabilities":["persistence:orm"]}`)
+	pluginDir := filepath.Join(root, "plugins", "multi-adapter")
+	manifest := PluginManifest{
+		Schema: 2, ID: "multi-adapter", Name: "Multi Adapter", Developer: "Acme", DeveloperEmail: "plugins@example.com",
+		GoModule: "example.com/acme/multi-adapter", MinFrameworkVersion: "v0" + ".2.8",
+		RequiresAny: [][]string{{"queue:redis", "queue:database"}},
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(pluginDir, pluginManifestName), string(data))
+	writeFixtureFile(t, filepath.Join(pluginDir, "go.mod"), "module "+manifest.GoModule+"\n\ngo 1.27\n")
+	if err = writePluginSet(map[string]string{manifest.ID: manifest.GoModule}); err != nil {
+		t.Fatal(err)
+	}
+	if err = writePluginLinks(map[string]localPluginLink{manifest.ID: {Path: pluginDir}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncLinkedPlugins(); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(root, "internal", "plugins", "linked_plugins.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(source), manifest.GoModule) {
+		t.Fatalf("plugin with no available alternative capability was included:\n%s", source)
 	}
 }
 

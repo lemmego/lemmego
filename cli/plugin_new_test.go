@@ -13,8 +13,8 @@ func TestPluginNewPromptsAndScaffoldsProviderModule(t *testing.T) {
 	root := mcpProject(t)
 	chdirForTest(t, root)
 	input := strings.Join([]string{
-		"Audit trail", "Acme", "plugins@example.com", "example.com/acme/audit-trail", "v0" + ".2.0",
-		"audit:events", "host:database", "host:mail", "base-plugin",
+		"Audit trail", "Acme", "plugins@example.com", "example.com/acme/audit-trail", "v0" + ".2.8",
+		"audit:events", "host:database", "host:mail", "base-plugin", "persistence:orm,persistence:gorm",
 	}, "\n") + "\n"
 	var output bytes.Buffer
 	pluginNew.SetIn(strings.NewReader(input))
@@ -35,7 +35,7 @@ func TestPluginNewPromptsAndScaffoldsProviderModule(t *testing.T) {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.ID != "audit-trail" || manifest.Name != "Audit trail" || strings.Join(manifest.Capabilities, ",") != "audit:events" || strings.Join(manifest.Requires, ",") != "host:database" || strings.Join(manifest.OptionalRequires, ",") != "host:mail" || strings.Join(manifest.After, ",") != "base-plugin" {
+	if manifest.Schema != 2 || manifest.ID != "audit-trail" || manifest.Name != "Audit trail" || strings.Join(manifest.Capabilities, ",") != "audit:events" || strings.Join(manifest.Requires, ",") != "host:database" || strings.Join(manifest.OptionalRequires, ",") != "host:mail" || strings.Join(manifest.After, ",") != "base-plugin" || len(manifest.RequiresAny) != 1 || strings.Join(manifest.RequiresAny[0], ",") != "persistence:orm,persistence:gorm" {
 		t.Fatalf("scaffolded manifest = %#v", manifest)
 	}
 	provider, err := os.ReadFile(filepath.Join(pluginDir, "provider.go"))

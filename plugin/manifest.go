@@ -13,7 +13,7 @@ import (
 )
 
 // ManifestSchemaVersion is the current JSON manifest schema version.
-const ManifestSchemaVersion = 1
+const ManifestSchemaVersion = 2
 
 const (
 	KindIntegration   = "integration"
@@ -29,25 +29,29 @@ var (
 // to an application. The Go module version is supplied by Go's version tags,
 // not duplicated in this manifest.
 type Manifest struct {
-	Schema              int      `json:"schema"`
-	ID                  string   `json:"id"`
-	Kind                string   `json:"kind,omitempty"`
-	Name                string   `json:"name"`
-	Description         string   `json:"description,omitempty"`
-	Developer           string   `json:"developer"`
-	DeveloperEmail      string   `json:"developerEmail"`
-	GoModule            string   `json:"goModule"`
-	MinFrameworkVersion string   `json:"minFrameworkVersion"`
-	Capabilities        []string `json:"capabilities,omitempty"`
-	Requires            []string `json:"requires,omitempty"`
-	OptionalRequires    []string `json:"optionalRequires,omitempty"`
-	After               []string `json:"after,omitempty"`
+	Schema              int        `json:"schema"`
+	ID                  string     `json:"id"`
+	Kind                string     `json:"kind,omitempty"`
+	Name                string     `json:"name"`
+	Description         string     `json:"description,omitempty"`
+	Developer           string     `json:"developer"`
+	DeveloperEmail      string     `json:"developerEmail"`
+	GoModule            string     `json:"goModule"`
+	MinFrameworkVersion string     `json:"minFrameworkVersion"`
+	Capabilities        []string   `json:"capabilities,omitempty"`
+	Requires            []string   `json:"requires,omitempty"`
+	RequiresAny         [][]string `json:"requiresAny,omitempty"`
+	OptionalRequires    []string   `json:"optionalRequires,omitempty"`
+	After               []string   `json:"after,omitempty"`
 }
 
 // Validate checks the manifest's stable identity and metadata fields.
 func (m Manifest) Validate() error {
-	if m.Schema != ManifestSchemaVersion {
+	if m.Schema != 1 && m.Schema != ManifestSchemaVersion {
 		return fmt.Errorf("unsupported plugin manifest schema %d", m.Schema)
+	}
+	if m.Schema < 2 && len(m.RequiresAny) > 0 {
+		return fmt.Errorf("plugin manifest requiresAny needs schema 2")
 	}
 	if !pluginIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("plugin id must be a lowercase slug of 2-63 letters, digits, or hyphens")
@@ -68,10 +72,16 @@ func (m Manifest) Validate() error {
 	if err != nil || address.Address != strings.TrimSpace(m.DeveloperEmail) {
 		return fmt.Errorf("developerEmail must be a valid email address")
 	}
+	if len(m.RequiresAny) > 0 && semver.Compare(m.MinFrameworkVersion, "v0.2.8") < 0 {
+		return fmt.Errorf("plugin manifest requiresAny needs Lemmego v0.2.8 or newer")
+	}
 	if err := validateCapabilities("capabilities", m.Capabilities); err != nil {
 		return err
 	}
 	if err := validateCapabilities("requires", m.Requires); err != nil {
+		return err
+	}
+	if err := validateCapabilityAlternatives(m.Requires, m.OptionalRequires, m.RequiresAny); err != nil {
 		return err
 	}
 	if err := validateCapabilities("optionalRequires", m.OptionalRequires); err != nil {
@@ -86,6 +96,40 @@ func (m Manifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+func validateCapabilityAlternatives(required, optional []string, groups [][]string) error {
+	seen := make(map[string]int)
+	for index, group := range groups {
+		if len(group) == 0 {
+			return fmt.Errorf("plugin manifest requiresAny group %d must contain at least one capability", index+1)
+		}
+		if err := validateCapabilities("requiresAny", group); err != nil {
+			return err
+		}
+		for _, capability := range group {
+			if containsCapability(required, capability) {
+				return fmt.Errorf("plugin manifest capability %q in requiresAny also appears in requires", capability)
+			}
+			if containsCapability(optional, capability) {
+				return fmt.Errorf("plugin manifest capability %q in requiresAny also appears in optionalRequires", capability)
+			}
+			if previous, exists := seen[capability]; exists {
+				return fmt.Errorf("plugin manifest requiresAny capability %q appears in groups %d and %d", capability, previous, index+1)
+			}
+			seen[capability] = index + 1
+		}
+	}
+	return nil
+}
+
+func containsCapability(capabilities []string, target string) bool {
+	for _, capability := range capabilities {
+		if capability == target {
+			return true
+		}
+	}
+	return false
 }
 
 // EffectiveKind returns the declared plugin kind, defaulting older manifests
