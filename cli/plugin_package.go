@@ -48,6 +48,10 @@ func packagePlugin(pluginDir, requestedOutput string, force bool) (string, strin
 	if err != nil {
 		return "", "", err
 	}
+	pluginPath, err = filepath.EvalSymlinks(pluginPath)
+	if err != nil {
+		return "", "", err
+	}
 	manifest, err := readPluginManifest(pluginPath)
 	if err != nil {
 		return "", "", err
@@ -71,6 +75,10 @@ func packagePlugin(pluginDir, requestedOutput string, force bool) (string, strin
 		return "", "", fmt.Errorf("plugin source must be inside a Git repository: %w", err)
 	}
 	repository = strings.TrimSpace(repository)
+	repository, err = filepath.EvalSymlinks(repository)
+	if err != nil {
+		return "", "", fmt.Errorf("resolving plugin Git repository: %w", err)
+	}
 	relativePlugin, err := filepath.Rel(repository, pluginPath)
 	if err != nil || relativePlugin == ".." || strings.HasPrefix(relativePlugin, ".."+string(filepath.Separator)) || filepath.IsAbs(relativePlugin) {
 		return "", "", errors.New("plugin directory is outside its Git repository")
