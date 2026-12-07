@@ -7,8 +7,16 @@ import (
 
 const schemaTwoFrameworkVersion = "v0" + ".2.8"
 
+func compatibilityManifest() Manifest {
+	return Manifest{
+		Schema: ManifestSchemaVersion, ID: "compatibility-example", Name: "Compatibility Example",
+		Developer: "Example Developer", DeveloperEmail: "dev@example.com",
+		GoModule: "github.com/example/compatibility-example", MinFrameworkVersion: "v0" + ".2.5",
+	}
+}
+
 func TestManifestValidateAcceptsCapabilityAlternativeGroups(t *testing.T) {
-	manifest := validManifest()
+	manifest := compatibilityManifest()
 	manifest.MinFrameworkVersion = schemaTwoFrameworkVersion
 	manifest.RequiresAny = [][]string{{"persistence:orm", "persistence:gorm"}, {"queue:redis", "queue:database"}}
 	if err := manifest.Validate(); err != nil {
@@ -17,7 +25,7 @@ func TestManifestValidateAcceptsCapabilityAlternativeGroups(t *testing.T) {
 }
 
 func TestManifestSchemaTwoRequiresFrameworkVersionTwoPointEight(t *testing.T) {
-	manifest := validManifest()
+	manifest := compatibilityManifest()
 	manifest.Schema = 2
 	manifest.MinFrameworkVersion = "v0" + ".2.7"
 	manifest.RequiresAny = [][]string{{"persistence:orm", "persistence:gorm"}}
@@ -27,7 +35,7 @@ func TestManifestSchemaTwoRequiresFrameworkVersionTwoPointEight(t *testing.T) {
 }
 
 func TestManifestValidateKeepsSchemaOneManifestsCompatible(t *testing.T) {
-	manifest := validManifest()
+	manifest := compatibilityManifest()
 	manifest.Schema = 1
 	if err := manifest.Validate(); err != nil {
 		t.Fatalf("Validate() rejected a schema 1 manifest: %v", err)
@@ -52,7 +60,7 @@ func TestManifestValidateRejectsInvalidCapabilityAlternativeGroups(t *testing.T)
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			manifest := validManifest()
+			manifest := compatibilityManifest()
 			manifest.MinFrameworkVersion = "v0.2.8"
 			manifest.RequiresAny = test.groups
 			manifest.Requires = test.requires
