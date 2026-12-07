@@ -30,6 +30,8 @@ type goModuleEdit struct {
 type downloadedModule struct {
 	Dir     string `json:"Dir"`
 	Version string `json:"Version"`
+	GoMod   string `json:"GoMod"`
+	Zip     string `json:"Zip"`
 	Error   string `json:"Error"`
 }
 

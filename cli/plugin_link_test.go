@@ -104,3 +104,11 @@ func TestPluginLinkRejectsManifestModuleMismatch(t *testing.T) {
 		t.Fatalf("module mismatch returned %v", err)
 	}
 }
+
+func TestPluginUnlinkRejectsDirectoriesOutsideLemmegoProjects(t *testing.T) {
+	chdirForTest(t, t.TempDir())
+	err := pluginUnlink.RunE(pluginUnlink, []string{"billing"})
+	if err == nil || !strings.Contains(err.Error(), "this does not appear to be a Lemmego project directory") {
+		t.Fatalf("plugin unlink outside a project returned %v", err)
+	}
+}

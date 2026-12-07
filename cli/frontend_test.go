@@ -73,8 +73,12 @@ func TestBuildFrontendManifestRejectsPageCollision(t *testing.T) {
 	}
 }
 
-func TestValidateFrontendPathRejectsEscape(t *testing.T) {
-	if err := validateFrontendPath("/tmp/package", "../outside.tsx"); err == nil {
-		t.Fatal("expected path escape to be rejected")
+func TestFrontendManifestRejectsPathEscape(t *testing.T) {
+	manifest := frontendManifest{
+		Schema: 1, ID: "module", Framework: "react",
+		Pages: map[string]string{"Module/Page": "../outside.tsx"},
+	}
+	if err := manifest.Validate(t.TempDir()); err == nil {
+		t.Fatal("expected module path escape to be rejected")
 	}
 }

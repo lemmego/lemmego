@@ -92,6 +92,9 @@ var pluginLink = &cobra.Command{Use: "link <plugin-directory>", Short: "Link a l
 }}
 
 var pluginUnlink = &cobra.Command{Use: "unlink <plugin-id>", Short: "Remove a local plugin workspace override", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	if !isLemmegoProject() {
+		return errors.New("this does not appear to be a Lemmego project directory")
+	}
 	links, err := readPluginLinks()
 	if err != nil {
 		return err

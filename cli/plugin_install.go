@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,10 +32,11 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 	if !ok || module == "" || version == "" {
 		return errors.New("plugin module must include a version, for example github.com/acme/plugin@v1.2.3")
 	}
-	if err = resolveApprovedMarketplaceRelease(cmd.Context(), marketplaceURL, module, version); err != nil {
+	approved, err := resolveApprovedMarketplaceReleaseArtifacts(cmd.Context(), marketplaceURL, module, version)
+	if err != nil {
 		return err
 	}
-	downloadCommand, err := runGoWithMarketplaceProxy(false, marketplaceURL, "mod", "download", "-json", module+"@"+version)
+	downloadCommand, err := runGoWithMarketplaceProxyForModule(false, marketplaceURL, module, "mod", "download", "-json", module+"@"+version)
 	if err != nil {
 		return err
 	}
@@ -53,6 +56,9 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 	}
 	if downloaded.Version != version {
 		return fmt.Errorf("Go resolved plugin version %q instead of requested version %q", downloaded.Version, version)
+	}
+	if err = verifyMarketplaceModuleArtifacts(downloaded, approved); err != nil {
+		return err
 	}
 	manifest, err := readPluginManifest(downloaded.Dir)
 	if err != nil {
@@ -93,7 +99,7 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 		return err
 	}
 	originalSet := clonePluginSet(set)
-	installCommand, err := runGoWithMarketplaceProxy(false, marketplaceURL, "get", module+"@"+version)
+	installCommand, err := runGoWithMarketplaceProxyForModule(false, marketplaceURL, module, "get", module+"@"+version)
 	if err != nil {
 		return err
 	}
@@ -129,10 +135,54 @@ func runGoWithMarketplaceProxy(useWorkspace bool, marketplace *url.URL, args ...
 	return command, nil
 }
 
+func runGoWithMarketplaceProxyForModule(useWorkspace bool, marketplace *url.URL, module string, args ...string) (*exec.Cmd, error) {
+	command, err := runGoWithMarketplaceProxy(useWorkspace, marketplace, args...)
+	if err != nil {
+		return nil, err
+	}
+	noSumDB := environmentValue(command.Env, "GONOSUMDB")
+	if noSumDB == "" {
+		noSumDB = environmentValue(command.Env, "GOPRIVATE")
+	}
+	if !containsCommaPattern(noSumDB, module) {
+		if noSumDB != "" {
+			noSumDB += ","
+		}
+		noSumDB += module
+	}
+	command.Env = replaceEnvironmentValue(command.Env, "GONOSUMDB", noSumDB)
+	return command, nil
+}
+
+func containsCommaPattern(patterns, value string) bool {
+	for _, pattern := range strings.Split(patterns, ",") {
+		if strings.TrimSpace(pattern) == value {
+			return true
+		}
+	}
+	return false
+}
+
+type approvedMarketplaceRelease struct {
+	Module    string
+	Version   string
+	ModSHA256 string
+	ZipSHA256 string
+}
+
 func resolveApprovedMarketplaceRelease(ctx context.Context, marketplace *url.URL, module, version string) error {
+	_, err := fetchApprovedMarketplaceRelease(ctx, marketplace, module, version, false)
+	return err
+}
+
+func resolveApprovedMarketplaceReleaseArtifacts(ctx context.Context, marketplace *url.URL, module, version string) (approvedMarketplaceRelease, error) {
+	return fetchApprovedMarketplaceRelease(ctx, marketplace, module, version, true)
+}
+
+func fetchApprovedMarketplaceRelease(ctx context.Context, marketplace *url.URL, module, version string, requireArtifactHashes bool) (approvedMarketplaceRelease, error) {
 	endpointURL, err := url.Parse(endpoint(marketplace, "/api/marketplace/plugin-releases/resolve"))
 	if err != nil {
-		return err
+		return approvedMarketplaceRelease{}, err
 	}
 	query := endpointURL.Query()
 	query.Set("module", module)
@@ -140,30 +190,61 @@ func resolveApprovedMarketplaceRelease(ctx context.Context, marketplace *url.URL
 	endpointURL.RawQuery = query.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL.String(), nil)
 	if err != nil {
-		return err
+		return approvedMarketplaceRelease{}, err
 	}
 	response, err := marketplaceHTTPClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("checking plugin release approval: %w", err)
+		return approvedMarketplaceRelease{}, fmt.Errorf("checking plugin release approval: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("plugin release %s@%s is not approved and published on %s", module, version, marketplace.Host)
+		return approvedMarketplaceRelease{}, fmt.Errorf("plugin release %s@%s is not approved and published on %s", module, version, marketplace.Host)
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("checking plugin release approval: marketplace returned HTTP %d", response.StatusCode)
+		return approvedMarketplaceRelease{}, fmt.Errorf("checking plugin release approval: marketplace returned HTTP %d", response.StatusCode)
 	}
 	var result struct {
 		Release struct {
-			Module  string `json:"module"`
-			Version string `json:"version"`
+			Module    string `json:"module"`
+			Version   string `json:"version"`
+			ModSHA256 string `json:"mod_sha256"`
+			ZipSHA256 string `json:"zip_sha256"`
 		} `json:"release"`
 	}
 	if err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&result); err != nil {
-		return fmt.Errorf("reading marketplace release approval: %w", err)
+		return approvedMarketplaceRelease{}, fmt.Errorf("reading marketplace release approval: %w", err)
 	}
 	if result.Release.Module != module || result.Release.Version != version {
-		return errors.New("marketplace resolved a different plugin module or version")
+		return approvedMarketplaceRelease{}, errors.New("marketplace resolved a different plugin module or version")
+	}
+	if requireArtifactHashes && (!validSHA256(result.Release.ModSHA256) || !validSHA256(result.Release.ZipSHA256)) {
+		return approvedMarketplaceRelease{}, errors.New("marketplace did not provide valid artifact hashes for the approved release")
+	}
+	return approvedMarketplaceRelease{
+		Module: result.Release.Module, Version: result.Release.Version,
+		ModSHA256: result.Release.ModSHA256, ZipSHA256: result.Release.ZipSHA256,
+	}, nil
+}
+
+func validSHA256(value string) bool {
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == sha256.Size
+}
+
+func verifyMarketplaceModuleArtifacts(downloaded downloadedModule, approved approvedMarketplaceRelease) error {
+	modHash, err := fileSHA256(downloaded.GoMod)
+	if err != nil {
+		return fmt.Errorf("hashing downloaded plugin go.mod: %w", err)
+	}
+	if modHash != approved.ModSHA256 {
+		return errors.New("downloaded plugin go.mod does not match the approved Marketplace release")
+	}
+	zipHash, err := fileSHA256(downloaded.Zip)
+	if err != nil {
+		return fmt.Errorf("hashing downloaded plugin archive: %w", err)
+	}
+	if zipHash != approved.ZipSHA256 {
+		return errors.New("downloaded plugin archive does not match the approved Marketplace release")
 	}
 	return nil
 }
