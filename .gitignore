@@ -1,6 +1,10 @@
 # Go build outputs
 *.test
 *.out
+go.work
+go.work.sum
+.lemmego/plugins.local.json
+.lemmego/plugin-artifacts/
 
 # Local environment
 .env

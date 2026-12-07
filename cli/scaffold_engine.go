@@ -147,6 +147,9 @@ func ScaffoldProject(cfg ProjectConfig, destDir string) error {
 	if err := generateDynamicFiles(td, destDir, src); err != nil {
 		return fmt.Errorf("generating dynamic files: %w", err)
 	}
+	if err := writeProjectMetadata(cfg, destDir); err != nil {
+		return fmt.Errorf("writing project metadata: %w", err)
+	}
 
 	if err := formatGoFiles(destDir); err != nil {
 		return fmt.Errorf("formatting generated code: %w", err)
@@ -341,15 +344,16 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// file is omitted by not naming it here, which is how the frontend and
 	// node stubs already work.
 	stubs := map[string]string{
-		"bootstrap/providers.go":          "providers.go.tpl",
-		"bootstrap/routes.go":             "routes_bootstrap.go.tpl",
-		"bootstrap/middleware.go":         "middleware.go.tpl",
-		"internal/configs/session.go":     "session.go.tpl",
-		"internal/configs/filesystems.go": "filesystems.go.tpl",
-		"internal/routes/api.go":          "api.go.tpl",
-		"cmd/app/main.go":                 "main.go.tpl",
-		"go.mod":                          "go.mod.tpl",
-		".env.example":                    "env.example.tpl",
+		"bootstrap/providers.go":             "providers.go.tpl",
+		"bootstrap/routes.go":                "routes_bootstrap.go.tpl",
+		"bootstrap/middleware.go":            "middleware.go.tpl",
+		"internal/plugins/linked_plugins.go": "linked_plugins.go.tpl",
+		"internal/configs/session.go":        "session.go.tpl",
+		"internal/configs/filesystems.go":    "filesystems.go.tpl",
+		"internal/routes/api.go":             "api.go.tpl",
+		"cmd/app/main.go":                    "main.go.tpl",
+		"go.mod":                             "go.mod.tpl",
+		".env.example":                       "env.example.tpl",
 	}
 
 	if td.Preset == PresetMVC {

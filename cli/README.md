@@ -262,6 +262,60 @@ requirements and module-local entry/config-plugin paths, then atomically writes
 the deterministic `.lemmego/mobile.generated.json` file. The generated file is
 build output; do not edit or commit it.
 
+## `lemmego plugin` — install or link a Go plugin
+
+Create a plugin module from a Lemmego application with `lemmego plugin new
+<slug>`. Install a released module with `lemmego plugin add
+<module>@<version>`, or locally override it with `lemmego plugin link
+<directory>`. `lemmego plugin unlink <id>` returns to the pinned Go module when
+one was already installed; otherwise it removes that local-only plugin. Run
+`lemmego plugin sync` after changing plugin metadata or local links. Providers
+are compiled into the application binary and run after the application's
+existing providers. The plugin manifest contract is defined by the public
+`lemmego.org/plugin` package and shared with marketplace validation.
+
+Plugin module resolution tries the Lemmego Marketplace proxy first, which serves
+only approved releases. Before downloading, `plugin add` also verifies the exact
+module and version against the marketplace's approved release catalog. Go's
+proxy fallback then supplies the plugin's ordinary dependencies. Override the
+marketplace origin with `--marketplace` when installing from a local or
+self-hosted marketplace.
+
+Declare runtime capabilities with repeatable `--capability`, `--requires`,
+`--optional-requires`, and `--after` flags on `plugin new`. Required
+capabilities let generated provider wiring warn and skip plugins whose selected
+database, persistence, or framework modules are unavailable.
+When these flags are omitted, `plugin new` asks for the provided, required, and
+optional host capabilities and provider ordering. Go package dependencies stay
+in the plugin module's `go.mod`; Go downloads those when the host adds the plugin.
+
+Create a deterministic, source-only archive for review with:
+
+```sh
+lemmego plugin package plugins/inventory-sync
+```
+
+The plugin's Git working tree must be clean. Only tracked files are included;
+the command rejects common secret-file names and writes the archive under
+`.lemmego/plugin-artifacts/` by default. Submit a release to the marketplace
+with:
+
+```sh
+lemmego plugin publish plugins/inventory-sync \
+  --version v1.2.3 \
+  --client-id "$LEMMEGO_PLUGIN_PUBLISH_CLIENT_ID"
+```
+
+Publishing uses OAuth's device flow. Sign in at the displayed marketplace URL
+and enter the code; then enter a current authenticator or recovery code for
+the release submission. The access token stays in memory for this command.
+The marketplace must register a public device-flow client that is allowed the
+`plugins:publish` scope. The command requires the requested version tag to point
+at the current plugin source commit, packages only committed source, and submits
+it for automated validation and staff review. Push that tag to the module's Go
+host so normal application builds can resolve the same version and verify its
+checksum.
+
 ## `lemmego gen` — generate code
 
 Aliased to `g`. Every subcommand takes a name in `snake_case`, or `-i` to be

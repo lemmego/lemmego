@@ -78,4 +78,5 @@ func registerCommands() {
 	AddCmd(inertiaSSRCmd)
 	AddCmd(cacheCleanCmd)
 	AddCmd(mcpInstallCmd)
+	AddCmd(pluginCmd)
 }

@@ -3,7 +3,12 @@
 tmp/
 .DS_Store
 node_modules/
-.lemmego/
+.lemmego/frontend.generated.json
+.lemmego/mobile.generated.json
+.lemmego/plugins.local.json
+.lemmego/plugin-artifacts/
+go.work
+go.work.sum
 .idea/
 .vscode/
 package-lock.json

@@ -74,14 +74,12 @@ import (
 	{{- if .HasModule "i18n"}}{{if .InertiaProvider}}
 	"lemmego.org/i18n/i18ninertia"
 	{{- end}}{{- end}}
-	{{- if .AnyModule}}
 	// Each optional module is constructed in internal/plugins, one file per
 	// module, rather than inline here. The interesting part of wiring one is
 	// never the literal — it is which service it borrows, what it refuses to
 	// do without, and why it sits where it does in this list — and that reads
 	// better beside the module's own example than in a list of twenty.
 	"github.com/lemmego/lemmego/internal/plugins"
-	{{- end}}
 )
 
 // LoadProviders lists the providers the application boots, in order.
@@ -295,6 +293,10 @@ func LoadProviders() []app.Provider {
 		providers = append(providers, &lemmegomcp.Provider{})
 	}
 	{{- end}}
+
+	// Linked plugin providers run after the framework and application
+	// providers above, so they can resolve the services those providers own.
+	providers = append(providers, plugins.LinkedProviders()...)
 
 	return providers
 }
