@@ -37,6 +37,53 @@ func TestMarketplaceProxyPreservesProjectGoProxy(t *testing.T) {
 	}
 }
 
+func TestPluginGoSourceUsesNormalPrivateModuleConfiguration(t *testing.T) {
+	t.Setenv("GOPROXY", "https://private-proxy.example,direct")
+	t.Setenv("GOPRIVATE", "git.example.com/*")
+	t.Setenv("GONOSUMDB", "git.example.com/*")
+
+	command, err := runGoForPluginSource("go", nil, "git.example.com/acme/plugin", "mod", "download", "-json", "git.example.com/acme/plugin@v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := environmentValue(command.Env, "GOPROXY"); got != "https://private-proxy.example,direct" {
+		t.Fatalf("direct plugin GOPROXY = %q; want the project's configured proxy", got)
+	}
+	if got := environmentValue(command.Env, "GOPRIVATE"); got != "git.example.com/*" {
+		t.Fatalf("direct plugin GOPRIVATE = %q; want the project's private module patterns", got)
+	}
+	if got := environmentValue(command.Env, "GONOSUMDB"); got != "git.example.com/*" {
+		t.Fatalf("direct plugin GONOSUMDB = %q; want the project's checksum policy", got)
+	}
+}
+
+func TestPluginSourceRejectsUnknownSource(t *testing.T) {
+	if _, err := runGoForPluginSource("unknown", nil, "example.com/plugin", "get", "example.com/plugin@v1.2.3"); err == nil || !strings.Contains(err.Error(), "source must be go or marketplace") {
+		t.Fatalf("unknown plugin source error = %v", err)
+	}
+}
+
+func TestPluginMarketplaceSourceUsesApprovalProxy(t *testing.T) {
+	t.Setenv("GOPROXY", "https://proxy.example,direct")
+	marketplace, _ := url.Parse("https://marketplace.example")
+	command, err := runGoForPluginSource("marketplace", marketplace, "example.com/acme/plugin", "mod", "download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := environmentValue(command.Env, "GOPROXY"), "https://marketplace.example/proxy,https://proxy.example,direct"; got != want {
+		t.Fatalf("Marketplace plugin GOPROXY = %q; want %q", got, want)
+	}
+	if got := environmentValue(command.Env, "GONOSUMDB"); got != "example.com/acme/plugin" {
+		t.Fatalf("Marketplace plugin GONOSUMDB = %q; want the approved artifact module", got)
+	}
+}
+
+func TestPluginMarketplaceSourceRequiresMarketplaceURL(t *testing.T) {
+	if _, err := runGoForPluginSource("marketplace", nil, "example.com/plugin", "get"); err == nil || !strings.Contains(err.Error(), "requires a valid marketplace URL") {
+		t.Fatalf("missing Marketplace URL error = %v", err)
+	}
+}
+
 func TestPluginRemoveUpdatesGoModuleAndGeneratedProviderState(t *testing.T) {
 	root := mcpProject(t)
 	chdirForTest(t, root)

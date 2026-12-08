@@ -297,16 +297,21 @@ are compiled into the application binary and run after the application's
 existing providers. The plugin manifest contract is defined by the public
 `lemmego.org/plugin` package and shared with marketplace validation.
 
-Plugin module resolution tries the Lemmego Marketplace proxy first, which serves
-only approved releases. Before downloading, `plugin add` also verifies the exact
-module and version against the marketplace's approved release catalog, then
-checks the downloaded `.mod` and `.zip` files against the artifact hashes in
-that response. The exact plugin module is excluded from the public checksum
-database because Marketplace may publish source that has no public VCS tag;
-the authenticated Marketplace hashes pin that module, while Go continues to
-verify ordinary dependencies through its usual checksum database. Override the
-marketplace origin with `--marketplace` when installing from a local or
-self-hosted marketplace.
+By default, `plugin add` resolves the module through Go's configured module
+proxy and VCS settings. This supports private modules when your Go environment
+is configured with `GOPRIVATE` and your normal VCS credentials. Go's usual
+checksum verification remains in effect.
+
+To require Marketplace approval and verify the published artifact hashes, opt
+in explicitly:
+
+```sh
+lemmego plugin add github.com/example/inventory-sync@v1.2.0 --source marketplace
+```
+
+Use `--marketplace` with that source to select a local or self-hosted Marketplace
+endpoint. Marketplace publishing and review remain separate from direct module
+installation.
 
 Declare runtime capabilities with repeatable `--capability`, `--requires`,
 `--requires-any`, `--optional-requires`, and `--after` flags on `plugin new`.
