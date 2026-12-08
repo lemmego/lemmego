@@ -1,7 +1,7 @@
 # lemmego/search
 
 Full-text search with a pluggable engine: Postgres `tsvector` columns an
-application already has, Meilisearch, or an engine you write.
+application already has, Meilisearch, Typesense, or an engine you write.
 
 ```go
 import "lemmego.org/search"
@@ -29,7 +29,8 @@ returns `RawHit`s and the core turns them into results.
 
 **An engine owns how documents are matched**, and declares its own descriptor
 for them. The Postgres engine takes a `Table` of SQL fragments; Meilisearch
-takes an index name, a filter expression and a list of filterable attributes.
+and Typesense take a collection name, a filter expression and the fields the
+collection permits filtering.
 `Query`, `Hit`, `Group` and `Results` carry over unchanged, which is what
 makes changing engine a configuration change rather than a rewrite.
 
@@ -38,6 +39,7 @@ Finder ──> Engine ──> Source          one group per source, snippets esc
    │          │
    │          ├── search.Postgres     the application's own tsvector columns
    │          ├── meili.Engine        Meilisearch over net/http, no SDK
+   │          ├── typesense.Engine    Typesense over net/http, no SDK
    │          └── memory.Engine       in-process, for tests and the contract
    │
    └── For[T] ──> Builder[T]          one source, filtered, hydrated into models
@@ -45,12 +47,13 @@ Finder ──> Engine ──> Source          one group per source, snippets esc
 
 ## When to use which
 
-| | `search.Table` + the Postgres engine | `search.Indexable` + an engine with an index |
-|---|---|---|
-| Where the index lives | your own tables, as a generated `tsvector` column | the engine's storage, as a copy of your rows |
-| What makes a row findable | writing the row | `search.Sync`, or a sync adapter on your ORM |
-| Visibility rules | an arbitrary SQL predicate, joins included | a filter expression over indexed fields |
-| Infrastructure | none | a Meilisearch instance that must be up at boot |
+| | `search.Table` + Postgres | `search.Indexable` + Meilisearch | `search.Indexable` + Typesense |
+|---|---|---|---|
+| Where the index lives | your tables, as a generated `tsvector` column | a copy of your rows | a copy of your rows |
+| What makes a row findable | writing the row | `search.Sync` or an ORM adapter | `search.Sync` or an ORM adapter |
+| Visibility rules | SQL predicate, including joins | filterable indexed fields | filterable indexed fields |
+| Semantic search | | | optional auto-embedding fields |
+| Infrastructure | none | Meilisearch, reachable at boot | Typesense, reachable at boot |
 
 These are not alternatives you pick once. A `Table` is right for the sources
 whose visibility is a live join against membership tables — the rule that no
@@ -248,17 +251,36 @@ engine, err := search.Build(ctx, &search.Config{
 })
 ```
 
-| | `postgres` | `meilisearch` | `memory` |
-|---|---|---|---|
-| Relational visibility | ✓ | | |
-| Filter visibility | | ✓ | ✓ |
-| Exact totals | ✓ | | ✓ |
-| Offset paging | ✓ | ✓ | ✓ |
-| Prefix | ✓ | ✓ | ✓ |
-| Highlighting | ✓ | ✓ | ✓ |
-| Filters | ✓ | ✓ | ✓ |
-| Asynchronous | | ✓ | |
-| Keeps an index | | ✓ | ✓ |
+Typesense uses a search-scoped key for reads and a separate optional write
+key for imports and deletes. Keep the write key out of web processes that only
+search. Its collection schemas must already exist: Typesense requires explicit
+field types, and this adapter does not guess them from the first document.
+
+```go
+engine, err := search.Build(ctx, &search.Config{
+    Engine: search.EngineTypesense,
+    Prefix: "myapp_staging",
+    Typesense: search.TypesenseConfig{
+        Host: "http://127.0.0.1:8108",
+        SearchAPIKey: searchKey,
+        WriteAPIKey: writeKey, // omit from read-only web processes
+    },
+})
+```
+
+| | `postgres` | `meilisearch` | `typesense` | `memory` |
+|---|---|---|---|---|
+| Relational visibility | ✓ | | | |
+| Filter visibility | | ✓ | ✓ | ✓ |
+| Exact totals | ✓ | | ✓ | ✓ |
+| Offset paging | ✓ | ✓ | ✓ | ✓ |
+| Prefix | ✓ | ✓ | ✓ | ✓ |
+| Highlighting | ✓ | ✓ | ✓ | ✓ |
+| Filters | ✓ | ✓ | ✓ | ✓ |
+| Semantic search | | | ✓ | |
+| Hybrid keyword/vector search | | | ✓ | |
+| Asynchronous indexing | | ✓ | | |
+| Keeps an index | | ✓ | ✓ | ✓ |
 
 Read these from `Engine.Capabilities()` rather than from this table. The
 contract is that an engine reporting a capability false **refuses** a request
@@ -275,6 +297,60 @@ drivers and `cache/store/*` do.
 `Prefix` namespaces every index name an engine writes or reads, and it is what
 bounds a flush. Without one, `search:flush posts` run from a laptop empties
 production's posts index.
+
+Typesense `Flush` refuses to run unless a prefix is configured. Its
+collections need pre-provisioned schemas, including `facet: true` on every
+field used by visibility and request filters. Static filter expressions in a
+source are application-authored Typesense syntax; request values go through a
+strict encoder and field names must be declared filterable.
+
+### Semantic retrieval
+
+Some engines can retrieve by vector distance; the optional interface keeps
+that capability separate from ordinary keyword search. Typesense supports
+auto-embedding fields. Set `VectorField` to the collection's embedding field.
+`SemanticSearcher` returns nearest neighbors; `Distance` is lower for closer
+matches and is not comparable with `RawHit.Rank` or another engine's distance.
+The ordinary Typesense `MultiSearch` includes the vector field in `QueryBy`
+when configured, so its answer can use native keyword/vector hybrid ranking.
+`HybridSearcher` exposes that same combined search and the optional vector
+distance Typesense returns for each hit. A keyword-only hit has no distance.
+
+```go
+import (
+	"context"
+	"errors"
+
+	"lemmego.org/search"
+	"lemmego.org/search/engine/typesense"
+)
+
+source := typesense.Source{
+    Collection: "feedback",
+    Title: "title",
+    Snippet: []string{"description"},
+    QueryBy: []string{"title", "description"},
+    VectorField: "embedding",
+    OwnerAttribute: "tenant_id",
+    Filter: []string{"is_spam:=false", "board_is_public:=true"},
+    Filterable: []string{"tenant_id", "is_spam", "board_is_public"},
+}
+semantic, ok := engine.(search.SemanticSearcher)
+if !ok {
+    return errors.New("the selected search engine has no semantic retrieval")
+}
+page, err := semantic.SemanticSearch(ctx, search.SearchRequest{
+    Source: source,
+    Text: "ideas for faster imports",
+    Viewer: tenantID,
+    Limit: 10,
+})
+```
+
+`search/provider` registers `search.SemanticSearcher` when the selected engine
+implements it. It also registers `search.HybridSearcher` for engines that
+support native hybrid retrieval. Handlers can resolve either capability
+without depending on a concrete engine package.
 
 ## The typed builder
 

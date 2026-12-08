@@ -254,6 +254,26 @@ import lemmego.org/search/engines to register the ones that are not
 built in
 ```
 
+Typesense reads with a search-scoped key and writes with a separate,
+optional one. Keep the write key out of web processes that only search.
+Typesense needs explicit field types, so its collection schemas must exist
+before indexing — with `facet: true` on every field a visibility or request
+filter uses — and this engine does not guess them from the first document:
+
+```go
+engine, err := search.Build(ctx, &search.Config{
+    Engine: search.EngineTypesense,
+    Prefix: "myapp_staging",
+    Typesense: search.TypesenseConfig{
+        Host:         "http://127.0.0.1:8108",
+        SearchAPIKey: searchKey,
+        WriteAPIKey:  writeKey, // omit from read-only web processes
+    },
+})
+```
+
+Its `Flush` refuses to run without a `Prefix`.
+
 ### What changes when you switch
 
 Engines are not interchangeable, and `Capabilities()` is how one says so
@@ -263,7 +283,7 @@ rather than pretending:
 |---|---|---|
 | `RelationalVisibility` | yes — `Visible` is SQL over your own rows | no |
 | `FilterVisibility` | no | yes — an expression over indexed fields |
-| `ExactTotals` | yes, `Group.Total` is a count | no, it is an estimate |
+| `ExactTotals` | yes, `Group.Total` is a count | Typesense yes; Meilisearch no, it is an estimate |
 
 The first row is the one with teeth. A `Visible` rule like three nested
 `EXISTS` over `follows` and `circle_members` is a live join against mutable
@@ -274,6 +294,29 @@ somebody's private post to a stranger.
 
 `ExactTotals` matters at the other end: a page rendering "23 results" from an
 estimate is asserting something it was not told.
+
+### Semantic and hybrid retrieval
+
+Vector search is an optional interface rather than part of `Engine`, so an
+engine without it does not pretend. Typesense supports it through an
+auto-embedding field named in `typesense.Source.VectorField`:
+
+```go
+semantic, ok := engine.(search.SemanticSearcher)
+if !ok {
+    return errors.New("the selected search engine has no semantic retrieval")
+}
+page, err := semantic.SemanticSearch(ctx, search.SearchRequest{
+    Source: source, Text: "ideas for faster imports", Viewer: tenantID, Limit: 10,
+})
+```
+
+`Distance` is lower for a closer match and is comparable neither with
+`RawHit.Rank` nor with another engine's distance. `search.HybridSearcher`
+returns the engine's native keyword-and-vector ranking, with a vector distance
+on each hit that has one. `search/provider` registers whichever of the two the
+selected engine implements, so a handler resolves the capability without
+importing an engine package.
 
 ### Keeping an index fed
 

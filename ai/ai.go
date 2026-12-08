@@ -1,0 +1,177 @@
+// Package ai provides provider-neutral text generation and tool execution.
+//
+// Provider adapters translate these values to a vendor's HTTP API. The core
+// deliberately has no application, database, or HTTP-client dependency.
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Role identifies who produced a message.
+type Role string
+
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
+)
+
+var (
+	ErrNoProvider   = errors.New("ai: no provider is configured")
+	ErrUnknownTool  = errors.New("ai: provider requested an unknown tool")
+	ErrMaxSteps     = errors.New("ai: maximum tool steps reached")
+	ErrInvalidInput = errors.New("ai: invalid request")
+)
+
+// Message is one turn in a text conversation. Tool calls are assistant
+// messages; their results follow as RoleTool messages with the same call ID.
+type Message struct {
+	Role       Role       `json:"role"`
+	Content    string     `json:"content,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall is a provider's request to invoke one declared tool.
+type ToolCall struct {
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// Tool is an application-owned function a model may request. Its fields stay
+// private so a tool always has a validated schema and typed argument decoder.
+type Tool struct {
+	name        string
+	description string
+	parameters  json.RawMessage
+	execute     func(context.Context, json.RawMessage) (string, error)
+}
+
+// NewTool builds a tool that strictly decodes its JSON arguments to T, rejects
+// unknown fields, and runs validate before execute. The schema is sent to the
+// model; validate remains the authority for application rules.
+func NewTool[T any](name, description string, parameters json.RawMessage, validate func(T) error, execute func(context.Context, T) (string, error)) (Tool, error) {
+	if !validToolName(name) || execute == nil || validate == nil || !json.Valid(parameters) {
+		return Tool{}, fmt.Errorf("%w: tool name, schema, validator, and executor are required", ErrInvalidInput)
+	}
+	var schema map[string]json.RawMessage
+	if err := json.Unmarshal(parameters, &schema); err != nil {
+		return Tool{}, fmt.Errorf("%w: tool %q schema must be a JSON object", ErrInvalidInput, name)
+	}
+	var schemaType string
+	if err := json.Unmarshal(schema["type"], &schemaType); err != nil || schemaType != "object" {
+		return Tool{}, fmt.Errorf("%w: tool %q schema type must be object", ErrInvalidInput, name)
+	}
+	return Tool{
+		name: name, description: description, parameters: append(json.RawMessage(nil), parameters...),
+		execute: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var input T
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&input); err != nil {
+				return "", fmt.Errorf("ai: decode arguments for %s: %w", name, err)
+			}
+			var extra any
+			if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+				if err == nil {
+					err = errors.New("trailing JSON value")
+				}
+				return "", fmt.Errorf("ai: decode arguments for %s: %w", name, err)
+			}
+			if err := validate(input); err != nil {
+				return "", fmt.Errorf("ai: validate arguments for %s: %w", name, err)
+			}
+			return execute(ctx, input)
+		},
+	}, nil
+}
+
+// Name is the stable name sent to the model.
+func (t Tool) Name() string { return t.name }
+
+// Description explains the tool's safe intended use to the model.
+func (t Tool) Description() string { return t.description }
+
+// Parameters returns a copy of the tool's JSON Schema object.
+func (t Tool) Parameters() json.RawMessage { return append(json.RawMessage(nil), t.parameters...) }
+
+func (t Tool) invoke(ctx context.Context, arguments json.RawMessage) (string, error) {
+	if t.execute == nil {
+		return "", fmt.Errorf("%w: tool is not initialized", ErrInvalidInput)
+	}
+	return t.execute(ctx, arguments)
+}
+
+// Request is a provider-neutral text-generation request.
+type Request struct {
+	Provider     string
+	Model        string
+	Instructions string
+	Messages     []Message
+	Tools        []Tool
+	MaxTokens    int
+	Temperature  *float64
+	// Output asks for the final answer as JSON matching a schema, which
+	// DecodeOutput reads back. Nil leaves the answer free text.
+	Output *OutputSchema
+}
+
+// OutputSchema names the JSON a structured answer must match. Schema is a
+// JSON Schema object; providers that enforce it strictly need every
+// property listed in "required" and "additionalProperties": false.
+type OutputSchema struct {
+	Name   string
+	Schema json.RawMessage
+}
+
+// DecodeOutput reads a structured answer into T. It tolerates the Markdown
+// code fence some models wrap JSON in even when asked not to.
+func DecodeOutput[T any](response Response) (T, error) {
+	var out T
+	content := strings.TrimSpace(response.Content)
+	if strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(strings.TrimPrefix(content, "```json"), "```")
+		content = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(content), "```"))
+	}
+	if err := json.Unmarshal([]byte(content), &out); err != nil {
+		return out, fmt.Errorf("ai: decode structured output: %w", err)
+	}
+	return out, nil
+}
+
+// Usage reports provider-supplied token counts. Providers that do not return
+// usage in a stream leave these fields zero; applications may estimate them.
+type Usage struct {
+	InputTokens  int
+	OutputTokens int
+}
+
+// Response is the provider's final assistant turn.
+type Response struct {
+	ID         string
+	Model      string
+	Content    string
+	ToolCalls  []ToolCall
+	Usage      Usage
+	StopReason string
+}
+
+// Decode parses structured JSON returned in Content. It is DecodeOutput as a
+// method, so both read a fenced answer the same way.
+func (r Response) Decode[T any]() (T, error) {
+	return DecodeOutput[T](r)
+}
+
+// Provider translates requests to one model service.
+type Provider interface {
+	Generate(context.Context, Request) (Response, error)
+	Stream(context.Context, Request, func(string) error) (Response, error)
+}

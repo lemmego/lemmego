@@ -35,19 +35,23 @@ const GracePeriod = 48 * time.Hour
 
 // Billing is the application's payment facade.
 type Billing struct {
-	gateway   Gateway
-	revenue   RevenueReader
-	store     Store
-	secrets   []string
-	tolerance time.Duration
-	livemode  bool
+	gateway      Gateway
+	revenue      RevenueReader
+	store        Store
+	secrets      []string
+	tolerance    time.Duration
+	toleranceSet bool
+	livemode     bool
 }
 
 // New returns a Billing. Most applications get one from Provider.
 func New(gateway Gateway, store Store, opts ...Option) *Billing {
-	b := &Billing{gateway: gateway, store: store, tolerance: DefaultTolerance}
+	b := &Billing{gateway: gateway, store: store}
 	for _, opt := range opts {
 		opt(b)
+	}
+	if configurer, ok := gateway.(WebhookSignatureConfigurer); ok {
+		configurer.ConfigureWebhookSignature(b.secrets, configuredTolerance(b.tolerance, b.toleranceSet))
 	}
 	return b
 }
@@ -63,7 +67,17 @@ func WithSecrets(secrets ...string) Option {
 
 // WithTolerance overrides how stale a delivery's signature may be.
 func WithTolerance(d time.Duration) Option {
-	return func(b *Billing) { b.tolerance = d }
+	return func(b *Billing) {
+		b.tolerance = d
+		b.toleranceSet = true
+	}
+}
+
+func configuredTolerance(tolerance time.Duration, configured bool) time.Duration {
+	if !configured {
+		return 0
+	}
+	return tolerance
 }
 
 // WithRevenueReader attaches the read-only revenue capability.
@@ -105,6 +119,12 @@ func (b *Billing) Checkout(ctx Context, req CheckoutRequest) (*Checkout, error) 
 		// address, by somebody who has noticed.
 		return nil, errors.New("pay: Checkout needs a ClientReference to attribute the payment")
 	}
+	if req.Quantity < 0 {
+		return nil, errors.New("pay: Checkout quantity cannot be negative")
+	}
+	if req.Quantity == 0 {
+		req.Quantity = 1
+	}
 	return b.gateway.Checkout(ctx, req)
 }
 
@@ -131,6 +151,25 @@ func (b *Billing) Subscription(ctx Context, id string) (*Subscription, error) {
 	return b.gateway.Subscription(ctx, id)
 }
 
+// ChangeSubscriptionPrice replaces the expected primary subscription price
+// when the configured gateway supports subscription updates.
+func (b *Billing) ChangeSubscriptionPrice(ctx Context, req SubscriptionPriceChange) error {
+	if b.gateway == nil {
+		return ErrNoGateway
+	}
+	changer, ok := b.gateway.(SubscriptionPriceChanger)
+	if !ok {
+		return ErrUnsupported
+	}
+	if req.SubscriptionID == "" || req.CurrentPriceID == "" || req.TargetPriceID == "" {
+		return errors.New("pay: subscription change needs subscription, current price, and target price IDs")
+	}
+	if req.BillingMode != ChangeProratedImmediately && req.BillingMode != ChangeWithoutBilling {
+		return errors.New("pay: subscription change has an unsupported billing mode")
+	}
+	return changer.ChangeSubscriptionPrice(ctx, req)
+}
+
 // Handle verifies a delivery and applies it.
 //
 // The order is the whole correctness of the thing: verify the signature
@@ -145,8 +184,10 @@ func (b *Billing) Handle(ctx Context, payload []byte, signature string) error {
 		return ErrNoStore
 	}
 
-	if err := VerifySignature(payload, signature, b.secrets, time.Now(), b.tolerance); err != nil {
-		return err
+	if _, gatewayVerifies := b.gateway.(WebhookSignatureHeader); !gatewayVerifies {
+		if err := VerifySignature(payload, signature, b.secrets, time.Now(), b.tolerance); err != nil {
+			return err
+		}
 	}
 
 	event, err := b.gateway.Verify(payload, signature, time.Now())
@@ -222,7 +263,11 @@ func WebhookHandler() app.Handler {
 			return c.BadRequest(errors.New("pay: the webhook body could not be read"))
 		}
 
-		switch err := billing.Handle(c.RequestContext(), payload, c.Header(SignatureHeader)); {
+		header := SignatureHeader
+		if provider, ok := billing.Gateway().(WebhookSignatureHeader); ok && provider.WebhookSignatureHeader() != "" {
+			header = provider.WebhookSignatureHeader()
+		}
+		switch err := billing.Handle(c.RequestContext(), payload, c.Header(header)); {
 		case err == nil:
 			return c.SetStatus(http.StatusOK).JSON(app.M{"received": true})
 
@@ -231,11 +276,14 @@ func WebhookHandler() app.Handler {
 			// verify" is the whole actionable content; the rest is either
 			// secret or attacker-controlled.
 			slog.Warn("pay: a webhook delivery did not verify", "error", err)
+			if policy, ok := billing.Gateway().(WebhookAcknowledgementPolicy); ok && policy.AcknowledgeWebhookError(err) {
+				return c.SetStatus(http.StatusOK).JSON(app.M{"ignored": true})
+			}
 			return c.Error(http.StatusBadRequest, errors.New("signature verification failed"))
 
 		case errors.Is(err, ErrUnsupported):
 			// An event type this application does not handle. Acknowledged,
-			// so Stripe stops sending it.
+			// so the gateway stops sending it.
 			return c.SetStatus(http.StatusOK).JSON(app.M{"ignored": true})
 
 		default:

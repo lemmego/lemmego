@@ -58,7 +58,7 @@ func TestFrontendSyncReportsDiscoveryAndManifestErrors(t *testing.T) {
 	if _, err := decodeFrontendPackages([]byte("{")); err == nil {
 		t.Fatal("malformed package stream was accepted")
 	}
-	if err := validateFrontendManifest(frontendManifest{Schema: 1, ID: "module", Framework: "solid"}, t.TempDir()); err == nil {
+	if err := (frontendManifest{Schema: 1, ID: "module", Framework: "solid"}).Validate(t.TempDir()); err == nil {
 		t.Fatal("unsupported frontend framework was accepted")
 	}
 	if _, err := buildFrontendManifest([]frontendPackage{{ImportPath: "std", Standard: true}}); err != nil {

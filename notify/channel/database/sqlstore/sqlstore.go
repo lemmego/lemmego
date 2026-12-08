@@ -36,8 +36,7 @@ func WithTable(name string) Option {
 // and closes it at shutdown, so this store never does.
 //
 // A dialect this package has no statements for is refused by name rather than
-// accepted and then failing on the first query. Being told at boot which two
-// dialects exist is worth more than discovering it when somebody follows you.
+// accepted and then failing on the first query.
 func New(conn db.Connection, opts ...Option) (*Store, error) {
 	if conn == nil {
 		return nil, fmt.Errorf("notify/sqlstore: New needs a connection; " +
@@ -47,9 +46,11 @@ func New(conn db.Connection, opts ...Option) (*Store, error) {
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.table == "" {
+		s.table = DefaultTable
+	}
 	if SchemaStatements(s.dialect, s.table) == nil {
-		return nil, fmt.Errorf("notify/sqlstore: no statements for dialect %q "+
-			"(this package has postgres and sqlite)", s.dialect)
+		return nil, fmt.Errorf("notify/sqlstore: unsupported dialect %q or invalid table name %q", s.dialect, s.table)
 	}
 	return s, nil
 }
@@ -64,11 +65,17 @@ func NewWithPool(pool *sql.DB, dialect db.Dialect, opts ...Option) (*Store, erro
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.table == "" {
+		s.table = DefaultTable
+	}
 	if SchemaStatements(s.dialect, s.table) == nil {
-		return nil, fmt.Errorf("notify/sqlstore: no statements for dialect %q "+
-			"(this package has postgres and sqlite)", s.dialect)
+		return nil, fmt.Errorf("notify/sqlstore: unsupported dialect %q or invalid table name %q", s.dialect, s.table)
 	}
 	return s, nil
+}
+
+func (s *Store) tableSQL() string {
+	return quoteIdentifier(s.dialect, s.table)
 }
 
 // Migrate creates the table and its indexes if they are absent.
@@ -85,11 +92,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// ph renders placeholder n, one-based.
-//
-// Postgres numbers them and the others do not, which is the same split
-// orm's dialects draw. Getting it wrong is not subtle — the statement fails
-// to prepare — so this is about keeping one spelling in one place.
+// ph renders placeholder n, one-based. Postgres numbers them; SQLite and
+// MySQL use question marks.
 func (s *Store) ph(n int) string {
 	if s.dialect == db.Postgres {
 		return "$" + strconv.Itoa(n)
@@ -118,8 +122,8 @@ func (s *Store) Insert(ctx context.Context, rows []database.Row) (int, error) {
 		if len(data) == 0 {
 			data = json.RawMessage("{}")
 		}
-		// A dedupe key is NULL rather than "" when absent, because the unique
-		// index is partial on IS NOT NULL — an empty string would collide
+		// A dedupe key is NULL rather than "" when absent. SQL unique
+		// indexes permit multiple NULLs, while an empty string would collide
 		// with every other keyless row for the same owner.
 		var key any
 		if row.DedupeKey != "" {
@@ -135,9 +139,16 @@ func (s *Store) Insert(ctx context.Context, rows []database.Row) (int, error) {
 
 	statement := fmt.Sprintf(
 		`INSERT INTO %s (notifiable_type, notifiable_id, type, data, dedupe_key, created_at)
-VALUES %s
-ON CONFLICT (notifiable_type, notifiable_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
-		s.table, strings.Join(values, ", "))
+	VALUES %s`, s.tableSQL(), strings.Join(values, ", "))
+	if s.dialect == db.MySQL {
+		// The unique index permits multiple NULL dedupe keys, matching the
+		// partial unique index used on Postgres and SQLite. The no-op update
+		// makes a retry idempotent without replacing the original payload.
+		statement += " ON DUPLICATE KEY UPDATE id = id"
+	} else {
+		statement += " ON CONFLICT (notifiable_type, notifiable_id, dedupe_key) " +
+			"WHERE dedupe_key IS NOT NULL DO NOTHING"
+	}
 
 	result, err := s.pool.ExecContext(ctx, statement, args...)
 	if err != nil {
@@ -172,7 +183,7 @@ func (s *Store) Page(ctx context.Context, owner database.Owner, cur database.Cur
 
 	statement := fmt.Sprintf(
 		`SELECT id, notifiable_type, notifiable_id, type, data, dedupe_key, read_at, created_at
-   FROM %s WHERE %s ORDER BY id DESC LIMIT %d`, s.table, where, limit+1)
+   FROM %s WHERE %s ORDER BY id DESC LIMIT %d`, s.tableSQL(), where, limit+1)
 
 	queried, err := s.pool.QueryContext(ctx, statement, args...)
 	if err != nil {
@@ -202,7 +213,7 @@ func (s *Store) Page(ctx context.Context, owner database.Owner, cur database.Cur
 
 func (s *Store) Unread(ctx context.Context, owner database.Owner) (int, error) {
 	// The subquery's LIMIT is what makes this bounded forever: at most
-	// MaxUnread+1 entries are read from the partial index whether the owner
+	// MaxUnread+1 entries are read from the unread index whether the owner
 	// has three unread or three hundred thousand, and the badge renders
 	// "99+" past that anyway.
 	statement := fmt.Sprintf(
@@ -210,7 +221,7 @@ func (s *Store) Unread(ctx context.Context, owner database.Owner) (int, error) {
     SELECT 1 FROM %s
      WHERE notifiable_type = %s AND notifiable_id = %s AND read_at IS NULL
      LIMIT %d
-) counted`, s.table, s.ph(1), s.ph(2), database.MaxUnread+1)
+) counted`, s.tableSQL(), s.ph(1), s.ph(2), database.MaxUnread+1)
 
 	var count int
 	if err := s.pool.QueryRowContext(ctx, statement, owner.Kind, owner.ID).Scan(&count); err != nil {
@@ -234,7 +245,7 @@ func (s *Store) MarkRead(ctx context.Context, owner database.Owner, id string, a
 	statement := fmt.Sprintf(
 		`UPDATE %s SET read_at = %s
  WHERE id = %s AND notifiable_type = %s AND notifiable_id = %s AND read_at IS NULL`,
-		s.table, s.ph(1), s.ph(2), s.ph(3), s.ph(4))
+		s.tableSQL(), s.ph(1), s.ph(2), s.ph(3), s.ph(4))
 
 	result, err := s.pool.ExecContext(ctx, statement,
 		s.writeTime(at.UTC()), parsed, owner.Kind, owner.ID)
@@ -252,7 +263,7 @@ func (s *Store) MarkAllRead(ctx context.Context, owner database.Owner, at time.T
 	statement := fmt.Sprintf(
 		`UPDATE %s SET read_at = %s
  WHERE notifiable_type = %s AND notifiable_id = %s AND read_at IS NULL`,
-		s.table, s.ph(1), s.ph(2), s.ph(3))
+		s.tableSQL(), s.ph(1), s.ph(2), s.ph(3))
 
 	result, err := s.pool.ExecContext(ctx, statement,
 		s.writeTime(at.UTC()), owner.Kind, owner.ID)
@@ -274,7 +285,7 @@ func (s *Store) Delete(ctx context.Context, owner database.Owner, id string) (bo
 
 	statement := fmt.Sprintf(
 		`DELETE FROM %s WHERE id = %s AND notifiable_type = %s AND notifiable_id = %s`,
-		s.table, s.ph(1), s.ph(2), s.ph(3))
+		s.tableSQL(), s.ph(1), s.ph(2), s.ph(3))
 
 	result, err := s.pool.ExecContext(ctx, statement, parsed, owner.Kind, owner.ID)
 	if err != nil {
@@ -300,7 +311,19 @@ func (s *Store) Prune(ctx context.Context, before time.Time, limit int) (int, er
     SELECT id FROM %s
      WHERE read_at IS NOT NULL AND created_at < %s
      ORDER BY id LIMIT %d
-)`, s.table, s.table, s.ph(1), limit)
+		)`, s.tableSQL(), s.tableSQL(), s.ph(1), limit)
+	if s.dialect == db.MySQL {
+		// MySQL rejects deleting from a table selected directly by the same
+		// statement. The extra derived-table layer avoids that restriction.
+		statement = fmt.Sprintf(
+			`DELETE FROM %s WHERE id IN (
+    SELECT id FROM (
+        SELECT id FROM %s
+         WHERE read_at IS NOT NULL AND created_at < %s
+         ORDER BY id LIMIT %d
+    ) prunable
+			)`, s.tableSQL(), s.tableSQL(), s.ph(1), limit)
+	}
 
 	result, err := s.pool.ExecContext(ctx, statement, s.writeTime(before.UTC()))
 	if err != nil {
@@ -320,8 +343,8 @@ func (s *Store) scan(queried *sql.Rows) (database.Row, error) {
 		id        int64
 		data      []byte
 		dedupe    sql.NullString
-		readAt    nullTime
-		createdAt nullTime
+		readAt    = nullTime{naive: s.dialect == db.MySQL}
+		createdAt = nullTime{naive: s.dialect == db.MySQL}
 	)
 	if err := queried.Scan(&id, &row.Owner.Kind, &row.Owner.ID, &row.Type,
 		&data, &dedupe, &readAt, &createdAt); err != nil {
@@ -343,16 +366,14 @@ func (s *Store) scan(queried *sql.Rows) (database.Row, error) {
 
 // nullTime scans a timestamp however the driver chose to hand it over.
 //
-// One scan target for both dialects, because they disagree: lib/pq returns a
-// time.Time for TIMESTAMPTZ, while SQLite's column is TEXT and arrives as a
-// string or a []byte depending on the driver. Scanning into sql.NullTime
-// fails on the text, and sql.NullString fails on the time, so neither
-// stdlib type can serve both — and a store that worked only on the dialect
-// its tests happened to use is exactly what the contract suite exists to
-// catch.
+// One scan target for all dialects, because drivers disagree: lib/pq returns
+// a time.Time for TIMESTAMPTZ, MySQL may return a time.Time or bytes for
+// DATETIME, and SQLite's TEXT arrives as a string or []byte. The dialect flag
+// preserves MySQL's zone-less wall-clock value as UTC.
 type nullTime struct {
 	at    time.Time
 	valid bool
+	naive bool
 }
 
 func (n *nullTime) Scan(value any) error {
@@ -361,7 +382,16 @@ func (n *nullTime) Scan(value any) error {
 		n.at, n.valid = time.Time{}, false
 		return nil
 	case time.Time:
-		n.at, n.valid = typed.UTC(), true
+		if n.naive {
+			// MySQL DATETIME has no zone. Preserve its wall-clock value as
+			// UTC even when the driver parsed it using the local location.
+			year, month, day := typed.Date()
+			hour, minute, second := typed.Clock()
+			n.at = time.Date(year, month, day, hour, minute, second, typed.Nanosecond(), time.UTC)
+		} else {
+			n.at = typed.UTC()
+		}
+		n.valid = true
 		return nil
 	case string:
 		return n.parse(typed)
@@ -374,7 +404,7 @@ func (n *nullTime) Scan(value any) error {
 }
 
 func (n *nullTime) parse(value string) error {
-	for _, layout := range []string{sqliteTimeLayout, time.RFC3339Nano, time.RFC3339} {
+	for _, layout := range []string{sqliteTimeLayout, "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", time.RFC3339Nano, time.RFC3339} {
 		if when, err := time.Parse(layout, value); err == nil {
 			n.at, n.valid = when.UTC(), true
 			return nil
@@ -387,8 +417,10 @@ func (n *nullTime) parse(value string) error {
 //
 // Postgres takes a time.Time against TIMESTAMPTZ. SQLite's column is TEXT, so
 // it takes a string — and the format has to sort lexicographically, because
-// created_at < $1 is a string comparison there. RFC 3339 in UTC with a fixed
-// width does; anything with a variable-width fraction does not.
+// created_at < $1 is a string comparison there. MySQL takes the same fixed
+// width string so DATETIME stays UTC without depending on the driver's loc.
+// A fixed-width UTC timestamp preserves lexical ordering; variable-width
+// fractions do not.
 func (s *Store) writeTime(at time.Time) any {
 	if s.dialect == db.Postgres {
 		return at

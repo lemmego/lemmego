@@ -9,8 +9,9 @@ import (
 // Engine names the built-in engines, so a configuration string is not a
 // literal at every call site.
 const (
-	EnginePostgres = "postgres"
-	EngineMeili    = "meilisearch"
+	EnginePostgres  = "postgres"
+	EngineMeili     = "meilisearch"
+	EngineTypesense = "typesense"
 )
 
 // Config is how an engine is selected and configured.
@@ -33,8 +34,9 @@ type Config struct {
 	// own to name.
 	Prefix string
 
-	Postgres PostgresConfig
-	Meili    MeiliConfig
+	Postgres  PostgresConfig
+	Meili     MeiliConfig
+	Typesense TypesenseConfig
 }
 
 // PostgresConfig carries the handle, not a DSN.
@@ -61,6 +63,25 @@ type MeiliConfig struct {
 	// not http.Client's own: that one has no timeout at all, so a hung
 	// instance would hold a request goroutine until the client gave up,
 	// which it never would.
+	Timeout time.Duration
+}
+
+// TypesenseConfig configures the Typesense engine.
+type TypesenseConfig struct {
+	// Host is the base URL, such as http://127.0.0.1:8108. A path prefix is
+	// allowed for a reverse proxy; query strings and credentials are not.
+	Host string
+
+	// SearchAPIKey is scoped to searching collections. Keep it separate from
+	// WriteAPIKey so a web request cannot use an indexing credential.
+	SearchAPIKey string
+
+	// WriteAPIKey is scoped to document import, deletion and truncation. It is
+	// optional for a search-only deployment.
+	WriteAPIKey string
+
+	// Timeout bounds search and indexing HTTP requests. Zero selects the
+	// engine's default.
 	Timeout time.Duration
 }
 

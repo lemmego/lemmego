@@ -9,23 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/spf13/cobra"
+	"lemmego.org/plugin"
 )
 
-const frontendManifestName = "lemmego.frontend.json"
+const frontendManifestName = plugin.FrontendManifestFilename
 const frontendGeneratedPath = ".lemmego/frontend.generated.json"
 
-type frontendManifest struct {
-	Schema           int               `json:"schema"`
-	ID               string            `json:"id"`
-	Framework        string            `json:"framework"`
-	Pages            map[string]string `json:"pages"`
-	Entries          map[string]string `json:"entries,omitempty"`
-	Styles           []string          `json:"styles,omitempty"`
-	PeerDependencies map[string]string `json:"peerDependencies,omitempty"`
-}
+type frontendManifest = plugin.FrontendManifest
 
 type frontendPackage struct {
 	ImportPath string           `json:"ImportPath"`
@@ -69,6 +61,7 @@ var frontendSyncCmd = &cobra.Command{
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Frontend contributions written to %s.\n", frontendGeneratedPath)
+		printFrontendPeerDependencyWarnings(cmd.OutOrStdout(), ".")
 		return nil
 	},
 }
@@ -131,6 +124,7 @@ func syncFrontendIfProject() {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
 	}
+	printFrontendPeerDependencyWarnings(os.Stdout, ".")
 }
 
 func hasLemmegoFrontendPackage() bool {
@@ -184,20 +178,12 @@ func buildFrontendManifest(packages []frontendPackage) (frontendBuildManifest, e
 			continue
 		}
 		seenPackages[pkg.ImportPath] = true
-		path := filepath.Join(pkg.Dir, frontendManifestName)
-		data, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
+		manifest, found, err := plugin.ReadFrontendManifest(pkg.Dir)
+		if !found && err == nil {
 			continue
 		}
 		if err != nil {
-			return result, fmt.Errorf("reading %s: %w", path, err)
-		}
-		var manifest frontendManifest
-		if err := json.Unmarshal(data, &manifest); err != nil {
-			return result, fmt.Errorf("parsing %s: %w", path, err)
-		}
-		if err := validateFrontendManifest(manifest, pkg.Dir); err != nil {
-			return result, fmt.Errorf("validating %s: %w", path, err)
+			return result, fmt.Errorf("reading frontend contribution in %s: %w", pkg.Dir, err)
 		}
 		if seenIDs[manifest.ID] {
 			return result, fmt.Errorf("frontend module id %q is contributed more than once", manifest.ID)
@@ -237,46 +223,4 @@ func frontendSourcePath(absolute string) string {
 		return filepath.ToSlash(absolute)
 	}
 	return filepath.ToSlash(relative)
-}
-
-func validateFrontendManifest(manifest frontendManifest, packageDir string) error {
-	if manifest.Schema != 1 {
-		return fmt.Errorf("unsupported schema %d", manifest.Schema)
-	}
-	if strings.TrimSpace(manifest.ID) == "" {
-		return fmt.Errorf("id is required")
-	}
-	if manifest.Framework != "react" && manifest.Framework != "vue" {
-		return fmt.Errorf("framework must be react or vue")
-	}
-	for name, relative := range manifest.Pages {
-		if err := validateFrontendPath(packageDir, relative); err != nil {
-			return fmt.Errorf("page %q: %w", name, err)
-		}
-	}
-	for name, relative := range manifest.Entries {
-		if err := validateFrontendPath(packageDir, relative); err != nil {
-			return fmt.Errorf("entry %q: %w", name, err)
-		}
-	}
-	for _, relative := range manifest.Styles {
-		if err := validateFrontendPath(packageDir, relative); err != nil {
-			return fmt.Errorf("style: %w", err)
-		}
-	}
-	return nil
-}
-
-func validateFrontendPath(root, relative string) error {
-	if relative == "" || filepath.IsAbs(relative) {
-		return fmt.Errorf("path must be relative")
-	}
-	clean := filepath.Clean(filepath.FromSlash(relative))
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path escapes package directory")
-	}
-	if _, err := os.Stat(filepath.Join(root, clean)); err != nil {
-		return fmt.Errorf("%s: %w", relative, err)
-	}
-	return nil
 }

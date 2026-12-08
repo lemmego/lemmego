@@ -1,7 +1,7 @@
 ---
 title: OAuth2 Server
 type: docs
-prev: docs/localization/
+prev: docs/ai/
 next: docs/oauth2/installation
 weight: 140
 sidebar:

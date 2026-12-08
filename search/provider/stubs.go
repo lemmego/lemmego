@@ -15,8 +15,8 @@ import "lemmego.org/config"
 func init() {
 	config.Set("search", config.M{
 		// postgres searches the tsvector columns this application already
-		// has, and needs nothing else running. meilisearch keeps its own
-		// index and has to be reachable at boot — a configured engine that
+		// has, and needs nothing else running. meilisearch and typesense keep
+		// their own indexes and have to be reachable at boot — a configured engine that
 		// cannot be reached fails the boot rather than answering nothing.
 		"engine": config.MustEnv("SEARCH_ENGINE", "postgres"),
 
@@ -34,6 +34,14 @@ func init() {
 			// instance, which is more authority than answering a search box
 			// needs.
 			"key": config.MustEnv("SEARCH_MEILISEARCH_KEY", ""),
+		},
+		"typesense": config.M{
+			"host": config.MustEnv("SEARCH_TYPESENSE_URL", "http://127.0.0.1:8108"),
+
+			// Read and write access use separate scoped keys. Leave write_key
+			// empty on application processes that only perform searches.
+			"search_key": config.MustEnv("SEARCH_TYPESENSE_SEARCH_KEY", ""),
+			"write_key":  config.MustEnv("SEARCH_TYPESENSE_WRITE_KEY", ""),
 		},
 	})
 }

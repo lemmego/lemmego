@@ -74,6 +74,17 @@ In a single binary with no proxy there is no HTTP/2, so an event stream
 permanently occupies one of about six connections per origin *across every
 tab* — use `ws` there.
 
+The browser picks the transport, once, where the application boots:
+
+```ts
+import { configureBroadcast } from "./lib/broadcast";
+
+configureBroadcast({ transport: "ws" });
+```
+
+Every `useBroadcast` after that uses it, and they share one connection. An
+option passed to a single call still wins, and gets a connection of its own.
+
 ### If you wrap the response writer
 
 If you wrap the `http.ResponseWriter` in middleware of your own, a WebSocket

@@ -90,6 +90,20 @@ func New(cfg Config) *Gateway {
 // Name identifies rows this gateway wrote.
 func (g *Gateway) Name() string { return "stripe" }
 
+// WebhookSignatureHeader returns the header Stripe signs deliveries with.
+func (g *Gateway) WebhookSignatureHeader() string { return pay.SignatureHeader }
+
+// ConfigureWebhookSignature applies secrets supplied by pay.Provider. It is
+// called during application setup, before the gateway serves requests.
+func (g *Gateway) ConfigureWebhookSignature(secrets []string, tolerance time.Duration) {
+	if len(secrets) > 0 {
+		g.cfg.Secrets = append([]string(nil), secrets...)
+	}
+	if tolerance > 0 {
+		g.cfg.Tolerance = tolerance
+	}
+}
+
 // Livemode reports whether the configured key is a live one.
 //
 // Read off the key's prefix rather than configured separately. A key and a
@@ -103,13 +117,35 @@ func (g *Gateway) Livemode() bool {
 
 // Checkout creates a hosted subscription checkout session.
 func (g *Gateway) Checkout(ctx context.Context, req pay.CheckoutRequest) (*pay.Checkout, error) {
+	quantity := req.Quantity
+	if quantity == 0 {
+		quantity = 1
+	}
+	if quantity < 1 {
+		return nil, errors.New("stripe: checkout quantity must be positive")
+	}
 	form := url.Values{}
-	form.Set("mode", "subscription")
+	mode := req.Mode
+	if mode == "" {
+		mode = pay.CheckoutSubscription
+	}
+	if mode != pay.CheckoutSubscription && mode != pay.CheckoutOneTime {
+		return nil, fmt.Errorf("stripe: unsupported checkout mode %q", mode)
+	}
+	form.Set("mode", string(mode))
 	form.Set("line_items[0][price]", req.PriceID)
-	form.Set("line_items[0][quantity]", "1")
+	form.Set("line_items[0][quantity]", strconv.FormatInt(quantity, 10))
 	form.Set("client_reference_id", req.ClientReference)
 	form.Set("success_url", req.SuccessURL)
 	form.Set("cancel_url", req.CancelURL)
+	for key, value := range req.CustomData {
+		form.Set("metadata["+key+"]", fmt.Sprint(value))
+		if mode == pay.CheckoutSubscription {
+			form.Set("subscription_data[metadata]["+key+"]", fmt.Sprint(value))
+		} else {
+			form.Set("payment_intent_data[metadata]["+key+"]", fmt.Sprint(value))
+		}
+	}
 	// Without this the portal cannot be opened later: a session that creates
 	// its own customer reports one, but only if we ask for the customer to be
 	// created rather than guessed at.
@@ -167,6 +203,57 @@ func (g *Gateway) Subscription(ctx context.Context, id string) (*pay.Subscriptio
 		return nil, err
 	}
 	return raw.convert(), nil
+}
+
+// ChangeSubscriptionPrice replaces one matching Stripe subscription item.
+// It uses error_if_incomplete for immediate proration, so a failed charge
+// cannot silently apply the new price.
+func (g *Gateway) ChangeSubscriptionPrice(ctx context.Context, req pay.SubscriptionPriceChange) error {
+	if req.SubscriptionID == "" || req.CurrentPriceID == "" || req.TargetPriceID == "" {
+		return errors.New("stripe: subscription change needs subscription and price IDs")
+	}
+	var raw subscription
+	if err := g.get(ctx, "/v1/subscriptions/"+url.PathEscape(req.SubscriptionID), url.Values{"items[limit]": {"100"}}, "", &raw); err != nil {
+		return err
+	}
+	if raw.ID != req.SubscriptionID {
+		return errors.New("stripe: subscription response did not match the requested subscription")
+	}
+	if raw.Status != "active" && raw.Status != "trialing" {
+		return fmt.Errorf("stripe: cannot change a subscription with status %q", raw.Status)
+	}
+	if raw.Items.HasMore {
+		return fmt.Errorf("%w: subscription has more items than the Stripe adapter can inspect", pay.ErrUnsupported)
+	}
+	itemID := ""
+	for _, item := range raw.Items.Data {
+		if item.Price.ID != req.CurrentPriceID {
+			continue
+		}
+		if itemID != "" {
+			return errors.New("stripe: current price matches multiple subscription items")
+		}
+		itemID = item.ID
+	}
+	if itemID == "" {
+		return errors.New("stripe: expected current price was not found on subscription")
+	}
+	if req.CurrentPriceID == req.TargetPriceID {
+		return nil
+	}
+	form := url.Values{}
+	form.Set("items[0][id]", itemID)
+	form.Set("items[0][price]", req.TargetPriceID)
+	form.Set("payment_behavior", "error_if_incomplete")
+	switch req.BillingMode {
+	case pay.ChangeProratedImmediately:
+		form.Set("proration_behavior", "always_invoice")
+	case pay.ChangeWithoutBilling:
+		form.Set("proration_behavior", "none")
+	default:
+		return errors.New("stripe: unsupported subscription change billing mode")
+	}
+	return g.post(ctx, "/v1/subscriptions/"+url.PathEscape(req.SubscriptionID), form, "", "", &struct{}{})
 }
 
 // Price reads a price.
@@ -309,7 +396,8 @@ type subscription struct {
 
 	Items struct {
 		Data []struct {
-			Quantity int64 `json:"quantity"`
+			ID       string `json:"id"`
+			Quantity int64  `json:"quantity"`
 			Price    struct {
 				ID         string `json:"id"`
 				UnitAmount int64  `json:"unit_amount"`

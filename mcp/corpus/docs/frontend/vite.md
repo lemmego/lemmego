@@ -92,6 +92,14 @@ The declarations for these virtual modules are included by
 `@lemmego/vite/client`. The generated `.lemmego/` directory is build metadata
 and should remain ignored by Git.
 
+If a module manifest declares `peerDependencies`, install those packages in the
+host application's `package.json`. `lemmego frontend sync` warns when a peer
+package is missing from the host manifest; it does not edit `package.json` or
+the package-manager lockfile. Use npm package names and semantic version ranges;
+local paths and Git dependencies are not accepted for Marketplace releases.
+The warning is non-blocking so backend-only builds can still include the Go
+module without installing its web UI.
+
 ## Development
 
 Run the dev server:

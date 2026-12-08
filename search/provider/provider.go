@@ -121,6 +121,16 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register[search.Engine](engine); err != nil {
 		return err
 	}
+	if semantic, ok := engine.(search.SemanticSearcher); ok {
+		if err := a.Register[search.SemanticSearcher](semantic); err != nil {
+			return err
+		}
+	}
+	if hybrid, ok := engine.(search.HybridSearcher); ok {
+		if err := a.Register[search.HybridSearcher](hybrid); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -192,6 +202,17 @@ func (p *Provider) resolveConfig(a app.App) *search.Config {
 		}
 		if v, ok := meili["key"].(string); ok && v != "" {
 			cfg.Meili.APIKey = v
+		}
+	}
+	if typesense, ok := block["typesense"].(config.M); ok {
+		if v, ok := typesense["host"].(string); ok && v != "" {
+			cfg.Typesense.Host = v
+		}
+		if v, ok := typesense["search_key"].(string); ok && v != "" {
+			cfg.Typesense.SearchAPIKey = v
+		}
+		if v, ok := typesense["write_key"].(string); ok && v != "" {
+			cfg.Typesense.WriteAPIKey = v
 		}
 	}
 	return cfg

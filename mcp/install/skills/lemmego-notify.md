@@ -83,15 +83,16 @@ and after mail.
 
 ## The migration is yours
 
-    lemmego publish --tags=notify-migrations
+    statements := sqlstore.SchemaStatements(conn.Dialect(), sqlstore.DefaultTable)
 
-It writes into your own migrations directory, and is then yours to read, edit
-and roll back.
+Put those statements in a versioned application migration, add a matching down
+operation, and review the DDL before applying it. Do not create the table at
+application boot.
 
 ## Limits worth knowing
 
-- The SQL store ships statements for **Postgres and SQLite only** and refuses
-  anything else rather than emitting untested DDL. There is no MySQL store.
+- The SQL store ships statements for **Postgres, SQLite and MySQL**. Other
+  dialects are refused rather than emitting unsupported DDL.
 - `ErrNoNotifier` means nothing is installed; `ErrNoChannel` means `Via` named
   something that is not registered.
 

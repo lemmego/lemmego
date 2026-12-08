@@ -53,6 +53,13 @@ func Bcrypt(password string, rounds ...int) (string, error) {
 	return string(bytes), err
 }
 
+// BcryptMatches reports whether password is the one hash was made from. It
+// accepts the $2y$ hashes PHP writes as well as Go's own, so passwords set
+// by a Laravel application keep working.
+func BcryptMatches(hash, password string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
 // StructToMap converts any struct to map[string]interface{}
 func StructToMap(obj interface{}) (map[string]interface{}, error) {
 	data, err := json.Marshal(obj) // Convert to JSON

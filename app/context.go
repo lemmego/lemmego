@@ -158,6 +158,9 @@ type ErrorProvider interface {
 type FileResponder interface {
 	StorageFile(path string, headers ...map[string][]string) error
 	File(path string, headers ...map[string][]string) error
+	// StreamFile writes an already-opened file body to the response and closes it.
+	// Supply Content-Type and any cache or security headers in headers.
+	StreamFile(file io.ReadCloser, filename string, headers ...map[string][]string) error
 }
 
 type HttpResponder interface {
@@ -415,11 +418,13 @@ func (c *ctx) GetInput() any {
 }
 
 func (c *ctx) Render(r Renderer) error {
-	if c.status != 0 {
-		c.writer.WriteHeader(c.status)
-	}
 	started := time.Now()
-	err := r.Render(c.ResponseWriter())
+	writer := &renderStatusWriter{ResponseWriter: c.ResponseWriter(), status: c.status}
+	err := r.Render(writer)
+	// A renderer that wrote nothing still answers with the handler's status.
+	if err == nil && !writer.wrote && c.status != 0 {
+		writer.WriteHeader(c.status)
+	}
 	// Reported after the body is written, because a render's duration and
 	// its error are what a view panel is for and neither is known before.
 	renderObserved(c.RequestContext(), r, nil, c.status, time.Since(started), err)
@@ -904,6 +909,30 @@ func (c *ctx) File(path string, headers ...map[string][]string) error {
 	return err
 }
 
+func (c *ctx) StreamFile(file io.ReadCloser, filename string, headers ...map[string][]string) error {
+	if file == nil {
+		return errors.New("StreamFile: no file")
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			slog.Info("File stream could not be closed", "Error:", err)
+		}
+	}()
+
+	if disposition := mime.FormatMediaType("inline", map[string]string{"filename": filename}); disposition != "" {
+		c.writer.Header().Set("content-disposition", disposition)
+	}
+	if len(headers) > 0 {
+		for key, values := range headers[0] {
+			for _, value := range values {
+				c.writer.Header().Set(key, value)
+			}
+		}
+	}
+	_, err := io.Copy(c.writer, file)
+	return err
+}
+
 func (c *ctx) StorageFile(path string, headers ...map[string][]string) error {
 	fm := c.App().FileSystem()
 	//fm := fs.Get(c.App())
@@ -1162,3 +1191,37 @@ func (c *ctx) UnprocessableEntity(err ...error) error {
 func (c *ctx) DecodeJSON(v any) error {
 	return req.DecodeJSONBody(c.writer, c.request, v)
 }
+
+// renderStatusWriter holds a handler's status until the renderer first
+// writes, and then sends it in place of whatever status the renderer chose.
+//
+// Writing the status before rendering sent the headers with it, so a
+// renderer that sets its own — Inertia's Content-Type, Vary and X-Inertia —
+// set them too late: a page given a 402 or a 404 lost them, and an Inertia
+// visit to it was answered with a document the client could not read.
+type renderStatusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (w *renderStatusWriter) WriteHeader(code int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	if w.status != 0 {
+		code = w.status
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *renderStatusWriter) Write(p []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+// Unwrap lets http.ResponseController reach the connection underneath.
+func (w *renderStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

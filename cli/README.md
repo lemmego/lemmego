@@ -246,6 +246,26 @@ bare `run`, or one whose first argument is not a subcommand, rebuilds; a
 namespaced command (anything containing `:`) and `inspire`, `key`, `migrate`
 and `rollback` do not.
 
+## `lemmego frontend sync` — build package-owned web contributions
+
+Run this before Vite when a Go dependency contributes Inertia pages through a
+`lemmego.frontend.json` manifest:
+
+```sh
+lemmego frontend sync
+```
+
+The CLI discovers manifests from the packages in `go list -deps -json
+./cmd/app` and writes `.lemmego/frontend.generated.json`, which
+`@lemmego/vite` exposes as `virtual:lemmego/pages` and
+`virtual:lemmego/modules`. A module's `peerDependencies` are requirements for
+the host's JavaScript project; install them in the host `package.json`. Sync
+warns about peer packages missing from the host manifest but does not change
+the package manager's files or block a backend-only build.
+
+The same sync runs automatically before `lemmego dev`, `lemmego build`, and
+HTTP-serving `lemmego run` commands.
+
 ## `lemmego mobile sync` — build the selected mobile contribution manifest
 
 An optional Go module can provide a `lemmego.mobile.json` manifest for its
@@ -276,8 +296,12 @@ existing providers. The plugin manifest contract is defined by the public
 
 Plugin module resolution tries the Lemmego Marketplace proxy first, which serves
 only approved releases. Before downloading, `plugin add` also verifies the exact
-module and version against the marketplace's approved release catalog. Go's
-proxy fallback then supplies the plugin's ordinary dependencies. Override the
+module and version against the marketplace's approved release catalog, then
+checks the downloaded `.mod` and `.zip` files against the artifact hashes in
+that response. The exact plugin module is excluded from the public checksum
+database because Marketplace may publish source that has no public VCS tag;
+the authenticated Marketplace hashes pin that module, while Go continues to
+verify ordinary dependencies through its usual checksum database. Override the
 marketplace origin with `--marketplace` when installing from a local or
 self-hosted marketplace.
 

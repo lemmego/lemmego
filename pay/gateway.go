@@ -203,13 +203,20 @@ func (s *Subscription) EntitledUntil() *time.Time {
 	return s.CurrentPeriodEnd
 }
 
-// CheckoutRequest is a hosted purchase about to be started.
+// CheckoutRequest describes a purchase the customer is about to start.
 type CheckoutRequest struct {
 	// PriceID is the gateway's identifier for what is being sold. Prices live
 	// in the gateway, not in this application: a price duplicated into a
 	// local table is a price that will eventually disagree with the one the
 	// customer is actually charged.
 	PriceID string
+	// Mode selects a recurring subscription or one-time purchase where the
+	// gateway needs an explicit mode. A catalog-driven gateway may infer it
+	// from PriceID.
+	Mode CheckoutMode
+	// Quantity is the number of units in the purchase. Zero uses one unit.
+	// The caller validates any product-specific maximum before checkout.
+	Quantity int64
 	// CustomerID reuses an existing customer when there is one, so a second
 	// subscription does not create a second customer record for one person.
 	CustomerID string
@@ -220,21 +227,45 @@ type CheckoutRequest struct {
 	// session knows nothing about users, so without it a completed payment
 	// cannot be attributed to anybody.
 	ClientReference string
+	// CustomData is application-owned attribution returned with webhook
+	// events. Gateways must keep it separate from security decisions: webhook
+	// signatures, not custom data, establish whether an event is authentic.
+	CustomData map[string]any
 	// SuccessURL and CancelURL are where the gateway returns the browser.
 	SuccessURL string
 	CancelURL  string
 	// TrialDays starts the subscription in a trial.
 	TrialDays int
 	// IdempotencyKey makes a retried create return the first session rather
-	// than opening a second one. A double-submitted form otherwise bills
-	// twice.
+	// than opening a second one. Gateways that cannot honor it reject it with
+	// ErrUnsupported; silently dropping it can charge a customer twice.
 	IdempotencyKey string
 }
 
-// Checkout is a started hosted purchase.
+// CheckoutMode is the purchase type requested from a gateway that requires
+// it. Some gateways encode this in the catalog price instead.
+type CheckoutMode string
+
+const (
+	CheckoutSubscription CheckoutMode = "subscription"
+	CheckoutOneTime      CheckoutMode = "payment"
+)
+
+// Checkout is the gateway's handoff to collect payment.
+//
+// Hosted gateways return URL. Client-side gateways return Client with the
+// configuration their browser SDK needs. Only one handoff is normally set.
 type Checkout struct {
-	ID  string
-	URL string
+	ID     string          `json:"id,omitempty"`
+	URL    string          `json:"url,omitempty"`
+	Client *ClientCheckout `json:"client,omitempty"`
+}
+
+// ClientCheckout is a provider SDK handoff. Payload is intentionally opaque
+// to this package because client SDKs expose different option shapes.
+type ClientCheckout struct {
+	Provider string `json:"provider"`
+	Payload  any    `json:"payload"`
 }
 
 // Price is what something costs, as the gateway holds it.
@@ -255,16 +286,14 @@ type Price struct {
 //
 // Deliberately small. Everything here is something this product does: start a
 // purchase, let somebody manage what they bought, read back a subscription,
-// and authenticate a webhook. Refunds, invoices, metered usage, tax and
-// one-off charges are absent because adding a method per Stripe endpoint
-// produces an interface only Stripe can implement, which is the opposite of
-// why it exists.
+// and authenticate a webhook. Gateways may collect through a hosted URL or
+// return a client SDK handoff; the application owns the surrounding flow.
 type Gateway interface {
 	// Name identifies the gateway in stored rows, so a row written by one
 	// processor is not read as another's.
 	Name() string
 
-	// Checkout starts a hosted subscription purchase.
+	// Checkout prepares or starts a purchase, depending on the gateway.
 	Checkout(ctx context.Context, req CheckoutRequest) (*Checkout, error)
 
 	// Portal returns a URL where a customer manages their own subscription.
@@ -289,6 +318,57 @@ type Gateway interface {
 	// Verify authenticates a webhook delivery and returns the event it
 	// carries. payload must be the exact bytes received.
 	Verify(payload []byte, signature string, now time.Time) (*Event, error)
+}
+
+// SubscriptionPriceChanger changes the primary recurring price on an
+// existing subscription. It is an optional gateway capability: subscription
+// updates have processor-specific limits and callers must handle
+// ErrUnsupported when a gateway does not implement them.
+//
+// Implementations must preserve other subscription items. CurrentPriceID
+// identifies the primary item the caller expects to replace; ambiguous or
+// stale state must fail without applying a change.
+type SubscriptionPriceChanger interface {
+	ChangeSubscriptionPrice(ctx context.Context, req SubscriptionPriceChange) error
+}
+
+// SubscriptionPriceChange describes a change to the primary recurring item.
+type SubscriptionPriceChange struct {
+	SubscriptionID string
+	CurrentPriceID string
+	TargetPriceID  string
+	BillingMode    SubscriptionChangeBillingMode
+}
+
+// SubscriptionChangeBillingMode controls proration for a plan change.
+type SubscriptionChangeBillingMode string
+
+const (
+	// ChangeProratedImmediately bills the prorated difference now.
+	ChangeProratedImmediately SubscriptionChangeBillingMode = "prorated_immediately"
+	// ChangeWithoutBilling applies a change without billing, for example
+	// changing a trial subscription before its first charge.
+	ChangeWithoutBilling SubscriptionChangeBillingMode = "do_not_bill"
+)
+
+// WebhookSignatureHeader identifies the HTTP header carrying a gateway's
+// signature. Gateways that do not implement it use SignatureHeader, the
+// Stripe-compatible default.
+type WebhookSignatureHeader interface {
+	WebhookSignatureHeader() string
+}
+
+// WebhookSignatureConfigurer lets Billing inject rotated destination secrets
+// and an optional tolerance into a gateway before requests are served.
+type WebhookSignatureConfigurer interface {
+	ConfigureWebhookSignature(secrets []string, tolerance time.Duration)
+}
+
+// WebhookAcknowledgementPolicy lets a gateway acknowledge deliveries that
+// cannot succeed if retried. For example, Paddle retries every non-2xx
+// response, including a signature that will never verify.
+type WebhookAcknowledgementPolicy interface {
+	AcknowledgeWebhookError(err error) bool
 }
 
 // RevenueReader reads the subscriptions of an account that is not ours.

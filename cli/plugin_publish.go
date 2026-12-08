@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/mod/semver"
+	"golang.org/x/mod/module"
 )
 
 const pluginPublishScope = "plugins:publish"
@@ -48,8 +48,8 @@ func publishPluginCommand(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(version) == "" {
 		return errors.New("set --version to the release version, such as v1.2.3")
 	}
-	if !semver.IsValid(version) {
-		return fmt.Errorf("release version %q is not a semantic version such as v1.2.3", version)
+	if module.CanonicalVersion(version) != version || module.IsPseudoVersion(version) {
+		return fmt.Errorf("release version %q must be a canonical semantic version tag such as v1.2.3", version)
 	}
 	if strings.TrimSpace(clientID) == "" {
 		return errors.New("set --client-id or LEMMEGO_PLUGIN_PUBLISH_CLIENT_ID to the marketplace CLI OAuth client ID")
@@ -61,6 +61,9 @@ func publishPluginCommand(cmd *cobra.Command, args []string) error {
 	manifest, err := readPluginManifest(args[0])
 	if err != nil {
 		return err
+	}
+	if err = module.Check(manifest.GoModule, version); err != nil {
+		return fmt.Errorf("release version %q does not match plugin module %q: %w", version, manifest.GoModule, err)
 	}
 	if err = validatePluginReleaseTag(args[0], version); err != nil {
 		return err
