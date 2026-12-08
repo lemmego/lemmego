@@ -3,6 +3,7 @@ package plugin
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -94,5 +95,16 @@ func writeFrontendManifest(t *testing.T, root, contents string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, FrontendManifestFilename), []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFrontendManifestHostPackagesAddsFrameworkRuntimeToPeers(t *testing.T) {
+	react := FrontendManifest{Framework: "react", PeerDependencies: map[string]string{"lucide-react": "^0.5.0", "react": "^19.0.0", "@inertiajs/react": "^2.0.0"}}
+	if got, want := react.HostPackages(), []string{"@inertiajs/react", "lucide-react", "react", "react-dom"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("react HostPackages = %#v; want %#v", got, want)
+	}
+	vue := FrontendManifest{Framework: "vue"}
+	if got, want := vue.HostPackages(), []string{"vue"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("vue HostPackages = %#v; want %#v", got, want)
 	}
 }

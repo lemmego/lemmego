@@ -105,6 +105,131 @@ func TestPluginLinkRejectsManifestModuleMismatch(t *testing.T) {
 	}
 }
 
+func TestPluginUnlinkWorksAfterLocalCheckoutIsRemoved(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
+	pluginDir := filepath.Join(root, "local-plugin")
+	manifest := PluginManifest{
+		Schema: 1, ID: "local-plugin", Name: "Local Plugin", Developer: "Acme", DeveloperEmail: "plugins@example.com",
+		GoModule: "example.com/acme/local-plugin", MinFrameworkVersion: "v0" + ".1.0",
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(pluginDir, pluginManifestName), string(manifestJSON))
+	writeFixtureFile(t, filepath.Join(pluginDir, "go.mod"), "module "+manifest.GoModule+"\n\ngo 1.27\n")
+	if err = pluginLink.RunE(pluginLink, []string{pluginDir}); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(pluginDir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = pluginUnlink.RunE(pluginUnlink, []string{manifest.ID}); err != nil {
+		t.Fatalf("unlink after checkout removal: %v", err)
+	}
+	links, err := readPluginLinks()
+	if err != nil || len(links) != 0 {
+		t.Fatalf("plugin links after cleanup = %#v, %v", links, err)
+	}
+	set, err := readPluginSet()
+	if err != nil || len(set) != 0 {
+		t.Fatalf("plugin set after cleanup = %#v, %v", set, err)
+	}
+	if _, found, err := moduleRequirement(manifest.GoModule); err != nil || found {
+		t.Fatalf("plugin requirement after cleanup exists=%t, err=%v", found, err)
+	}
+}
+
+func TestPluginLinkRollsBackWhenProviderSyncFails(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
+	originalGoMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(root, "local-plugin")
+	manifest := PluginManifest{
+		Schema: 1, ID: "local-plugin", Name: "Local Plugin", Developer: "Acme", DeveloperEmail: "plugins@example.com",
+		GoModule: "example.com/acme/local-plugin", MinFrameworkVersion: "v0" + ".1.0", After: []string{"missing-plugin"},
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(pluginDir, pluginManifestName), string(manifestJSON))
+	writeFixtureFile(t, filepath.Join(pluginDir, "go.mod"), "module "+manifest.GoModule+"\n\ngo 1.27\n")
+
+	if err = pluginLink.RunE(pluginLink, []string{pluginDir}); err == nil || !strings.Contains(err.Error(), "not linked") {
+		t.Fatalf("plugin link with missing provider dependency returned %v", err)
+	}
+	gotGoMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil || string(gotGoMod) != string(originalGoMod) {
+		t.Fatalf("go.mod after failed link = %q, %v", gotGoMod, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.work")); !os.IsNotExist(err) {
+		t.Fatalf("go.work survived failed link: %v", err)
+	}
+	links, err := readPluginLinks()
+	if err != nil || len(links) != 0 {
+		t.Fatalf("plugin links after failed link = %#v, %v", links, err)
+	}
+	set, err := readPluginSet()
+	if err != nil || len(set) != 0 {
+		t.Fatalf("plugin set after failed link = %#v, %v", set, err)
+	}
+}
+
+func TestPluginUnlinkRollsBackWhenProviderSyncFails(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
+	pluginDir := filepath.Join(root, "local-plugin")
+	writeFixtureFile(t, filepath.Join(pluginDir, "go.mod"), "module example.com/acme/local-plugin\n\ngo 1.27\n")
+	if err := runGo(false, "mod", "edit", "-require", "example.com/acme/local-plugin@v0.0.0").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePluginWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGo(true, "work", "use", pluginDir).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePluginLinks(map[string]localPluginLink{"local-plugin": {Path: pluginDir}}); err != nil {
+		t.Fatal(err)
+	}
+	originalSet := map[string]string{
+		"local-plugin": "example.com/acme/local-plugin",
+		"broken":       "example.com/acme/missing-plugin",
+	}
+	if err := writePluginSet(originalSet); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pluginUnlink.RunE(pluginUnlink, []string{"local-plugin"}); err == nil {
+		t.Fatal("unlink succeeded while another registered plugin could not be resolved")
+	}
+	links, err := readPluginLinks()
+	if err != nil || links["local-plugin"].Path != pluginDir {
+		t.Fatalf("plugin links after failed unlink = %#v, %v", links, err)
+	}
+	set, err := readPluginSet()
+	if err != nil || len(set) != len(originalSet) || set["local-plugin"] != originalSet["local-plugin"] {
+		t.Fatalf("plugin set after failed unlink = %#v, %v", set, err)
+	}
+	version, found, err := moduleRequirement("example.com/acme/local-plugin")
+	if err != nil || !found || version != "v0.0.0" {
+		t.Fatalf("local module requirement after failed unlink = %q, %t, %v", version, found, err)
+	}
+	workspace, err := os.ReadFile(filepath.Join(root, "go.work"))
+	if err != nil || !strings.Contains(string(workspace), pluginDir) {
+		t.Fatalf("local module workspace after failed unlink = %q, %v", workspace, err)
+	}
+}
+
 func TestPluginUnlinkRejectsDirectoriesOutsideLemmegoProjects(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	err := pluginUnlink.RunE(pluginUnlink, []string{"billing"})

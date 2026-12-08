@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ func TestOrderPluginsRespectsDependenciesAndRejectsInvalidGraphs(t *testing.T) {
 func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *testing.T) {
 	root := mcpProject(t)
 	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "go.mod"), "module example.com/app\n\ngo 1.27\n\nrequire lemmego.org v0.2.8\n")
 	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
 	writeFixtureFile(t, filepath.Join(root, ".lemmego", "project.json"), `{"schema":1,"capabilities":["host:database","persistence:orm","queue:database"]}`)
 
@@ -94,6 +96,58 @@ func TestSyncLinkedPluginsGeneratesProvidersAndFiltersMissingCapabilities(t *tes
 		if !strings.Contains(source, declaration) {
 			t.Errorf("generated plugin wiring is missing %q:\n%s", declaration, source)
 		}
+	}
+}
+
+func TestSyncLinkedPluginsSkipsPluginRequiringNewerFramework(t *testing.T) {
+	root := mcpProject(t)
+	chdirForTest(t, root)
+	writeFixtureFile(t, filepath.Join(root, "bootstrap", "providers.go"), "package bootstrap\n// plugins.LinkedProviders()\n")
+	pluginDir := filepath.Join(root, "plugins", "new-framework")
+	manifest := PluginManifest{
+		Schema: 1, ID: "new-framework", Name: "New Framework", Developer: "Acme", DeveloperEmail: "plugins@example.com",
+		GoModule: "example.com/acme/new-framework", MinFrameworkVersion: "v0" + ".2.9",
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(pluginDir, pluginManifestName), string(data))
+	writeFixtureFile(t, filepath.Join(pluginDir, "go.mod"), "module "+manifest.GoModule+"\n\ngo 1.27\n")
+	if err = writePluginSet(map[string]string{manifest.ID: manifest.GoModule}); err != nil {
+		t.Fatal(err)
+	}
+	if err = writePluginLinks(map[string]localPluginLink{manifest.ID: {Path: pluginDir}}); err != nil {
+		t.Fatal(err)
+	}
+
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = write
+	defer func() { os.Stderr = previousStderr }()
+	if err = syncLinkedPlugins(); err != nil {
+		_ = write.Close()
+		t.Fatal(err)
+	}
+	if err = write.Close(); err != nil {
+		t.Fatal(err)
+	}
+	warning, err := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(warning), "requires Lemmego v0.2.9 or newer") {
+		t.Fatalf("missing framework compatibility warning: %s", warning)
+	}
+	generated, err := os.ReadFile(filepath.Join(root, "internal", "plugins", "linked_plugins.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(generated), manifest.GoModule) {
+		t.Fatalf("incompatible plugin was included in generated provider wiring:\n%s", generated)
 	}
 }
 

@@ -84,6 +84,32 @@ func (m FrontendManifest) Validate(root string) error {
 	return nil
 }
 
+// HostPackages names the npm packages that the contributed source imports
+// from the host application: the framework runtime plus every declared peer,
+// sorted and without duplicates. The source lives outside the host's project
+// root — in the Go module cache once installed — so Node resolution walking up
+// from it never reaches the host's node_modules. A build must therefore
+// resolve exactly these packages from the host root (Vite's resolve.dedupe);
+// a package the source imports that is not listed here does not resolve.
+func (m FrontendManifest) HostPackages() []string {
+	seen := map[string]bool{}
+	switch m.Framework {
+	case "react":
+		seen["react"], seen["react-dom"] = true, true
+	case "vue":
+		seen["vue"] = true
+	}
+	for name := range m.PeerDependencies {
+		seen[name] = true
+	}
+	packages := make([]string, 0, len(seen))
+	for name := range seen {
+		packages = append(packages, name)
+	}
+	sort.Strings(packages)
+	return packages
+}
+
 func frontendManifestPath(root string) (string, error) {
 	absoluteRoot, err := filepath.Abs(root)
 	if err != nil {
