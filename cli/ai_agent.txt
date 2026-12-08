@@ -1,0 +1,24 @@
+package {{.PackageName}}
+
+import (
+	"context"
+
+	"lemmego.org/ai"
+)
+
+// {{.TypeName}} defines the instructions and model for the {{.Name}} agent.
+// Add AgentTools to expose only the tools this agent is authorized to use.
+type {{.TypeName}} struct{}
+
+func ({{.TypeName}}) Name() string { return "{{.Name}}" }
+
+func ({{.TypeName}}) Instructions(context.Context) (string, error) {
+	return "TODO: Write clear system instructions for {{.Name}}.", nil
+}
+
+func ({{.TypeName}}) Model(context.Context) (string, error) {
+	return "TODO: Choose a model supported by your configured provider.", nil
+}
+
+var _ ai.Agent = {{.TypeName}}{}
+var _ ai.AgentModel = {{.TypeName}}{}

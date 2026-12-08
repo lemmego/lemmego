@@ -21,6 +21,7 @@ type ProjectPaths struct {
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
 	RoutePath      string `json:"route_path"`
+	AIAgentPath    string `json:"ai_agent_path"`
 }
 
 // ResolvedPaths reports where this application puts generated code.
@@ -34,6 +35,7 @@ func ResolvedPaths() ProjectPaths {
 		MigrationPath:  utils.MigrationPath(),
 		ModelPath:      utils.ModelPath(),
 		RoutePath:      utils.RoutePath(),
+		AIAgentPath:    utils.AIAgentPath(),
 	}
 }
 

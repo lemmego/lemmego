@@ -56,3 +56,26 @@ func TestProviderRefusesInvalidConfiguration(t *testing.T) {
 		t.Fatal("failed provider boot left an AI client registered")
 	}
 }
+
+type registeredAgent struct{}
+
+func (registeredAgent) Name() string                                 { return "triage" }
+func (registeredAgent) Instructions(context.Context) (string, error) { return "Triage reports", nil }
+func (registeredAgent) Model(context.Context) (string, error)        { return "test", nil }
+
+func TestProviderRegistersRuntimeWithAgents(t *testing.T) {
+	application := app.Configure(app.WithProviders([]app.Provider{&aiprovider.Provider{
+		Default: "local", Providers: map[string]ai.Provider{"local": emptyProvider{}}, Agents: []ai.Agent{registeredAgent{}},
+	}}))
+	if err := application.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = application.Shutdown(context.Background()) })
+	runtime, err := aiprovider.RequireRuntime(application)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent, ok := runtime.Agent("triage"); !ok || agent.Name() != "triage" {
+		t.Fatalf("registered agent = %v, %v", agent, ok)
+	}
+}

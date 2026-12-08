@@ -1,149 +1,244 @@
-# lemmego/ai
+# Lemmego AI
 
-Provider-neutral text generation for Lemmego applications: one request type,
-one client, and a bounded tool loop. A model may only call the tools a request
-attaches, and every tool decodes and validates its own arguments before it
-runs.
-
-```go
-import (
-    "lemmego.org/ai"
-    aiprovider "lemmego.org/ai/provider"
-)
-
-client, err := aiprovider.Require(c.App())
-response, err := client.Generate(ctx, ai.Request{
-    Model:        "gpt-4o-mini",
-    Instructions: "Summarise the feedback in one sentence.",
-    Messages:     []ai.Message{{Role: ai.RoleUser, Content: body}},
-})
-```
+`lemmego.org/ai` provides a provider-neutral API for model requests, tools,
+agents, conversations, and common AI capabilities. Provider SDKs are isolated
+in adapter packages; application code works with Lemmego types.
 
 ## Install
 
+Install only the provider adapters and integrations the application uses:
+
 ```bash
-go get lemmego.org/ai
+go get lemmego.org/ai lemmego.org/ai/openai lemmego.org/ai/anthropic lemmego.org/ai/google
 ```
 
-There is no default endpoint. Construct each provider yourself and register
-the set with `ai/provider`:
+The OpenAI adapter also supports OpenAI-compatible endpoints. A provider key is
+required when constructing an adapter; there is no implicit environment lookup
+or default model.
+
+## Configure a client
 
 ```go
 import (
-    "lemmego.org/ai"
-    "lemmego.org/ai/openai"
-    aiprovider "lemmego.org/ai/provider"
+	"lemmego.org/ai"
+	"lemmego.org/ai/anthropic"
+	"lemmego.org/ai/google"
+	"lemmego.org/ai/openai"
 )
 
-func AI() app.Provider {
-    text, err := openai.New(openai.Config{
-        APIKey:  config.MustEnv("AI_API_KEY", ""),
-        BaseURL: config.MustEnv("AI_BASE_URL", ""), // empty is api.openai.com
-    })
-    if err != nil {
-        return app.ProviderFunc(func(*app.ProviderContext) error { return err })
-    }
-    return &aiprovider.Provider{Default: "openai", Providers: map[string]ai.Provider{"openai": text}}
-}
-```
+openAI, err := openai.New(openai.Config{APIKey: config.MustEnv("OPENAI_API_KEY", "")})
+if err != nil { return err }
+claude, err := anthropic.New(anthropic.Config{APIKey: config.MustEnv("ANTHROPIC_API_KEY", "")})
+if err != nil { return err }
+gemini, err := google.New(google.Config{APIKey: config.MustEnv("GOOGLE_AI_API_KEY", "")})
+if err != nil { return err }
 
-`aiprovider.Get` reports whether a client is registered, so an application
-that runs without a key in development can leave the provider out and answer
-its AI endpoints with "not configured" instead of failing to boot.
-`aiprovider.Require` is the same with an error.
-
-`ai/openai` speaks the Chat Completions protocol, which covers OpenAI and
-compatible services such as DeepSeek. `openai.New` refuses an empty key, a
-base URL carrying credentials, a query or a fragment, and plain HTTP to
-anything but localhost.
-
-## Three ways to call
-
-| Method | Tools | Use it for |
-|---|---|---|
-| `Generate` | returned, never run | one completion, or a loop you drive yourself |
-| `Run` | run, up to `maxSteps` rounds | an agent that may look things up before answering |
-| `Stream` | run, as `Run` | the same, sending text deltas to a callback |
-
-`Request.Provider` picks a registered provider by name; empty is the
-default. `Model` is required on every request — there is no default model,
-because the right one is a decision per feature.
-
-## Tools
-
-```go
-type lookup struct {
-    Slug string `json:"slug"`
-}
-
-tool, err := ai.NewTool("find_feedback", "Look up one feedback post by slug.",
-    json.RawMessage(`{"type":"object","properties":{"slug":{"type":"string"}},"required":["slug"],"additionalProperties":false}`),
-    func(in lookup) error {
-        if in.Slug == "" {
-            return errors.New("slug is required")
-        }
-        return nil
-    },
-    func(ctx context.Context, in lookup) (string, error) { return findFeedback(ctx, in.Slug) },
-)
-```
-
-The schema is what the model sees; `validate` is the authority. Arguments
-are decoded strictly — an unknown field or a second JSON value is an error —
-and `validate` runs before `execute`. Treat a tool's arguments as untrusted
-input: the model chose them, and whatever text it read chose the model's
-words. Scope every query a tool runs to the tenant and the user the request
-belongs to, not to anything named in the arguments.
-
-A tool's error ends the run with that error. A lookup that finds nothing is
-an answer, not an error: return it as the tool's result text.
-
-## Step limits
-
-`Run` and `Stream` stop with `ai.ErrMaxSteps` when the model is still calling
-tools after `maxSteps` rounds. Zero means `ai.DefaultMaxSteps` (10). Anything
-above the client's ceiling — `ai.MaxToolSteps` (25) unless the provider sets
-`MaxToolSteps` — is refused, so a step count read from a database row cannot
-turn one prompt into an unbounded number of paid calls.
-
-## Structured answers
-
-Set `Request.Output` to get the final answer as JSON matching a schema, and
-read it back with `ai.DecodeOutput[T]` (or `response.Decode[T]()`):
-
-```go
-response, err := client.Generate(ctx, ai.Request{
-    Model:    model,
-    Messages: messages,
-    Output: &ai.OutputSchema{Name: "rewrite", Schema: json.RawMessage(`{
-        "type": "object",
-        "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
-        "required": ["title", "body"],
-        "additionalProperties": false
-    }`)},
+client, err := ai.NewClient("openai", map[string]ai.Provider{
+	"openai": openAI,
+	"anthropic": claude,
+	"google": gemini,
 })
-out, err := ai.DecodeOutput[rewrite](response)
+if err != nil { return err }
+
+response, err := client.Generate(ctx, ai.Request{
+	Model: "gpt-4o-mini",
+	Messages: []ai.Message{{Role: ai.RoleUser, Content: "Summarize this report."}},
+})
 ```
 
-`ai/openai` sends the schema as a strict `json_schema` response format, which
-needs every property listed in `required` and `additionalProperties: false`.
-A compatible service that ignores the format still gets the instruction to
-answer in JSON from your prompt, and `DecodeOutput` tolerates the Markdown
-code fence some models wrap JSON in.
+Each request chooses its model explicitly. Set `Request.Provider` when a call
+should use a provider other than the configured default. `Capabilities` and
+`RequireCapability` let the application check what each registered adapter
+actually supports before offering a feature.
 
-## Streaming to a browser
+The `ai/provider` package can register the client and agent runtime in a
+Lemmego application. Configure it in the application's provider list after
+configuration has been loaded.
 
-`Stream` calls `onText` with each delta as the provider sends it, on the
-request's goroutine. Returning an error from `onText` cancels the run. To show
-the answer as it arrives, publish each delta on a private `lemmego/broadcast`
-channel the asking user is authorised for, and return the final answer from
-the handler as usual. Usage is summed across every round of a tool loop;
-endpoints that send no usage in a stream leave it zero.
+## Background jobs
 
-## Limitations
+Use Lemmego's existing `tasker/queue` for asynchronous AI work. Register an AI
+runtime middleware after the AI provider is configured and before queue workers
+start; the runtime is attached to each job's execution context, not serialized
+with the job payload:
 
-- One protocol adapter: Chat Completions. Embeddings, images and audio are
-  not covered.
-- No retries. A failed provider call returns its error; retry, if at all, in
-  the caller, where it is known whether the request was idempotent.
-- No token counting before a call. `MaxTokens` caps the answer, not the prompt.
+```go
+import (
+	"context"
+	"errors"
+
+	"lemmego.org/ai"
+	aitasker "lemmego.org/ai/tasker"
+	"lemmego.org/tasker"
+	"lemmego.org/tasker/queue"
+)
+
+type SummarizeJob struct { Prompt string }
+
+func (j *SummarizeJob) Handle(ctx context.Context) error {
+	runtime, ok := aitasker.RuntimeFromContext(ctx)
+	if !ok { return errors.New("AI runtime is not configured in this worker") }
+	_, err := runtime.Prompt(ctx, "summarizer", j.Prompt, 5)
+	return err
+}
+
+func registerSummarizeJob() {
+	tasker.RegisterJob("summarize", func() tasker.Job { return &SummarizeJob{} })
+}
+
+func enqueueSummary(ctx context.Context, prompt string) error {
+	_, err := queue.Dispatch(ctx, &SummarizeJob{Prompt: prompt})
+	return err
+}
+```
+
+Install it with `tasker.AddGlobalMiddleware(aitasker.RuntimeMiddleware(runtime))`
+after `ai/provider` has registered the runtime. Keep `tasker/queue.Provider`
+after the database connector because it borrows that connection. Keep prompts
+and outputs out of logs unless your application's privacy policy allows them.
+The tasker SQL migration and worker setup remain owned by the Lemmego queue
+module.
+
+## Requests, tools, and structured output
+
+`Generate` returns a provider response without running its tool calls. `Run`
+executes declared tools in a bounded loop. `Stream` sends text deltas to a
+callback and can run the same bounded tool loop. The default ceiling is 10
+tool rounds; the maximum is 25 unless the client configures a lower ceiling.
+
+Create tools with `ai.NewTool`. The JSON Schema is sent to the model, and the
+typed decoder, validator, and executor are enforced locally. Treat arguments
+and model output as untrusted input. A tool must scope database and API access
+to authenticated application state, never to identifiers supplied only by the
+model.
+
+Use `Request.Output` with an `ai.OutputSchema` when the final answer must be
+JSON. Decode it with `response.Decode[T]()` or `ai.DecodeOutput[T]`.
+
+Tools can require human approval with `ai.WithApprovalRequired()`. A run then
+returns `PendingApprovals` and a transcript instead of executing the action.
+Persist the transcript with the conversation and call `Client.Resume` with an
+explicit approve or decline decision for each pending tool-call ID.
+
+## Agents and skills
+
+Implement `ai.Agent` for a named assistant and `ai.AgentModel` to choose its
+model. Optional interfaces provide a provider, tools, a structured output
+schema, or request-scoped skills. Register definitions with `ai.Runtime` at
+startup, then use `Prompt` or `Stream` for a turn. The CLI can scaffold an
+agent implementation:
+
+```bash
+lemmego gen ai-agent incident_triage
+```
+
+Skills are instruction blocks selected by trusted application logic. Keep
+their content and size bounded; they are prompt text, not a permissions
+boundary. `ai.NewSubagentTool` supports explicit allowlisted delegation with
+bounded depth and approval required by default.
+
+## Provider capabilities
+
+| Capability | OpenAI adapter | Anthropic adapter | Google adapter |
+| --- | --- | --- | --- |
+| Text, streaming, tool calls, structured output | Yes | Yes | Yes |
+| Image input | Yes | Yes | Yes |
+| Image generation and editing | Yes | — | — |
+| Speech synthesis | Yes | — | — |
+| Audio transcription | Yes | — | — |
+| Text embeddings | Yes | — | — |
+| Provider-managed files | Yes | — | — |
+
+The OpenAI adapter uses the OpenAI Go SDK for image generation/editing,
+text-to-speech, and transcription, and Genkit's OpenAI-compatible adapter for
+chat completions and embeddings. Anthropic and Google use Genkit provider
+adapters for chat. Unsupported operations return
+`ai.ErrUnsupportedCapability`; capability declarations are not promises about
+every model name, account, or provider endpoint. Validate model-specific
+features against the upstream service.
+
+## Multimodal input and media operations
+
+Text generation supports provider-neutral image parts where the selected
+adapter supports image input. The OpenAI adapter accepts inline bytes or media
+URLs for image input. Image editing, speech synthesis, and transcription accept
+inline bytes only; the adapter does not fetch arbitrary media URLs. Requests
+and results have size limits to bound memory use.
+
+```go
+images, err := client.GenerateImage(ctx, ai.ImageRequest{
+	Model: "gpt-image-1", Prompt: "A simple line drawing of a lighthouse",
+	AspectRatio: "square", Quality: "medium", Count: 1,
+})
+
+speech, err := client.SynthesizeSpeech(ctx, ai.SpeechRequest{
+	Model: "tts-1", Voice: "alloy", Text: "Your shift starts in ten minutes.",
+})
+
+transcript, err := client.Transcribe(ctx, ai.TranscriptionRequest{
+	Model: "whisper-1", Language: "en",
+	Audio: ai.Media{MIMEType: "audio/wav", Data: audioBytes},
+})
+```
+
+## Conversation memory
+
+`ConversationStore` separates lifecycle and authorization from persistence.
+`MemoryConversationStore` is for tests and single-process development.
+`ai/sqlstore` borrows the application's configured SQL connection and registers
+its migration when imported. Conversation reads and writes require a full
+tenant and participant scope; build that scope from authenticated state.
+
+Use `Runtime.StartConversation`, `ContinueConversation`, their streaming
+variants, and `ResumeConversation` to persist complete turns. Run the normal
+Lemmego migration command before enabling the SQL-backed store.
+
+## MCP and filesystem tools
+
+`ai/mcp` adapts tools from a connected MCP client session. Remote tools require
+approval by default; enable automatic execution only when the remote server and
+its effects are trusted. Tool results are limited to 1 MiB.
+
+The OpenAI adapter supports provider-managed file upload, metadata lookup, and
+deletion using the `user_data` purpose. Uploads are bounded to 50 MiB. Provider
+files are stored outside the application's own storage, so use this only when
+the chosen model feature requires provider-side file access.
+
+`ai/fsys.NewTools` builds `read_file`, `write_file`, and `delete_file` tools over
+Lemmego's storage interface. Pass a relative root derived from authenticated
+tenant/workspace state. Path traversal is rejected, file sizes are bounded,
+and writes/deletes require approval.
+
+## Vector retrieval and extensions
+
+The core defines provider-neutral interfaces for embeddings, vector stores,
+reranking, classification, and provider-managed files. The OpenAI adapter
+currently implements text embeddings. The remaining interfaces are extension
+points; this release does not include a built-in vector database, reranker,
+or classifier. Implement the relevant interface or add a separate adapter
+package and register it with the client.
+
+## Reliability and safety
+
+- Provider fallback chains are explicit. Fallback is attempted only before a
+  streaming response emits text, and only when the next provider supports the
+  required request capabilities.
+- Middleware wraps each provider attempt. Use it for tracing, usage accounting,
+  and policy enforcement; do not log prompts, credentials, or sensitive tool
+  results by default.
+- Tool loops, subagent depth, skill instructions, media bytes, MCP results, and
+  filesystem operations have explicit bounds.
+- This package does not decide whether a user is authorized to call an agent,
+  access a conversation, or approve a tool. Enforce those rules in the
+  application before calling the SDK.
+
+## Tests
+
+Run the package suite with:
+
+```bash
+go test ./ai/...
+```
+
+Provider adapters use HTTP test servers; no live API keys or paid calls are
+needed for the unit suite.
