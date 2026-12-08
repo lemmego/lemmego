@@ -23,20 +23,26 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 	if err := requireLinkedPluginHook(); err != nil {
 		return err
 	}
+	source, _ := cmd.Flags().GetString("source")
 	marketplace, _ := cmd.Flags().GetString("marketplace")
-	marketplaceURL, err := validateMarketplaceURL(marketplace)
-	if err != nil {
-		return err
-	}
+	var err error
 	module, version, ok := strings.Cut(args[0], "@")
 	if !ok || module == "" || version == "" {
 		return errors.New("plugin module must include a version, for example github.com/acme/plugin@v1.2.3")
 	}
-	approved, err := resolveApprovedMarketplaceReleaseArtifacts(cmd.Context(), marketplaceURL, module, version)
-	if err != nil {
-		return err
+	var marketplaceURL *url.URL
+	var approved approvedMarketplaceRelease
+	if source == "marketplace" {
+		marketplaceURL, err = validateMarketplaceURL(marketplace)
+		if err != nil {
+			return err
+		}
+		approved, err = resolveApprovedMarketplaceReleaseArtifacts(cmd.Context(), marketplaceURL, module, version)
+		if err != nil {
+			return err
+		}
 	}
-	downloadCommand, err := runGoWithMarketplaceProxyForModule(false, marketplaceURL, module, "mod", "download", "-json", module+"@"+version)
+	downloadCommand, err := runGoForPluginSource(source, marketplaceURL, module, "mod", "download", "-json", module+"@"+version)
 	if err != nil {
 		return err
 	}
@@ -57,8 +63,10 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 	if downloaded.Version != version {
 		return fmt.Errorf("Go resolved plugin version %q instead of requested version %q", downloaded.Version, version)
 	}
-	if err = verifyMarketplaceModuleArtifacts(downloaded, approved); err != nil {
-		return err
+	if source == "marketplace" {
+		if err = verifyMarketplaceModuleArtifacts(downloaded, approved); err != nil {
+			return err
+		}
 	}
 	manifest, err := readPluginManifest(downloaded.Dir)
 	if err != nil {
@@ -99,7 +107,7 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 		return err
 	}
 	originalSet := clonePluginSet(set)
-	installCommand, err := runGoWithMarketplaceProxyForModule(false, marketplaceURL, module, "get", module+"@"+version)
+	installCommand, err := runGoForPluginSource(source, marketplaceURL, module, "get", module+"@"+version)
 	if err != nil {
 		return err
 	}
@@ -118,7 +126,22 @@ var pluginAdd = &cobra.Command{Use: "add <module>@<version>", Short: "Add a vers
 }}
 
 func init() {
-	pluginAdd.Flags().String("marketplace", "https://marketplace.lemmego.org", "Marketplace module proxy base URL")
+	pluginAdd.Flags().String("source", "go", "Plugin source: go or marketplace")
+	pluginAdd.Flags().String("marketplace", "https://marketplace.lemmego.org", "Marketplace base URL when --source=marketplace")
+}
+
+func runGoForPluginSource(source string, marketplace *url.URL, module string, args ...string) (*exec.Cmd, error) {
+	switch source {
+	case "go":
+		return runGo(false, args...), nil
+	case "marketplace":
+		if marketplace == nil {
+			return nil, errors.New("marketplace source requires a valid marketplace URL")
+		}
+		return runGoWithMarketplaceProxyForModule(false, marketplace, module, args...)
+	default:
+		return nil, errors.New("plugin source must be go or marketplace")
+	}
 }
 
 func runGoWithMarketplaceProxy(useWorkspace bool, marketplace *url.URL, args ...string) (*exec.Cmd, error) {
