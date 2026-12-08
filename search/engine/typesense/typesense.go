@@ -255,7 +255,7 @@ func (e *Engine) SemanticSearch(ctx context.Context, req search.SearchRequest) (
 			Distance: *hit.VectorDistance,
 		})
 	}
-	semantic.More = len(semantic.Hits) == req.Limit && req.Offset+len(semantic.Hits) < candidates &&
+	semantic.More = req.Offset+len(semantic.Hits) < maxSemanticCandidates &&
 		hasMore(req.Offset, len(semantic.Hits), result.Found)
 	return semantic, nil
 }

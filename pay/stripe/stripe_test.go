@@ -115,6 +115,22 @@ func TestCheckoutReusesAnExistingCustomer(t *testing.T) {
 	}
 }
 
+func TestOneTimeCheckoutRejectsSubscriptionTrial(t *testing.T) {
+	gateway, rec := serve(t, func(string) (int, string) {
+		return 200, `{"id":"cs_1","url":"https://checkout.test/x"}`
+	})
+
+	_, err := gateway.Checkout(context.Background(), pay.CheckoutRequest{
+		Mode: pay.CheckoutOneTime, PriceID: "price_once", ClientReference: "42", TrialDays: 14,
+	})
+	if !errors.Is(err, pay.ErrUnsupported) {
+		t.Fatalf("error = %v, want pay.ErrUnsupported", err)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatalf("sent %d request(s) to Stripe for an unsupported checkout", len(rec.requests))
+	}
+}
+
 func TestLivemodeComesOffTheKey(t *testing.T) {
 	// Derived rather than configured, so a flag cannot disagree with the key
 	// actually in use.

@@ -132,6 +132,9 @@ func (g *Gateway) Checkout(ctx context.Context, req pay.CheckoutRequest) (*pay.C
 	if mode != pay.CheckoutSubscription && mode != pay.CheckoutOneTime {
 		return nil, fmt.Errorf("stripe: unsupported checkout mode %q", mode)
 	}
+	if mode == pay.CheckoutOneTime && req.TrialDays > 0 {
+		return nil, fmt.Errorf("%w: Stripe one-time checkout does not support trial days", pay.ErrUnsupported)
+	}
 	form.Set("mode", string(mode))
 	form.Set("line_items[0][price]", req.PriceID)
 	form.Set("line_items[0][quantity]", strconv.FormatInt(quantity, 10))
