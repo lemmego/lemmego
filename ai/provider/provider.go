@@ -12,6 +12,7 @@ import (
 type Provider struct {
 	Default   string
 	Providers map[string]ai.Provider
+	Agents    []ai.Agent
 
 	// MaxToolSteps raises or lowers the ceiling on a tool loop. Zero keeps
 	// ai.MaxToolSteps.
@@ -31,7 +32,37 @@ func (p *Provider) Provide(c *app.ProviderContext) error {
 	if err := c.Register[*ai.Client](client); err != nil {
 		return err
 	}
+	runtime, err := ai.NewRuntime(client)
+	if err != nil {
+		return err
+	}
+	for _, agent := range p.Agents {
+		if err := runtime.Register(agent); err != nil {
+			return err
+		}
+	}
+	if err := c.Register[*ai.Runtime](runtime); err != nil {
+		return err
+	}
 	return nil
+}
+
+// GetRuntime returns the registered application-facing AI runtime.
+func GetRuntime(a app.App) (*ai.Runtime, bool) {
+	if a == nil {
+		return nil, false
+	}
+	runtime, ok := app.Lookup[*ai.Runtime](a)
+	return runtime, ok && runtime != nil
+}
+
+// RequireRuntime returns the registered runtime or a descriptive error.
+func RequireRuntime(a app.App) (*ai.Runtime, error) {
+	runtime, ok := GetRuntime(a)
+	if !ok {
+		return nil, errors.New("ai: runtime is not registered")
+	}
+	return runtime, nil
 }
 
 // Get returns the configured client when the AI provider is registered.

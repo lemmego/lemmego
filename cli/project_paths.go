@@ -26,6 +26,7 @@ type projectPaths struct {
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
 	RoutePath      string `json:"route_path"`
+	AIAgentPath    string `json:"ai_agent_path"`
 }
 
 // conventionalPaths is what a project gets when it cannot be asked — outside a
@@ -41,6 +42,7 @@ func conventionalPaths() projectPaths {
 		MigrationPath:  "./internal/migrations",
 		ModelPath:      "./internal/models",
 		RoutePath:      "./internal/routes",
+		AIAgentPath:    "./internal/ai/agents",
 	}
 }
 
@@ -140,6 +142,9 @@ func merge(paths, fallback projectPaths) projectPaths {
 	}
 	if paths.RoutePath == "" {
 		paths.RoutePath = fallback.RoutePath
+	}
+	if paths.AIAgentPath == "" {
+		paths.AIAgentPath = fallback.AIAgentPath
 	}
 	return paths
 }

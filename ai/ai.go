@@ -33,10 +33,55 @@ var (
 // Message is one turn in a text conversation. Tool calls are assistant
 // messages; their results follow as RoleTool messages with the same call ID.
 type Message struct {
-	Role       Role       `json:"role"`
-	Content    string     `json:"content,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role         Role          `json:"role"`
+	Content      string        `json:"content,omitempty"`
+	ContentParts []ContentPart `json:"content_parts,omitempty"`
+	ToolCalls    []ToolCall    `json:"tool_calls,omitempty"`
+	ToolCallID   string        `json:"tool_call_id,omitempty"`
+}
+
+// ContentType identifies one typed multimodal input part.
+type ContentType string
+
+const (
+	ContentText  ContentType = "text"
+	ContentImage ContentType = "image"
+	ContentAudio ContentType = "audio"
+	ContentVideo ContentType = "video"
+)
+
+// Media holds one remote or inline media source. Set exactly one of URL or
+// Data; inline bytes are encoded by provider adapters as required by their API.
+type Media struct {
+	MIMEType string `json:"mime_type"`
+	URL      string `json:"url,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+}
+
+// ContentPart is a text or media input inside a message. Provider adapters may
+// support different media types and should report those differences through
+// provider capabilities.
+type ContentPart struct {
+	Type  ContentType `json:"type"`
+	Text  string      `json:"text,omitempty"`
+	Media Media       `json:"media,omitempty"`
+}
+
+// Validate checks the part's local shape before a provider request is made.
+func (p ContentPart) Validate() error {
+	switch p.Type {
+	case ContentText:
+		if p.Text == "" || (p.Media.MIMEType != "" || p.Media.URL != "" || len(p.Media.Data) != 0) {
+			return fmt.Errorf("%w: text parts require text and no media", ErrInvalidInput)
+		}
+	case ContentImage, ContentAudio, ContentVideo:
+		if p.Text != "" || strings.TrimSpace(p.Media.MIMEType) == "" || (p.Media.URL == "") == (len(p.Media.Data) == 0) {
+			return fmt.Errorf("%w: media parts require a MIME type and exactly one URL or data value", ErrInvalidInput)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported content part type %q", ErrInvalidInput, p.Type)
+	}
+	return nil
 }
 
 // ToolCall is a provider's request to invoke one declared tool.
@@ -52,13 +97,29 @@ type Tool struct {
 	name        string
 	description string
 	parameters  json.RawMessage
+	approval    bool
 	execute     func(context.Context, json.RawMessage) (string, error)
+}
+
+// ToolOption configures a validated tool definition.
+type ToolOption func(*Tool) error
+
+// WithApprovalRequired pauses an agent run before executing this tool. A
+// caller must explicitly approve or decline the pending tool call with Client.Resume.
+func WithApprovalRequired() ToolOption {
+	return func(tool *Tool) error {
+		if tool == nil {
+			return fmt.Errorf("%w: tool is required", ErrInvalidInput)
+		}
+		tool.approval = true
+		return nil
+	}
 }
 
 // NewTool builds a tool that strictly decodes its JSON arguments to T, rejects
 // unknown fields, and runs validate before execute. The schema is sent to the
 // model; validate remains the authority for application rules.
-func NewTool[T any](name, description string, parameters json.RawMessage, validate func(T) error, execute func(context.Context, T) (string, error)) (Tool, error) {
+func NewTool[T any](name, description string, parameters json.RawMessage, validate func(T) error, execute func(context.Context, T) (string, error), options ...ToolOption) (Tool, error) {
 	if !validToolName(name) || execute == nil || validate == nil || !json.Valid(parameters) {
 		return Tool{}, fmt.Errorf("%w: tool name, schema, validator, and executor are required", ErrInvalidInput)
 	}
@@ -70,7 +131,7 @@ func NewTool[T any](name, description string, parameters json.RawMessage, valida
 	if err := json.Unmarshal(schema["type"], &schemaType); err != nil || schemaType != "object" {
 		return Tool{}, fmt.Errorf("%w: tool %q schema type must be object", ErrInvalidInput, name)
 	}
-	return Tool{
+	tool := Tool{
 		name: name, description: description, parameters: append(json.RawMessage(nil), parameters...),
 		execute: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var input T
@@ -91,7 +152,16 @@ func NewTool[T any](name, description string, parameters json.RawMessage, valida
 			}
 			return execute(ctx, input)
 		},
-	}, nil
+	}
+	for _, option := range options {
+		if option == nil {
+			return Tool{}, fmt.Errorf("%w: tool options cannot be nil", ErrInvalidInput)
+		}
+		if err := option(&tool); err != nil {
+			return Tool{}, err
+		}
+	}
+	return tool, nil
 }
 
 // Name is the stable name sent to the model.
@@ -156,12 +226,14 @@ type Usage struct {
 
 // Response is the provider's final assistant turn.
 type Response struct {
-	ID         string
-	Model      string
-	Content    string
-	ToolCalls  []ToolCall
-	Usage      Usage
-	StopReason string
+	ID               string
+	Model            string
+	Content          string
+	ToolCalls        []ToolCall
+	PendingApprovals []ToolCall
+	Transcript       []Message
+	Usage            Usage
+	StopReason       string
 }
 
 // Decode parses structured JSON returned in Content. It is DecodeOutput as a

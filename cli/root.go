@@ -67,6 +67,7 @@ func registerCommands() {
 	genCmd.AddCommand(modelCmd)
 	genCmd.AddCommand(inputCmd)
 	genCmd.AddCommand(formCmd)
+	genCmd.AddCommand(aiAgentCmd)
 
 	AddCmd(newCmd)
 	AddCmd(runCmd)

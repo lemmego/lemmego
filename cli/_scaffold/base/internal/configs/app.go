@@ -17,5 +17,6 @@ func init() {
 		"migration_path":  config.MustEnv("MIGRATION_PATH", "./internal/migrations"),
 		"model_path":      config.MustEnv("MODEL_PATH", "./internal/models"),
 		"route_path":      config.MustEnv("ROUTE_PATH", "./internal/routes"),
+		"ai_agent_path":   config.MustEnv("AI_AGENT_PATH", "./internal/ai/agents"),
 	})
 }

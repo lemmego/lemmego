@@ -105,6 +105,21 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	}
 }
 
+func TestAIAgentGeneratorWritesAConfiguredAgent(t *testing.T) {
+	root := t.TempDir()
+	chdirForTest(t, root)
+	seedPaths(t, projectPaths{AIAgentPath: "domain/ai/agents"})
+	if err := NewAIAgentGenerator("incident_triage").Generate(); err != nil {
+		t.Fatal(err)
+	}
+	got := assertGoSource(t, "domain/ai/agents/incident_triage_agent.go")
+	for _, want := range []string{"IncidentTriageAgent", `return "incident_triage"`, "Instructions(context.Context)", "Model(context.Context)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("generated AI agent is missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestFormGeneratorsWriteBothFlavors(t *testing.T) {
 	root := t.TempDir()
 	chdirForTest(t, root)

@@ -94,6 +94,7 @@ func MiddlewarePath() string { return projectPath("middleware_path", "./internal
 func MigrationPath() string  { return projectPath("migration_path", "./internal/migrations") }
 func ModelPath() string      { return projectPath("model_path", "./internal/models") }
 func RoutePath() string      { return projectPath("route_path", "./internal/routes") }
+func AIAgentPath() string    { return projectPath("ai_agent_path", "./internal/ai/agents") }
 
 func GenerateKey() ([]byte, error) {
 	key := make([]byte, 32)
