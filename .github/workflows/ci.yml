@@ -85,6 +85,7 @@ jobs:
           echo "All packages passed. Coverage profile generated."
       - name: Upload coverage to Coveralls
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
         uses: coverallsapp/github-action@v2
         env:
           COVERALLS_REPO_TOKEN: ${{ secrets.COVERALLS_REPO_TOKEN }}
