@@ -63,6 +63,27 @@ func TestPluginSourceRejectsUnknownSource(t *testing.T) {
 	}
 }
 
+func TestPluginMarketplaceSourceUsesApprovalProxy(t *testing.T) {
+	t.Setenv("GOPROXY", "https://proxy.example,direct")
+	marketplace, _ := url.Parse("https://marketplace.example")
+	command, err := runGoForPluginSource("marketplace", marketplace, "example.com/acme/plugin", "mod", "download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := environmentValue(command.Env, "GOPROXY"), "https://marketplace.example/proxy,https://proxy.example,direct"; got != want {
+		t.Fatalf("Marketplace plugin GOPROXY = %q; want %q", got, want)
+	}
+	if got := environmentValue(command.Env, "GONOSUMDB"); got != "example.com/acme/plugin" {
+		t.Fatalf("Marketplace plugin GONOSUMDB = %q; want the approved artifact module", got)
+	}
+}
+
+func TestPluginMarketplaceSourceRequiresMarketplaceURL(t *testing.T) {
+	if _, err := runGoForPluginSource("marketplace", nil, "example.com/plugin", "get"); err == nil || !strings.Contains(err.Error(), "requires a valid marketplace URL") {
+		t.Fatalf("missing Marketplace URL error = %v", err)
+	}
+}
+
 func TestPluginRemoveUpdatesGoModuleAndGeneratedProviderState(t *testing.T) {
 	root := mcpProject(t)
 	chdirForTest(t, root)
