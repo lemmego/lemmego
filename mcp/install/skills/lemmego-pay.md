@@ -1,7 +1,9 @@
 ## When to use this skill
 
-When taking a payment or running a subscription. One hosted checkout, one
-signed webhook, Stripe driver over `net/http`.
+When taking a payment or running a subscription. One checkout call, one
+signed webhook, Stripe and Paddle drivers over `net/http`. Stripe's checkout is
+a hosted URL; Paddle's is a `ClientCheckout` payload the page hands to
+Paddle.js — render it, do not redirect to it.
 
 The expensive mistakes in billing are not in the API calls — they are in what
 the application believes afterwards.
@@ -18,7 +20,7 @@ The webhook is signed, retried until acknowledged, and is the only thing
 
 ## A delivery arrives more than once, and out of order
 
-Stripe retries until it gets a 2xx and promises no ordering at all.
+Gateways retry until they get a 2xx and promise no ordering at all.
 
 - `Store.Seen` deduplicates on the event id.
 - `Store.Apply` must let an older event lose against a newer one — **as a
@@ -41,6 +43,21 @@ With the timestamp inside the MAC and a tolerance around it
 Two webhook secrets are supported so one can be rotated without an interval in
 which events are refused — and a refused event is money moving with nothing
 recording it.
+
+## A bad signature is acknowledged differently per gateway
+
+Stripe gets a 400. Paddle gets a 200 with a logged warning, because Paddle
+retries every non-2xx and a bad signature cannot succeed on a retry. A store
+failure is a 500 for both, so the delivery comes back. Do not "fix" either.
+
+## Changing a plan is a capability, not a given
+
+`billing.ChangeSubscriptionPrice` returns `pay.ErrUnsupported` for a gateway
+that cannot change a subscription safely — handle it. Pass the price the
+subscription is on now as `CurrentPriceID`; it is a stale-state check. A
+successful call still does not change the local plan: the subscription
+webhook does. Paddle refuses an idempotency key, a cancel URL and a
+per-checkout trial with `ErrUnsupported` rather than ignoring them.
 
 ## Money is an integer, always
 

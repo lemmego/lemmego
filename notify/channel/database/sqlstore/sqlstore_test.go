@@ -38,15 +38,14 @@ func TestADialectWithNoStatementsIsRefusedByName(t *testing.T) {
 	}
 	defer pool.Close()
 
-	// MySQL is deliberately absent. An untested dialect accepted here would
-	// look like support right up to the point where the partial index failed
-	// inside somebody's migration.
-	_, err = sqlstore.NewWithPool(pool, db.MySQL)
+	// SQL Server has no statements in this package. An untested dialect
+	// accepted here would look like support until somebody's first migration.
+	_, err = sqlstore.NewWithPool(pool, db.SQLServer)
 	if err == nil {
 		t.Fatal("a dialect with no statements was accepted")
 	}
-	if got := err.Error(); !contains(got, "postgres") || !contains(got, "sqlite") {
-		t.Fatalf("the refusal does not name the dialects it has: %v", err)
+	if got := err.Error(); !contains(got, "sqlserver") {
+		t.Fatalf("the refusal does not name the unsupported dialect: %v", err)
 	}
 }
 

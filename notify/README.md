@@ -85,6 +85,11 @@ why the list and the types live together where a reviewer sees both.
 | `mail` | `notify/channel/mail` | a `*mail.Mailer` |
 | `broadcast` | `notify/channel/broadcast` | a four-primitive `Publisher` |
 
+The SQL store supports PostgreSQL, SQLite and MySQL. MySQL uses binary owner
+and dedupe keys so the default case-insensitive collation cannot merge two
+distinct recipient IDs or suppress a notification with a differently cased
+dedupe key. Its `DATETIME` values are stored in UTC.
+
 `database` is the record. `mail` and `broadcast` say it is there — which is
 why a notification lists `database` first: the order in `Via` is the order of
 delivery.
@@ -112,10 +117,10 @@ Channels are constructed by the application and handed over, exactly as
 importing a SQL driver, an SMTP client or a WebSocket library in order to
 offer them.
 
-`lemmego publish --tags=notify-migrations` writes the migration into your own
-migrations directory. The schema is yours to read, edit and roll back;
-creating tables at boot would put tables in your database that nothing in your
-project mentions.
+Use `sqlstore.SchemaStatements(conn.Dialect(), sqlstore.DefaultTable)` when
+writing a versioned migration. Review the DDL and add the matching down
+operation; the schema belongs to your application and must not be created at
+boot.
 
 ## Behaviour and limits
 
@@ -133,9 +138,10 @@ to avoid. A slow channel of your own should enqueue its own self-contained
 payload, the way mail does.
 
 **The unread count is a capped query, not a counter column.** It reads at most
-`MaxUnread+1` entries from a partial index whose entire size is the number of
-unread notifications in the system, so it is O(1) in the worst case forever. A
-counter column cannot express `col = col + 1` through the ORM, needs raw SQL at
+`MaxUnread+1` entries from an unread index, so it is bounded regardless of how
+many notifications the owner has. PostgreSQL and SQLite use a partial index;
+MySQL uses a composite index with `read_at`. A counter column cannot express
+`col = col + 1` through the ORM, needs raw SQL at
 every write, and drifts the first time anybody prunes or deletes a row by
 hand — and the symptom is a badge reading 3 forever that no log shows.
 
@@ -159,5 +165,5 @@ Notification preferences (`Via` takes the recipient so they can live in your
 application, which is where the product decisions are) · digests and grouping
 (the `dedupe_key` column is sized to double as a collapse key later) ·
 `notify.Queue` · routes and an inbox UI (`database.Inbox` gives you the five
-methods; the page is yours) · MySQL DDL, refused by name rather than
-emitted untested · channel-level retry (`tasker`'s `ShouldRetry` owns that).
+methods; the page is yours) · channel-level retry (`tasker`'s `ShouldRetry`
+owns that).

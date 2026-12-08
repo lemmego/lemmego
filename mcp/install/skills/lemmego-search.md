@@ -87,8 +87,18 @@ validating by hand.
 
 ## Engines
 
-`EnginePostgres` is built in and registers itself. Meilisearch and the memory
-engine live in `search/engines` and need a blank import. `ErrUnsupported` is
+`EnginePostgres` is built in and registers itself. Meilisearch, Typesense and
+the memory engine live in `search/engines` and need a blank import.
+
+Typesense needs its collection schemas created before indexing — with
+`facet: true` on every field a filter uses — and refuses `Flush` without a
+`Prefix`. Give web processes only `SearchAPIKey`; `WriteAPIKey` belongs to
+whatever indexes.
+
+Semantic and hybrid retrieval are the optional `search.SemanticSearcher` and
+`search.HybridSearcher` interfaces. Resolve them from the container, or
+type-assert the engine and handle the engine that lacks them; a vector
+`Distance` is not comparable with a keyword `Rank`. `ErrUnsupported` is
 what an engine returns for an operation it does not have, rather than silently
 doing something else.
 

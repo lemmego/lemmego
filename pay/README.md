@@ -1,7 +1,8 @@
 # lemmego/pay
 
-Subscription billing for Lemmego applications: one hosted checkout, one signed
-webhook, and a verified-revenue reader behind its own authorisation.
+Provider-neutral checkout and subscription state for Lemmego applications.
+Stripe returns a hosted checkout URL; Paddle returns a Paddle.js client handoff.
+Webhook signatures and delivery retry behavior stay with each gateway.
 
 ```go
 import (
@@ -20,6 +21,64 @@ import (
 r.Post("/webhooks/stripe", pay.WebhookHandler())
 ```
 
+## Gateways
+
+Stripe:
+
+```go
+import "lemmego.org/pay/stripe"
+
+gateway := stripe.New(stripe.Config{SecretKey: stripeKey})
+```
+
+Paddle:
+
+```go
+import "lemmego.org/pay/paddle"
+
+gateway := paddle.New(paddle.Config{
+    APIKey:   config.MustEnv("PADDLE_API_KEY", ""),
+    Secrets:  []string{config.MustEnv("PADDLE_WEBHOOK_SECRET", "")},
+    LiveMode: config.MustEnv("PADDLE_LIVE_MODE", false),
+})
+```
+
+Paddle uses catalog prices for both recurring and one-time purchases. Its
+`Checkout` returns a `ClientCheckout` payload for Paddle.js; Stripe returns a
+hosted URL. Set `CheckoutRequest.Quantity` for multi-unit purchases; omitted
+quantities default to one. Paddle trials are configured on the price. Paddle does not support
+per-checkout cancel URLs or idempotency keys, so those requests return
+`pay.ErrUnsupported` instead of silently ignoring the options. The Paddle
+customer portal uses the exit destination configured in Paddle.
+
+The shared webhook handler reads the signature header exposed by the gateway.
+Paddle signature keys can be configured on `paddle.Config` or supplied through
+`pay.Provider.Secrets`. Paddle rejects invalid signatures with an HTTP 200
+acknowledgement after recording a warning, because Paddle retries non-2xx
+responses; storage failures remain 500 so Paddle retries them.
+
+## Changing a subscription price
+
+Price changes are an optional gateway capability; they are not part of
+`pay.Gateway`, so processors that cannot safely update a subscription do not
+claim that they can. The Paddle and Stripe adapters implement this capability.
+Use the billing facade and handle `pay.ErrUnsupported`:
+
+```go
+err := billing.ChangeSubscriptionPrice(ctx, pay.SubscriptionPriceChange{
+    SubscriptionID: subscription.ID,
+    CurrentPriceID: subscription.PriceID,
+    TargetPriceID:  targetPrice.ID,
+    BillingMode:    pay.ChangeProratedImmediately,
+})
+```
+
+The current price is required as a stale-state check. Gateways must preserve
+other subscription items and reject missing or ambiguous current items. Use
+`ChangeWithoutBilling` for a trial change where the customer must not be
+charged yet. A successful provider response is not proof that the local plan
+changed: update entitlements from the signed subscription webhook.
+
 ## Three mistakes to avoid
 
 The expensive mistakes in billing are not in the API calls — they are in what
@@ -32,8 +91,8 @@ person can close the tab, the redirect can be lost, and the URL can be visited
 again tomorrow by anyone who remembers it. The webhook is signed, retried
 until acknowledged, and is the only thing `Handle` will write from.
 
-**2. A delivery arrives more than once, and out of order.** Stripe retries
-until it gets a 2xx and promises no ordering at all. So `Store.Seen`
+**2. A delivery arrives more than once, and out of order.** Gateways retry
+deliveries and do not promise ordering. So `Store.Seen`
 deduplicates on the event id, and `Store.Apply` has to let an older event lose
 against a newer one — **as a condition on the write, not a read followed by a
 write.** A read-then-write guard has a window exactly wide enough to lose the
@@ -148,13 +207,13 @@ r.Post("/webhooks/stripe", pay.WebhookHandler())
 | Verified and applied | 200 | |
 | Already seen | 200 | A retry must do nothing, and must not be retried again |
 | Event this app ignores | 200 | Acknowledged, not an error |
-| Bad signature | **400** | Not 500 — nothing to retry |
-| Store failed | **500** | So Stripe retries. Never acknowledge a write that did not happen |
+| Bad signature | **400 for Stripe; 200 for Paddle** | Paddle retries every non-2xx; a bad signature cannot recover on retry |
+| Store failed | **500** | So the gateway retries. Never acknowledge a write that did not happen |
 | Test-mode event in live mode | refused | A free subscription otherwise |
 
 Exempt the route from CSRF, and write the reason next to the exemption — the
-request is signed, which is a stronger check than a CSRF token, and Stripe
-cannot send one.
+request is signed, which is a stronger check than a CSRF token, and payment
+providers cannot send one.
 
 `MaxWebhookBody` caps the body at 1 MiB.
 

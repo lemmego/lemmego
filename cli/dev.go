@@ -67,6 +67,9 @@ var devCmd = &cobra.Command{
 			fmt.Println("Error: This does not appear to be a Lemmego project directory.")
 			return nil
 		}
+		if proxy, parseErr := url.Parse(templProxy); parseErr == nil && proxy.Host != "" && listening(proxy.Host) {
+			return fmt.Errorf("application address %s is already in use; stop the running server or choose another port with --port", proxy.Host)
+		}
 		syncFrontendIfProject()
 
 		var processes []devProcess
@@ -164,8 +167,7 @@ var devCmd = &cobra.Command{
 		fmt.Println("Development server started. Press Ctrl+C to stop.")
 		fmt.Println()
 
-		waitForShutdown(processes)
-		return nil
+		return waitForShutdown(processes)
 	},
 }
 
@@ -262,14 +264,19 @@ func startDevProcessWithEnv(name string, dir string, env []string, command strin
 	return devProcess{name: name, cmd: cmd}
 }
 
-func waitForShutdown(processes []devProcess) {
+func waitForShutdown(processes []devProcess) error {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigChan)
 
-	done := make(chan error, len(processes))
+	type processExit struct {
+		process devProcess
+		err     error
+	}
+	done := make(chan processExit, len(processes))
 	for _, p := range processes {
 		go func(proc devProcess) {
-			done <- proc.cmd.Wait()
+			done <- processExit{process: proc, err: proc.cmd.Wait()}
 		}(p)
 	}
 
@@ -277,11 +284,13 @@ func waitForShutdown(processes []devProcess) {
 	case sig := <-sigChan:
 		fmt.Printf("\nReceived %s, shutting down...\n", sig)
 		killAll(processes)
-	case err := <-done:
-		if err != nil {
-			fmt.Printf("A process exited unexpectedly: %v\n", err)
-		}
+		return nil
+	case exited := <-done:
 		killAll(processes)
+		if exited.err != nil {
+			return fmt.Errorf("%s process exited unexpectedly: %w", exited.process.name, exited.err)
+		}
+		return fmt.Errorf("%s process exited unexpectedly", exited.process.name)
 	}
 }
 

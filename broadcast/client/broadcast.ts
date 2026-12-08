@@ -24,9 +24,9 @@ export type BroadcastEvent = {
 export type ConnectionState = "connecting" | "open" | "closed";
 
 export type ConnectOptions = {
-  /** "sse" (default) or "ws". See the note on transports below. */
+  /** "sse" or "ws". Falls back to configureBroadcast, then to "sse". */
   transport?: "sse" | "ws";
-  /** Where the endpoints are mounted. Default "/broadcast". */
+  /** Where the endpoints are mounted. Falls back to configureBroadcast, then to "/broadcast". */
   prefix?: string;
   /** Called whenever the client may have missed events and should re-fetch. */
   onResync?: () => void;
@@ -67,6 +67,36 @@ type CloseMeta = {
   after_ms: number;
   resync: boolean;
 };
+
+export type BroadcastDefaults = {
+  transport: "sse" | "ws";
+  prefix: string;
+};
+
+// Plain data at module scope, which is the one thing module scope may hold:
+// it touches no browser global, so a server renderer loads it unharmed.
+let defaults: BroadcastDefaults = { transport: "sse", prefix: "/broadcast" };
+
+/**
+ * Choose the transport and prefix for every connection that does not name
+ * its own.
+ *
+ * Call it once, where the application boots, before anything subscribes. The
+ * alternative is passing the same option at every call site, and the call
+ * site that forgets is not a compile error: it opens a second connection on
+ * the other transport.
+ */
+export function configureBroadcast(next: Partial<BroadcastDefaults>): void {
+  defaults = {
+    transport: next.transport ?? defaults.transport,
+    prefix: next.prefix ?? defaults.prefix,
+  };
+}
+
+/** What a connection falls back to. Read by the hooks to key their shared connection. */
+export function broadcastDefaults(): BroadcastDefaults {
+  return { ...defaults };
+}
 
 const MAX_SEEN = 256;
 const BASE_DELAY = 1_000;
@@ -110,9 +140,13 @@ class Client implements Connection {
   private seen: string[] = [];
   private seenSet = new Set<string>();
 
+  // The channels the server has been told about on the current WebSocket,
+  // by the connection URL or by a command. See reconcile.
+  private announced = new Set<string>();
+
   constructor(options: ConnectOptions) {
-    this.prefix = options.prefix ?? "/broadcast";
-    this.transport = options.transport ?? "sse";
+    this.prefix = options.prefix ?? defaults.prefix;
+    this.transport = options.transport ?? defaults.transport;
     this.onResync = options.onResync;
     this.onStateChange = options.onStateChange;
 
@@ -133,7 +167,7 @@ class Client implements Connection {
     // A channel added after the connection is open needs the server to know.
     // An event stream has no inbound path, so it reconnects with the new
     // channel list; a WebSocket sends a command.
-    this.ensureSubscribed(channel);
+    this.ensureSubscribed();
 
     return () => {
       const current = this.channels.get(channel);
@@ -141,7 +175,7 @@ class Client implements Connection {
       current.delete(handlers);
       if (current.size > 0) return;
       this.channels.delete(channel);
-      this.ensureUnsubscribed(channel);
+      this.ensureUnsubscribed();
     };
   }
 
@@ -159,15 +193,15 @@ class Client implements Connection {
 
   // --- connecting ------------------------------------------------------
 
-  private ensureSubscribed(channel: string): void {
+  private ensureSubscribed(): void {
     if (!this.source) {
       this.open();
       return;
     }
     if (this.transport === "ws" && this.source instanceof WebSocket) {
-      if (this.source.readyState === WebSocket.OPEN) {
-        this.source.send(JSON.stringify({ kind: "subscribe", channels: [channel] }));
-      }
+      // A socket that is still connecting takes no commands. The channel is
+      // announced by reconcile once it opens.
+      if (this.source.readyState === WebSocket.OPEN) this.reconcile(this.source);
       return;
     }
     // An event stream carries no commands, so the channel set changes by
@@ -176,12 +210,10 @@ class Client implements Connection {
     this.reopen();
   }
 
-  private ensureUnsubscribed(channel: string): void {
+  private ensureUnsubscribed(): void {
     if (!this.source) return;
     if (this.transport === "ws" && this.source instanceof WebSocket) {
-      if (this.source.readyState === WebSocket.OPEN) {
-        this.source.send(JSON.stringify({ kind: "unsubscribe", channels: [channel] }));
-      }
+      if (this.source.readyState === WebSocket.OPEN) this.reconcile(this.source);
       return;
     }
     if (this.channels.size === 0) {
@@ -213,7 +245,12 @@ class Client implements Connection {
     if (this.transport === "ws") {
       const socket = new WebSocket(this.url());
       this.source = socket;
-      socket.onopen = () => this.attempt = 0;
+      // The URL carries the channels known at this instant, and no others.
+      this.announced = new Set(this.channels.keys());
+      socket.onopen = () => {
+        this.attempt = 0;
+        this.reconcile(socket);
+      };
       socket.onmessage = (message) => this.onPayload(message.data);
       socket.onclose = () => this.onDisconnected();
       socket.onerror = () => {
@@ -242,6 +279,22 @@ class Client implements Connection {
   private reopen(): void {
     this.attempt = 0;
     this.open();
+  }
+
+  // reconcile tells the server about every channel whose subscription changed
+  // since it was last told.
+  //
+  // It exists for the socket that is still connecting: the URL was built from
+  // the channels present when the socket was created, and a command cannot be
+  // sent until it opens. Two components mounting in one commit is exactly
+  // that case, and without this the second one's channel was never
+  // subscribed and never reported either.
+  private reconcile(socket: WebSocket): void {
+    const added = [...this.channels.keys()].filter((channel) => !this.announced.has(channel));
+    const removed = [...this.announced].filter((channel) => !this.channels.has(channel));
+    if (added.length > 0) socket.send(JSON.stringify({ kind: "subscribe", channels: added }));
+    if (removed.length > 0) socket.send(JSON.stringify({ kind: "unsubscribe", channels: removed }));
+    this.announced = new Set(this.channels.keys());
   }
 
   private onPayload(raw: unknown): void {

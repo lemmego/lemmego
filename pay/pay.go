@@ -1,7 +1,7 @@
-// Package pay charges money and records what was bought.
+// Package pay starts purchases and records what was bought.
 //
-// It is deliberately a thin layer over one hosted checkout and one webhook
-// endpoint, because the expensive mistakes in billing are not in the API calls
+// It is deliberately a thin layer over provider checkout handoffs and signed
+// webhooks, because the expensive mistakes in billing are not in the API calls
 // — they are in what the application believes afterwards. The three that cost
 // real money, and what this package does about each:
 //
@@ -28,12 +28,10 @@
 // and an application should be able to do the first without being able to do
 // the second.
 //
-// What is not here: refunds, invoices, metered usage, tax, one-off charges,
-// a cancel flow of our own, and any local copy of a price. Each of them is
-// either the gateway's hosted page doing a better job than we would, or a
-// Stripe endpoint whose presence here would make the interface
-// Stripe-shaped — at which point it is no longer an abstraction, just a
-// longer way to spell the SDK.
+// Catalog prices may be recurring or one-time; the application decides what
+// a completed purchase means. What is not here: refunds, invoices, metered
+// usage, tax, a cancel flow of our own, and any local copy of a price. Each
+// belongs to the application or the gateway's hosted management experience.
 //
 //	&pay.Provider{
 //	    Gateway: stripe.New(stripe.Config{SecretKey: key}),

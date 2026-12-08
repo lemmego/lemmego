@@ -363,6 +363,28 @@ the caller may have it.
 prop in its own goroutine and an `orm.Tx` is owned by one, so a prop that
 queries races every other prop. Read a value the middleware already computed.
 
+## Custom domains
+
+`tenancy/customdomain` brings a tenant's own hostname onto the application. It
+keeps no records — which tenant owns `feedback.acme.com`, and whether it is
+verified, is the application's schema, read back through `HostResolver`. It
+answers what that schema cannot:
+
+- `customdomain.Sync(ctx, edge, id, name)` registers the hostname with the
+  edge that terminates TLS for it (pass the stored ID, or "" the first time),
+  and moves a TXT-validated certificate to HTTP validation so the customer
+  only ever adds the CNAME.
+- `customdomain.CNAMEPointsTo(ctx, nil, name, target)` checks the CNAME. A
+  hostname with no CNAME, or one that does not resolve, is `false`, not an
+  error.
+- `customdomain.Ready(cnameOK, host)` is the verification rule: the CNAME is
+  right and the edge is not still waiting on an ownership record it asked for.
+
+`tenancy/customdomain/cloudflare` is the Cloudflare for SaaS edge.
+`cloudflare.New` refuses an empty token or zone, so a deployment that
+terminates TLS some other way simply does not construct one and verifies on
+the CNAME alone.
+
 ## What this package does not do
 
 - **It does not know what a user is.** `Principal` is two strings, so this

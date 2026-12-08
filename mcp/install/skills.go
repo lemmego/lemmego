@@ -181,6 +181,11 @@ var skillTemplates = map[string]skillTemplate{
 		when:        "taking a payment or running a subscription",
 		description: "Billing: entitlement from the webhook rather than the redirect, idempotent out-of-order deliveries, and money as an integer.",
 	},
+	"ai": {
+		name:        "lemmego-ai",
+		when:        "calling a language model, giving it tools, or streaming its answer",
+		description: "Calling a model with lemmego/ai: tool arguments as untrusted input, bounded tool loops, structured answers, and no transaction held across a call.",
+	},
 	"ratelimit": {
 		name:        "lemmego-ratelimit",
 		when:        "capping how often a caller can do something",

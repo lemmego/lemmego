@@ -19,4 +19,5 @@ package engines
 import (
 	_ "lemmego.org/search/engine/meili"
 	_ "lemmego.org/search/engine/memory"
+	_ "lemmego.org/search/engine/typesense"
 )

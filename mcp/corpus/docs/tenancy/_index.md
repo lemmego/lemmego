@@ -116,6 +116,31 @@ the returned kind to your application, for example to distinguish a customer
 portal from a help center. The tenant is still loaded through the normal
 registry, and protected routes still require membership authorization.
 
+`lemmego/tenancy/customdomain` does the two checks a domain record needs
+before you mark it verified. It keeps no records of its own:
+
+```go
+import (
+    "lemmego.org/tenancy/customdomain"
+    "lemmego.org/tenancy/customdomain/cloudflare"
+)
+
+edge, err := cloudflare.New(cloudflare.Config{APIToken: token, ZoneID: zone})
+
+// Register with the edge that terminates TLS; pass the stored ID, or "" the first time.
+host, err := customdomain.Sync(ctx, edge, domain.EdgeID, domain.Name)
+
+// A host with no CNAME, or one that does not resolve, is false rather than an error.
+pointed, err := customdomain.CNAMEPointsTo(ctx, nil, domain.Name, "customers.example.com")
+
+verified := customdomain.Ready(pointed, host)
+```
+
+`Sync` moves a certificate validated by TXT record to HTTP validation, so the
+customer only ever adds the CNAME. `cloudflare.New` refuses an empty token or
+zone; a deployment that terminates TLS some other way constructs no edge and
+verifies on the CNAME alone.
+
 A zero `Config.Hostnames.AppDomain` is refused rather than defaulted: resolving
 every host to one surface because nobody configured a domain is not a sensible
 default.

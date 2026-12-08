@@ -44,5 +44,7 @@ Next:
   1. lemmego run publish --tags=` + TagConfig + `
   2. add &searchprovider.Provider{} to LoadProviders, after the database connector
   3. set SEARCH_ENGINE in .env — postgres needs no infrastructure you do not
-     already have; meilisearch needs SEARCH_MEILISEARCH_URL and a scoped key
+     already have; meilisearch needs SEARCH_MEILISEARCH_URL and a scoped key;
+     typesense needs SEARCH_TYPESENSE_URL and a search key, plus a separate
+     write key for imports
 `

@@ -8,7 +8,7 @@
 // renderer.
 
 import { useEffect, useRef } from "react";
-import { connect, type BroadcastEvent, type ConnectOptions, type Connection, type Handlers } from "./broadcast";
+import { broadcastDefaults, connect, type BroadcastEvent, type ConnectOptions, type Connection, type Handlers } from "./broadcast";
 
 /**
  * Subscribe to a channel for as long as the component is mounted.
@@ -64,19 +64,27 @@ function proxyHandlers(latest: { current: Handlers }): Handlers {
   return forwarding;
 }
 
-// One connection per tab, shared by every hook.
+// One connection per transport and prefix, shared by every hook.
 //
 // A connection per component would open one HTTP connection per component,
 // and a browser caps an origin at about six over HTTP/1.1 — so three
 // components with a stream each would starve the page's own requests.
-let shared: Connection | null = null;
-let sharedKey = "";
+//
+// Kept per key rather than replaced, because replacing closed a connection
+// that other mounted components were still subscribed through, and nothing
+// told them. Choose the transport once with configureBroadcast and there is
+// one key, and one connection.
+const shared = new Map<string, Connection>();
 
 function sharedConnection(options: ConnectOptions): Connection {
-  const key = `${options.prefix ?? "/broadcast"}:${options.transport ?? "sse"}`;
-  if (shared && sharedKey === key) return shared;
-  shared?.close();
-  shared = connect(options);
-  sharedKey = key;
-  return shared;
+  const fallback = broadcastDefaults();
+  const prefix = options.prefix ?? fallback.prefix;
+  const transport = options.transport ?? fallback.transport;
+  const key = `${prefix}:${transport}`;
+  let connection = shared.get(key);
+  if (!connection) {
+    connection = connect({ ...options, prefix, transport });
+    shared.set(key, connection);
+  }
+  return connection;
 }

@@ -92,6 +92,17 @@ dependency, and the browser's own reconnect handles most failures.
 Without HTTP/2 multiplexing, an event stream permanently occupies one of the
 browser's ~6 connections per origin, shared across every open tab.
 
+The browser picks the transport, once, where the application boots:
+
+```ts
+import { configureBroadcast } from "./lib/broadcast";
+
+configureBroadcast({ transport: "ws" });
+```
+
+Every `useBroadcast` after that uses it, and they share one connection. An
+option passed to a single call still wins, and gets a connection of its own.
+
 ## Origins
 
 Both transports authenticate from a **cookie**, because neither a browser
