@@ -261,7 +261,10 @@ The CLI discovers manifests from the packages in `go list -deps -json
 `virtual:lemmego/modules`. A module's `peerDependencies` are requirements for
 the host's JavaScript project; install them in the host `package.json`. Sync
 warns about peer packages missing from the host manifest but does not change
-the package manager's files or block a backend-only build.
+the package manager's files or block a backend-only build. `@lemmego/vite`
+resolves the framework runtime and the declared peers from the host root, since
+module source in the Go module cache has no `node_modules` above it; any other
+bare import in module source does not resolve.
 
 The same sync runs automatically before `lemmego dev`, `lemmego build`, and
 HTTP-serving `lemmego run` commands.

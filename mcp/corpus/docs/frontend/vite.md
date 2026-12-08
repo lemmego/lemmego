@@ -100,6 +100,17 @@ local paths and Git dependencies are not accepted for Marketplace releases.
 The warning is non-blocking so backend-only builds can still include the Go
 module without installing its web UI.
 
+A module's source is outside the host's project root — in the Go module cache
+once installed — so a bare import such as `react` cannot be found by walking up
+from the source file. `@lemmego/vite` adds the module's framework runtime
+(`react` and `react-dom`, or `vue`) and every declared peer to Vite's
+`resolve.dedupe`, which resolves them from the host's `node_modules` instead.
+That list is the whole contract: a package the module's source imports must be
+its framework runtime or a declared peer, including packages every Lemmego
+host happens to have, such as `@inertiajs/react`. The Marketplace release check
+builds contributed pages against exactly that set, so an undeclared import
+fails review rather than a customer's build.
+
 ## Development
 
 Run the dev server:

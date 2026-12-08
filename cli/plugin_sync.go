@@ -86,6 +86,17 @@ func syncLinkedPlugins() error {
 	if err != nil {
 		return err
 	}
+	frameworkVersion := ""
+	if len(ids) > 0 {
+		var found bool
+		frameworkVersion, found, err = moduleRequirement("lemmego.org")
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("cannot determine the application's Lemmego version from go.mod")
+		}
+	}
 	capabilities, hasMetadata, err := readProjectCapabilities(".")
 	if err != nil {
 		return fmt.Errorf("reading project capability metadata: %w", err)
@@ -97,6 +108,10 @@ func syncLinkedPlugins() error {
 	loaded := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		manifest := manifests[id]
+		if err := manifest.CompatibleWithFramework(frameworkVersion); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: plugin %q is not included: %s\n", id, err)
+			continue
+		}
 		missingAfter := ""
 		for _, dependency := range manifest.After {
 			if !loaded[dependency] {

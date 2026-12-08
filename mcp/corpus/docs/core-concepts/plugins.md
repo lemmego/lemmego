@@ -63,9 +63,10 @@ behavior. New Lemmego projects record their selected adapters and modules in
 `.lemmego/project.json`. Capability names include `database:sql:postgres`,
 `persistence:orm`, `auth`, and `module:search`. `plugin sync` warns and omits a
 provider when a required capability is unavailable or an alternative group
-has no match; it warns but keeps the provider when only an optional capability
-is missing. A project created before this metadata existed keeps its plugins
-enabled and gets a warning when their requirements cannot be checked.
+has no match, or when the application's pinned Lemmego version is below the
+plugin's declared minimum; it warns but keeps the provider when only an optional
+capability is missing. A project created before this metadata existed keeps its
+plugins enabled and gets a warning when their requirements cannot be checked.
 Alternative groups use manifest schema 2 and require Lemmego v0.2.8 or newer;
 the CLI keeps older manifests at schema 1 when they do not declare alternatives.
 
@@ -201,7 +202,9 @@ contributions](/docs/frontend/mobile-contributions/).
 For web contributions, `lemmego.frontend.json` can declare npm packages in
 `peerDependencies`. The host application installs those packages in its own
 `package.json`; `lemmego frontend sync` warns when a declared peer is missing
-but does not modify package-manager files.
+but does not modify package-manager files. Declare every package the frontend
+source imports other than the framework runtime: those are the only packages
+the host resolves on the module's behalf.
 
 A feature module implements `modules/host.Plugin` in addition to
 `app.Provider`. The generated `plugins.LinkedModuleRegistry()` helper collects

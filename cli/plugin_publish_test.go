@@ -134,7 +134,7 @@ func TestMarketplaceApprovalAndPluginLookup(t *testing.T) {
 		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer access" {
 			t.Errorf("plugin list request missing auth: %s %v", r.Method, r.Header)
 		}
-		_, _ = io.WriteString(w, `{"plugins":[{"id":9,"slug":"other"},{"id":42,"slug":"billing"}]}`)
+		_, _ = io.WriteString(w, `{"plugins":[{"id":9,"identity":"other","slug":"billing"},{"id":42,"identity":"billing","slug":"renamed-billing"}]}`)
 	}))
 	defer server.Close()
 	oldClient := marketplaceHTTPClient
@@ -332,7 +332,7 @@ func TestPublishPluginCommandCompletesDeviceFlowAndReleaseUpload(t *testing.T) {
 			if r.Header.Get("Authorization") != "Bearer access" {
 				t.Errorf("plugin list authorization = %q", r.Header.Get("Authorization"))
 			}
-			_, _ = io.WriteString(w, `{"plugins":[{"id":42,"slug":"billing"}]}`)
+			_, _ = io.WriteString(w, `{"plugins":[{"id":42,"identity":"billing","slug":"renamed-billing"}]}`)
 		case "/api/cli/plugins/42/releases":
 			if r.Header.Get("Authorization") != "Bearer access" {
 				t.Errorf("release authorization = %q", r.Header.Get("Authorization"))

@@ -217,19 +217,19 @@ func marketplacePluginID(ctx context.Context, base *url.URL, token, pluginID str
 	request.Header.Set("Authorization", "Bearer "+token)
 	var response struct {
 		Plugins []struct {
-			ID   uint64 `json:"id"`
-			Slug string `json:"slug"`
+			ID       uint64 `json:"id"`
+			Identity string `json:"identity"`
 		} `json:"plugins"`
 	}
 	if err = doMarketplaceJSON(request, &response); err != nil {
 		return 0, err
 	}
 	for _, item := range response.Plugins {
-		if item.Slug == pluginID {
+		if item.Identity == pluginID {
 			return item.ID, nil
 		}
 	}
-	return 0, fmt.Errorf("marketplace has no plugin listing with slug %q for this developer account", pluginID)
+	return 0, fmt.Errorf("marketplace has no plugin listing with identity %q for this developer account", pluginID)
 }
 
 func readSecondFactor(cmd *cobra.Command) (string, error) {
