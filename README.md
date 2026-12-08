@@ -5,8 +5,7 @@
 
 Lemmego is a full-stack Go framework for building web applications and APIs.
 It includes routing, validation, database tools, authentication, sessions,
-queues, storage, and frontend integrations. These capabilities share one Go
-module, `lemmego.org`; your app only compiles the packages it imports.
+queues, storage, and frontend integrations.
 
 ## Quick start
 
@@ -38,7 +37,7 @@ lemmego --version
 lemmego new hello-world
 ```
 
-Choose **Quick start** for a conventional MVC app with SQLite, or **Customise**
+Choose **Quick start** for a conventional MVC app with SQLite, or **Customize**
 to select a REST API, database, ORM, cache, queue, session store, storage disk,
 and frontend. Enter a Go module path such as `github.com/you/hello-world` when
 prompted. The command creates the `hello-world` directory and prepares its Go
