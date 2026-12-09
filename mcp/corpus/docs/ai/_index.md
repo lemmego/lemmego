@@ -61,9 +61,23 @@ its AI endpoints with "not configured" instead of failing to boot.
 `aiprovider.Require` is the same with an error.
 
 `ai/openai` speaks the Chat Completions protocol, which covers OpenAI and
-compatible services such as DeepSeek. `openai.New` refuses an empty key, a
-base URL carrying credentials, a query or a fragment, and plain HTTP to
-anything but localhost.
+compatible services. For DeepSeek, the dedicated `ai/deepseek` adapter also
+exposes thinking mode and reasoning-effort settings:
+
+```go
+import "lemmego.org/ai/deepseek"
+
+deepseekProvider, err := deepseek.New(deepseek.Config{
+    APIKey:          config.MustEnv("DEEPSEEK_API_KEY", ""),
+    Thinking:        deepseek.ThinkingDisabled,
+    ReasoningEffort: deepseek.ReasoningEffortHigh,
+})
+```
+
+Register it in `aiprovider.Provider.Providers` under a name such as `deepseek`,
+then set `Request.Provider` to that name and choose a DeepSeek model for each
+request. `openai.New` and `deepseek.New` both reject empty keys and unsafe base
+URLs; plain HTTP is permitted only for localhost.
 
 ## Three ways to call
 
@@ -150,8 +164,8 @@ endpoints that send no usage in a stream leave it zero.
 
 ## Limitations
 
-- One protocol adapter: Chat Completions. Embeddings, images and audio are
-  not covered.
+- Embeddings, image generation and audio are not covered. Text, streaming,
+  tool-calling and structured-output support varies by adapter.
 - No retries. A failed provider call returns its error; retry, if at all, in
   the caller, where it is known whether the request was idempotent.
 - No token counting before a call. `MaxTokens` caps the answer, not the prompt.

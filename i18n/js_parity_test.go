@@ -24,7 +24,7 @@ func TestTheBrowserHalfAgreesWithGo(t *testing.T) {
 		t.Skip("node is not installed, so the browser half is unchecked here; CI has it")
 	}
 
-	out, err := exec.Command(node, "--test", "js/i18n.test.mjs").CombinedOutput()
+	out, err := exec.Command(node, "--test-reporter=tap", "--test", "js/i18n.test.mjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("the browser half disagrees with the shared fixture, or its own "+
 			"tests failed:\n%s", out)

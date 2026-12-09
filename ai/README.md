@@ -9,7 +9,7 @@ in adapter packages; application code works with Lemmego types.
 Install only the provider adapters and integrations the application uses:
 
 ```bash
-go get lemmego.org/ai lemmego.org/ai/openai lemmego.org/ai/anthropic lemmego.org/ai/google
+go get lemmego.org/ai lemmego.org/ai/openai lemmego.org/ai/anthropic lemmego.org/ai/google lemmego.org/ai/deepseek
 ```
 
 The OpenAI adapter also supports OpenAI-compatible endpoints. A provider key is
@@ -22,6 +22,7 @@ or default model.
 import (
 	"lemmego.org/ai"
 	"lemmego.org/ai/anthropic"
+	"lemmego.org/ai/deepseek"
 	"lemmego.org/ai/google"
 	"lemmego.org/ai/openai"
 )
@@ -30,12 +31,19 @@ openAI, err := openai.New(openai.Config{APIKey: config.MustEnv("OPENAI_API_KEY",
 if err != nil { return err }
 claude, err := anthropic.New(anthropic.Config{APIKey: config.MustEnv("ANTHROPIC_API_KEY", "")})
 if err != nil { return err }
+deepseekProvider, err := deepseek.New(deepseek.Config{
+	APIKey: config.MustEnv("DEEPSEEK_API_KEY", ""),
+	Thinking: deepseek.ThinkingDisabled,
+	ReasoningEffort: deepseek.ReasoningEffortHigh,
+})
+if err != nil { return err }
 gemini, err := google.New(google.Config{APIKey: config.MustEnv("GOOGLE_AI_API_KEY", "")})
 if err != nil { return err }
 
 client, err := ai.NewClient("openai", map[string]ai.Provider{
 	"openai": openAI,
 	"anthropic": claude,
+	"deepseek": deepseekProvider,
 	"google": gemini,
 })
 if err != nil { return err }
@@ -50,6 +58,11 @@ Each request chooses its model explicitly. Set `Request.Provider` when a call
 should use a provider other than the configured default. `Capabilities` and
 `RequireCapability` let the application check what each registered adapter
 actually supports before offering a feature.
+
+To route a request through DeepSeek, set `Provider: "deepseek"` and use a
+DeepSeek model ID such as `deepseek-v4-flash`. DeepSeek thinking mode and
+reasoning effort are adapter defaults; leave them empty to use the service
+defaults.
 
 The `ai/provider` package can register the client and agent runtime in a
 Lemmego application. Configure it in the application's provider list after
@@ -139,18 +152,24 @@ bounded depth and approval required by default.
 
 ## Provider capabilities
 
-| Capability | OpenAI adapter | Anthropic adapter | Google adapter |
+| Capability | OpenAI adapter | Anthropic adapter | Google adapter | DeepSeek adapter |
 | --- | --- | --- | --- |
-| Text, streaming, tool calls, structured output | Yes | Yes | Yes |
-| Image input | Yes | Yes | Yes |
-| Image generation and editing | Yes | — | — |
-| Speech synthesis | Yes | — | — |
-| Audio transcription | Yes | — | — |
-| Text embeddings | Yes | — | — |
-| Provider-managed files | Yes | — | — |
+| Text, streaming, tool calls | Yes | Yes | Yes | Yes |
+| Structured output | Yes | Yes | Yes | JSON mode; schema is best-effort |
+| Image input | Yes | Yes | Yes | — |
+| Image generation and editing | Yes | — | — | — |
+| Speech synthesis | Yes | — | — | — |
+| Audio transcription | Yes | — | — | — |
+| Text embeddings | Yes | — | — | — |
+| Provider-managed files | Yes | — | — | — |
 
-The OpenAI adapter uses the OpenAI Go SDK for image generation/editing,
-text-to-speech, and transcription, and Genkit's OpenAI-compatible adapter for
+The DeepSeek adapter uses Genkit's DeepSeek plugin for text generation,
+streaming, tools, and JSON mode. DeepSeek does not enforce arbitrary JSON
+Schemas; treat schema matching as best-effort and validate decoded output in
+your application. Its `Thinking` and `ReasoningEffort` settings are configured
+on `deepseek.Config`. The OpenAI adapter uses the OpenAI Go SDK for image
+generation/editing, text-to-speech, and transcription, and Genkit's
+OpenAI-compatible adapter for
 chat completions and embeddings. Anthropic and Google use Genkit provider
 adapters for chat. Unsupported operations return
 `ai.ErrUnsupportedCapability`; capability declarations are not promises about
