@@ -1,4 +1,4 @@
-<h1 align="center"><img src="lemmego-wordmark.svg" width="280" alt="Lemmego" /></h1>
+<h1 align="center"><img src="lemmego-logo.svg" width="280" alt="Lemmego" /></h1>
 
 [![Coveralls](https://coveralls.io/repos/github/lemmego/lemmego/badge.svg?branch=main)](https://coveralls.io/github/lemmego/lemmego?branch=main)
 [![Codecov](https://codecov.io/gh/lemmego/lemmego/branch/main/graph/badge.svg)](https://codecov.io/gh/lemmego/lemmego)

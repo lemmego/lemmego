@@ -50,9 +50,6 @@ func (g *AIAgentGenerator) Generate() error {
 	if strings.TrimSpace(packagePath) == "" {
 		return fmt.Errorf("AI agent path is not configured")
 	}
-	if err := SnakeCase(packageName); err != nil {
-		return fmt.Errorf("AI agent directory must end in a snake_case Go package name: %w", err)
-	}
 	output, err := ParseTemplate(map[string]interface{}{
 		"PackageName": packageName,
 		"Name":        g.name,

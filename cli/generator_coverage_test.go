@@ -134,6 +134,36 @@ func TestAIAgentGeneratorWritesAConfiguredAgent(t *testing.T) {
 	}
 }
 
+func TestAIAgentGeneratorNestedPathAndCommand(t *testing.T) {
+	root := t.TempDir()
+	chdirForTest(t, root)
+	seedPaths(t, projectPaths{AIAgentPath: "internal/ai/agents"})
+	generator := NewAIAgentGenerator("incident_triage", "support/triage")
+	if got := generator.GetPackagePath(); got != filepath.Join("internal/ai/agents", "support/triage") {
+		t.Fatalf("GetPackagePath() = %q", got)
+	}
+	if err := generator.Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertGoSource(t, "internal/ai/agents/support/triage/incident_triage_agent.go"); !strings.HasPrefix(got, "package triage") {
+		t.Fatalf("nested agent has wrong package: %s", got)
+	}
+	if got := NewAIAgentGenerator("incident_triage", "../outside").GetPackagePath(); got != "" {
+		t.Fatalf("GetPackagePath() for an unsafe directory = %q, want empty", got)
+	}
+	if err := NewAIAgentGenerator("incident_triage", "../outside").Generate(); err == nil {
+		t.Fatal("AI agent generator accepted a path traversal")
+	}
+	previousDir, _ := aiAgentCmd.Flags().GetString("dir")
+	t.Cleanup(func() { _ = aiAgentCmd.Flags().Set("dir", previousDir) })
+	if err := aiAgentCmd.Flags().Set("dir", "support/commands"); err != nil {
+		t.Fatal(err)
+	}
+	if err := aiAgentCmd.RunE(aiAgentCmd, []string{"workspace_helper"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCommandAndServiceGeneratorsWriteConfiguredNestedPackages(t *testing.T) {
 	root := t.TempDir()
 	chdirForTest(t, root)
@@ -153,7 +183,116 @@ func TestCommandAndServiceGeneratorsWriteConfiguredNestedPackages(t *testing.T) 
 	}
 }
 
+func TestCommandGeneratorCommandAndValidationPaths(t *testing.T) {
+	root := t.TempDir()
+	chdirForTest(t, root)
+	seedPaths(t, projectPaths{CommandPath: "internal/commands"})
+	previousDir, _ := commandCmd.Flags().GetString("dir")
+	t.Cleanup(func() { _ = commandCmd.Flags().Set("dir", previousDir) })
+	if err := commandCmd.Flags().Set("dir", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := commandCmd.RunE(commandCmd, []string{"sync_records"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("internal/commands/admin/sync_records.go"); err != nil {
+		t.Fatalf("command CLI did not write its nested output: %v", err)
+	}
+	if err := commandCmd.RunE(commandCmd, []string{"not-valid"}); err == nil {
+		t.Fatal("command CLI accepted an invalid name")
+	}
+	if err := NewCommandGenerator("valid_name", "../outside").Generate(); err == nil {
+		t.Fatal("command generator accepted a path traversal")
+	}
+	previousStub := commandStub
+	commandStub = "{{.missing}}"
+	t.Cleanup(func() { commandStub = previousStub })
+	if err := NewCommandGenerator("valid_name", "").Generate(); err == nil {
+		t.Fatal("command generator ignored a template execution error")
+	}
+}
+
+func TestServiceGeneratorCommandAndValidationPaths(t *testing.T) {
+	root := t.TempDir()
+	chdirForTest(t, root)
+	seedPaths(t, projectPaths{ServicePath: "internal/services"})
+	previousDir, _ := serviceCmd.Flags().GetString("dir")
+	t.Cleanup(func() { _ = serviceCmd.Flags().Set("dir", previousDir) })
+	if err := serviceCmd.Flags().Set("dir", "billing"); err != nil {
+		t.Fatal(err)
+	}
+	if err := serviceCmd.RunE(serviceCmd, []string{"publish_invoice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("internal/services/billing/publish_invoice_service.go"); err != nil {
+		t.Fatalf("service CLI did not write its nested output: %v", err)
+	}
+	if err := serviceCmd.RunE(serviceCmd, []string{"not-valid"}); err == nil {
+		t.Fatal("service CLI accepted an invalid name")
+	}
+	if err := NewServiceGenerator("valid_name", "../outside").Generate(); err == nil {
+		t.Fatal("service generator accepted a path traversal")
+	}
+	previousStub := serviceStub
+	serviceStub = "{{.missing}}"
+	t.Cleanup(func() { serviceStub = previousStub })
+	if err := NewServiceGenerator("valid_name", "").Generate(); err == nil {
+		t.Fatal("service generator ignored a template execution error")
+	}
+}
+
+func TestCodeGeneratorsRejectInvalidDirectoriesAndDirectoryCreationErrors(t *testing.T) {
+	seedPaths(t, conventionalPaths())
+	for name, generate := range map[string]func() error{
+		"handler": func() error { return NewHandlerGenerator(&HandlerConfig{Name: "valid", Dir: "../outside"}).Generate() },
+		"invoke handler": func() error {
+			return NewInvokeHandlerGenerator(&InvokeHandlerConfig{Name: "valid", Dir: "../outside"}).Generate()
+		},
+		"input": func() error { return NewInputGenerator(&InputConfig{Name: "valid", Dir: "../outside"}).Generate() },
+		"model": func() error { return NewModelGenerator(&ModelConfig{Name: "valid", Dir: "../outside"}).Generate() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := generate(); err == nil {
+				t.Fatalf("%s generator accepted a path traversal", name)
+			}
+		})
+	}
+	root := t.TempDir()
+	chdirForTest(t, root)
+	if err := os.WriteFile("blocked", []byte("file blocks directory creation"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seedPaths(t, projectPaths{
+		HandlerPath: "blocked/handlers",
+		InputPath:   "blocked/inputs",
+		ModelPath:   "blocked/models",
+		CommandPath: "blocked/commands",
+		ServicePath: "blocked/services",
+		AIAgentPath: "blocked/agents",
+	})
+	for name, generate := range map[string]func() error{
+		"handler": func() error { return NewHandlerGenerator(&HandlerConfig{Name: "invoice"}).Generate() },
+		"invoke handler": func() error {
+			return NewInvokeHandlerGenerator(&InvokeHandlerConfig{Name: "invoice"}).Generate()
+		},
+		"input":    func() error { return NewInputGenerator(&InputConfig{Name: "invoice"}).Generate() },
+		"model":    func() error { return NewModelGenerator(&ModelConfig{Name: "invoice"}).Generate() },
+		"command":  func() error { return NewCommandGenerator("invoice", "").Generate() },
+		"service":  func() error { return NewServiceGenerator("invoice", "").Generate() },
+		"AI agent": func() error { return NewAIAgentGenerator("invoice").Generate() },
+	} {
+		t.Run(name+" directory creation", func(t *testing.T) {
+			if err := generate(); err == nil {
+				t.Fatalf("%s generator ignored a directory creation failure", name)
+			}
+		})
+	}
+}
+
 func TestGeneratorDirRejectsTraversalAndInvalidPackageSegments(t *testing.T) {
+	if _, _, err := packageDirectory("", ""); err == nil {
+		t.Fatal("packageDirectory accepted an empty base path")
+	}
 	for _, dir := range []string{"../outside", "/absolute", "valid/../outside", "valid/type", "valid/_private"} {
 		if _, _, err := packageDirectory("internal/handlers", dir); err == nil {
 			t.Errorf("packageDirectory(%q) accepted invalid path", dir)

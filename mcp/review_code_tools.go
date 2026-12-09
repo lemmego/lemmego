@@ -171,9 +171,6 @@ func validResourcePackageName(name string) bool {
 }
 
 func nestedLayerMessage(layer string) string {
-	if resourceLayers[layer] {
-		return "nested package folders are not allowed in internal/" + layer + "; keep files directly in the layer root"
-	}
 	return "keep layer files directly in internal/" + layer + "; move reusable behavior to internal/services/"
 }
 

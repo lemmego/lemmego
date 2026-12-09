@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="92" height="92" viewBox="0 0 92 92" role="img" aria-label="Lemmego gateway icon">
-<g fill="#E32636">
-<g transform="translate(2 90) rotate(-90)"><path d="M0 88V32C0 14.3 14.3 0 32 0H88V20H32C25.4 20 20 25.4 20 32V88Z"/><path d="M33 88V38C33 35.2 35.2 33 38 33H88V53H53V88Z"/><path d="M66 66H88V88H66Z"/></g>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Lemmego steps icon"><g fill="#E32636"><path d="M0 0H42V42H0Z"/><path d="M0 54H42V100H0Z"/><path d="M54 54H100V100H54Z"/></g></svg>

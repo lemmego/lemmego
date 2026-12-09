@@ -115,6 +115,8 @@ func TestReviewCodeFlagsNestedPackageClauseMismatchAndInvalidDirectory(t *testin
 	for rel, source := range map[string]string{
 		"internal/inputs/admin/accounts/create_input.go": "package wrong\ntype CreateInput struct{}\n",
 		"internal/inputs/admin/type/bad_input.go":        "package type\ntype BadInput struct{}\n",
+		"internal/inputs/admin/bad_name/bad_input.go":    "package bad_name\ntype BadInput struct{}\n",
+		"internal/repos/legacy/repo.go":                  "package legacy\n",
 	} {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -132,7 +134,7 @@ func TestReviewCodeFlagsNestedPackageClauseMismatchAndInvalidDirectory(t *testin
 	for _, finding := range out.Findings {
 		rules[finding.Rule] = true
 	}
-	if !rules["resource-package"] || !rules["resource-directory-name"] {
+	if !rules["resource-package"] || !rules["resource-directory-name"] || !rules["nested-layer-directory"] {
 		t.Fatalf("expected nested package findings, got %+v", out.Findings)
 	}
 }
