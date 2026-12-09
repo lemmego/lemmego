@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"errors"
 	"fmt"
 
 	"lemmego.org/app"
@@ -68,11 +69,30 @@ func (m *Mailer) Send(ctx Context, mb Mailable) error {
 
 // SendMessage delivers an already-built message.
 func (m *Mailer) SendMessage(ctx Context, message *Message) error {
-	m.applyFrom(message)
-	if err := message.Validate(); err != nil {
+	if err := m.prepare(message); err != nil {
 		return err
 	}
 	return m.transport.Send(ctx, message)
+}
+
+// Prepare builds a mailable into the message Send or Queue would deliver —
+// sender applied, Message-ID assigned, validated — without delivering it.
+//
+// It exists for the application that needs to know what it is about to send:
+// to store the Message-ID beside the order it confirms, so that a bounce
+// webhook naming that id can be traced back. Deliver the result with
+// SendMessage or QueueMessage.
+func (m *Mailer) Prepare(ctx Context, mb Mailable) (*Message, error) {
+	return m.build(ctx, mb)
+}
+
+// QueueMessage enqueues an already-built message.
+func (m *Mailer) QueueMessage(ctx Context, message *Message, opts ...tasker.DispatchOpt) error {
+	if err := m.prepare(message); err != nil {
+		return err
+	}
+	_, err := queue.Dispatch(ctx, &sendJob{Message: message}, opts...)
+	return err
 }
 
 // Queue builds the mailable now and enqueues the rendered message.
@@ -98,7 +118,7 @@ func (m *Mailer) Queue(ctx Context, mb Mailable, opts ...tasker.DispatchOpt) err
 
 func (m *Mailer) build(ctx Context, mb Mailable) (*Message, error) {
 	if mb == nil {
-		return nil, fmt.Errorf("mail: nil mailable")
+		return nil, errors.New("mail: nil mailable")
 	}
 	message, err := mb.Build(ctx, m.rendererFor(ctx))
 	if err != nil {
@@ -107,8 +127,7 @@ func (m *Mailer) build(ctx Context, mb Mailable) (*Message, error) {
 	if message == nil {
 		return nil, fmt.Errorf("mail: %T built a nil message", mb)
 	}
-	m.applyFrom(message)
-	if err := message.Validate(); err != nil {
+	if err := m.prepare(message); err != nil {
 		return nil, err
 	}
 	return message, nil
@@ -128,10 +147,25 @@ func (m *Mailer) rendererFor(ctx Context) Renderer {
 	return renderIn(m.renderer, m.locale(ctx))
 }
 
-func (m *Mailer) applyFrom(message *Message) {
+// prepare readies a message for any transport: the default sender, then a
+// Message-ID, then validation.
+//
+// The id is assigned here, on the process that built the message, rather
+// than by the transport on the worker: a queued message's id is then known
+// the moment Queue returns, and it is the same id on every retry, so a
+// relay or a recipient that sees two attempts can tell they are one message.
+func (m *Mailer) prepare(message *Message) error {
+	if message == nil {
+		return ErrNoBody
+	}
 	if message.From.Email == "" {
 		message.From = m.from
 	}
+	if err := message.Validate(); err != nil {
+		return err
+	}
+	message.EnsureMessageID()
+	return nil
 }
 
 // Transport returns the configured transport, so a test can assert against a
@@ -146,6 +180,8 @@ type sendJob struct {
 	Message *Message `json:"message"`
 }
 
+var _ tasker.BeforeRetryHook = (*sendJob)(nil)
+
 // Handle delivers the message through the process's mailer rather than one
 // captured at dispatch time. A worker is a different process from the one
 // that queued the job, so there is nothing to capture; it reads the mailer the
@@ -159,6 +195,19 @@ func (j *sendJob) Handle(ctx Context) error {
 		return ErrNoBody
 	}
 	return mailer.transport.Send(ctx, j.Message)
+}
+
+// BeforeRetry fails the job instead of retrying it when the failure is
+// permanent: a mailbox that does not exist, or a message that is invalid.
+//
+// tasker asks before every retry, and an error from here fails the job at
+// once. Without it a dead address is knocked on until the attempts run out,
+// each knock another refusal recorded against the sender.
+func (j *sendJob) BeforeRetry(_ Context, _ int, err error) error {
+	if IsPermanent(err) {
+		return err
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

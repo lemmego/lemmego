@@ -3,7 +3,15 @@ package smtp
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"errors"
+	"math/big"
 	"net"
 	"strings"
 	"testing"
@@ -13,59 +21,148 @@ import (
 )
 
 // fakeRelay speaks enough SMTP for net/smtp to deliver one message per
-// connection. refuse maps a verb (MAIL, RCPT, DATA, AUTH) to the reply that
-// refuses it, and received carries each delivered message body.
+// connection. refuse maps a verb (EHLO, MAIL, RCPT, DATA, AUTH, QUIT, and END
+// for the reply to the final dot) to the reply that refuses it, and received
+// carries each delivered message body.
 type fakeRelay struct {
-	addr     string
-	refuse   map[string]string
+	addr string
+	relayOptions
 	received chan string
 	auth     chan string
+	envelope chan []string
+	hello    chan string
+}
+
+// relayOptions are fixed before the relay accepts its first connection.
+type relayOptions struct {
+	refuse map[string]string
+	// refuseRcpt refuses individual recipients, keyed by address.
+	refuseRcpt map[string]string
+	// closeOn hangs up instead of replying to a verb.
+	closeOn map[string]bool
+	// mechs is what the relay advertises after AUTH. Empty means PLAIN, and
+	// "-" advertises no AUTH at all.
+	mechs string
+	// hangUpInData closes the connection right after inviting the body.
+	hangUpInData bool
+	// tls serves implicit TLS on accept; starttls offers STARTTLS.
+	tls      bool
+	starttls bool
 }
 
 func newFakeRelay(t *testing.T, refuse map[string]string) *fakeRelay {
+	return newRelay(t, relayOptions{refuse: refuse})
+}
+
+func newRelay(t *testing.T, opts relayOptions) *fakeRelay {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if opts.tls {
+		ln = tls.NewListener(ln, serverTLS(t))
+	}
 	t.Cleanup(func() { _ = ln.Close() })
-	relay := &fakeRelay{addr: ln.Addr().String(), refuse: refuse, received: make(chan string, 1), auth: make(chan string, 1)}
+	relay := &fakeRelay{
+		addr: ln.Addr().String(), relayOptions: opts,
+		received: make(chan string, 8), auth: make(chan string, 8),
+		envelope: make(chan []string, 8), hello: make(chan string, 8),
+	}
+	certificate := serverTLS(t)
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go relay.serve(conn)
+			go relay.serve(conn, certificate)
 		}
 	}()
 	return relay
 }
 
-func (r *fakeRelay) serve(conn net.Conn) {
-	defer conn.Close()
+func (r *fakeRelay) serve(conn net.Conn, certificate *tls.Config) {
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	reader := bufio.NewReader(conn)
 	reply := func(lines string) { _, _ = conn.Write([]byte(lines + "\r\n")) }
+	readLine := func() string {
+		line, _ := reader.ReadString('\n')
+		return strings.TrimSpace(line)
+	}
 	reply("220 fake.test ESMTP")
+	var recipients []string
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			return
 		}
-		verb := strings.ToUpper(strings.Fields(strings.TrimSpace(line) + " x")[0])
+		fields := strings.Fields(strings.TrimSpace(line) + " x")
+		verb := strings.ToUpper(fields[0])
+		if r.closeOn[verb] {
+			return
+		}
 		if refusal, ok := r.refuse[verb]; ok {
 			reply(refusal)
 			continue
 		}
 		switch verb {
 		case "EHLO", "HELO":
-			reply("250-fake.test\r\n250-AUTH PLAIN\r\n250 8BITMIME")
+			r.hello <- strings.TrimSpace(line)
+			extensions := []string{"250-fake.test"}
+			switch r.mechs {
+			case "":
+				extensions = append(extensions, "250-AUTH PLAIN")
+			case "-":
+			default:
+				extensions = append(extensions, "250-AUTH "+r.mechs)
+			}
+			if r.starttls {
+				extensions = append(extensions, "250-STARTTLS")
+			}
+			reply(strings.Join(extensions, "\r\n") + "\r\n250 8BITMIME")
+		case "STARTTLS":
+			reply("220 2.0.0 ready")
+			tlsConn := tls.Server(conn, certificate)
+			if err := tlsConn.Handshake(); err != nil {
+				return
+			}
+			conn, reader = tlsConn, bufio.NewReader(tlsConn)
 		case "AUTH":
-			r.auth <- strings.TrimSpace(line)
+			switch strings.ToUpper(fields[1]) {
+			case "LOGIN":
+				reply("334 VXNlcm5hbWU6")
+				user := decode(readLine())
+				reply("334 UGFzc3dvcmQ6")
+				password := decode(readLine())
+				r.auth <- "LOGIN " + user + " " + password
+			case "CRAM-MD5":
+				reply("334 " + base64.StdEncoding.EncodeToString([]byte("<1.2@fake.test>")))
+				r.auth <- "CRAM-MD5 " + decode(readLine())
+			default:
+				r.auth <- strings.TrimSpace(line)
+			}
 			reply("235 2.7.0 Authentication successful")
+		case "MAIL":
+			recipients = nil
+			reply("250 2.0.0 ok")
+		case "RCPT":
+			address := strings.Trim(strings.TrimPrefix(strings.TrimSpace(line)[len("RCPT TO:"):], " "), "<>")
+			if refusal, ok := r.refuseRcpt[address]; ok {
+				if refusal == "close" {
+					return
+				}
+				reply(refusal)
+				continue
+			}
+			recipients = append(recipients, address)
+			reply("250 2.1.5 ok")
 		case "DATA":
 			reply("354 End data with <CR><LF>.<CR><LF>")
+			if r.hangUpInData {
+				return
+			}
 			var body strings.Builder
 			for {
 				part, err := reader.ReadString('\n')
@@ -77,8 +174,13 @@ func (r *fakeRelay) serve(conn net.Conn) {
 				}
 				body.WriteString(part)
 			}
+			if refusal, ok := r.refuse["END"]; ok {
+				reply(refusal)
+				continue
+			}
 			r.received <- body.String()
-			reply("250 2.0.0 queued")
+			r.envelope <- recipients
+			reply("250 2.0.0 queued as 12345")
 		case "QUIT":
 			reply("221 2.0.0 bye")
 			return
@@ -86,6 +188,34 @@ func (r *fakeRelay) serve(conn net.Conn) {
 			reply("250 2.0.0 ok")
 		}
 	}
+}
+
+func decode(s string) string {
+	raw, _ := base64.StdEncoding.DecodeString(s)
+	return string(raw)
+}
+
+// serverTLS is a self-signed certificate for 127.0.0.1, which the client
+// accepts only with InsecureSkipVerify — exactly the local-relay case that
+// option exists for.
+func serverTLS(t *testing.T) *tls.Config {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "fake.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 }
 
 func TestSendDeliversAMultipartMessage(t *testing.T) {

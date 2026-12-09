@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -23,9 +24,15 @@ import (
 type templateRenderer struct {
 	dir  string
 	once sync.Once
-	html *template.Template
-	text *text.Template
-	err  error
+	// pristine is the parsed base set, never executed. html/template refuses
+	// to Clone a set once it has run, so every locale is cloned from this
+	// and the base language renders from a clone of its own — otherwise the
+	// first English email sent would make every translation unrenderable
+	// for the life of the process.
+	pristine *template.Template
+	html     *template.Template
+	text     *text.Template
+	err      error
 
 	// One parsed set per locale, built on first use and kept.
 	//
@@ -42,7 +49,6 @@ type localeSet struct {
 	once sync.Once
 	html *template.Template
 	text *text.Template
-	err  error
 }
 
 // NewRenderer returns a Renderer over a directory of templates.
@@ -63,9 +69,10 @@ func (r *templateRenderer) load() error {
 			r.err = fmt.Errorf("mail: no templates in %s", r.dir)
 			return
 		}
-		if r.html, r.err = template.ParseGlob(htmlGlob); r.err != nil {
+		if r.pristine, r.err = template.ParseGlob(htmlGlob); r.err != nil {
 			return
 		}
+		r.html = mustClone(r.pristine)
 		// Text templates are optional.
 		if textMatches, _ := filepath.Glob(filepath.Join(r.dir, "*.gotxt")); len(textMatches) > 0 {
 			r.text, _ = text.ParseGlob(filepath.Join(r.dir, "*.gotxt"))
@@ -111,12 +118,10 @@ func (r *templateRenderer) RenderIn(locale, name string, data any) (string, stri
 		// Clone, so one language's overlay cannot leak into another's or into
 		// the base set. Parsing the locale glob into r.html directly would
 		// make the first language rendered the fallback for every other one.
-		if set.html, set.err = r.html.Clone(); set.err != nil {
-			return
-		}
+		set.html = mustClone(r.pristine)
 		if _, err := set.html.ParseGlob(filepath.Join(dir, "*.gohtml")); err != nil {
 			// No directory, or nothing in it: the base set stands.
-			set.html, _ = r.html.Clone()
+			set.html = mustClone(r.pristine)
 		}
 		if r.text != nil {
 			if set.text, _ = r.text.Clone(); set.text != nil {
@@ -126,10 +131,14 @@ func (r *templateRenderer) RenderIn(locale, name string, data any) (string, stri
 			}
 		}
 	})
-	if set.err != nil {
-		return "", "", set.err
-	}
 	return render(set.html, set.text, name, data)
+}
+
+// mustClone clones a set that has never been executed, which html/template
+// guarantees cannot fail — so a failure here is a broken invariant, not a
+// condition to handle.
+func mustClone(t *template.Template) *template.Template {
+	return template.Must(t.Clone())
 }
 
 // render executes one template set, preferring a hand-written text part.
@@ -195,24 +204,32 @@ func FSRenderer(fsys fs.FS, dir string) Renderer {
 }
 
 type embeddedRenderer struct {
-	fsys fs.FS
-	dir  string
-	once sync.Once
-	html *template.Template
-	err  error
+	fsys     fs.FS
+	dir      string
+	once     sync.Once
+	pristine *template.Template // see templateRenderer.pristine
+	html     *template.Template
+	text     *text.Template
+	err      error
 
 	locales sync.Map // locale -> *localeSet
 }
 
-// Note an asymmetry with templateRenderer that predates this file and is left
-// as it was found: this renderer has no .gotxt support at all and always
-// derives its text part. Giving it one is a change to what an embedded
-// renderer sends, which belongs in its own commit rather than smuggled in
-// behind a locale feature.
+// Paths inside an fs.FS are slash-separated on every platform, so they are
+// joined with path rather than filepath — filepath.Join on Windows produces a
+// backslash that no fs.FS will resolve.
 
 func (r *embeddedRenderer) load() error {
 	r.once.Do(func() {
-		r.html, r.err = template.ParseFS(r.fsys, filepath.Join(r.dir, "*.gohtml"))
+		if r.pristine, r.err = template.ParseFS(r.fsys, path.Join(r.dir, "*.gohtml")); r.err != nil {
+			return
+		}
+		r.html = mustClone(r.pristine)
+		// Text templates are optional, exactly as they are on disk.
+		textGlob := path.Join(r.dir, "*.gotxt")
+		if matches, _ := fs.Glob(r.fsys, textGlob); len(matches) > 0 {
+			r.text, _ = text.ParseFS(r.fsys, textGlob)
+		}
 	})
 	return r.err
 }
@@ -221,7 +238,7 @@ func (r *embeddedRenderer) Render(name string, data any) (string, string, error)
 	if err := r.load(); err != nil {
 		return "", "", err
 	}
-	return render(r.html, nil, name, data)
+	return render(r.html, r.text, name, data)
 }
 
 func (r *embeddedRenderer) RenderIn(locale, name string, data any) (string, string, error) {
@@ -237,15 +254,16 @@ func (r *embeddedRenderer) RenderIn(locale, name string, data any) (string, stri
 	entry, _ := r.locales.LoadOrStore(locale, &localeSet{})
 	set := entry.(*localeSet)
 	set.once.Do(func() {
-		if set.html, set.err = r.html.Clone(); set.err != nil {
-			return
+		set.html = mustClone(r.pristine)
+		if _, err := set.html.ParseFS(r.fsys, path.Join(dir, "*.gohtml")); err != nil {
+			set.html = mustClone(r.pristine)
 		}
-		if _, err := set.html.ParseFS(r.fsys, filepath.Join(dir, "*.gohtml")); err != nil {
-			set.html, _ = r.html.Clone()
+		if r.text != nil {
+			set.text, _ = r.text.Clone()
+			if _, err := set.text.ParseFS(r.fsys, path.Join(dir, "*.gotxt")); err != nil {
+				set.text, _ = r.text.Clone()
+			}
 		}
 	})
-	if set.err != nil {
-		return "", "", set.err
-	}
-	return render(set.html, nil, name, data)
+	return render(set.html, set.text, name, data)
 }

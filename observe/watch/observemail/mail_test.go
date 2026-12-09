@@ -2,7 +2,9 @@ package observemail_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -123,5 +125,72 @@ func TestANilRecorderReturnsTheTransportUntouched(t *testing.T) {
 	real := &fakeTransport{}
 	if got := observemail.Watch(real, nil); got != mail.Transport(real) {
 		t.Error("a nil recorder produced a wrapper rather than the transport itself")
+	}
+}
+
+// TestTheWholeEnvelopeIsRecorded: copies, blind copies and the Message-ID a
+// bounce webhook will name are what correlate a delivery problem back to a
+// request — and attachments by name only, for the reason the body is absent.
+func TestTheWholeEnvelopeIsRecorded(t *testing.T) {
+	store := memory.New()
+	recorder := observe.New(store)
+
+	watched := observemail.Watch(&fakeTransport{}, recorder)
+	message := &mail.Message{
+		Subject:   "Your invoice",
+		From:      mail.Address{Email: "billing@example.com"},
+		To:        []mail.Address{{Email: "ada@example.com"}},
+		Cc:        []mail.Address{{Email: "accounts@example.com"}},
+		Bcc:       []mail.Address{{Email: "audit@example.com"}},
+		MessageID: "inv-42@example.com",
+	}
+	message.Attach("invoice.pdf", []byte("SECRET-PDF"))
+	if err := watched.Send(context.Background(), message); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := store.Entries(context.Background(), observe.Query{})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %d, %v", len(entries), err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(entries[0].Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"cc": "[accounts@example.com]", "bcc": "[audit@example.com]",
+		"message_id": "inv-42@example.com", "attachments": "[invoice.pdf]",
+	} {
+		if got := fmt.Sprint(payload[key]); got != want {
+			t.Errorf("%s = %s, want %s", key, got, want)
+		}
+	}
+	if strings.Contains(string(entries[0].Data), "SECRET-PDF") {
+		t.Error("an attachment's contents were recorded")
+	}
+}
+
+// A nil or subjectless message is still recorded, under a placeholder, rather
+// than panicking the transport it decorates.
+func TestAMessageWithoutASubjectIsStillRecorded(t *testing.T) {
+	store := memory.New()
+	recorder := observe.New(store)
+	watched := observemail.Watch(&fakeTransport{}, recorder)
+
+	if err := watched.Send(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := recorder.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.Entries(context.Background(), observe.Query{})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %d, %v", len(entries), err)
+	}
+	if entries[0].Summary != "mail (no subject)" {
+		t.Errorf("Summary = %q", entries[0].Summary)
 	}
 }

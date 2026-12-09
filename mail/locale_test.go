@@ -255,3 +255,33 @@ type contextIgnoringMail struct{ name string }
 func (m contextIgnoringMail) Build(_ mail.Context, r mail.Renderer) (*mail.Message, error) {
 	return matchedMail{name: m.name}.Build(nil, r)
 }
+
+// TestATranslationStillRendersAfterTheBaseLanguageHas is a regression.
+//
+// html/template refuses to Clone a set that has executed, and each language
+// was cloned from the set the base language renders with — so the first
+// English email made every translation fail, and the failure was cached per
+// language for the life of the process. The other tests here happened to
+// render a translation first, which is the only order that worked.
+func TestATranslationStillRendersAfterTheBaseLanguageHas(t *testing.T) {
+	dir := templates(t, map[string]map[string]string{
+		"fr": {"matched.gohtml": "<p>Vous avez matché avec {{.name}}</p>"},
+	})
+	renderer := mail.NewRenderer(dir)
+
+	if html, _, err := renderer.Render("matched", map[string]any{"name": "Ada"}); err != nil || !strings.Contains(html, "You matched") {
+		t.Fatalf("Render() = (%q, %v)", html, err)
+	}
+	for _, locale := range []string{"fr", "es"} {
+		html, _, err := renderer.(mail.LocaleRenderer).RenderIn(locale, "matched", map[string]any{"name": "Ada"})
+		if err != nil {
+			t.Fatalf("RenderIn(%s) after a base render = %v", locale, err)
+		}
+		if locale == "fr" && !strings.Contains(html, "Vous avez") {
+			t.Errorf("RenderIn(fr) = %q", html)
+		}
+	}
+	if _, _, err := renderer.Render("matched", map[string]any{"name": "Ada"}); err != nil {
+		t.Fatalf("the base language broke after a translation: %v", err)
+	}
+}

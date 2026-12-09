@@ -160,15 +160,26 @@ INERTIA_SSR=
 {{- end}}
 {{- if .HasModule "mail"}}
 
-# Mail. With no MAIL_HOST the log transport stays in place, which writes the
-# envelope and — outside production — the rendered body, so a verification
-# link is readable during development without a relay.
+# Mail. With no MAIL_MAILER and no MAIL_HOST the log transport stays in
+# place, which writes the envelope and — outside production — the rendered
+# body, so a verification link is readable during development without a relay.
+# MAIL_MAILER is log, smtp, mailgun, postmark or resend; empty means smtp when
+# MAIL_HOST is set. The HTTP APIs are for a host that blocks outbound SMTP.
+MAIL_MAILER=
 MAIL_HOST=
 MAIL_PORT=587
 MAIL_USERNAME=
 MAIL_PASSWORD=
+MAIL_ENCRYPTION=
+MAIL_EHLO_DOMAIN=
 MAIL_FROM_ADDRESS=hello@example.com
 MAIL_FROM_NAME={{.Name}}
+MAILGUN_DOMAIN=
+MAILGUN_SECRET=
+MAILGUN_ENDPOINT=
+POSTMARK_TOKEN=
+POSTMARK_MESSAGE_STREAM=
+RESEND_KEY=
 {{- end}}
 {{- if .HasModule "media"}}
 

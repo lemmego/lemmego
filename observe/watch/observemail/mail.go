@@ -66,9 +66,14 @@ func (w *watching) Send(ctx mail.Context, message *mail.Message) error {
 }
 
 type mailPayload struct {
-	Subject string   `json:"subject,omitempty"`
-	To      []string `json:"to,omitempty"`
-	From    string   `json:"from,omitempty"`
+	Subject   string   `json:"subject,omitempty"`
+	To        []string `json:"to,omitempty"`
+	Cc        []string `json:"cc,omitempty"`
+	Bcc       []string `json:"bcc,omitempty"`
+	From      string   `json:"from,omitempty"`
+	MessageID string   `json:"message_id,omitempty"`
+	// Attachments are names only, for the same reason the body is absent.
+	Attachments []string `json:"attachments,omitempty"`
 }
 
 // describe records the envelope and not the body.
@@ -80,9 +85,24 @@ func describe(message *mail.Message) mailPayload {
 	if message == nil {
 		return mailPayload{}
 	}
-	out := mailPayload{Subject: message.Subject, From: message.From.Email}
-	for _, to := range message.To {
-		out.To = append(out.To, to.Email)
+	out := mailPayload{
+		Subject:   message.Subject,
+		From:      message.From.Email,
+		MessageID: message.MessageID,
+		To:        emails(message.To),
+		Cc:        emails(message.Cc),
+		Bcc:       emails(message.Bcc),
+	}
+	for _, a := range message.Attachments {
+		out.Attachments = append(out.Attachments, a.Filename)
+	}
+	return out
+}
+
+func emails(addresses []mail.Address) []string {
+	var out []string
+	for _, address := range addresses {
+		out = append(out, address.Email)
 	}
 	return out
 }

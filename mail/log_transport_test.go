@@ -3,6 +3,8 @@ package mail_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -74,4 +76,56 @@ func TestBodiesAreLoggedOnlyWhenAsked(t *testing.T) {
 			t.Errorf("Bodies: true did not log the body: %q", buffer.String())
 		}
 	})
+}
+
+// TestTheLogTransportRecordsTheWholeEnvelope: copies, blind copies, the
+// Message-ID a webhook will name, and which files were attached — but never a
+// file's contents, whatever Bodies says, because a log is no place for an
+// invoice.
+func TestTheLogTransportRecordsTheWholeEnvelope(t *testing.T) {
+	buffer := captureLog(t)
+
+	m := verification()
+	m.Cc = []mail.Address{{Email: "grace@example.com"}}
+	m.Bcc = []mail.Address{{Email: "audit@productshore.test"}}
+	m.Attach("invoice.pdf", []byte("SECRET-INVOICE-BYTES"))
+
+	if err := (&mail.LogTransport{Bodies: true}).Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if m.MessageID == "" {
+		t.Fatal("the log transport did not assign a Message-ID")
+	}
+
+	var entry map[string]any
+	if err := json.Unmarshal(buffer.Bytes(), &entry); err != nil {
+		t.Fatalf("log line: %v", err)
+	}
+	if entry["message_id"] != m.MessageID {
+		t.Errorf("message_id = %v, want %s", entry["message_id"], m.MessageID)
+	}
+	if fmt.Sprint(entry["to"]) != "[ada@example.com]" {
+		t.Errorf("to = %v; To only, the others have their own keys", entry["to"])
+	}
+	if fmt.Sprint(entry["cc"]) != "[grace@example.com]" || fmt.Sprint(entry["bcc"]) != "[audit@productshore.test]" {
+		t.Errorf("cc = %v, bcc = %v", entry["cc"], entry["bcc"])
+	}
+	if fmt.Sprint(entry["attachments"]) != "[invoice.pdf (20 bytes)]" {
+		t.Errorf("attachments = %v", entry["attachments"])
+	}
+	if strings.Contains(buffer.String(), "SECRET-INVOICE-BYTES") {
+		t.Error("an attachment's contents reached the log")
+	}
+}
+
+func TestTheLogTransportOmitsEmptyLists(t *testing.T) {
+	buffer := captureLog(t)
+	if err := mail.NewLogTransport().Send(context.Background(), verification()); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"cc"`, `"bcc"`, `"attachments"`} {
+		if strings.Contains(buffer.String(), key) {
+			t.Errorf("logged an empty %s", key)
+		}
+	}
 }

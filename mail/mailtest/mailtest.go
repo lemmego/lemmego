@@ -62,16 +62,37 @@ func (r *Recorder) Reset() {
 	r.messages = nil
 }
 
-// To returns the messages addressed to an email.
+// To returns the messages whose To header names an email.
+//
+// Only To, which is what the name says and what it has always matched. Use
+// For to ask whether an address received a message at all.
 func (r *Recorder) To(email string) []*mail.Message {
 	var out []*mail.Message
 	for _, m := range r.Messages() {
-		for _, recipient := range m.To {
-			if strings.EqualFold(recipient.Email, email) {
-				out = append(out, m)
-				break
-			}
+		if contains(m.To, email) {
+			out = append(out, m)
 		}
 	}
 	return out
+}
+
+// For returns the messages an email received, whether it was in To, Cc or
+// Bcc — every message the relay would have delivered to that mailbox.
+func (r *Recorder) For(email string) []*mail.Message {
+	var out []*mail.Message
+	for _, m := range r.Messages() {
+		if contains(m.To, email) || contains(m.Cc, email) || contains(m.Bcc, email) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func contains(addresses []mail.Address, email string) bool {
+	for _, address := range addresses {
+		if strings.EqualFold(address.Email, email) {
+			return true
+		}
+	}
+	return false
 }

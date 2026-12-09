@@ -112,7 +112,9 @@ a test without booting an application.
 
 ```
 resources/mail/
-  welcome.html
+  welcome.gohtml     # the HTML body
+  welcome.gotxt      # optional: a hand-written text part
+  fr/welcome.gohtml  # optional: a translation, per template
 ```
 
 ```go
@@ -122,10 +124,105 @@ mail.FSRenderer(embedded, "mail")         // from an embed.FS
 
 Override the directory with `Provider.Templates` or `MAIL_TEMPLATES`.
 
-**A plain-text alternative is generated from the HTML** when the mailable does
-not supply one, via `mail.TextFromHTML`. It keeps link targets — a text part
+**A plain-text alternative is generated from the HTML** when there is no
+`.gotxt` beside it, via `mail.TextFromHTML`. Both renderers — disk and
+`embed.FS` — honour a `.gotxt`, and both fall back per template, so a
+translated HTML body keeps the base language's hand-written text part rather
+than dropping to a derived one. It keeps link targets — a text part
 reading "click here" with no URL is worse than no text part — and collapses
 whitespace, which HTML has plenty of and a text email should not.
+
+## Recipients, attachments and inline images
+
+```go
+m := &mail.Message{
+    To:      []mail.Address{{Email: customer.Email}},
+    Cc:      []mail.Address{{Email: "accounts@example.com"}},
+    Bcc:     []mail.Address{{Email: "audit@example.com"}},
+    Subject: "Your invoice",
+    HTML:    html,
+}
+m.Attach("invoice.pdf", pdf)          // a download
+err := m.AttachFile("terms.pdf")      // read now, attached under its base name
+src := m.Embed("logo.png", logo)      // "cid:logo.png", for <img src="…">
+```
+
+**Bcc recipients are on the envelope only.** No header names them, so one
+reader cannot learn who else received the message. A message with only Bcc
+recipients is valid and goes out addressed to `undisclosed-recipients:;`.
+Each mailbox is sent to once, however many of To, Cc and Bcc name it.
+
+An **inline** attachment is part of the HTML body rather than a download —
+that is how a logo survives a client that blocks remote images, which is most
+of them. Its content id is its filename, so a template can name it before the
+message exists: `<img src="cid:logo.png">`.
+
+Attachments travel **inside the queued job's payload**, because a worker may
+not share the web process's disk. That is fine for an invoice; for anything
+large, send it with `Send` rather than `Queue`, or link to the file.
+
+The message is encoded once, in `mail`, by `Message.Encode` and
+`Message.WriteTo` — a second transport is a delivery mechanism and nothing
+else. The structure is the smallest that holds the message:
+`multipart/alternative` for two bodies, `related` around that for inline
+images, `mixed` around that for attachments.
+
+## Message-ID
+
+Every message the mailer builds gets a `Message-ID`, assigned **on the process
+that built it** — so a queued message's id is known the moment `Queue`
+returns, and is the same on every retry. It is the key a provider's bounce or
+complaint webhook names, and SMTP never hands a client the relay's own queue
+id. To keep it beside the record it concerns, build first:
+
+```go
+message, err := mailer.Prepare(ctx, Invoice{Order: order})
+if err != nil {
+    return err
+}
+order.MessageID = message.MessageID     // match a bounce back to the order
+return mailer.QueueMessage(ctx, message)
+```
+
+Set `Message.MessageID` yourself to choose it.
+
+## Permanent and temporary failures
+
+A queued message that fails **permanently** is failed at once instead of
+retried. Retrying a mailbox that does not exist is not harmless: every attempt
+is another refusal recorded against the sender, which is what a reputation
+system is built to notice.
+
+| Failure | Permanent? |
+|---|---|
+| The message is invalid (any `Validate` error) | Yes |
+| A 5xx reply to a recipient, to `DATA`, or to the message body | Yes |
+| A 4xx reply anywhere — greylisting, a full mailbox, a busy relay | No |
+| A 5xx reply to `AUTH` or `MAIL FROM` | No: that is this account's configuration, and once it is fixed the queued mail should still go out |
+| A dropped connection, a timeout | No |
+| `ErrNoMailer` on a worker | No: a deployment to fix |
+
+`mail.IsPermanent(err)` answers the same question for your own code, and a
+custom transport marks a failure with `mail.Permanent(err)`.
+
+**A refused recipient sends to nobody.** The message is aborted before `DATA`
+rather than delivered to the others, because a partial delivery reported as a
+failure would be retried and everyone who got it would get it again. The
+error is a `*smtp.RejectedError` naming every refused recipient, and it is
+permanent only when every refusal is — one greylisted mailbox among them may
+yet take the whole message on a retry:
+
+```go
+var rejected *smtp.RejectedError
+if errors.As(err, &rejected) {
+    for _, r := range rejected.Rejections {
+        // r.Recipient, r.Err.Code, r.Err.Msg
+    }
+}
+```
+
+Once the relay has accepted the message, a failed `QUIT` is not reported: the
+message is delivered, and reporting it would have a queue deliver it twice.
 
 ## A message is validated before a transport is dialled
 
@@ -138,8 +235,11 @@ func (m *Message) Validate() error
 | No recipient | Nothing to send to |
 | No subject | A blank subject line is always a bug |
 | **Neither body** | An empty message is always a bug, and a relay that accepts it has published the bug to a real person |
-| Invalid recipient address | Caught here rather than mid-conversation |
-| No sender anywhere | Not the mailable's, not the mailer's default |
+| Invalid recipient address | To, Cc, Bcc or Reply-To — caught here rather than mid-conversation |
+| No sender anywhere, or an invalid one | Not the mailable's, not the mailer's default |
+| A header with a line break in its value | **Header injection**: a value from a request could otherwise start a `Bcc:` of the attacker's choosing |
+| A header the message writes itself (`From`, `To`, `Subject`, `Message-ID`, the MIME headers…) | Set the field instead; two `From` headers is how a message fails DMARC |
+| An attachment with no filename, an unreadable content type, or a content id used twice | |
 
 Validating first means a bug surfaces as an error in your logs rather than as
 a connection to a relay that then rejects it, or worse, accepts it.
@@ -173,6 +273,38 @@ identical to the blocked port that sent you there.
 `Timeout` bounds the whole conversation, because a relay having a slow minute
 must not hold a worker indefinitely.
 
+`LocalName` is the name given in `EHLO`. Unset, it is net/smtp's `localhost`,
+which some relays and most spam filters score against — a server introducing
+itself as localhost from a public address is either misconfigured or lying.
+
+### Authentication
+
+With a `Username`, the transport picks from what the relay advertises: `PLAIN`,
+then `LOGIN`, then `CRAM-MD5`. `LOGIN` matters more than it looks: Microsoft
+365's relay offers it and not `PLAIN`, so without it a password that works in
+every mail client is refused. A relay that offers none of them, or no `AUTH`
+at all, is an error that says so rather than a refusal mid-conversation.
+
+`Config.Auth` overrides the choice, and is how a mailbox that no longer
+accepts a password is reached:
+
+```go
+smtp.Config{
+    Host: "smtp.gmail.com",
+    Auth: smtp.XOAuth2("me@example.com", func() (string, error) {
+        t, err := tokenSource.Token() // called per connection: tokens expire
+        if err != nil {
+            return "", err
+        }
+        return t.AccessToken, nil
+    }),
+}
+```
+
+`smtp.LoginAuth` is exported for choosing `LOGIN` explicitly. Like net/smtp's
+`PlainAuth`, both refuse to send a credential over a connection that is
+neither encrypted nor to localhost.
+
 `InsecureSkipVerify` exists for a local relay with a self-signed certificate
 and for nothing else. Against a real relay it makes the TLS pointless, since
 an interceptor can present any certificate and read every message.
@@ -196,8 +328,9 @@ if got := recorder.To("grace@example.com"); len(got) != 1 {
 ```
 
 `Recorder` is safe for concurrent sends, which matters the moment a test
-exercises a worker. `Messages`, `Count`, `Last`, `To` and `Reset` are the
-whole surface.
+exercises a worker. `Messages`, `Count`, `Last`, `To`, `For` and `Reset` are
+the whole surface. `To` matches the To header only; `For` matches every
+mailbox the message was delivered to, Cc and Bcc included.
 
 `mail.NewLogTransport()` is the other half: it writes the message to the log,
 and is what you get by default.
@@ -222,13 +355,51 @@ Mail is queued, so it is the **worker** that writes these records, not the web
 process. If nothing appears after a sign-up, check that a worker is running
 before suspecting the mailer.
 
+## HTTP API drivers
+
+For a host that blocks outbound SMTP on every port, three drivers send over
+HTTPS instead. Each is a `Transport`, so swapping one in changes how a message
+travels and nothing else:
+
+```go
+mailgun.New(mailgun.Config{Domain: "mg.example.com", APIKey: key})   // EU: Endpoint: "https://api.eu.mailgun.net"
+postmark.New(postmark.Config{ServerToken: token, MessageStream: "outbound"})
+resend.New(resend.Config{APIKey: key})
+```
+
+| | Mailgun | Postmark | Resend |
+|---|---|---|---|
+| Sends | the raw MIME `mail` encoded — byte for byte what SMTP would send | JSON fields | JSON fields |
+| Message-ID | kept | sent as a header | sent as a header, **and** as the `Idempotency-Key`, so a retry after a lost reply is not a duplicate |
+| Bcc-only message | `undisclosed-recipients:;` | addressed to the sender, which Postmark requires | addressed to the sender, which Resend requires |
+| `OnSent` id | Mailgun's id, for its logs | Postmark's `MessageID`, which its webhooks name | Resend's id, which its webhooks name |
+
+A refusal is a `*mail.APIError` — provider, HTTP status, the provider's own
+code and message — and is permanent when sending the same message again
+cannot help: a 400, 413 or 422, except where the provider says the 422 is
+about the account (Postmark's unconfirmed sender signature, Resend's
+unverified domain), since the queued message should go out once someone fixes
+it. Postmark's permanent codes are 300 (invalid request) and 406 (inactive
+recipient). 401, 403, 404, 429 and 5xx are never permanent.
+
+A 2xx whose body cannot be read is still a success: the provider accepted the
+message, and reporting a failure would have a queue send it again.
+
+The drivers are `net/http` and nothing else, so an application that uses none
+of them links none of their SDKs. SES is not among them: its API needs SigV4
+signing, and its SMTP endpoint needs only `mail/smtp`.
+
+A generated project picks one with `MAIL_MAILER` — `log`, `smtp`, `mailgun`,
+`postmark` or `resend` — and an unknown value stops the boot rather than
+quietly logging every password reset in production.
+
 ## Limitations
 
-One transport. No multi-transport routing, no attachments, no notification
-abstraction, no bounce handling. None of them is needed to send a verification
-link or a weekly digest, which is what this exists for — and each of them
-changes the shape of `Message`, so adding one later is a smaller change than
-guessing at it now.
+No bounce or complaint webhook handling: the `Message-ID` — or the provider id
+`OnSent` hands over — is what such a handler matches on, and receiving the
+webhook is the application's. No connection reuse over SMTP: each send is one
+conversation, which a queue makes irrelevant. No multi-transport routing or
+failover.
 
 ## Testing the module
 
