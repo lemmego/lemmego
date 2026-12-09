@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/mod/modfile"
 	"lemmego.org/mcp/corpus"
 )
 
@@ -25,19 +26,24 @@ type moduleAPIInput struct {
 type moduleAPIOutput struct {
 	Module  string `json:"module"`
 	Version string `json:"version,omitempty"`
-	Package string `json:"package"`
-	Doc     string `json:"doc"`
+	// Pinned and Workspace are set when a go.work supplied the module, so
+	// Version is "(devel)" and the API is the checkout's.
+	Pinned    string `json:"pinned,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Package   string `json:"package"`
+	Doc       string `json:"doc"`
 }
 
 func (s *Server) addModuleAPI(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "module-api",
 		Description: "The REAL exported API of a lemmego module at the version this project " +
-			"pins — every function, type and method signature, from the compiled package rather " +
+			"builds against — every function, type and method signature, from the compiled package rather " +
 			"than from prose. Use this before calling anything you have not just read. " +
 			"Hand-written documentation goes stale and invents functions that never existed; " +
 			"this cannot, because it reads the code. Pass a symbol to see one declaration with " +
-			"its doc comment.",
+			"its doc comment. When a go.work supplies the module the version reads (devel) and " +
+			"names the release go.mod pins: the API shown is then the local checkout's.",
 	}, s.moduleAPI)
 }
 
@@ -65,18 +71,28 @@ func (s *Server) moduleAPI(ctx context.Context, _ *sdk.CallToolRequest, in modul
 		return failure("go doc %s: %v\n%s", strings.Join(args[1:], " "), err, output), moduleAPIOutput{}, nil
 	}
 
+	source := resolveModule(pkg)
 	out := moduleAPIOutput{
-		Module:  pkg,
-		Version: moduleVersion(pkg),
-		Package: pkg,
-		Doc:     string(output),
+		Module:    pkg,
+		Version:   source.Version,
+		Pinned:    source.Pinned,
+		Workspace: source.Workspace,
+		Package:   pkg,
+		Doc:       string(output),
 	}
 
 	var b strings.Builder
-	if out.Version != "" {
-		fmt.Fprintf(&b, "%s @ %s\n\n", pkg, out.Version)
+	if line := source.String(); line != "" {
+		fmt.Fprintf(&b, "%s @ %s\n\n", pkg, line)
 	} else {
 		fmt.Fprintf(&b, "%s\n\n", pkg)
+	}
+	if source.FromWorkspace() && source.Pinned != "" {
+		// Said outright, because the two agree only until the checkout
+		// moves past the release, and nothing else would tell the agent
+		// it is reading an API the deployed build may not have.
+		fmt.Fprintf(&b, "Note: this is the API of the local checkout, not of %s. "+
+			"Anything the checkout added since that release is not in it.\n\n", source.Pinned)
 	}
 	b.WriteString(out.Doc)
 	return text(b.String()), out, nil
@@ -99,26 +115,134 @@ func normaliseModulePath(name string) string {
 	return "lemmego.org/" + strings.TrimPrefix(name, "lemmego/")
 }
 
-// moduleVersion reports the version of the module providing pkg, from the
-// running binary's build info.
+// moduleVersion reports the version of the module providing pkg, as one line
+// for a reader: see resolveModule.
 func moduleVersion(pkg string) string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
+	return resolveModule(pkg).String()
+}
+
+// moduleSource is where the module providing a package comes from in this
+// project's build.
+type moduleSource struct {
+	// Path is the module path, such as lemmego.org.
+	Path string
+	// Version is what the build used: a release, or "(devel)" when a go.work
+	// workspace supplied the module from a local checkout.
+	Version string
+	// Replace is a go.mod replace target, when there is one.
+	Replace string
+	// Pinned is the version the project's go.mod requires. It differs from
+	// Version exactly when a workspace has overridden it.
+	Pinned string
+	// Workspace is the go.work in effect, when Version is "(devel)".
+	Workspace string
+}
+
+// FromWorkspace reports whether a go.work supplied the module, which means
+// the API this server shows is the checkout's rather than the pinned
+// release's.
+func (m moduleSource) FromWorkspace() bool { return m.Version == develVersion }
+
+// String is the version as a reader needs it.
+//
+// "(devel)" alone was what this used to say, which is Go's literal record of
+// a module a workspace supplied and tells nobody anything: not which
+// checkout, and not that go.mod asks for something else. The two agree only
+// until the checkout moves past the release go.mod pins, so the line says
+// both.
+func (m moduleSource) String() string {
+	switch {
+	case m.Version == "":
 		return ""
+	case m.Replace != "":
+		return fmt.Sprintf("%s (replaced by %s)", m.Version, m.Replace)
+	case !m.FromWorkspace():
+		return m.Version
 	}
-	best := ""
-	version := ""
-	for _, dep := range info.Deps {
-		// Longest matching prefix, so app resolves to api rather than to
-		// an unrelated module that happens to share a shorter prefix.
-		if strings.HasPrefix(pkg, dep.Path) && len(dep.Path) > len(best) {
-			best, version = dep.Path, dep.Version
-			if dep.Replace != nil {
-				version = fmt.Sprintf("%s (replaced by %s)", dep.Version, dep.Replace.Path)
-			}
+	from := "a local checkout"
+	if m.Workspace != "" {
+		from = "the go.work at " + m.Workspace
+	}
+	if m.Pinned == "" {
+		return "(devel) from " + from
+	}
+	return fmt.Sprintf("(devel) from %s; go.mod pins %s", from, m.Pinned)
+}
+
+// develVersion is what Go records for a module a workspace supplied.
+const develVersion = "(devel)"
+
+// resolveModule finds the module providing pkg in the running binary's build
+// info, which is this project's own build — the server runs as
+// `lemmego run mcp:serve` — and so agrees with what `go doc` resolves from
+// the project directory, workspace included.
+func resolveModule(pkg string) moduleSource {
+	info, ok := readBuildInfo()
+	if !ok {
+		return moduleSource{}
+	}
+	source := moduleFor(info.Deps, pkg)
+	if !source.FromWorkspace() {
+		return source
+	}
+	dir := projectDir()
+	if gomod, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
+		source.Pinned = pinnedVersion(gomod, source.Path)
+	}
+	source.Workspace = goWork(dir)
+	return source
+}
+
+// readBuildInfo is debug.ReadBuildInfo, replaceable in a test: a test
+// binary's own build info cannot be made to contain a workspace module.
+var readBuildInfo = debug.ReadBuildInfo
+
+// moduleFor picks the module providing pkg from build info deps.
+func moduleFor(deps []*debug.Module, pkg string) moduleSource {
+	var best moduleSource
+	for _, dep := range deps {
+		// Longest matching prefix, so a package resolves to its own module
+		// rather than to one whose path happens to be a shorter prefix.
+		if dep == nil || !strings.HasPrefix(pkg, dep.Path) || len(dep.Path) <= len(best.Path) {
+			continue
+		}
+		if pkg != dep.Path && !strings.HasPrefix(pkg, dep.Path+"/") {
+			continue
+		}
+		best = moduleSource{Path: dep.Path, Version: dep.Version}
+		if dep.Replace != nil {
+			best.Replace = dep.Replace.Path
 		}
 	}
-	return version
+	return best
+}
+
+// pinnedVersion is the version a go.mod requires for a module, or "" when it
+// requires none or cannot be parsed.
+func pinnedVersion(gomod []byte, path string) string {
+	file, err := modfile.ParseLax("go.mod", gomod, nil)
+	if err != nil {
+		return ""
+	}
+	for _, req := range file.Require {
+		if req.Mod.Path == path {
+			return req.Mod.Version
+		}
+	}
+	return ""
+}
+
+// goWork is the go.work in effect for dir, or "" for none or on failure.
+// Asked of the go command rather than searched for, because GOWORK in the
+// environment — including GOWORK=off — overrides the search.
+var goWork = func(dir string) string {
+	cmd := exec.Command("go", "env", "GOWORK")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // --- search-docs ------------------------------------------------------------
