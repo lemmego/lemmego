@@ -175,6 +175,9 @@ func TestConfigPath(t *testing.T) {
 	if p := HandlerPath(); p != "./internal/handlers" {
 		t.Errorf("expected ./internal/handlers, got %s", p)
 	}
+	if p := ServicePath(); p != "./internal/services" {
+		t.Errorf("expected ./internal/services, got %s", p)
+	}
 	if p := RoutePath(); p != "./internal/routes" {
 		t.Errorf("expected ./internal/routes, got %s", p)
 	}
@@ -191,6 +194,7 @@ func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
 		"command":    CommandPath,
 		"handler":    HandlerPath,
 		"input":      InputPath,
+		"service":    ServicePath,
 		"middleware": MiddlewarePath,
 		"migration":  MigrationPath,
 		"model":      ModelPath,
@@ -213,9 +217,12 @@ func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
 
 // A configured path still wins.
 func TestProjectPathsPreferTheConfiguredValue(t *testing.T) {
-	config.Set("app", config.M{"model_path": "./domain/models"})
+	config.Set("app", config.M{"model_path": "./domain/models", "service_path": "./domain/services"})
 
 	if got := ModelPath(); got != "./domain/models" {
 		t.Errorf("ModelPath() = %q, want the configured value", got)
+	}
+	if got := ServicePath(); got != "./domain/services" {
+		t.Errorf("ServicePath() = %q, want the configured value", got)
 	}
 }

@@ -50,6 +50,8 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 		HandlerPath:   "generated/handlers",
 		InputPath:     "generated/inputs",
 		ModelPath:     "generated/models",
+		CommandPath:   "generated/commands",
+		ServicePath:   "generated/services",
 		MigrationPath: "generated/migrations",
 	})
 
@@ -58,6 +60,12 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	}
 	if got := assertGoSource(t, "generated/handlers/user_handlers.go"); !strings.Contains(got, "UserIndexHandler") || !strings.Contains(got, "handler append") {
 		t.Fatalf("handler output missing expected content: %s", got)
+	}
+	if err := NewHandlerGenerator(&HandlerConfig{Name: "user", Dir: "admin/accounts"}).Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertGoSource(t, "generated/handlers/admin/accounts/user_handlers.go"); !strings.HasPrefix(got, "package accounts") {
+		t.Fatalf("nested handler package name mismatch: %s", got)
 	}
 	if err := NewInvokeHandlerGenerator(&InvokeHandlerConfig{Name: "post_export"}).Generate(); err != nil {
 		t.Fatal(err)
@@ -84,6 +92,12 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	}
 	if got := assertGoSource(t, "generated/inputs/user_input.go"); !strings.Contains(got, "multipart.FileHeader") || !strings.Contains(got, "db") {
 		t.Fatalf("input output missing conditional imports: %s", got)
+	}
+	if err := NewInputGenerator(&InputConfig{Name: "create_user", Dir: "users/admin"}).Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertGoSource(t, "generated/inputs/users/admin/create_user_input.go"); !strings.HasPrefix(got, "package admin") {
+		t.Fatalf("nested input package name mismatch: %s", got)
 	}
 
 	if err := NewMigrationGenerator(&MigrationConfig{
@@ -116,6 +130,33 @@ func TestAIAgentGeneratorWritesAConfiguredAgent(t *testing.T) {
 	for _, want := range []string{"IncidentTriageAgent", `return "incident_triage"`, "Instructions(context.Context)", "Model(context.Context)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated AI agent is missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestCommandAndServiceGeneratorsWriteConfiguredNestedPackages(t *testing.T) {
+	root := t.TempDir()
+	chdirForTest(t, root)
+	seedPaths(t, projectPaths{CommandPath: "domain/commands", ServicePath: "domain/services"})
+
+	if err := NewCommandGenerator("sync_records", "admin").Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertGoSource(t, "domain/commands/admin/sync_records.go"); !strings.Contains(got, "var SyncRecordsCommand app.Command") {
+		t.Fatalf("command stub missing expected factory: %s", got)
+	}
+	if err := NewServiceGenerator("publish_invoice", "billing/reports").Generate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertGoSource(t, "domain/services/billing/reports/publish_invoice_service.go"); !strings.HasPrefix(got, "package reports") || !strings.Contains(got, "type PublishInvoiceService struct") {
+		t.Fatalf("service stub missing expected package/type: %s", got)
+	}
+}
+
+func TestGeneratorDirRejectsTraversalAndInvalidPackageSegments(t *testing.T) {
+	for _, dir := range []string{"../outside", "/absolute", "valid/../outside", "valid/type", "valid/_private"} {
+		if _, _, err := packageDirectory("internal/handlers", dir); err == nil {
+			t.Errorf("packageDirectory(%q) accepted invalid path", dir)
 		}
 	}
 }

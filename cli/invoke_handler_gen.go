@@ -14,14 +14,16 @@ var invokeHandlerStub string
 
 type InvokeHandlerConfig struct {
 	Name string
+	Dir  string
 }
 
 type InvokeHandlerGenerator struct {
 	name string
+	dir  string
 }
 
 func NewInvokeHandlerGenerator(config *InvokeHandlerConfig) *InvokeHandlerGenerator {
-	return &InvokeHandlerGenerator{name: config.Name}
+	return &InvokeHandlerGenerator{name: config.Name, dir: config.Dir}
 }
 
 func (g *InvokeHandlerGenerator) GetPackagePath() string {
@@ -30,8 +32,10 @@ func (g *InvokeHandlerGenerator) GetPackagePath() string {
 
 func (g *InvokeHandlerGenerator) Generate() error {
 	fs := fsys.NewLocalStorage("")
-	parts := strings.Split(g.GetPackagePath(), "/")
-	packageName := parts[len(parts)-1]
+	dir, packageName, err := packageDirectory(g.GetPackagePath(), g.dir)
+	if err != nil {
+		return err
+	}
 	output, err := ParseTemplate(map[string]interface{}{
 		"PackageName": packageName,
 		"Name":        g.name,
@@ -39,10 +43,10 @@ func (g *InvokeHandlerGenerator) Generate() error {
 	if err != nil {
 		return err
 	}
-	if err := ensurePackageDir(fs, g.GetPackagePath()); err != nil {
+	if err := ensurePackageDir(fs, dir); err != nil {
 		return err
 	}
-	return fs.Write(g.GetPackagePath()+"/"+g.name+"_handler.go", []byte(output))
+	return fs.Write(dir+"/"+g.name+"_handler.go", []byte(output))
 }
 
 func (g *InvokeHandlerGenerator) Command() *cobra.Command {
@@ -54,15 +58,20 @@ var invokeHandlerCmd = &cobra.Command{
 	Short: "Generate one non-resourceful handler",
 	Long:  "Generate a handler with a single InvokeHandler method. Use a snake_case name such as post_export.",
 	Args:  cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		name := strings.TrimSpace(args[0])
 		if err := SnakeCase(name); err != nil {
 			return fmt.Errorf("name must be snake_case: %w", err)
 		}
-		if err := NewInvokeHandlerGenerator(&InvokeHandlerConfig{Name: name}).Generate(); err != nil {
+		dir, _ := cmd.Flags().GetString("dir")
+		if err := NewInvokeHandlerGenerator(&InvokeHandlerConfig{Name: name, Dir: dir}).Generate(); err != nil {
 			return err
 		}
 		fmt.Println("Invokable handler generated successfully.")
 		return nil
 	},
+}
+
+func init() {
+	invokeHandlerCmd.Flags().String("dir", "", "write into a package below the configured handler directory, such as admin/posts")
 }

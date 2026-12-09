@@ -10,9 +10,11 @@ The generators decide the filename, the package and the shape, which is most
 of what this skill is about:
 
     lemmego gen model post            # internal/models/post.go
-    lemmego gen handlers post         # internal/handlers/post_handlers.go
+    lemmego gen handler post          # internal/handlers/post_handlers.go
     lemmego gen migration create_posts
     lemmego gen input post            # request validation
+    lemmego gen service publish_post
+    lemmego gen command rebuild_index
     lemmego gen form post             # frontend form
 
 `gen` is aliased to `g`, and each subcommand to its first letter, so
@@ -40,6 +42,28 @@ to the conventional layout below. Read them rather than hardcoding
     resources/            js, css, views
     public/               built assets
 
+## Resource folders once a layer grows
+
+Go generators that write to a configured package path accept `--dir`, a
+relative path under that path. For example, handlers, services, and inputs can
+live in nested packages:
+
+    lemmego gen handler post --dir admin/accounts
+    lemmego gen invoke post_export --dir admin/accounts
+    lemmego gen input post --dir admin/accounts
+    lemmego gen service publish_invoice --dir billing/reports
+
+Every nested directory is a Go package, named with lowercase letters and
+digits, no underscores or Go keywords (`helpcenter`, not `help_center`). Files
+declare the final directory segment as their package name. Paths cannot escape
+the configured base. The same `--dir` option is available to model and AI
+agent generators; migrations stay at their configured root because generated
+migration registration runs from package initialization.
+
+`review-code` checks nested directories and package clauses for handlers,
+services, inputs, and models. Keep related code together under the chosen
+nested package rather than splitting one concept between the root and a child.
+
 ## One model per file
 
 `lemmego gen model post` writes `internal/models/post.go` holding one struct.
@@ -52,7 +76,7 @@ copied between goroutines, or built in a test.
 
 ## Handlers hold the seven resourceful methods, and nothing else
 
-`lemmego gen handlers post` writes exactly these:
+`lemmego gen handler post` writes exactly these:
 
     func PostIndexHandler(ctx app.Context) error    // list
     func PostCreateHandler(ctx app.Context) error   // the "new" form
@@ -144,11 +168,10 @@ Two things about this that are easy to get wrong:
 A service is where a transaction, two repositories, or a repository plus an
 outbound call belong — anything that is a *use case* rather than a query.
 
-The scaffold does not create `internal/services/` and nothing generates it, so
-if this project has no such directory, creating one is a decision: say so
-rather than quietly introducing a layer. A single-repository call does not need
-a service, and a service that only forwards to one repository is a file that
-makes every change twice as long to read.
+`lemmego gen service` creates a small service type and constructor under
+`internal/services/`. A single-repository call does not need a service, and a
+service that only forwards to one repository is a file that makes every change
+twice as long to read.
 
 ## Route files stay a table of contents
 

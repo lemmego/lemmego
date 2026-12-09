@@ -1,0 +1,9 @@
+package {{.PackageName}}
+
+// {{.TypeName}} contains application business logic for {{.Name}}.
+type {{.TypeName}} struct{}
+
+// New{{.TypeName}} creates the service.
+func New{{.TypeName}}() *{{.TypeName}} {
+	return &{{.TypeName}}{}
+}

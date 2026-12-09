@@ -60,7 +60,7 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
 			"handlers/models/repos/services/inputs, typed request validation through c.Inputs().Validate[T](), " +
-			"layer-specific filenames, and custom internal directories. " +
+			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models, and custom internal directories. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
 }
@@ -133,6 +133,63 @@ func (s *Server) reviewInternalDirectories(root, internal string, out *reviewCod
 	}
 }
 
+// resourceLayers may contain nested packages beneath their configured layer
+// root. Every directory segment is a Go package name and files declare the
+// name of the package directory they are in.
+var resourceLayers = map[string]bool{"handlers": true, "services": true, "inputs": true, "models": true}
+
+func reviewLayerDirectory(root, dir, layer, path string, out *reviewCodeOutput) error {
+	if path == dir {
+		return nil
+	}
+	rel, _ := filepath.Rel(dir, path)
+	if !resourceLayers[layer] {
+		addReviewFinding(root, out, path, 0, "nested-layer-directory",
+			nestedLayerMessage(layer))
+		return filepath.SkipDir
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(rel), "/") {
+		if !validResourcePackageName(segment) {
+			addReviewFinding(root, out, path, 0, "resource-directory-name",
+				"name each nested folder as a valid lowercase Go package: letters and digits, no underscores or keywords (helpcenter, not help_center)")
+			return filepath.SkipDir
+		}
+	}
+	return nil
+}
+
+func validResourcePackageName(name string) bool {
+	if !token.IsIdentifier(name) || token.Lookup(name).IsKeyword() {
+		return false
+	}
+	for index, char := range name {
+		if (char < 'a' || char > 'z') && (char < '0' || char > '9' || index == 0) {
+			return false
+		}
+	}
+	return true
+}
+
+func nestedLayerMessage(layer string) string {
+	if resourceLayers[layer] {
+		return "nested package folders are not allowed in internal/" + layer + "; keep files directly in the layer root"
+	}
+	return "keep layer files directly in internal/" + layer + "; move reusable behavior to internal/services/"
+}
+
+// reviewResourcePackage checks that a file in a resource folder declares the
+// folder's name as its package, which is what an import of it is called.
+func reviewResourcePackage(root, dir, path string, file *ast.File, out *reviewCodeOutput) {
+	folder := filepath.Dir(path)
+	if folder == dir {
+		return
+	}
+	if want := filepath.Base(folder); file.Name.Name != want {
+		addReviewFinding(root, out, path, 0, "resource-package",
+			fmt.Sprintf("a file in a resource folder declares package %s, not %s", want, file.Name.Name))
+	}
+}
+
 func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 	walker := func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -140,12 +197,7 @@ func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 			return nil
 		}
 		if info.IsDir() {
-			if path != dir {
-				addReviewFinding(root, out, path, 0, "nested-layer-directory",
-					"keep layer files directly in internal/"+layer+"; move reusable behavior to internal/services/")
-				return filepath.SkipDir
-			}
-			return nil
+			return reviewLayerDirectory(root, dir, layer, path, out)
 		}
 		name := info.Name()
 		if !strings.HasSuffix(name, ".go") {
@@ -166,6 +218,7 @@ func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 			addReviewFinding(root, out, path, 0, "parse-error", err.Error())
 			return nil
 		}
+		reviewResourcePackage(root, dir, path, file, out)
 		if layer == "handlers" {
 			reviewHandlerFile(root, path, fset, file, out)
 		}

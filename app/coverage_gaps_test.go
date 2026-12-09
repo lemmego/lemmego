@@ -346,7 +346,7 @@ func TestUploadOnUsesTheExplicitSafeFilename(t *testing.T) {
 
 func TestResolvedPathsCommandPrintsProjectConfiguration(t *testing.T) {
 	paths := ResolvedPaths()
-	if paths.ConfigPath == "" || paths.HandlerPath == "" || paths.InputPath == "" || paths.MigrationPath == "" {
+	if paths.ConfigPath == "" || paths.HandlerPath == "" || paths.InputPath == "" || paths.ServicePath == "" || paths.MigrationPath == "" {
 		t.Fatalf("resolved paths are incomplete: %#v", paths)
 	}
 	var output bytes.Buffer

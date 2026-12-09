@@ -90,6 +90,7 @@ func ConfigPath() string     { return projectPath("config_path", "./internal/con
 func CommandPath() string    { return projectPath("command_path", "./internal/commands") }
 func HandlerPath() string    { return projectPath("handler_path", "./internal/handlers") }
 func InputPath() string      { return projectPath("input_path", "./internal/inputs") }
+func ServicePath() string    { return projectPath("service_path", "./internal/services") }
 func MiddlewarePath() string { return projectPath("middleware_path", "./internal/middleware") }
 func MigrationPath() string  { return projectPath("migration_path", "./internal/migrations") }
 func ModelPath() string      { return projectPath("model_path", "./internal/models") }

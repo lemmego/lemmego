@@ -6,8 +6,6 @@ import (
 
 	"github.com/charmbracelet/huh"
 
-	"strings"
-
 	"lemmego.org/fsys"
 
 	"github.com/spf13/cobra"
@@ -22,14 +20,16 @@ type HandlerField struct {
 
 type HandlerConfig struct {
 	Name string
+	Dir  string
 }
 
 type HandlerGenerator struct {
 	name string
+	dir  string
 }
 
 func NewHandlerGenerator(mc *HandlerConfig) *HandlerGenerator {
-	return &HandlerGenerator{mc.Name}
+	return &HandlerGenerator{name: mc.Name, dir: mc.Dir}
 }
 
 func (hg *HandlerGenerator) GetPackagePath() string {
@@ -42,11 +42,9 @@ func (hg *HandlerGenerator) GetStub() string {
 
 func (hg *HandlerGenerator) Generate(appendable ...[]byte) error {
 	fs := fsys.NewLocalStorage("")
-	parts := strings.Split(hg.GetPackagePath(), "/")
-	packageName := hg.GetPackagePath()
-
-	if len(parts) > 0 {
-		packageName = parts[len(parts)-1]
+	dir, packageName, err := packageDirectory(hg.GetPackagePath(), hg.dir)
+	if err != nil {
+		return err
 	}
 
 	tmplData := map[string]interface{}{
@@ -67,11 +65,11 @@ func (hg *HandlerGenerator) Generate(appendable ...[]byte) error {
 		return err
 	}
 
-	if err := ensurePackageDir(fs, hg.GetPackagePath()); err != nil {
+	if err := ensurePackageDir(fs, dir); err != nil {
 		return err
 	}
 
-	err = fs.Write(hg.GetPackagePath()+"/"+hg.name+"_handlers.go", []byte(output))
+	err = fs.Write(dir+"/"+hg.name+"_handlers.go", []byte(output))
 
 	if err != nil {
 		return err
@@ -85,8 +83,8 @@ func (hg *HandlerGenerator) Command() *cobra.Command {
 }
 
 var handlerCmd = &cobra.Command{
-	Use:     "handlers",
-	Aliases: []string{"h"},
+	Use:     "handler",
+	Aliases: []string{"handlers", "h"},
 	Short:   "Generate a handler set",
 	Long:    `Generate a handler set`,
 	Run: func(cmd *cobra.Command, args []string) {
@@ -117,7 +115,8 @@ var handlerCmd = &cobra.Command{
 			handlerName = args[0]
 		}
 
-		mg := NewHandlerGenerator(&HandlerConfig{Name: handlerName})
+		dir, _ := cmd.Flags().GetString("dir")
+		mg := NewHandlerGenerator(&HandlerConfig{Name: handlerName, Dir: dir})
 		err := mg.Generate()
 		if err != nil {
 			fmt.Println(err)
@@ -125,4 +124,8 @@ var handlerCmd = &cobra.Command{
 		}
 		fmt.Println("Handler generated successfully.")
 	},
+}
+
+func init() {
+	handlerCmd.Flags().String("dir", "", "write into a package below the configured handler directory, such as admin/posts")
 }

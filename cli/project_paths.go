@@ -22,6 +22,7 @@ type projectPaths struct {
 	CommandPath    string `json:"command_path"`
 	HandlerPath    string `json:"handler_path"`
 	InputPath      string `json:"input_path"`
+	ServicePath    string `json:"service_path"`
 	MiddlewarePath string `json:"middleware_path"`
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
@@ -38,6 +39,7 @@ func conventionalPaths() projectPaths {
 		CommandPath:    "./internal/commands",
 		HandlerPath:    "./internal/handlers",
 		InputPath:      "./internal/inputs",
+		ServicePath:    "./internal/services",
 		MiddlewarePath: "./internal/middleware",
 		MigrationPath:  "./internal/migrations",
 		ModelPath:      "./internal/models",
@@ -130,6 +132,9 @@ func merge(paths, fallback projectPaths) projectPaths {
 	}
 	if paths.InputPath == "" {
 		paths.InputPath = fallback.InputPath
+	}
+	if paths.ServicePath == "" {
+		paths.ServicePath = fallback.ServicePath
 	}
 	if paths.MiddlewarePath == "" {
 		paths.MiddlewarePath = fallback.MiddlewarePath

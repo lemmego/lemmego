@@ -17,6 +17,7 @@ type ProjectPaths struct {
 	CommandPath    string `json:"command_path"`
 	HandlerPath    string `json:"handler_path"`
 	InputPath      string `json:"input_path"`
+	ServicePath    string `json:"service_path"`
 	MiddlewarePath string `json:"middleware_path"`
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
@@ -31,6 +32,7 @@ func ResolvedPaths() ProjectPaths {
 		CommandPath:    utils.CommandPath(),
 		HandlerPath:    utils.HandlerPath(),
 		InputPath:      utils.InputPath(),
+		ServicePath:    utils.ServicePath(),
 		MiddlewarePath: utils.MiddlewarePath(),
 		MigrationPath:  utils.MigrationPath(),
 		ModelPath:      utils.ModelPath(),

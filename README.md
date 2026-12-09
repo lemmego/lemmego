@@ -66,19 +66,32 @@ project uses them. Press `Ctrl+C` to stop it.
 
 ### 5. Generate application code
 
-Use the CLI generators to add common files, then edit them for your app:
+Use `lemmego gen` to scaffold common application files. The available
+generators, flags, and example invocations are:
 
-```sh
-lemmego gen model post
-lemmego gen handlers post
-lemmego gen input post
-lemmego gen migration create_posts_table
-```
+| Command | Flags | Description | Example |
+| --- | --- | --- | --- |
+| `lemmego gen handler <name>` (aliases: `handlers`, `h`) | `--dir <path>`, `-i` / `--interactive` | Generate the seven resourceful handler actions. `--dir` is relative to the configured handler path. | `lemmego gen handler post --dir admin` |
+| `lemmego gen invoke <name>` | `--dir <path>` | Generate one invokable handler. | `lemmego gen invoke export_report --dir reports` |
+| `lemmego gen model <name>` | `--dir <path>`, `-i` / `--interactive` | Generate a model struct and, in interactive mode, configure its fields and relations. | `lemmego gen model invoice --dir billing` |
+| `lemmego gen input <name>` | `--dir <path>`, `-i` / `--interactive` | Generate a typed request input and its validation rules. | `lemmego gen input create_invoice --dir billing` |
+| `lemmego gen migration <table_name>` | `-i` / `--interactive` | Generate a timestamped migration for a table. Generated migrations stay in the configured migration directory so package initialization registers them. | `lemmego gen migration create_invoices_table` |
+| `lemmego gen form <name>` | `--flavor <react-or-templ>`, `-f <react-or-templ>`, `-i` / `--interactive` | Generate a frontend form for React or Templ. | `lemmego gen form invoice --flavor react` |
+| `lemmego gen ai-agent <name>` | `--dir <path>` | Generate a code-defined AI agent. | `lemmego gen ai-agent incident_triage --dir support` |
+| `lemmego gen command <name>` | `--dir <path>` | Generate a Cobra application command. Register it in `bootstrap.LoadCommands()`. | `lemmego gen command sync_records --dir admin` |
+| `lemmego gen service <name>` | `--dir <path>` | Generate a service type and constructor for application business logic. | `lemmego gen service publish_invoice --dir billing` |
 
-Generated Go code goes under `internal/`; frontend files go under
-`resources/` or `templates/`. After adding your schema to the generated
-migration, apply it with `lemmego run migrate up`. The `gen` command also has a
-form generator; see the [CLI guide](cli/README.md) for all generators.
+The `-i` / `--interactive` flag prompts for names and fields on generators
+that support interactive configuration. Every `--dir` path is relative to that
+generator's configured Go directory; nested path segments become Go packages,
+and the generated file uses the final segment as its package name. For
+example, `--dir admin/accounts` under `internal/inputs/` writes to
+`internal/inputs/admin/accounts/` with `package accounts`.
+
+Generated Go code goes under the configured `internal/` paths; frontend form
+files go under `resources/` or `templates/`. After editing a generated
+migration, apply it with `lemmego run migrate up`. See the
+[CLI guide](cli/README.md) for the rest of the CLI commands.
 
 ### 6. Test and build
 

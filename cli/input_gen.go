@@ -3,8 +3,8 @@ package cli
 import (
 	_ "embed"
 	"fmt"
+	"path/filepath"
 	"slices"
-	"strings"
 
 	"lemmego.org/fsys"
 
@@ -31,6 +31,7 @@ type InputField struct {
 type InputConfig struct {
 	Name   string
 	Fields []*InputField
+	Dir    string
 }
 
 // HasUnique reports whether any field needs a uniqueness check, so the
@@ -49,10 +50,11 @@ func (c InputConfig) HasUnique() bool {
 type InputGenerator struct {
 	name   string
 	fields []*InputField
+	dir    string
 }
 
 func NewInputGenerator(mc *InputConfig) *InputGenerator {
-	return &InputGenerator{mc.Name, mc.Fields}
+	return &InputGenerator{name: mc.Name, fields: mc.Fields, dir: mc.Dir}
 }
 
 func (ig *InputGenerator) GetPackagePath() string {
@@ -65,11 +67,9 @@ func (ig *InputGenerator) GetStub() string {
 
 func (ig *InputGenerator) Generate(appendable ...[]byte) error {
 	fs := fsys.NewLocalStorage("")
-	parts := strings.Split(ig.GetPackagePath(), "/")
-	packageName := ig.GetPackagePath()
-
-	if len(parts) > 0 {
-		packageName = parts[len(parts)-1]
+	dir, packageName, err := packageDirectory(ig.GetPackagePath(), ig.dir)
+	if err != nil {
+		return err
 	}
 
 	tmplData := map[string]interface{}{
@@ -94,17 +94,21 @@ func (ig *InputGenerator) Generate(appendable ...[]byte) error {
 		return err
 	}
 
-	if err := ensurePackageDir(fs, ig.GetPackagePath()); err != nil {
+	if err := ensurePackageDir(fs, dir); err != nil {
 		return err
 	}
 
-	err = fs.Write(ig.GetPackagePath()+"/"+ig.name+"_input.go", []byte(output))
+	err = fs.Write(filepath.Join(dir, ig.name+"_input.go"), []byte(output))
 
 	if err != nil {
 		return err
 	}
 
 	return nil
+}
+
+func init() {
+	inputCmd.Flags().String("dir", "", "write into a package below the configured input directory, such as users/admin")
 }
 
 func (ig *InputGenerator) Command() *cobra.Command {
@@ -218,7 +222,8 @@ var inputCmd = &cobra.Command{
 			inputName = args[0]
 		}
 
-		ig := NewInputGenerator(&InputConfig{Name: inputName, Fields: fields})
+		dir, _ := cmd.Flags().GetString("dir")
+		ig := NewInputGenerator(&InputConfig{Name: inputName, Fields: fields, Dir: dir})
 		err := ig.Generate()
 		if err != nil {
 			fmt.Println(err)

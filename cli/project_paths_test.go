@@ -40,7 +40,7 @@ func TestPartialAnswersAreFilledIn(t *testing.T) {
 	if merged.HandlerPath != conventionalPaths().HandlerPath {
 		t.Errorf("HandlerPath = %q, want the conventional path", merged.HandlerPath)
 	}
-	if merged.MigrationPath == "" {
+	if merged.MigrationPath == "" || merged.ServicePath == "" {
 		t.Error("an unanswered path was left empty")
 	}
 }

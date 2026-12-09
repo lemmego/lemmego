@@ -3,6 +3,7 @@ package cli
 import (
 	_ "embed"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -70,11 +71,13 @@ type ModelField struct {
 type ModelConfig struct {
 	Name   string
 	Fields []*ModelField
+	Dir    string
 }
 
 type ModelGenerator struct {
 	name   string
 	fields []*ModelField
+	dir    string
 }
 
 type DBTag struct {
@@ -114,7 +117,7 @@ func (mtb *DBTagBuilder) Build() string {
 }
 
 func NewModelGenerator(mc *ModelConfig) *ModelGenerator {
-	return &ModelGenerator{mc.Name, mc.Fields}
+	return &ModelGenerator{name: mc.Name, fields: mc.Fields, dir: mc.Dir}
 }
 
 // GetPackagePath is where this project keeps its models, which it may have
@@ -129,11 +132,9 @@ func (mg *ModelGenerator) GetStub() string {
 
 func (mg *ModelGenerator) Generate(appendable ...[]byte) error {
 	fs := fsys.NewLocalStorage("")
-	parts := strings.Split(mg.GetPackagePath(), "/")
-	packageName := mg.GetPackagePath()
-
-	if len(parts) > 0 {
-		packageName = parts[len(parts)-1]
+	dir, packageName, err := packageDirectory(mg.GetPackagePath(), mg.dir)
+	if err != nil {
+		return err
 	}
 
 	tmplData := map[string]interface{}{
@@ -155,26 +156,18 @@ func (mg *ModelGenerator) Generate(appendable ...[]byte) error {
 		return err
 	}
 
-	if exists, _ := fs.Exists(mg.GetPackagePath()); exists {
-		err = fs.Write(mg.GetPackagePath()+"/"+mg.name+".go", []byte(output))
-
-		if err != nil {
-			return err
-		}
-	} else {
-		fs.CreateDirectory(mg.GetPackagePath())
-		err = fs.Write(mg.GetPackagePath()+"/"+mg.name+".go", []byte(output))
-
-		if err != nil {
-			return err
-		}
+	if err := ensurePackageDir(fs, dir); err != nil {
+		return err
 	}
-
-	return nil
+	return fs.Write(filepath.Join(dir, mg.name+".go"), []byte(output))
 }
 
 func (mg *ModelGenerator) Command() *cobra.Command {
 	return modelCmd
+}
+
+func init() {
+	modelCmd.Flags().String("dir", "", "write into a package below the configured model directory, such as billing/invoices")
 }
 
 var modelCmd = &cobra.Command{
@@ -308,7 +301,8 @@ var modelCmd = &cobra.Command{
 			modelName = args[0]
 		}
 
-		mg := NewModelGenerator(&ModelConfig{Name: modelName, Fields: fields})
+		dir, _ := cmd.Flags().GetString("dir")
+		mg := NewModelGenerator(&ModelConfig{Name: modelName, Fields: fields, Dir: dir})
 		err := mg.Generate()
 		if err != nil {
 			fmt.Println(err)

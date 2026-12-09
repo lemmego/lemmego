@@ -75,6 +75,8 @@ my-project/
 │   │   ├── repo.go              # Generic SQLRepo[T] helper
 │   │   └── task_repo.go         # Typed repository wrapper
 │   │
+│   ├── services/                # Business use cases (created by gen service)
+│   │
 │   └── routes/                  # Route definitions
 │       ├── web.go               # Browser-facing routes
 │       └── api.go               # JSON API routes

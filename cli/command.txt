@@ -1,0 +1,17 @@
+package {{.PackageName}}
+
+import (
+	"github.com/spf13/cobra"
+	"lemmego.org/app"
+)
+
+// {{.CommandName}}Command adds the {{.Name}} command to the application.
+var {{.CommandName}}Command app.Command = func(_ app.App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "{{.Use}}",
+		Short: "TODO: describe this command",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return nil
+		},
+	}
+}

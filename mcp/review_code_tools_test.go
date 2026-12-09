@@ -79,3 +79,60 @@ func PostExportInvokeHandler() error { return nil }
 		t.Fatalf("valid conventions produced findings: %+v", out.Findings)
 	}
 }
+
+func TestReviewCodeAcceptsNestedHandlerServiceAndInputPackages(t *testing.T) {
+	root := t.TempDir()
+	for rel, source := range map[string]string{
+		"internal/handlers/admin/accounts/post_handlers.go": `package accounts
+func PostIndexHandler() error { return nil }
+`,
+		"internal/services/billing/reports/invoice_service.go": `package reports
+type InvoiceService struct{}
+`,
+		"internal/inputs/admin/accounts/create_input.go": `package accounts
+type CreateInput struct{}
+`,
+	} {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, err := (&Server{}).reviewCode(context.Background(), nil, reviewCodeInput{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Findings) != 0 {
+		t.Fatalf("valid nested packages produced findings: %+v", out.Findings)
+	}
+}
+
+func TestReviewCodeFlagsNestedPackageClauseMismatchAndInvalidDirectory(t *testing.T) {
+	root := t.TempDir()
+	for rel, source := range map[string]string{
+		"internal/inputs/admin/accounts/create_input.go": "package wrong\ntype CreateInput struct{}\n",
+		"internal/inputs/admin/type/bad_input.go":        "package type\ntype BadInput struct{}\n",
+	} {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, err := (&Server{}).reviewCode(context.Background(), nil, reviewCodeInput{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]bool{}
+	for _, finding := range out.Findings {
+		rules[finding.Rule] = true
+	}
+	if !rules["resource-package"] || !rules["resource-directory-name"] {
+		t.Fatalf("expected nested package findings, got %+v", out.Findings)
+	}
+}

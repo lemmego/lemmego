@@ -219,16 +219,25 @@ lemmego mcp:install --no-skills      # skip a part
 
 All `gen` subcommands support `-i` / `--interactive` for field-by-field configuration via TUI forms.
 
-### `lemmego gen handlers <name>`
+### `lemmego gen handler <name>`
 
 Generates CRUD handler stubs in `internal/handlers/`.
 
 Creates 7 handler methods: `Index`, `Create`, `Show`, `Store`, `Edit`, `Update`, `Delete`.
 
 ```shell
-lemmego g handlers Task
+lemmego g handler task
 # Creates: internal/handlers/task_handlers.go
 ```
+
+Pass `--dir` to write into a nested package below the configured handler directory:
+
+```shell
+lemmego g handler task --dir admin/accounts
+# Creates: internal/handlers/admin/accounts/task_handlers.go (package accounts)
+```
+
+`lemmego gen invoke <name>` takes the same `--dir` flag. Nested package directories must use lowercase letters and digits, and each generated file declares the last directory segment as its package.
 
 ### `lemmego gen model <name>`
 
@@ -239,9 +248,26 @@ lemmego g model Product
 # Creates: internal/models/product.go
 ```
 
+The `--dir` flag writes under a nested model package, for example `lemmego g model invoice --dir billing`.
+
 Supports field types: `int`, `uint`, `int64`, `uint64`, `float64`, `string`, `bool`, `time.Time`.
 
 Supports relation types (via `-i`): one-to-one, one-to-many, many-to-one, many-to-many.
+
+`lemmego gen input <name>` and `lemmego gen ai-agent <name>` also accept `--dir` relative to their configured Go package directories. The form generator does not use `--dir`, since its output is a frontend view rather than a Go package.
+
+### `lemmego gen command <name>` and `lemmego gen service <name>`
+
+Generate an application command or service in the configured `internal/commands/` and `internal/services/` directories. Both accept nested packages with `--dir`:
+
+```shell
+lemmego g command sync_records --dir admin
+# Creates: internal/commands/admin/sync_records.go
+lemmego g service publish_invoice --dir billing/reports
+# Creates: internal/services/billing/reports/publish_invoice_service.go
+```
+
+Register generated commands in `bootstrap.LoadCommands()`. A generated migration stays at the configured migration root: migration registration relies on package initialization, so a nested package would need explicit importing.
 
 ### `lemmego gen migration <name>`
 
