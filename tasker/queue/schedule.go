@@ -2,14 +2,17 @@ package queue
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"reflect"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"lemmego.org/app"
+	"lemmego.org/tasker"
 	"lemmego.org/tasker/scheduler"
 )
 
@@ -44,6 +47,9 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 
 	sched := scheduler.New(mgr)
 	for _, job := range p.Schedule(a) {
+		if err := registerScheduledKind(job); err != nil {
+			return nil, err
+		}
 		if err := sched.Register(job); err != nil {
 			// A malformed cron expression is a startup failure, not a job that
 			// silently never runs. The alternative is discovering on Tuesday
@@ -56,6 +62,44 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 	p.scheduler = sched
 	p.mu.Unlock()
 	return sched, nil
+}
+
+// registerScheduledKind makes sure a worker can decode what the scheduler
+// queues.
+//
+// The scheduler only enqueues; a worker rebuilds each job from its kind
+// through tasker.RegisterJob. A scheduled job nobody registered was queued on
+// every firing and failed permanently on every one — "no job registered for
+// kind" in the worker's log, every minute for a minute's schedule — and
+// nothing at startup said so. This runs in every process, the workers
+// included, because buildScheduler does.
+//
+// The factory returns a shallow copy of the scheduled value, which is what
+// the scheduler dispatches, so unexported dependencies such as an app.App
+// the job was built with survive the trip that JSON alone would drop. The
+// payload is then decoded over the copy as usual. A kind the application
+// registered itself is left alone: its factory is a decision somebody wrote
+// down.
+//
+// A job that is not a non-nil pointer to a struct fails startup instead.
+// The worker decodes into what the factory returns, and a value cannot be
+// decoded into, so such a job could never run.
+func registerScheduledKind(job scheduler.ScheduledJob) error {
+	value := reflect.ValueOf(job.Job)
+	if job.Job == nil || value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
+		return fmt.Errorf("scheduled job %q: Job must be a non-nil pointer to a struct, got %T", job.ID, job.Job)
+	}
+	kind := fmt.Sprintf("%T", job.Job)
+	if _, registered := tasker.GetRegisteredJob(kind); registered {
+		return nil
+	}
+	prototype := value.Elem()
+	tasker.RegisterJob(kind, func() tasker.Job {
+		clone := reflect.New(prototype.Type())
+		clone.Elem().Set(prototype)
+		return clone.Interface().(tasker.Job)
+	})
+	return nil
 }
 
 // ScheduleCommand runs the scheduler in the foreground.
