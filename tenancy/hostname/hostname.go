@@ -33,6 +33,11 @@ const (
 
 	// SurfaceTenant is acme.example.com: one tenant.
 	SurfaceTenant
+
+	// SurfaceNamed is a first-party subdomain the application serves itself,
+	// such as affiliates.example.com; Result.Label says which. See
+	// Config.Named.
+	SurfaceNamed
 )
 
 func (s Surface) String() string {
@@ -45,6 +50,8 @@ func (s Surface) String() string {
 		return "console"
 	case SurfaceTenant:
 		return "tenant"
+	case SurfaceNamed:
+		return "named"
 	}
 	return "unknown"
 }
@@ -75,6 +82,13 @@ type Config struct {
 
 	// Reserved labels nobody may register as a tenant.
 	Reserved map[string]struct{}
+
+	// Named are further first-party subdomain labels the application serves
+	// itself — an affiliate programme, a status page. Each resolves to
+	// SurfaceNamed with its label instead of being looked up as a tenant,
+	// so it answers rather than 404s, and none can be registered as a
+	// tenant slug.
+	Named []string
 }
 
 func (c Config) platformLabel() string {
@@ -97,6 +111,9 @@ type Result struct {
 
 	// Slug is the tenant label, set only for SurfaceTenant.
 	Slug string
+
+	// Label is the subdomain label, set only for SurfaceNamed.
+	Label string
 }
 
 // Resolve reads a Host header.
@@ -141,6 +158,11 @@ func Resolve(rawHost string, cfg Config) (Result, error) {
 		return Result{Surface: SurfacePlatform}, nil
 	case cfg.consoleLabel():
 		return Result{Surface: SurfaceConsole}, nil
+	}
+	for _, named := range cfg.Named {
+		if label == strings.ToLower(strings.TrimSpace(named)) {
+			return Result{Surface: SurfaceNamed, Label: label}, nil
+		}
 	}
 	if _, taken := cfg.Reserved[label]; taken {
 		return Result{}, fmt.Errorf("%w: %q", ErrReserved, label)
