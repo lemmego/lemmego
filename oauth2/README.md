@@ -5,8 +5,9 @@ spirit of Laravel Passport: your application issues and revokes the tokens
 third parties use to call its API.
 
 This is the server side. Signing in to *someone else's* provider — "log in
-with GitHub" — is the client side and is a different, much smaller thing this
-package does not do.
+with GitHub" — is auth's social sign-in, and keeping tokens to call someone
+else's API on a user's behalf is [`oauth2/client`](client): both are the
+client side, a different and much smaller thing.
 
 > **Status: usable, undocumented.** Everything below works: it has been driven
 > end to end in a scaffolded project — install, publish, migrate, create a
