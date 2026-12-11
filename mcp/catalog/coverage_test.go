@@ -21,6 +21,8 @@ var exemptFromASkill = map[string]string{
 	"cli": "covered by lemmego-conventions, which is where the generators and " +
 		"the project layout belong",
 	"mcp": "this server. An agent reads from it rather than writing against it",
+	"signedurl": "one small package — Sign, Verify and Middleware — whose doc " +
+		"comments are the whole contract, and module-api shows them",
 	"tasker": "covered by lemmego-queue. An application uses queue; tasker is " +
 		"the engine underneath and is not what you call",
 

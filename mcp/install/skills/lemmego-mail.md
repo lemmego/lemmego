@@ -37,6 +37,12 @@ the same provider list boots both. So do not guard the mail provider behind
 A mailable describes the message once so the subject and the template are not
 scattered across handlers.
 
+Transports: `mail/smtp`, and HTTP APIs in `mail/resend`, `mail/postmark`,
+`mail/mailgun` and `mail/brevo` for hosts that block outbound SMTP or when you
+want the provider's own message id for delivery webhooks. Brevo reads tags from
+the `X-Mailin-Tag` header, as its SMTP relay does, so a mailable that tags
+itself works over either.
+
 **The renderer is passed into `Build`** rather than resolved from a container.
 That is what makes a mailable a plain value you can construct and assert on in
 a test without booting an application — so write the test against `Build`, not

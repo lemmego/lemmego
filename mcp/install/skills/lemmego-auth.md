@@ -57,6 +57,14 @@ A nil user with a nil error, and a typed nil pointer, are both read as
 Authentication first, then authorization — a 401 and a 403 are different
 answers and the caller should get the right one.
 
+Set `Opts.LoginRoute` and `Protected` sends a signed-out **browser** to that
+page instead of answering 401, remembering the page it asked for; after a
+successful sign-in, redirect to `auth.Intended(c, "/dashboard")`. A request
+that wants JSON still gets the 401. A non-GET is not remembered and is
+redirected with 303, which Inertia requires. `Intended` only returns a path on
+this host, so do not build the post-login redirect from a query parameter
+instead — that is an open redirect.
+
 ## Social sign-in
 
 `auth/social/{github,google}` handles the exchange. **The routes are yours to

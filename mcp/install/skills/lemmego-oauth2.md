@@ -10,6 +10,22 @@ Google or GitHub", this is the wrong module: that is `auth/social/{github,google
 covered by the `lemmego-auth` skill. `oauth2` is Passport-shaped — *your*
 application issues the tokens.
 
+If the goal is calling **someone else's** API on a user's behalf — a Jira site,
+a Slack workspace, a GitHub account — that is `oauth2/client`:
+
+- `client.NewState` / `ReadState` sign which workspace and user an
+  authorization is for into the `state` parameter, with an expiry. The callback
+  usually arrives without the session that started the flow, often on another
+  host, so an unsigned state lets anyone attach their account to someone
+  else's workspace. An empty key is refused with `ErrNoSecret` rather than
+  producing a forgeable state — an unset `APP_KEY` shows up here.
+- `Config.Exchange` trades the code for a `*client.Token`.
+- `Config.AccessToken(ctx, store)` returns a usable token, refreshing and
+  saving it through your `TokenStore` (usually the integration's row). Make the
+  store a `Locker` when more than one process serves the app: providers that
+  rotate refresh tokens invalidate the old one on use, so two processes
+  refreshing at once leave the loser with a dead connection.
+
 ## Protecting an API
 
     r.Group("/api").UseBefore(oauth2Provider.Protect("orders:read"))

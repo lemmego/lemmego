@@ -51,6 +51,16 @@ than a cross-tenant leak under load.
 Both go in every environment, not just production. Local is where they catch
 things.
 
+## First-party subdomains are not tenants
+
+Every unrecognised subdomain label is looked up as a tenant slug, so a
+subdomain the application serves itself — `affiliates.`, `status.` — answers
+404 as an unknown tenant. List it in `hostname.Config.Named`: it resolves to
+`hostname.SurfaceNamed` with its label, which `provider.NamedSurface(ctx)`
+returns. A named label always wins over a tenant slug, so a tenant registered
+under one would be unreachable: refuse those labels at sign-up, as you do the
+`Reserved` ones.
+
 ## What this package deliberately does not do
 
 - **It does not know what a user is.** `Principal` is two strings.

@@ -122,21 +122,21 @@ var All = []Module{
 
 	// Identity.
 	{Name: "auth", Category: Identity, Docs: "security/authentication", Provider: true,
-		Summary: "Authentication: who is making this request. Sessions, credentials, JWT, LoginAs, and social sign-in."},
+		Summary: "Authentication: who is making this request. Sessions, credentials, JWT, LoginAs, social sign-in, and sending a signed-out browser to log in and back."},
 	{Name: "authz", Category: Identity, Docs: "authz", Scaffold: true, Provider: true,
 		Summary: "Authorization: typed policies, ownership checks and a route gate. Authentication is auth's job, not this one's."},
 	{Name: "rbac", Category: Identity, Docs: "rbac", Scaffold: true, Provider: true,
 		Summary: "Database-backed roles and permissions, behind a cache. Pairs with authz, which decides per record."},
 	{Name: "oauth2", Category: Identity, Docs: "oauth2", Scaffold: true, Provider: true,
-		Summary: "An OAuth 2.0 authorization *server*, Passport-shaped: your app issues the tokens. Not a client for signing in elsewhere."},
+		Summary: "An OAuth 2.0 authorization *server*, Passport-shaped: your app issues the tokens. oauth2/client is the other side: connecting to a third-party API (Jira, Slack, GitHub) on a user's behalf, with signed state and token refresh."},
 	{Name: "tenancy", Category: Identity, Docs: "tenancy", Scaffold: true, Provider: true,
-		Summary: "Multi-tenancy: which tenant a request is about, and keeping one tenant's rows away from another's."},
+		Summary: "Multi-tenancy: which tenant a request is about, and keeping one tenant's rows away from another's. Subdomain, header and custom-domain resolution, with named first-party subdomains."},
 	{Name: "modules", Category: Identity,
 		Summary: "A registry of the features a tenant has or has not, with a dependency graph and per-tenant enablement."},
 
 	// Application.
 	{Name: "mail", Category: Application, Docs: "mail", Scaffold: true, Provider: true,
-		Summary: "Transactional email: a mailable describes the message, SMTP sends it, and the queue can carry it."},
+		Summary: "Transactional email: a mailable describes the message, SMTP or an HTTP API (Resend, Postmark, Mailgun, Brevo) sends it, and the queue can carry it."},
 	{Name: "notify", Category: Application, Docs: "notifications", Scaffold: true, Provider: true,
 		Summary: "One notification delivered over several channels: database, mail and broadcast."},
 	{Name: "broadcast", Category: Application, Docs: "broadcast", Scaffold: true, Provider: true,
@@ -161,6 +161,8 @@ var All = []Module{
 		Summary: "Background jobs as a Lemmego provider, wrapping tasker, with a dashboard and a cron scheduler."},
 	{Name: "tasker", Category: Application, Docs: "queue",
 		Summary: "The distributed, multi-node background job engine underneath queue. Use queue in an application."},
+	{Name: "signedurl", Category: Application,
+		Summary: "Signed, expiring links that prove this application issued them: email verification, unsubscribe and one-off download URLs, with middleware that refuses a tampered or expired link."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,
 		Summary: "One file-storage interface over local disk, S3, Google Cloud Storage and memory."},
 

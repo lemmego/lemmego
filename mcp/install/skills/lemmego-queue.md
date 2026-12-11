@@ -40,6 +40,32 @@ translated libc.
 **`tasker:schedule` must run as exactly one process.** Two schedulers mean
 every cron job fires twice.
 
+**The web process runs no jobs.** Nothing dispatched is executed until a
+`tasker:work` process is running, and neither `lemmego dev` nor the server
+starts one. A dispatch with no worker is not an error; the job waits.
+
+## A job has to be registered to run
+
+A worker rebuilds each job from its kind (`%T`, such as `*jobs.SendWelcome`)
+through a factory, and a kind with no factory **fails permanently on its first
+attempt** with `no job registered for kind`. Register every job you dispatch,
+on every process — a worker boots the same provider list as the web server:
+
+    queue.RegisterJob(fmt.Sprintf("%T", (*SendWelcome)(nil)),
+        func() tasker.Job { return &SendWelcome{app: a} })
+
+Jobs in `queue.Provider.Schedule` are registered for you. A scheduled job must
+be a non-nil pointer to a struct, and its kind is registered with a copy of the
+scheduled value, so unexported dependencies it was built with survive. A kind
+you register yourself keeps your factory.
+
+## Two projects on one Redis share one queue
+
+The Redis driver's keys start with `TASKER_REDIS_PREFIX`, `tasker:` by default.
+Two applications on the same Redis database and prefix take each other's jobs,
+and each fails the other's as an unregistered kind. Give every project its own
+prefix, and its own `CACHE_PREFIX` for the same reason.
+
 A dashboard is mounted automatically at `/tasker/` with a JSON API beneath it;
 `Config.RoutePrefix` moves it. In a project with authentication the scaffold
 gates it on an admin list read from `TASKER_ADMINS`, which is **empty by
