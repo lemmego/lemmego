@@ -351,6 +351,17 @@ func Selected(ctx context.Context) (tenancy.Tenant, bool) {
 	return tenant, ok
 }
 
+// NamedSurface is the label of the named surface the request arrived on,
+// such as "affiliates" (see hostname.Config.Named); false on every other
+// surface.
+func NamedSurface(ctx context.Context) (string, bool) {
+	identification, ok := ctx.Value(keyIdentification).(tenancy.Identification)
+	if !ok || identification.Surface != hostname.SurfaceNamed {
+		return "", false
+	}
+	return identification.Label, true
+}
+
 // SurfaceOf returns the surface the request arrived on.
 func SurfaceOf(ctx context.Context) (hostname.Surface, bool) {
 	identification, ok := Identified(ctx)

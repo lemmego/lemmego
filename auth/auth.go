@@ -31,6 +31,12 @@ type Opts struct {
 	JwtExpiration  time.Duration
 	HomeRoute      string
 
+	// LoginRoute is where Protected sends a browser that is not signed in,
+	// remembering the page it asked for (see Intended). Empty keeps the 401
+	// for every request. A request that wants JSON always gets the 401: a
+	// script following a redirect to a login page reads HTML it cannot use.
+	LoginRoute string
+
 	// UserLoader turns the id a verified credential carries into the
 	// application's own user. Without it nothing can authenticate: see
 	// UserLoader's own documentation for the contract it must honour.
@@ -74,6 +80,7 @@ type Auth struct {
 	jwtSecret      []byte
 	jwtClaims      jwt.MapClaims
 	homeRoute      string
+	loginRoute     string
 	cookiePath     string
 	cookieDomain   string
 	cookieSecure   bool
@@ -170,6 +177,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 	if ap.Opts.HomeRoute != "" {
 		auth.homeRoute = ap.Opts.HomeRoute
 	}
+	auth.loginRoute = ap.Opts.LoginRoute
 	if ap.Opts.JwtExpiration > 0 {
 		auth.jwtExpiration = ap.Opts.JwtExpiration
 	}
@@ -305,6 +313,9 @@ func (a *Auth) Protected(c app.Context) error {
 		// send an operator hunting for a bad password.
 		if errors.Is(err, ErrNoUserLoader) || errors.Is(err, ErrNoAuthMechanism) {
 			return c.InternalServerError(err)
+		}
+		if a.redirectsToLogin(c) {
+			return a.redirectToLogin(c)
 		}
 		return c.Unauthorized(fmt.Errorf("unauthorized: %w", err))
 	}

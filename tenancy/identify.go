@@ -143,6 +143,10 @@ type Identification struct {
 	// Tenant is zero on the platform, console and marketing surfaces,
 	// unless a header named one.
 	Tenant Identifier
+
+	// Label is the subdomain label of a named surface (hostname.SurfaceNamed),
+	// such as "affiliates"; empty on every other surface.
+	Label string
 }
 
 var (
@@ -249,7 +253,7 @@ func identifyHost(r *http.Request, cfg Config, host hostname.Result, hostKind st
 		return Identification{}, err
 	}
 
-	result := Identification{Surface: host.Surface, HostKind: hostKind}
+	result := Identification{Surface: host.Surface, HostKind: hostKind, Label: host.Label}
 
 	if host.Surface == hostname.SurfaceTenant {
 		fromHost := Identifier{Kind: KindSlug, Value: host.Slug, Source: SourceHost}
