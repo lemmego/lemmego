@@ -16,10 +16,37 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.9`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.10`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.10 — signed-out browsers are sent to sign in
+
+`WantsJSON` now means the client *prefers* JSON, as Laravel's `expectsJson`
+does: the type it ranks first in `Accept` is JSON, or it is an XHR
+(`X-Requested-With: XMLHttpRequest`) that accepts anything. It used to mean
+the client would *accept* JSON, and every browser does, because it ends its
+`Accept` with `*/*;q=0.8`. So `auth.Protected` answered a signed-out browser
+401 even with `LoginRoute` set, and `c.Error`, validation errors outside
+Inertia and the OAuth2 authorize page answered browsers in JSON.
+
+Check one thing when you upgrade:
+
+- **An API client that sends only `Accept: */*`**, as curl does, now gets the
+  HTML behaviour: a protected route redirects it to `LoginRoute`, and an error
+  comes back as text. Send `Accept: application/json`, or
+  `X-Requested-With: XMLHttpRequest`, to keep JSON. `WantsHTML` and `WantsXML`
+  are unchanged.
+
+`migration` no longer prints a database password: the `DSN:` line it writes
+on connecting hides it, in URL, MySQL and key=value DSNs alike.
+
+New CLI scaffolds pin the framework at v0.3.10:
+
+```sh
+go get lemmego.org@v0.3.10
+```
 
 ### Framework v0.3.9 — Inertia DevTools and `app.ObserveRoute`
 

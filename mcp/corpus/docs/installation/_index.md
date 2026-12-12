@@ -89,7 +89,7 @@ download checksum. These environment variables override their defaults:
 
 | Variable | Effect |
 |----------|--------|
-| `LEMMEGO_VERSION` | Install a specific tag instead of the latest, e.g. `v0.3.9` |
+| `LEMMEGO_VERSION` | Install a specific tag instead of the latest, e.g. `v0.3.10` |
 | `LEMMEGO_INSTALL_DIR` | Install somewhere other than `~/.local/bin` (`%LOCALAPPDATA%\Programs\Lemmego\bin` on Windows) |
 | `LEMMEGO_TOOLS_DIR` | Install Go, Node.js and Air somewhere other than `~/.local/share/lemmego` (`%LOCALAPPDATA%\Lemmego\tools` on Windows) |
 | `LEMMEGO_INSTALL_MISSING_TOOLS` | Set to `1` to install all missing tools without prompting |
@@ -102,7 +102,7 @@ prompts; Go is installed before Air, while declining Go skips Air.
 ```shell
 # Pin a version, and install without sudo
 curl -fsSL https://get.lemmego.org | \
-  LEMMEGO_VERSION=v0.3.9 LEMMEGO_INSTALL_DIR="$HOME/.local/bin" sh
+  LEMMEGO_VERSION=v0.3.10 LEMMEGO_INSTALL_DIR="$HOME/.local/bin" sh
 ```
 
 ## Verify Installation
@@ -128,7 +128,7 @@ lemmego upgrade
 ```
 
 It downloads the latest release, checks it against its published checksum,
-and runs it once before swapping it in. Pass `--version v0.3.9` to install a
+and runs it once before swapping it in. Pass `--version v0.3.10` to install a
 specific release. If `lemmego upgrade` is an unknown command, re-run the
 installer above once to get a CLI that has it. See
 [`lemmego upgrade`](/docs/cli/#lemmego-upgrade) for the options.

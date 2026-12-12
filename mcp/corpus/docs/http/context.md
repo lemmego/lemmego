@@ -98,10 +98,15 @@ result := c.Input(&MyInput{}).(*MyInput)
 ## Content Negotiation
 
 ```go
-c.WantsJSON()           // Accept: application/json
-c.WantsHTML()           // Accept: text/html
-c.WantsXML()            // Accept: application/xml
+c.WantsJSON()           // prefers JSON: Accept ranks it first, or an XHR accepting */*
+c.WantsHTML()           // accepts text/html
+c.WantsXML()            // accepts application/xml
 ```
+
+`WantsJSON` asks what the client prefers, not what it would accept. A browser
+accepts anything, ending its `Accept` with `*/*;q=0.8`, so it does not want
+JSON. A signed-out browser is redirected to the login page, while an API
+client gets a 401.
 
 ## Reading State
 
