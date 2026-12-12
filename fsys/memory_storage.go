@@ -80,6 +80,18 @@ func (fs *MemoryStorage) Exists(path string) (bool, error) {
 	return exists, nil
 }
 
+// Size is the file's size in bytes.
+func (fs *MemoryStorage) Size(path string) (int64, error) {
+	fs.mu.RLock()
+	defer fs.mu.RUnlock()
+
+	file, exists := fs.files[path]
+	if !exists {
+		return 0, os.ErrNotExist
+	}
+	return int64(file.Content.Len()), nil
+}
+
 // Rename renames a file in memory.
 func (fs *MemoryStorage) Rename(oldPath, newPath string) error {
 	fs.mu.Lock()

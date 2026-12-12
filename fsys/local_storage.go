@@ -162,6 +162,19 @@ func (ls *LocalStorage) Exists(path string) (bool, error) {
 	return true, err
 }
 
+// Size is the file's size in bytes, from a stat.
+func (ls *LocalStorage) Size(path string) (int64, error) {
+	fullPath, err := ls.resolvePath(path)
+	if err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 func (ls *LocalStorage) Rename(oldPath, newPath string) error {
 	oldFullPath, err := ls.resolvePath(oldPath)
 	if err != nil {

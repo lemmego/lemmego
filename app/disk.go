@@ -77,3 +77,25 @@ type Disk interface {
 type FileSystem interface {
 	Disk(name ...string) (Disk, error)
 }
+
+// Sizer is a Disk that can report a file's size without reading it: a stat
+// on local disk, a HEAD request on S3. Every fsys driver is one. It is a
+// separate interface rather than a Disk method so a Disk written elsewhere
+// keeps compiling.
+type Sizer interface {
+	Size(path string) (int64, error)
+}
+
+// FileSize is the size of the file at path in bytes, asked of the disk when it
+// is a Sizer and counted by reading the file otherwise.
+func FileSize(disk Disk, path string) (int64, error) {
+	if sizer, ok := disk.(Sizer); ok {
+		return sizer.Size(path)
+	}
+	file, err := disk.Read(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	return io.Copy(io.Discard, file)
+}

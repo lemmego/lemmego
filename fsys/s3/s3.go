@@ -108,6 +108,18 @@ func (s3s *S3Storage) Delete(path string) error {
 	return nil
 }
 
+// Size is the object's size in bytes, from a HEAD request.
+func (s3s *S3Storage) Size(path string) (int64, error) {
+	output, err := s3s.S3Client.HeadObject(&s3.HeadObjectInput{
+		Bucket: aws.String(s3s.BucketName),
+		Key:    aws.String(path),
+	})
+	if err != nil {
+		return 0, err
+	}
+	return aws.Int64Value(output.ContentLength), nil
+}
+
 // Exists checks if the file exists at the specified path in S3 storage.
 func (s3s *S3Storage) Exists(path string) (bool, error) {
 	// Specify the bucket name and object key

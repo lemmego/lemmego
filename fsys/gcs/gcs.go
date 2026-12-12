@@ -84,6 +84,15 @@ func (gcs *GCSStorage) Exists(path string) (bool, error) {
 	return true, nil
 }
 
+// Size is the object's size in bytes, from its attributes.
+func (gcs *GCSStorage) Size(path string) (int64, error) {
+	attrs, err := gcs.Client.Bucket(gcs.BucketName).Object(path).Attrs(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	return attrs.Size, nil
+}
+
 func (gcs *GCSStorage) Rename(oldPath, newPath string) error {
 	if err := gcs.Copy(oldPath, newPath); err != nil {
 		return err
