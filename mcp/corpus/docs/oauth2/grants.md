@@ -3,7 +3,7 @@ title: Grants
 type: docs
 prev: docs/oauth2/clients
 next: docs/oauth2/protecting-routes
-weight: 144
+weight: 154
 sidebar:
   open: true
 ---

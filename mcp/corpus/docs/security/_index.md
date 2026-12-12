@@ -18,6 +18,7 @@ a scaffolded project; read it when a form starts returning 419.
 {{< card link="authentication" title="Authentication" subtitle="Session & JWT auth with middleware" >}}
 {{< card link="current-user" title="The Current User" subtitle="One type on every authenticated path" >}}
 {{< card link="csrf" title="CSRF Protection" subtitle="Cross-site request forgery prevention" >}}
+{{< card link="signed-urls" title="Signed URLs" subtitle="Links that expire and cannot be altered" >}}
 {{< card link="encryption" title="Encryption" subtitle="AES-256-GCM encryption" >}}
 {{< card link="/docs/oauth2" title="OAuth2 Server" subtitle="Issue and revoke tokens for third-party apps" >}}
 {{< card link="/docs/rbac" title="Roles and Permissions" subtitle="Database-backed roles, checked through authz" >}}

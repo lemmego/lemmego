@@ -3,7 +3,7 @@ title: AI Agents (MCP)
 type: docs
 prev: docs/deployment/
 next: docs/prompting
-weight: 153
+weight: 163
 sidebar:
   open: true
 ---
@@ -37,6 +37,12 @@ instructions:
 
 The rest supply context about your running application.
 
+If a `go.work` supplies a module — you are working against a local checkout
+of the framework — `module-api` shows that checkout's API, which is what your
+project builds against, and says so: its version reads as the workspace plus
+the version your `go.mod` pins, so you can tell when the two may differ.
+`list-modules` reports the version the same way.
+
 `list-modules` covers the question the other two cannot. `module-api` runs
 inside your project, so a module you have not added answers `no required
 module provides package …` — which reads as "there is no such thing". An agent
@@ -54,7 +60,7 @@ published module that already does it.
 | `list-modules` | Every published module, what it is for, and how to add the ones this project lacks |
 | `app-info` | Go version, environment, live database dialect, the driver chosen for each subsystem, every lemmego module and its resolved version |
 | `config` | Resolved configuration, **secrets withheld**; one key or the whole tree |
-| `list-routes` | Every registered route with method, resolved path, handler and middleware counts; filterable by method or path |
+| `list-routes` | Every registered route with method, resolved path, handler and middleware counts, and the package-qualified function that serves it, so you can go from a URL straight to its code; filterable by method or path. Routes mounted with `Handle` or `HandleFunc` are not listed |
 | `absolute-url` | A path turned absolute against the configured `APP_URL` |
 | `database-connections` | Which database is actually connected, the DSN with credentials withheld, live pool statistics |
 | `database-schema` | Live tables, or one table's columns with types, nullability and defaults |

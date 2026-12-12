@@ -3,7 +3,7 @@ title: Appendix
 type: docs
 prev: docs/architecture/
 next: docs/appendix/upgrading
-weight: 161
+weight: 171
 sidebar:
   open: true
 ---
@@ -19,6 +19,7 @@ sidebar:
 | `APP_ENV` | `development` | Environment (`production`, `development`) |
 | `APP_DEBUG` | `false` | Enable debug mode |
 | `APP_PORT` | `1490` | HTTP server port |
+| `APP_HOST` | *(all interfaces)* | HTTP server bind host |
 | `APP_URL` | `http://localhost:1490` | Application URL |
 | `APP_KEY` | — | 32-byte base64 encryption key |
 
@@ -69,46 +70,22 @@ sidebar:
 
 ## Package Summary
 
-| Module | Path | Description |
-|--------|------|-------------|
-| `api` | `lemmego.org` | Core framework |
-| `auth` | `lemmego.org/auth` | Authentication |
-| `cli` | `lemmego.org/cli` | CLI tool |
-| `fsys` | `lemmego.org/fsys` | File system abstraction |
-| `gpa` | `lemmego.org/gpa` | Go Persistence API |
-| `gpagorm` | `lemmego.org/gpa/adapters/gorm` | GORM provider |
-| `gpabun` | `lemmego.org/gpa/adapters/bun` | Bun provider |
-| `gpamongo` | `lemmego.org/gpa/adapters/mongo` | MongoDB provider |
-| `gparedis` | `lemmego.org/gpa/adapters/redis` | Redis provider |
-| `orm` | `lemmego.org/orm` | Built-in SQL ORM |
-| `gpaorm` | `lemmego.org/gpa/adapters/orm` | GPA provider backed by the built-in ORM |
-| `ormconnector` | `lemmego.org/connectors/orm` | ORM app provider |
-| `gormconnector` | `lemmego.org/connectors/gorm` | GORM app provider |
-| `bunconnector` | `lemmego.org/connectors/bun` | Bun app provider |
-| `inertia` | `lemmego.org/inertia` | Inertia.js adapter |
-| `templ` | `lemmego.org/templ` | Templ bridge |
-| `migration` | `lemmego.org/migration` | Database migrations |
+All packages below are published together from the `lemmego.org` Go module.
+They keep separate import paths so applications can depend on the APIs they
+use.
 
-## Module Dependencies
+| Area | Import paths |
+| --- | --- |
+| Core | `lemmego.org/...`, `lemmego.org/apptest`, `lemmego.org/cli` |
+| Identity | `lemmego.org/auth`, `lemmego.org/authz`, `lemmego.org/oauth2`, `lemmego.org/rbac`, `lemmego.org/tenancy`, `lemmego.org/modules` |
+| Persistence | `lemmego.org/orm`, `lemmego.org/migration`, `lemmego.org/gpa`, `lemmego.org/gpa/adapters/{bun,gorm,mongo,orm,redis}`, `lemmego.org/connectors/{bun,gorm,orm}` |
+| Application | `lemmego.org/ai`, `lemmego.org/broadcast`, `lemmego.org/cache`, `lemmego.org/fsys`, `lemmego.org/i18n`, `lemmego.org/mail`, `lemmego.org/media`, `lemmego.org/notify`, `lemmego.org/pay`, `lemmego.org/ratelimit`, `lemmego.org/search`, `lemmego.org/seo` |
+| Jobs | `lemmego.org/tasker`, `lemmego.org/tasker/queue` |
+| Frontend and operations | `lemmego.org/inertia`, `lemmego.org/templ`, `lemmego.org/log`, `lemmego.org/observe`, `lemmego.org/mcp` |
 
-```
-api → fsys, migration
-gpa → (standalone)
-gpagorm → gpa, GORM
-gpabun → gpa, Bun
-gpamongo → gpa, MongoDB driver
-gparedis → gpa, go-redis
-orm → (standalone, database/sql only)
-gpaorm → gpa, orm
-ormconnector → api, gpa, orm, gpaorm
-gormconnector → api, gpa, gpagorm
-bunconnector → api, gpa, gpabun
-inertia → api, gonertia
-templ → api, a-h/templ
-auth → api
-cli → (standalone, embeds scaffold templates)
-lemmego → api, gpa, orm, gparedis, inertia, auth, ormconnector, migration, queue
-```
+The module has one version tag. Go's package dependency analysis keeps unused
+framework code out of a built application; sharing a module does not by itself
+link every package into the binary.
 
 ## Next steps
 

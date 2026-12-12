@@ -58,9 +58,10 @@ came for.
 
 - **[Security](/docs/security/)** — authentication, the current user, CSRF,
   sessions, authorization and rate limiting.
-- **[Modules](/docs/cache/)** — cache, queue, mail, notifications, realtime,
-  file storage, media, search, SEO and payments. Each is a separate Go module
-  you add only if you want it.
+- **[Framework packages](/docs/cache/)** — cache, queue, mail, notifications,
+  realtime, file storage, media, search, SEO, payments and AI text generation.
+  They share one Go module and release, while Go compiles only the packages
+  your application uses.
 - **[OAuth2 server](/docs/oauth2/)** — issue tokens to your own clients.
 - **[Tooling and shipping](/docs/cli/)** — the CLI, the test harness,
   deployment, and the MCP server that lets an AI agent read your application's

@@ -2,16 +2,15 @@
 title: Payments
 type: docs
 prev: docs/seo/
-next: docs/localization/
+next: docs/ai/
 weight: 134
 sidebar:
   open: true
 ---
 
-`lemmego/pay` handles checkout and subscription state: one checkout call, one
-signed webhook, and an optional reader for verified revenue. It ships Stripe
-and Paddle drivers over `net/http` with no SDK. Stripe returns a hosted
-checkout URL; Paddle returns a handoff for Paddle.js.
+`lemmego/pay` handles subscription billing: one hosted checkout, one signed
+webhook, and an optional reader for verified revenue. It ships a Stripe driver
+over `net/http` with no SDK.
 
 ```go
 &pay.Provider{
@@ -31,7 +30,11 @@ r.Post("/webhooks/stripe", pay.WebhookHandler())
 go get lemmego.org/pay
 ```
 
-## Gateways
+## Choose a gateway
+
+The Stripe and Paddle adapters implement the same billing interface. Stripe
+returns a hosted checkout URL. Paddle returns the client-side data your page
+passes to Paddle.js:
 
 ```go
 import "lemmego.org/pay/paddle"
@@ -43,32 +46,55 @@ gateway := paddle.New(paddle.Config{
 })
 ```
 
-Paddle uses catalog prices for recurring and one-time purchases, and its
-`Checkout` returns a `ClientCheckout` payload for Paddle.js where Stripe
-returns a URL. Set `CheckoutRequest.Quantity` for a multi-unit purchase;
-omitted, it is one. Paddle trials are configured on the price, and Paddle has
-no per-checkout cancel URL or idempotency key, so a request for any of those
-returns `pay.ErrUnsupported` rather than quietly ignoring it.
+Use Paddle catalog prices for recurring and one-time purchases. Configure
+trials on the price. Paddle does not accept per-checkout cancel URLs or
+idempotency keys; requests that set those options return `pay.ErrUnsupported`
+instead of silently ignoring them. The Paddle customer portal uses its
+configured exit destination.
 
-## Changing a subscription price
+The shared `pay.WebhookHandler` reads the signature supplied by the gateway.
+Paddle returns HTTP 200 for an invalid signature after recording a warning,
+because Paddle retries non-2xx responses; storage failures still return 500 so
+Paddle can retry them.
 
-Price changes are an optional gateway capability, not part of `pay.Gateway`,
-so a processor that cannot change a subscription safely does not claim to.
-Stripe and Paddle implement it:
+### Reading the Paddle catalogue
+
+Your pricing page needs the product's name and its prices. Rather than copy
+them into your code, where they will drift from what Paddle charges, read
+them from Paddle with `Product` and `ProductPrices`:
 
 ```go
-err := billing.ChangeSubscriptionPrice(ctx, pay.SubscriptionPriceChange{
-    SubscriptionID: subscription.ID,
-    CurrentPriceID: subscription.PriceID,
-    TargetPriceID:  targetPrice.ID,
-    BillingMode:    pay.ChangeProratedImmediately,
-})
+product, err := gateway.Product(ctx, "pro_01h...")
+if err != nil {
+    return err
+}
+prices, err := gateway.ProductPrices(ctx, product.ID)
+if err != nil {
+    return err
+}
+for _, price := range prices {
+    if price.Status != "active" {
+        continue
+    }
+    money := pay.Money{Amount: price.Amount, Currency: price.Currency}
+    fmt.Printf("%s: %d %s per %s\n", price.Name, money.Major(), price.Currency, price.Interval)
+}
 ```
 
-`CurrentPriceID` is required as a stale-state check. Use
-`pay.ChangeWithoutBilling` for a trial change that must not charge yet, and
-handle `pay.ErrUnsupported`. A successful response does not change the local
-plan: entitlements still follow the signed subscription webhook.
+`ProductPrices` follows Paddle's pagination for you and returns every price
+Paddle lists for the product. Check `Status` if you only want the ones a
+customer can buy.
+
+Each `CatalogPrice` gives you:
+
+- `Amount` in the currency's smallest unit, as an integer — see
+  [Money](#money) before you display it.
+- `Currency` in lowercase, such as `usd`.
+- `Interval` — `month`, `year` and so on, or empty for a one-time price.
+
+An empty product id is refused before any request is sent, and a failed
+request to Paddle is returned as an error. Both calls go to Paddle every time, so cache
+the result if a busy page renders it.
 
 ## Three rules to build on
 
@@ -81,8 +107,8 @@ person can close the tab, the redirect can be lost, and the URL can be visited
 again tomorrow by anyone who remembers it. The webhook is signed, retried
 until acknowledged, and is the only thing `Handle` will write from.
 
-**2. Expect every delivery more than once, and out of order.** Gateways retry
-until they get a 2xx and promise no ordering. So `Store.Seen` deduplicates on
+**2. Expect every delivery more than once, and out of order.** Stripe retries
+until it gets a 2xx and promises no ordering. So `Store.Seen` deduplicates on
 the event id, and `Store.Apply` must let an older event lose to a newer one
 **as a condition on the write, not a read followed by a write** — a
 read-then-write guard has a window exactly wide enough to lose the newer
@@ -179,13 +205,13 @@ a webhook grants access forever.
 | Verified and applied | 200 | |
 | Already seen | 200 | A retry must do nothing, and must not be retried again |
 | Event this app ignores | 200 | Acknowledged, not an error |
-| Bad signature | **400 for Stripe; 200 for Paddle** | Paddle retries every non-2xx, and a bad signature cannot recover on retry |
-| Store failed | **500** | So the gateway retries. Never acknowledge a write that did not happen |
+| Bad signature | **400** | Not 500 — nothing to retry |
+| Store failed | **500** | So Stripe retries. Never acknowledge a write that did not happen |
 | Test-mode event in live mode | refused | A free subscription otherwise |
 
 Exempt the route from CSRF, and write the reason next to the exemption — the
-request is signed, which is a stronger check than a CSRF token, and a payment
-provider cannot send one.
+request is signed, which is a stronger check than a CSRF token, and Stripe
+cannot send one.
 
 ## Implementing `Store`
 
@@ -265,7 +291,7 @@ would have been sent.
 
 No refunds, invoices, metered usage, tax, one-off charges, or a cancel flow of
 its own — the gateway's hosted pages cover those, and wrapping them here would
-make the interface shaped like one processor.
+make the interface Stripe-shaped.
 
 {{< callout type="info" >}}
 **Read prices from the gateway rather than mirroring them in environment

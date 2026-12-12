@@ -412,7 +412,14 @@ Two modes are available:
 
 ### Basic (default)
 
-Auto-detected from Vite hot file (development) or manifest file (production). A `@vite` template function is shared automatically.
+Auto-detected from Vite hot file (development) or manifest file (production).
+Your root template gets these functions without any setup:
+
+| Function | Emits |
+|---|---|
+| `{{viteTags "resources/js/app.tsx"}}` | The `<script>` or `<link>` tags for an entry, from the dev server or the build manifest |
+| `{{ viteReactRefresh }}` | The React refresh preamble — see [Vite](/docs/frontend/vite#react-fast-refresh) |
+| `{{ vite "resources/js/app.tsx" }}` | Just the URL of an entry |
 
 ### Full Integration
 
@@ -430,6 +437,132 @@ Enable with preloading and CSP support:
 ```
 
 Vite options: `WithEntryPoints`, `WithBuildManifest`, `WithHotFile`, `WithHotReloadPort`, `WithBuildDir`, `WithAggressivePreload`, `WithWaterfallPreload`, `WithIntegrity`, `WithoutPreloading`.
+
+## Inertia DevTools
+
+[Inertia DevTools](https://inertiajs.com/docs/devtools) is a browser
+extension that adds a panel to your browser's developer tools. For every
+Inertia visit it shows what the browser saw next to what your server did: the
+props a page received, how long the request took, and which Go function
+answered it.
+
+Lemmego implements the server side of the extension's protocol, so there is
+nothing to install or register on the server — the Inertia provider records
+requests for you in development. On the client, you need `@inertiajs/*` 3.6 or
+newer; its `dev` option defaults to Vite's development mode, so with a current
+client the panel works as soon as you run `lemmego dev`. If your project has
+an older client installed, update it:
+
+```shell
+pnpm update @inertiajs/core @inertiajs/react   # or @inertiajs/vue3
+```
+
+### What an entry shows
+
+Each recorded request becomes an **entry**. An entry holds:
+
+- the request type — `initial`, `navigate`, `partial`, `deferred`, `poll`,
+  `prefetch`, `precognition`, or `http` for a plain request — and its timing;
+- the request and response headers and bodies;
+- the page's props and their values, with shared, deferred, merge, once and
+  scroll props marked;
+- the matched route and the function that handles it;
+- the component's source file, so the extension can open it in your editor.
+
+Follow-up requests — partial reloads, deferred props and polls — are grouped
+under the visit that started them.
+
+### Turning it on or off
+
+With nothing configured, recording is on in every environment except
+`production` and `test`, as read from `app.env`. Set
+`INERTIA_DEVTOOLS_ENABLED` to `true` or `false` to force it either way:
+
+```shell
+INERTIA_DEVTOOLS_ENABLED=false
+```
+
+You can also set it in code, which takes precedence over the variable.
+`DevToolsOptions` lets you skip paths you don't want recorded, too:
+
+```go
+import (
+    "lemmego.org/app"
+    "lemmego.org/inertia"
+)
+
+func LoadProviders() []app.Provider {
+    on := true
+    return []app.Provider{
+        &inertia.Provider{
+            DevTools: inertia.DevToolsOptions{
+                Enabled: &on,
+                Except:  []string{"/health", "/webhooks/*"},
+            },
+        },
+    }
+}
+```
+
+A trailing `*` in `Except` matches a path prefix. The DevTools endpoints
+themselves are never recorded, and neither are the browser's requests for
+images, stylesheets and other assets.
+
+### Reading entries outside development
+
+The extension reads entries from two endpoints:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /_inertia/devtools/entries/{id}` | One entry, or `404` |
+| `GET /_inertia/devtools/entries` | Entry summaries, newest first. Filter with `component`, `type` and `exclude` (comma-separated request types); page with `offset` and `limit` |
+
+In development, anyone who can reach your application can read them. In any
+other environment they answer `403` unless `Authorize` returns true — and with
+no `Authorize`, they refuse everybody. If you turn recording on in a shared
+staging environment, decide who may read it:
+
+```go
+&inertia.Provider{
+    DevTools: inertia.DevToolsOptions{
+        Enabled: &on,
+        Authorize: func(c app.Context) bool {
+            return isStaff(c) // your own check on the signed-in user
+        },
+    },
+}
+```
+
+### Redaction
+
+An entry holds request headers and props, so sensitive values are replaced
+with `[REDACTED]` before it is stored. By default that covers the keys
+`password`, `password_confirmation`, `current_password`, `token`, `_token`,
+`access_token`, `refresh_token`, `secret`, `client_secret` and `api_key` in
+props, bodies and query strings, and the headers `Cookie`, `Set-Cookie`,
+`Authorization`, `Proxy-Authorization`, `X-XSRF-TOKEN` and `X-CSRF-TOKEN`.
+
+`RedactKeys` and `RedactHeaders` replace those lists rather than adding to
+them, so include the defaults you still want:
+
+```go
+inertia.DevToolsOptions{
+    RedactKeys: []string{"password", "token", "_token", "secret", "ssn"},
+}
+```
+
+Keys and headers are compared without regard to case.
+
+### Storage and limits
+
+Entries are kept in memory, in the process that served the request: 100 per
+browser tab, for 24 hours. Change those with `Limit` and `TTL`. A restart
+clears them, and if you run several instances behind a load balancer, each one
+holds only the entries for the requests it served.
+
+To add the discovery script before `</body>`, recording holds back the first
+HTML page of a visit until it is complete. Inertia JSON responses, API
+responses and streamed responses are sent as they are written.
 
 ## Testing
 

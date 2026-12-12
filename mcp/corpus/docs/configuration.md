@@ -42,6 +42,7 @@ import "lemmego.org/config"
 func init() {
     config.Set("app", config.M{
         "name":  config.MustEnv("APP_NAME", "Lemmego"),
+        "host":  config.MustEnv("APP_HOST", ""),
         "port":  config.MustEnv("APP_PORT", 1490),
         "env":   config.MustEnv("APP_ENV", "development"),
         "debug": config.MustEnv("APP_DEBUG", false),
@@ -103,6 +104,7 @@ A generated project includes these configuration files:
 | Config Key | Env Variable | Default | Description |
 |-----------|-------------|---------|-------------|
 | `app.name` | `APP_NAME` | `Lemmego` | Application display name |
+| `app.host` | `APP_HOST` | *(all interfaces)* | HTTP server bind host |
 | `app.port` | `APP_PORT` | `1490` | HTTP server port |
 | `app.env` | `APP_ENV` | `development` | Environment (`production`, `development`) |
 | `app.debug` | `APP_DEBUG` | `false` | Enable debug mode |

@@ -105,19 +105,10 @@ that file with `go.mod` and `go.sum`. Remove a plugin with:
 lemmego plugin remove inventory-sync
 ```
 
-By default, `plugin add` uses your configured Go module proxy and VCS settings,
-so private plugins work when you configure `GOPRIVATE` and your usual VCS
-credentials. Go's checksum verification remains enabled.
-
-To require Marketplace approval and verify the published artifact hashes, opt
-in explicitly:
-
-```sh
-lemmego plugin add github.com/example/inventory-sync@v1.2.0 --source marketplace
-```
-
-Use `--marketplace` with this source to select a local or self-hosted Marketplace
-endpoint. Publishing a plugin to the Marketplace remains optional.
+For Marketplace releases, `plugin add` first checks that the exact module and
+version are approved and published. It then resolves the plugin from the
+Marketplace Go module proxy and uses the configured Go proxy chain for ordinary
+dependencies.
 
 ## Link a local module
 

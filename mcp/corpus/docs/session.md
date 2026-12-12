@@ -3,7 +3,7 @@ title: Session
 type: docs
 prev: docs/security/encryption
 next: docs/authz/
-weight: 105
+weight: 106
 sidebar:
   open: true
 ---

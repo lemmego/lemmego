@@ -2,8 +2,8 @@
 title: Tokens and keys
 type: docs
 prev: docs/oauth2/consent-screen
-next: docs/cli/
-weight: 147
+next: docs/oauth2/third-party-apis
+weight: 157
 sidebar:
   open: true
 ---

@@ -23,8 +23,8 @@ what a provider is.
 {{< card link="application-bootstrap" title="Application Bootstrap" subtitle="The app lifecycle and bootstrapping pipeline" >}}
 {{< card link="service-container" title="Service Container" subtitle="Service registration and resolution" >}}
 {{< card link="provider-plugin-system" title="Provider & Plugin System" subtitle="Extending the framework through providers" >}}
-{{< card link="plugins" title="Building Lemmego Plugins" subtitle="Create, link, add, and publish reusable Go modules" >}}
-{{< card link="tenant-feature-modules" title="Tenant Feature Modules" subtitle="Build optional features that tenants can enable" >}}
+{{< card link="plugins" title="Building Plugins" subtitle="Scaffold and link Go module extensions" >}}
+{{< card link="tenant-feature-modules" title="Tenant Feature Modules" subtitle="Compose tenant features from build-time modules" >}}
 {{< card link="dependency-injection" title="Dependency Injection" subtitle="Type-safe DI with three lifetimes" >}}
 {{< card link="event-system" title="Event System" subtitle="Lifecycle events and pub/sub communication" >}}
 {{< /cards >}}

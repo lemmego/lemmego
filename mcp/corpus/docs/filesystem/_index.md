@@ -118,6 +118,42 @@ url, _ := disk.GetUrl("uploads/report.pdf")
 disk.Upload(file, header, "avatars")
 ```
 
+## Getting a file's size
+
+When you need a file's size — to show it next to a download link, or to
+refuse an export that is too large to email — call `app.FileSize` with the
+disk and the path:
+
+```go
+disk, err := a.FileSystem().Disk("s3")
+if err != nil {
+    return err
+}
+size, err := app.FileSize(disk, "exports/2026-12.csv.gz")
+if err != nil {
+    return err // os.ErrNotExist, or the driver's own error
+}
+```
+
+You don't have to read the file to get its size. Every built-in driver
+answers from metadata:
+
+| Driver | How the size is found |
+|---|---|
+| `local` | a stat of the file |
+| `memory` | the length of the stored bytes |
+| `s3` | a `HEAD` request for the object |
+| `gcs` | the object's attributes |
+
+A disk that reports its size this way satisfies `app.Sizer`, an interface
+with one method, `Size(path string) (int64, error)`. If you wrote your own
+disk and it has no such method, `app.FileSize` still works: it reads the
+file through `Read` and counts the bytes, which costs a full download on a
+remote disk. Add a `Size` method to your disk to avoid that.
+
+A missing file is an error, not a size of zero, so check the error before you
+show the number.
+
 ## Configuration
 
 Configuration is set in `internal/configs/filesystems.go`:

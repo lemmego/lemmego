@@ -1,9 +1,9 @@
 ---
 title: "CLI & Generators"
 type: docs
-prev: docs/oauth2/tokens-and-keys
+prev: docs/oauth2/third-party-apis
 next: docs/testing/
-weight: 150
+weight: 160
 sidebar:
   open: true
 ---
@@ -18,8 +18,8 @@ Everything here runs from inside your project directory.
 ## Installation
 
 ```shell
-# Via installer
-curl -fsSL https://get.lemmego.org | sudo sh
+# Via installer (offers to install missing Go, Node.js and Air)
+curl -fsSL https://get.lemmego.org | sh
 
 # Via Go — installs a binary called `cmd`; rename it to `lemmego`
 go install lemmego.org/cli/cmd@latest
@@ -30,6 +30,8 @@ Verify:
 ```shell
 lemmego --version
 ```
+
+To move to a newer release later, run [`lemmego upgrade`](#lemmego-upgrade).
 
 ## Project Scaffolding
 
@@ -165,6 +167,16 @@ Runs the application via `go run ./cmd/app`.
 
 Starts the development server with hot reload. Orchestrates up to five parallel processes:
 
+```shell
+lemmego dev [--host address] [--port number]
+```
+
+`--host` and `--port` override the app server's bind address for this run.
+For example, `lemmego dev --host 0.0.0.0 --port 8080` makes the app reachable
+from other devices on the local network. If omitted, the app uses `APP_HOST`
+and `APP_PORT` from its environment; generated projects default to all
+interfaces on port `1490`.
+
 1. **the Inertia renderer** — `node bootstrap/ssr/ssr.js` on `:13714` (if that bundle exists)
 2. **vite dev** — Frontend dev server (if `package.json` exists)
 3. **sqld** — a [libSQL](/docs/database/libsql/) server, when `DB_DRIVER=libsql`, `DB_URL` points at your own machine and nothing is answering there yet
@@ -219,25 +231,16 @@ lemmego mcp:install --no-skills      # skip a part
 
 All `gen` subcommands support `-i` / `--interactive` for field-by-field configuration via TUI forms.
 
-### `lemmego gen handler <name>`
+### `lemmego gen handlers <name>`
 
 Generates CRUD handler stubs in `internal/handlers/`.
 
 Creates 7 handler methods: `Index`, `Create`, `Show`, `Store`, `Edit`, `Update`, `Delete`.
 
 ```shell
-lemmego g handler task
+lemmego g handlers Task
 # Creates: internal/handlers/task_handlers.go
 ```
-
-Pass `--dir` to write into a nested package below the configured handler directory:
-
-```shell
-lemmego g handler task --dir admin/accounts
-# Creates: internal/handlers/admin/accounts/task_handlers.go (package accounts)
-```
-
-`lemmego gen invoke <name>` takes the same `--dir` flag. Nested package directories must use lowercase letters and digits, and each generated file declares the last directory segment as its package.
 
 ### `lemmego gen model <name>`
 
@@ -248,26 +251,9 @@ lemmego g model Product
 # Creates: internal/models/product.go
 ```
 
-The `--dir` flag writes under a nested model package, for example `lemmego g model invoice --dir billing`.
-
 Supports field types: `int`, `uint`, `int64`, `uint64`, `float64`, `string`, `bool`, `time.Time`.
 
 Supports relation types (via `-i`): one-to-one, one-to-many, many-to-one, many-to-many.
-
-`lemmego gen input <name>` and `lemmego gen ai-agent <name>` also accept `--dir` relative to their configured Go package directories. The form generator does not use `--dir`, since its output is a frontend view rather than a Go package.
-
-### `lemmego gen command <name>` and `lemmego gen service <name>`
-
-Generate an application command or service in the configured `internal/commands/` and `internal/services/` directories. Both accept nested packages with `--dir`:
-
-```shell
-lemmego g command sync_records --dir admin
-# Creates: internal/commands/admin/sync_records.go
-lemmego g service publish_invoice --dir billing/reports
-# Creates: internal/services/billing/reports/publish_invoice_service.go
-```
-
-Register generated commands in `bootstrap.LoadCommands()`. A generated migration stays at the configured migration root: migration registration relies on package initialization, so a nested package would need explicit importing.
 
 ### `lemmego gen migration <name>`
 
@@ -307,6 +293,47 @@ lemmego g form UserForm -f templ    # Templ flavor
 Form field types: text, textarea, integer, decimal, boolean, radio, checkbox, dropdown, date, time, datetime, file.
 
 ## Maintenance
+
+### `lemmego upgrade`
+
+Replaces the `lemmego` binary you ran with a released one — the latest, or the
+version you name. `lemmego update` does the same.
+
+```shell
+lemmego upgrade                    # the latest release
+lemmego upgrade --version v0.3.9   # a specific release; 0.3.9 works too
+lemmego upgrade --force            # reinstall the version you already have
+```
+
+If you already have the version you asked for, it says so and changes
+nothing, unless you pass `--force`. Older releases can be installed the same
+way, so `--version` is also how you roll back.
+
+Before anything is replaced, the download is checked against the `.md5`
+checksum published with the release, and the new binary is run once with
+`--version`. A binary that fails either check — a corrupted download, or one
+built for another platform — is discarded and the one you have stays in
+place. A release with no published checksum is refused. On macOS and Linux
+the swap is a single rename, so an interrupted upgrade cannot leave you
+without a working `lemmego`.
+
+`lemmego upgrade` replaces the CLI only. Each project pins the framework in its
+own `go.mod`; update that with `go get lemmego.org@<version>`.
+
+If the directory holding the binary isn't writable by you, such as
+`/usr/local/bin`, the command stops and says so. Run it with the permissions
+that directory needs:
+
+```shell
+sudo lemmego upgrade
+```
+
+If `lemmego upgrade` is an unknown command, re-run the installer once to get a
+CLI that has it:
+
+```shell
+curl -fsSL https://get.lemmego.org | sh
+```
 
 ### `lemmego cache-clean`
 

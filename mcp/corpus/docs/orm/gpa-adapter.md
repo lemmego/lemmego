@@ -10,7 +10,7 @@ sidebar:
 
 ## Running GPA code on the ORM
 
-[`gpaorm`](https://lemmego.org/gpa/adapters/orm) implements the [GPA](/docs/database/) persistence contracts on top of the ORM, so an application written against `gpa.Repository[T]` runs on it without changes.
+[`gpaorm`](https://pkg.go.dev/lemmego.org/gpa/adapters/orm) implements the [GPA](/docs/database/) persistence contracts on top of the ORM, so an application written against `gpa.Repository[T]` runs on it without changes.
 
 The dependency direction is one way — `gpaorm` imports the ORM, never the reverse. The ORM itself has no knowledge of GPA.
 

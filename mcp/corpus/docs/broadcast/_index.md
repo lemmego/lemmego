@@ -48,6 +48,41 @@ useBroadcast(`private-user.${viewer.id}`, {
 }, { onResync: refetchUnread });
 ```
 
+### Showing whether the connection is live
+
+Sometimes you'll want a "live" dot, or a banner while the page is
+reconnecting. `useBroadcastState` gives any component the state of the tab's
+shared connection — `"connecting"`, `"open"` or `"closed"` — and re-renders
+it when that changes:
+
+```tsx
+import { useBroadcastState } from "@/lib/useBroadcast";
+
+function LiveBadge() {
+    const state = useBroadcastState();
+    return <span className={state === "open" ? "live" : "offline"}>{state}</span>;
+}
+```
+
+In Vue the composable of the same name returns a `Ref<ConnectionState>`, so
+read `state.value` in script and `state` in the template.
+
+It reports the connection, not one channel, and it is `"closed"` until some
+component's `useBroadcast` opens the connection. Pass the same `prefix` or
+`transport` options you gave `useBroadcast` if you overrode them there, so
+both name the same connection.
+
+Use it rather than the `onStateChange` option. Every component that calls
+`useBroadcastState` hears the state, but `onStateChange` only reaches the
+component whose `useBroadcast` happened to open the shared connection.
+
+{{< callout type="info" >}}
+`lemmego new` copies the client into `resources/js/lib/`. If your copy of
+`useBroadcast.ts` does not export `useBroadcastState`, replace it with
+`broadcast/client/useBroadcast.ts` (React) or `useBroadcastVue.ts` (Vue) from
+the `lemmego.org` module, and `broadcast.ts` beside it.
+{{< /callout >}}
+
 ## Authorize a private channel
 
 Register a pattern with a callback that decides whether this request may
@@ -75,6 +110,19 @@ flaky network, and retries forever.
 Patterns match segment by segment. They are not regular expressions, so a
 pattern cannot accidentally match more than it names.
 
+A connection that is granted some of its channels opens with those, and the
+rest are reported to the client as refused. These are the statuses a
+connection gets when it is not opened at all:
+
+| Status | When |
+|---|---|
+| `400` | the connection names no channel (`broadcast.ErrNoChannels`) |
+| `401` | every channel was refused, and a callback returned `broadcast.ErrUnauthenticated` |
+| `403` | the `Origin` is not allowed, or every channel was refused |
+| `429`, with `Retry-After: 5` | too many channels on one connection, or the process is at its connection limit |
+| `503`, with `Retry-After: 1` | the application is shutting down |
+| `500` | a callback returned any other error, such as a failed database read |
+
 ## Choosing a transport
 
 | | `sse` | `ws` |
@@ -91,17 +139,6 @@ dependency, and the browser's own reconnect handles most failures.
 **Use `ws`** when you serve HTTP/1.1 directly — a single binary with no proxy.
 Without HTTP/2 multiplexing, an event stream permanently occupies one of the
 browser's ~6 connections per origin, shared across every open tab.
-
-The browser picks the transport, once, where the application boots:
-
-```ts
-import { configureBroadcast } from "./lib/broadcast";
-
-configureBroadcast({ transport: "ws" });
-```
-
-Every `useBroadcast` after that uses it, and they share one connection. An
-option passed to a single call still wins, and gets a connection of its own.
 
 ## Origins
 

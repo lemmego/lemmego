@@ -3,7 +3,7 @@ title: CLI Prompting
 type: docs
 prev: docs/mcp
 next: docs/architecture/
-weight: 154
+weight: 164
 sidebar:
   open: true
 ---

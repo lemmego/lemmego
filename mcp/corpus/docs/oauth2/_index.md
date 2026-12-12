@@ -1,9 +1,9 @@
 ---
 title: OAuth2 Server
 type: docs
-prev: docs/ai/
+prev: docs/localization/
 next: docs/oauth2/installation
-weight: 140
+weight: 150
 sidebar:
   open: true
 ---
@@ -12,7 +12,8 @@ sidebar:
 **Most applications never need this.** It is for letting *other* people's
 applications call your API on your users' behalf. If you only want your own
 users to sign in, [Authentication](/docs/security/authentication) is the page
-you want.
+you want. If you want to call *someone else's* API for your users,
+[Calling third-party APIs](/docs/oauth2/third-party-apis) is.
 {{< /callout >}}
 
 **OAuth2** is how one application gets permission to use another on somebody's
@@ -28,9 +29,11 @@ server**: it issues and revokes the tokens other applications use to call your
 API, manages the clients that may ask for them, and runs the screen where a
 user approves or refuses.
 
-This is the server side — the equivalent of Laravel Passport. Signing your
-users *in* to somebody else's provider, "log in with GitHub", is the client
-side and is a different, much smaller thing this module does not do.
+This is the server side — the equivalent of Laravel Passport. If you want the
+opposite — your application calling somebody else's API, such as Jira, Slack
+or GitHub, on your users' behalf — that is the client side, and
+[Calling third-party APIs](/docs/oauth2/third-party-apis) covers it with the
+`oauth2/client` package.
 
 ```go
 // bootstrap/providers.go — below the database connector
@@ -46,6 +49,7 @@ side and is a different, much smaller thing this module does not do.
 {{< card link="protecting-routes" title="Protecting routes" subtitle="Bearer tokens and scopes" >}}
 {{< card link="consent-screen" title="Consent screen" subtitle="The default, and how to replace it" >}}
 {{< card link="tokens-and-keys" title="Tokens and keys" subtitle="JWTs, JWKS, rotation, revocation" >}}
+{{< card link="third-party-apis" title="Calling third-party APIs" subtitle="The client side: connect to Jira, Slack or GitHub for a user" >}}
 {{< /cards >}}
 
 ## What it supports

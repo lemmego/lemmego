@@ -120,6 +120,22 @@ func MyHandler(c app.Context) error {
     return c.StorageFile("uploads/report.pdf")
 }
 
+// Stream an opened file, including files from a named disk
+func MyHandler(c app.Context) error {
+    disk, err := c.App().FileSystem().Disk("private")
+    if err != nil {
+        return err
+    }
+    file, err := disk.Read("reports/report.pdf")
+    if err != nil {
+        return err
+    }
+    return c.StreamFile(file, "report.pdf", map[string][]string{
+        "Content-Type": {"application/pdf"},
+        "X-Content-Type-Options": {"nosniff"},
+    })
+}
+
 // Download a file with a custom filename
 func MyHandler(c app.Context) error {
     return c.Download("path/to/file.pdf", "report.pdf")

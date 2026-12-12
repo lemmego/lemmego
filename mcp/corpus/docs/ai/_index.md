@@ -1,171 +1,139 @@
 ---
-title: AI
+title: AI SDK
 type: docs
-prev: docs/localization/
-next: docs/oauth2/
-weight: 136
+prev: docs/payments/
+next: docs/ai/providers
+weight: 135
 sidebar:
   open: true
 ---
 
-`lemmego/ai` is provider-neutral text generation for Lemmego applications: one request type,
-one client, and a bounded tool loop. A model may only call the tools a request
-attaches, and every tool decodes and validates its own arguments before it
-runs.
+A **language model** is a service you send text to and get text back from:
+you describe a task — "summarise this feedback in one sentence" — and it
+writes the answer. Companies such as OpenAI, Anthropic, Google and DeepSeek
+run these models behind HTTP APIs, and each API is shaped differently. These
+pages call each of those services a **model provider**.
 
-```go
-import (
-    "lemmego.org/ai"
-    aiprovider "lemmego.org/ai/provider"
-)
+`lemmego.org/ai` is an SDK for building features on top of language models
+without writing against any one model provider's API. You describe a request
+in Lemmego types, and an **adapter** translates it for the model provider you
+chose. On top of that it gives you the pieces a real feature needs:
 
-client, err := aiprovider.Require(c.App())
-response, err := client.Generate(ctx, ai.Request{
-    Model:        "gpt-4o-mini",
-    Instructions: "Summarise the feedback in one sentence.",
-    Messages:     []ai.Message{{Role: ai.RoleUser, Content: body}},
-})
-```
+| You want to | Use | Page |
+|---|---|---|
+| Ask a model for text, a stream of text, or JSON | `Client.Generate`, `Client.Stream`, `Request.Output` | [Generating text](/docs/ai/generating-text) |
+| Let the model call your Go functions | `ai.NewTool`, `Client.Run` | [Tools](/docs/ai/tools) |
+| Pause before a tool runs until a person approves it | `ai.WithApprovalRequired`, `Client.Resume` | [Tools](/docs/ai/tools#tools-that-need-approval) |
+| Define a named assistant once and call it from anywhere | `ai.Agent`, `ai.Runtime` | [Agents](/docs/ai/agents) |
+| Keep a chat history per user | `Runtime.StartConversation`, `ai/sqlstore` | [Conversations](/docs/ai/conversations) |
+| Hand a subtask to another agent, or add domain instructions | `ai.NewSubagentTool`, `ai.Skill` | [Subagents and skills](/docs/ai/subagents-and-skills) |
+| Give a model the tools of an MCP server | `ai/mcp` | [MCP tools](/docs/ai/mcp-tools) |
+| Let a model read and write files in one folder | `ai/fsys` | [File tools](/docs/ai/file-tools) |
+| Search your own documents by meaning | `Client.Embed`, `ai.Retriever` | [Embeddings and retrieval](/docs/ai/retrieval) |
+| Generate images, speech, or a transcript | `Client.GenerateImage`, `Client.SynthesizeSpeech`, `Client.Transcribe` | [Images, audio and files](/docs/ai/media) |
+| Fall back to another model provider, or wrap every call | `ai.WithFallbacks`, `ai.WithMiddleware` | [Fallbacks, middleware and capabilities](/docs/ai/reliability) |
+| Run an agent in a queued job | `ai/tasker` | [Background jobs](/docs/ai/background-jobs) |
 
 ## Install
 
-```bash
+```sh
 go get lemmego.org/ai
 ```
 
-There is no default endpoint. Construct each provider yourself and register
-the set with `ai/provider`:
+The adapters live in their own packages — `ai/openai`, `ai/anthropic`,
+`ai/google` and `ai/deepseek` — and you import only the ones you use.
+
+## Register it
+
+In `bootstrap/providers.go`, build an adapter and hand it to
+`aiprovider.Provider`, the [provider](/docs/glossary) that publishes the AI
+client to the rest of your application:
 
 ```go
 import (
     "lemmego.org/ai"
     "lemmego.org/ai/openai"
     aiprovider "lemmego.org/ai/provider"
+    "lemmego.org/app"
+    "lemmego.org/config"
 )
 
 func AI() app.Provider {
-    text, err := openai.New(openai.Config{
-        APIKey:  config.MustEnv("AI_API_KEY", ""),
-        BaseURL: config.MustEnv("AI_BASE_URL", ""), // empty is api.openai.com
+    openAI, err := openai.New(openai.Config{
+        APIKey: config.MustEnv("OPENAI_API_KEY", ""),
     })
     if err != nil {
         return app.ProviderFunc(func(*app.ProviderContext) error { return err })
     }
-    return &aiprovider.Provider{Default: "openai", Providers: map[string]ai.Provider{"openai": text}}
+    return &aiprovider.Provider{
+        Default:   "openai",
+        Providers: map[string]ai.Provider{"openai": openAI},
+    }
 }
 ```
 
-`aiprovider.Get` reports whether a client is registered, so an application
-that runs without a key in development can leave the provider out and answer
-its AI endpoints with "not configured" instead of failing to boot.
-`aiprovider.Require` is the same with an error.
+Then add `AI()` to the list `LoadProviders` returns. An adapter refuses to
+start without an API key, so returning the error from a `ProviderFunc` stops
+your application at boot with that message rather than on the first request.
 
-`ai/openai` speaks the Chat Completions protocol, which covers OpenAI and
-compatible services. For DeepSeek, the dedicated `ai/deepseek` adapter also
-exposes thinking mode and reasoning-effort settings:
+## Your first request
 
-```go
-import "lemmego.org/ai/deepseek"
-
-deepseekProvider, err := deepseek.New(deepseek.Config{
-    APIKey:          config.MustEnv("DEEPSEEK_API_KEY", ""),
-    Thinking:        deepseek.ThinkingDisabled,
-    ReasoningEffort: deepseek.ReasoningEffortHigh,
-})
-```
-
-Register it in `aiprovider.Provider.Providers` under a name such as `deepseek`,
-then set `Request.Provider` to that name and choose a DeepSeek model for each
-request. `openai.New` and `deepseek.New` both reject empty keys and unsafe base
-URLs; plain HTTP is permitted only for localhost.
-
-## Three ways to call
-
-| Method | Tools | Use it for |
-|---|---|---|
-| `Generate` | returned, never run | one completion, or a loop you drive yourself |
-| `Run` | run, up to `maxSteps` rounds | an agent that may look things up before answering |
-| `Stream` | run, as `Run` | the same, sending text deltas to a callback |
-
-`Request.Provider` picks a registered provider by name; empty is the
-default. `Model` is required on every request — there is no default model,
-because the right one is a decision per feature.
-
-## Tools
+In a handler, fetch the client and send a request. Every request names its
+model: there is no default model, because which model a feature uses decides
+what it costs and how it behaves.
 
 ```go
-type lookup struct {
-    Slug string `json:"slug"`
-}
-
-tool, err := ai.NewTool("find_feedback", "Look up one feedback post by slug.",
-    json.RawMessage(`{"type":"object","properties":{"slug":{"type":"string"}},"required":["slug"],"additionalProperties":false}`),
-    func(in lookup) error {
-        if in.Slug == "" {
-            return errors.New("slug is required")
-        }
-        return nil
-    },
-    func(ctx context.Context, in lookup) (string, error) { return findFeedback(ctx, in.Slug) },
+import (
+    "lemmego.org/ai"
+    aiprovider "lemmego.org/ai/provider"
+    "lemmego.org/app"
 )
+
+func Summarize(c app.Context) error {
+    client, err := aiprovider.Require(c.App())
+    if err != nil {
+        return err
+    }
+
+    response, err := client.Generate(c.RequestContext(), ai.Request{
+        Model:        "gpt-4o-mini",
+        Instructions: "Summarise the customer's feedback in one sentence.",
+        Messages: []ai.Message{
+            {Role: ai.RoleUser, Content: c.Request().FormValue("feedback")},
+        },
+    })
+    if err != nil {
+        return err
+    }
+
+    return c.JSON(app.M{"summary": response.Content})
+}
 ```
 
-The schema is what the model sees; `validate` is the authority. Arguments
-are decoded strictly — an unknown field or a second JSON value is an error —
-and `validate` runs before `execute`. Treat a tool's arguments as untrusted
-input: the model chose them, and whatever text it read chose the model's
-words. Scope every query a tool runs to the tenant and the user the request
-belongs to, not to anything named in the arguments.
+`response.Content` is the model's answer. [Generating text](/docs/ai/generating-text)
+covers the rest of the request: conversation history, streaming, and asking
+for JSON you can decode into a struct.
 
-A tool's error ends the run with that error. A lookup that finds nothing is
-an answer, not an error: return it as the tool's result text.
+## Behaviour and limits
 
-## Step limits
+- **Nothing is retried.** A failed call returns its error. If you want a
+  second model provider to take over, configure
+  [fallbacks](/docs/ai/reliability#falling-back-to-another-model-provider).
+- **Every loop is bounded.** A tool loop stops after 10 model calls by
+  default and 25 at most, so one prompt cannot turn into an unbounded bill.
+- **Authorization is yours.** The SDK never decides whether the current user
+  may call an agent, read a conversation, or approve a tool. Check that in
+  your handler before you call it, and build tools that only reach the
+  current user's data.
+- **Model output is untrusted input.** Tool arguments and JSON answers come
+  from the model, and a user can steer the model. Validate them as you would a
+  form submission.
 
-`Run` and `Stream` stop with `ai.ErrMaxSteps` when the model is still calling
-tools after `maxSteps` rounds. Zero means `ai.DefaultMaxSteps` (10). Anything
-above the client's ceiling — `ai.MaxToolSteps` (25) unless the provider sets
-`MaxToolSteps` — is refused, so a step count read from a database row cannot
-turn one prompt into an unbounded number of paid calls.
+## Next steps
 
-## Structured answers
-
-Set `Request.Output` to get the final answer as JSON matching a schema, and
-read it back with `ai.DecodeOutput[T]` (or `response.Decode[T]()`):
-
-```go
-response, err := client.Generate(ctx, ai.Request{
-    Model:    model,
-    Messages: messages,
-    Output: &ai.OutputSchema{Name: "rewrite", Schema: json.RawMessage(`{
-        "type": "object",
-        "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
-        "required": ["title", "body"],
-        "additionalProperties": false
-    }`)},
-})
-out, err := ai.DecodeOutput[rewrite](response)
-```
-
-`ai/openai` sends the schema as a strict `json_schema` response format, which
-needs every property listed in `required` and `additionalProperties: false`.
-A compatible service that ignores the format still gets the instruction to
-answer in JSON from your prompt, and `DecodeOutput` tolerates the Markdown
-code fence some models wrap JSON in.
-
-## Streaming to a browser
-
-`Stream` calls `onText` with each delta as the provider sends it, on the
-request's goroutine. Returning an error from `onText` cancels the run. To show
-the answer as it arrives, publish each delta on a private [`lemmego/broadcast`](/docs/broadcast/)
-channel the asking user is authorised for, and return the final answer from
-the handler as usual. Usage is summed across every round of a tool loop;
-endpoints that send no usage in a stream leave it zero.
-
-## Limitations
-
-- Embeddings, image generation and audio are not covered. Text, streaming,
-  tool-calling and structured-output support varies by adapter.
-- No retries. A failed provider call returns its error; retry, if at all, in
-  the caller, where it is known whether the request was idempotent.
-- No token counting before a call. `MaxTokens` caps the answer, not the prompt.
+- [Providers and setup](/docs/ai/providers) — every adapter, its options, and
+  using several model providers at once.
+- [Generating text](/docs/ai/generating-text) — streaming and structured
+  answers.
+- [Agents](/docs/ai/agents) — named assistants with their own instructions and
+  tools.

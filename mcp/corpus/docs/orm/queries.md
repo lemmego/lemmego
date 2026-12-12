@@ -63,6 +63,19 @@ orm.IsNull("deleted_at")      orm.IsNotNull("verified_at")
 orm.Between("age", 18, 65)
 ```
 
+`In` and `NotIn` take their values one by one, or as a single slice you
+already have:
+
+```go
+ids := []string{"a1", "b2", "c3"}
+db.Model[User]().Where(orm.In("id", ids)).All(ctx) // one placeholder per id
+```
+
+A lone slice is spread into its elements. The exception is a `[]byte`, which
+stays one value, because it is a binary column's value rather than a list. An
+empty list is fine too: `In` with no values matches no rows, and `NotIn`
+matches every row.
+
 Combine them with `orm.And`, `orm.Or` and `orm.Not`:
 
 ```go

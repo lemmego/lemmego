@@ -24,7 +24,7 @@ body, and nothing stops them sending anything they like.
 
 ### ParseInput
 
-`ParseInput` reads the request body into a struct you supply. The `Content-Type` header picks the decoder, and the decoder picks which struct tag it reads:
+`ParseInput` reads the request body into a struct you supply. The `Content-Type` header picks the decoder, and the decoder picks which struct tag it reads. A request without a body — a `GET`, a `HEAD`, or any request that declares a zero length — binds from its query string instead, using `form:` tags, whatever its `Content-Type` says:
 
 If you haven't met them: a **struct tag** is that string in backticks after a
 field — ``json:"email"`` — which tells a decoder what the incoming value is
@@ -36,7 +36,9 @@ called. Each decoder reads only its own tag, and that matters below.
 | `application/xml`, `text/xml`, `*+xml` | `encoding/xml` | `xml:` |
 | anything else | the framework's form binder | `form:` |
 
-"Anything else" covers URL-encoded forms, multipart forms, and a query string on a request with no body. Both bodies are bounded at 1 MiB.
+"Anything else" covers URL-encoded forms and multipart forms. Both bodies are bounded at 1 MiB.
+
+So you don't need to worry about a frontend `fetch` wrapper that sets `Content-Type: application/json` on every call: its `GET /search?q=go` still binds `q` into a field tagged `form:"q"`. A request with a body of unknown length — a chunked upload, say — is still read and decoded by its `Content-Type`.
 
 ```go
 func MyHandler(c app.Context) error {

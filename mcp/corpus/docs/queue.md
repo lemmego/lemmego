@@ -148,16 +148,102 @@ Config: &queue.Config{
 }
 ```
 
+The kind you register is the job's Go type as `%T` prints it —
+`*jobs.SendWelcomeEmail` here. A worker reads the kind off each queued job and
+calls the factory registered under it to get a value to decode the payload
+into. A dispatched job whose kind was never registered fails on the worker
+with `no job registered for kind`.
+
 ## Scheduling Recurring Jobs
 
+A **scheduled job** is one that runs on a timer — a report every morning, a
+cleanup every fifteen minutes — rather than because somebody did something.
+List them in the provider's `Schedule` function, each with an ID and a cron
+expression:
+
 ```go
-scheduler.New(mgr).Register(scheduler.ScheduledJob{
-    ID:       "daily-report",
-    Schedule: "0 6 * * *",  // every day at 6 AM
-    Job:      &GenerateReport{},
-    Queue:    "default",
-})
+// bootstrap/providers.go
+&queue.Provider{
+    Schedule: func(a app.App) []scheduler.ScheduledJob {
+        return []scheduler.ScheduledJob{
+            {ID: "daily-report", Schedule: "0 6 * * *", Job: &jobs.GenerateReport{}},
+            {ID: "prune-uploads", Schedule: "*/15 * * * *", Job: jobs.NewPruneUploads(a), Queue: "maintenance"},
+        }
+    },
+}
 ```
+
+`Queue` is optional; leave it out and the job goes to the queue its
+`ShouldQueue` method names, or to the default queue.
+`Opts` takes the same `tasker.DispatchOpt` values as `Dispatch`.
+
+Then start the scheduler as **exactly one** process:
+
+```bash
+lemmego run tasker:schedule
+```
+
+The scheduler only puts each job on the queue when its time comes; a worker
+runs it, so you need `tasker:work` running as well. Run one scheduler, not one
+per replica — two schedulers queue every job twice. For a job where a second
+run would do harm, such as a weekly email, also take a
+[cache lock](/docs/cache/locks) inside the job.
+
+### Registering scheduled jobs
+
+You don't need to call `queue.RegisterJob` for a scheduled job — every job in
+`Schedule` has its kind registered for you, in every process, workers
+included. The factory hands the worker a copy of the value you put in the
+list, and then decodes the payload over it. That means unexported fields
+survive the trip even though they never go into the payload, so a job can keep
+a dependency such as the `app.App`:
+
+```go
+package jobs
+
+type PruneUploads struct {
+    app app.App // not in the payload; kept because the worker copies this value
+}
+
+func NewPruneUploads(a app.App) *PruneUploads { return &PruneUploads{app: a} }
+
+func (j *PruneUploads) Handle(ctx context.Context) error {
+    // use j.app here
+    return nil
+}
+```
+
+If you register the same kind yourself with `queue.RegisterJob`, your factory
+is used instead.
+
+A scheduled `Job` must be a non-nil pointer to a struct, such as
+`&jobs.GenerateReport{}`. Anything else — a struct value, a nil pointer —
+stops the application at startup with an error naming the job's ID, because a
+worker could never decode it. A malformed cron expression stops startup the
+same way.
+
+### Running a scheduled job now
+
+To run one scheduled job immediately — to check it works, or to catch up after
+an outage — pass its ID to `tasker:run`:
+
+```bash
+lemmego run tasker:run daily-report
+```
+
+It calls the job's `Handle` in that process and prints how long it took, so
+you need no worker and you see the job's own error if it fails. With no ID it
+lists every scheduled job and its cron expression:
+
+```bash
+lemmego run tasker:run
+```
+
+{{< callout type="warning" >}}
+**`tasker:run` is not a dry run.** The job does its real work — the email is
+sent, the rows are deleted. It runs outside the queue, so there are no
+retries and the run does not appear on the dashboard.
+{{< /callout >}}
 
 ## Web Dashboard
 
@@ -343,6 +429,11 @@ lemmego run tasker:dispatch        # Dispatch test jobs
   --queue=default
   --fail-rate=30                   # % chance of failure
   --delay=500                      # Simulated processing delay (ms)
+
+lemmego run tasker:schedule        # Run the scheduler (exactly one process)
+
+lemmego run tasker:run             # List the scheduled jobs
+lemmego run tasker:run daily-report  # Run one scheduled job now, in this process
 
 lemmego run tasker:job retry 5     # Retry job #5
 lemmego run tasker:job cancel 5    # Cancel job #5

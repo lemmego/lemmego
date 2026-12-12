@@ -386,7 +386,7 @@ type HttpProvider interface {
     CookieGetSetter         // Cookie, SetCookie
     SessionGetSetter        // Session, SessionString, PopSession, PopSessionString, PutSession
     HttpResponder           // JSON, XML, Text, HTML, Templ, Redirect, Back, File,
-                            // StorageFile, Download, Write, Render
+                            // StorageFile, StreamFile, Download, Write, Render
     Downloader              // Download
     Uploader                // Upload
     ErrorProvider           // Error, InternalServerError, NotFound, BadRequest,

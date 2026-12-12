@@ -124,16 +124,14 @@ importing a SQL driver, an SMTP client or a WebSocket library in order to
 offer them — an application that wants only in-app notifications compiles no
 SMTP client.
 
-The SQL store exposes the DDL for the application's migration. Put these
-statements in a versioned migration rather than creating tables during boot:
+Then publish the migration:
 
-```go
-statements := sqlstore.SchemaStatements(conn.Dialect(), sqlstore.DefaultTable)
+```shell
+lemmego publish --tags=notify-migrations
 ```
 
-Review the statements for your configured dialect, then include them in the
-migration's `Up` method and add the matching `Down` operation. The migration
-belongs to your application, so it stays visible, editable and reversible.
+The schema arrives as a migration in your project rather than being created at
+boot, so it is yours to read, edit and roll back.
 
 ## Test that every notification can be delivered
 
@@ -173,9 +171,9 @@ SELECT count(*) FROM (
 ) t
 ```
 
-The cap is what bounds the read: it scans at most `MaxUnread+1` entries from
-the unread index, and a badge shows "99+" past that anyway. PostgreSQL and
-SQLite use a partial index; MySQL uses a composite index with `read_at`.
+The cap is what makes this cheap forever: it reads at most `MaxUnread+1`
+entries from a partial index whose entire size is the number of *unread*
+notifications in the system, and a badge shows "99+" past that anyway.
 
 **Do not cache it.** An unread badge is the thing the person just clicked, so
 a stale one is the most noticeable bug a notification system can have.
@@ -239,8 +237,7 @@ See [Localization](/docs/localization#translating-email).
   enqueues a self-contained message, so deferral happens where it is needed.
 - **Routes and an inbox UI** — `database.Inbox` gives you the five methods;
   the page is yours.
-- **SQL dialects** — the SQL store emits statements for PostgreSQL, SQLite and
-  MySQL. Other dialects are refused by name.
+- **MySQL DDL** — refused by name rather than emitted untested.
 - **Channel-level retry** — [`tasker`'s](/docs/queue) `ShouldRetry` owns that.
 
 ## Next steps

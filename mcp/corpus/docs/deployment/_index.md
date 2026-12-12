@@ -3,7 +3,7 @@ title: Deployment
 type: docs
 prev: docs/testing/
 next: docs/mcp
-weight: 152
+weight: 162
 sidebar:
   open: true
 ---

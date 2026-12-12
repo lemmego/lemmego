@@ -161,7 +161,7 @@ var All = []Module{
 		Summary: "Background jobs as a Lemmego provider, wrapping tasker, with a dashboard, a cron scheduler and tasker:run to run a scheduled job by hand."},
 	{Name: "tasker", Category: Application, Docs: "queue",
 		Summary: "The distributed, multi-node background job engine underneath queue. Use queue in an application."},
-	{Name: "signedurl", Category: Application,
+	{Name: "signedurl", Category: Application, Docs: "security/signed-urls",
 		Summary: "Signed, expiring links that prove this application issued them: email verification, unsubscribe and one-off download URLs, with middleware that refuses a tampered or expired link."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,
 		Summary: "One file-storage interface over local disk, S3, Google Cloud Storage and memory."},

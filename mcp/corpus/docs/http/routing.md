@@ -258,6 +258,7 @@ type Router interface {
     Trace(pattern string, handlers ...Handler) *route
     Use(middlewares ...HTTPMiddleware)
     HasRoute(method string, pattern string) bool
+    Routes() []RouteInfo
     Handle(pattern string, handler http.Handler)
     HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 }
@@ -266,10 +267,63 @@ type Router interface {
 `Handle` and `HandleFunc` mount a plain `net/http` handler, for reusing code
 written against the standard library.
 
+## Inspecting routes
+
+### Listing every route
+
 Want to see everything you have registered, including the routes modules
 added on your behalf? The `list-routes` tool on the [MCP server](/docs/mcp)
-reports every route's method, resolved path and handler from your running
-application.
+reports every route's method, resolved path and the function that serves it,
+from your running application.
+
+From Go, `Router().Routes()` returns the same table as `[]app.RouteInfo`:
+
+```go
+for _, r := range a.Router().Routes() {
+    fmt.Printf("%-6s %-30s %s\n", r.Method, r.Path, r.Handler)
+}
+```
+
+Each `RouteInfo` carries:
+
+| Field | Holds |
+|---|---|
+| `Method` | `GET`, `POST`, … |
+| `Path` | The full pattern, group prefixes included, such as `/posts/{id}` |
+| `Handlers` | How many handlers the route runs |
+| `Middlewares` | How many before- and after-middleware the route runs |
+| `Handler` | The last handler's package-qualified function name, such as `example.com/app/internal/handlers/post.PostStoreHandler`. A closure reads as its enclosing function with a `.funcN` suffix |
+
+Routes you mounted with `Handle` or `HandleFunc` go straight to the standard
+library's mux, so they are not in this list.
+
+### Finding the matched route from HTTP middleware
+
+[HTTP middleware](/docs/http/middleware#http-middleware) runs before the router
+has picked a route, so it cannot simply ask which one it is. If your
+middleware needs to know — to label a metric with `/posts/{id}` instead of
+`/posts/42`, say — wrap the request's context with `app.ObserveRoute`. The
+router calls your function once, with the matched route, before that route's
+middleware and handlers run:
+
+```go
+func RouteMetrics(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        var matched app.RouteInfo
+        ctx := app.ObserveRoute(r.Context(), func(info app.RouteInfo) {
+            matched = info
+        })
+        next.ServeHTTP(w, r.WithContext(ctx))
+
+        if matched.Path != "" {
+            slog.Info("request", "route", matched.Path, "handler", matched.Handler)
+        }
+    })
+}
+```
+
+A request that no route matched — a static file, the 404 catch-all — is never
+reported, so your function is not called and `matched` stays empty.
 
 ## Next steps
 

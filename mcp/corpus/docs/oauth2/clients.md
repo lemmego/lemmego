@@ -3,7 +3,7 @@ title: Clients
 type: docs
 prev: docs/oauth2/configuration
 next: docs/oauth2/grants
-weight: 143
+weight: 153
 sidebar:
   open: true
 ---

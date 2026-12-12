@@ -2,7 +2,7 @@
 title: CSRF Protection
 type: docs
 prev: docs/security/current-user
-next: docs/security/encryption
+next: docs/security/signed-urls
 weight: 103
 sidebar:
   open: true
@@ -53,10 +53,22 @@ The token does change when the session itself is regenerated.
 
 The middleware checks for the token in this order, stopping at the first hit:
 
-1. The `X-XSRF-TOKEN` header
-2. A `_token` POST form field
-3. A `_token` form value, which also covers the query string
-4. A `_token` field in a JSON body
+1. The `X-XSRF-TOKEN` header — what Axios and Inertia send, copied from the
+   `XSRF-TOKEN` cookie
+2. The `X-CSRF-TOKEN` header — what a script sends when it reads the token
+   from a `<meta name="csrf-token">` tag
+3. A `_token` POST form field
+4. A `_token` form value, which also covers the query string
+5. A `_token` field in a JSON body
+
+If a request carries both headers, `X-XSRF-TOKEN` wins.
+
+## Reading the token in Go
+
+`middleware.CSRFToken(c)` returns the token for the current session, so you
+can hand it to a page yourself — in a meta tag, or as a prop. It returns an
+empty string on a request `VerifyCSRF` did not run on, such as a path in
+`ExcludePatterns`; there is no token to give there.
 
 ## Configuration
 
@@ -113,6 +125,54 @@ Usage:
 ### Inertia
 
 CSRF tokens are automatically included in Inertia requests through the `XSRF-TOKEN` cookie.
+
+### A meta tag for your own scripts
+
+If your frontend reads the token from a `<meta name="csrf-token">` tag and
+sends it as `X-CSRF-TOKEN`, put the token in the root template with a small
+middleware. Register it after `VerifyCSRF`, which is what creates the token:
+
+```go
+import (
+    "lemmego.org/app"
+    "lemmego.org/inertia"
+    "lemmego.org/middleware"
+)
+
+func ShareCSRFToken(c app.Context) error {
+    ctx := inertia.SetTemplateDatum(c.RequestContext(), "csrfToken", middleware.CSRFToken(c))
+    c.SetRequest(c.Request().WithContext(ctx))
+    return c.Next()
+}
+```
+
+```go
+// bootstrap/middleware.go
+func LoadMiddlewares() []app.Handler {
+    return []app.Handler{
+        middleware.VerifyCSRF(&middleware.CSRFOpts{ExcludePatterns: []string{"/api/.*"}}),
+        ShareCSRFToken,
+    }
+}
+```
+
+```html
+<!-- resources/views/root.html -->
+<meta name="csrf-token" content="{{ .csrfToken }}">
+```
+
+```js
+const token = document.querySelector('meta[name="csrf-token"]').content
+await fetch('/tasks', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+  body: JSON.stringify({ title: 'Write docs' }),
+})
+```
+
+To give it to your page components instead, set it as a prop with
+`inertia.SetProp(ctx, "csrfToken", middleware.CSRFToken(c))` in the same
+middleware.
 
 ## API Routes
 

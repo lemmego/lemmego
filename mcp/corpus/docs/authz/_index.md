@@ -3,7 +3,7 @@ title: Authorization
 type: docs
 prev: docs/session
 next: docs/rbac/
-weight: 106
+weight: 107
 sidebar:
   open: true
 ---

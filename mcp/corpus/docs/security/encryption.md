@@ -1,9 +1,9 @@
 ---
 title: Encryption
 type: docs
-prev: docs/security/csrf
+prev: docs/security/signed-urls
 next: docs/session
-weight: 104
+weight: 105
 sidebar:
   open: true
 ---

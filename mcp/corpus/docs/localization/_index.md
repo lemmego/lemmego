@@ -1,9 +1,9 @@
 ---
 title: Localization
 type: docs
-prev: docs/payments/
-next: docs/ai/
-weight: 135
+prev: docs/ai/background-jobs
+next: docs/oauth2/
+weight: 148
 sidebar:
   open: true
 ---
@@ -69,7 +69,7 @@ In a handler:
 
 ```go
 func Show(c app.Context) error {
-    return c.JSON(200, app.M{
+    return c.JSON(app.M{
         "greeting": c.T().Get("pages.greeting", map[string]any{"name": "Ada"}),
     })
 }
@@ -167,9 +167,10 @@ Resolved for you, in this order, first match winning:
 | Source | Enabled by |
 |---|---|
 | `provider.Prefer(c, "fr")` from a handler | always |
-| `?lang=fr` | setting `QueryKey: "lang"` |
 | the reader's stored preference | setting `UserLocale` |
+| `?lang=fr` | setting `QueryKey: "lang"` |
 | a `locale` cookie | always |
+| the visitor's country | setting `CountryLocales` |
 | `Accept-Language` | always |
 | the first supported locale | always |
 
@@ -204,6 +205,77 @@ The language is settled by the first translation on a request and does not
 change after that. `provider.Prefer` returns `i18n.ErrLocaleAlreadyUsed` if
 you call it too late, rather than doing nothing — otherwise you could render
 the top of a page in one language and the bottom in another.
+
+### From the visitor's country
+
+If your site sits behind a proxy that geolocates visitors, you can greet a
+first-time visitor in their country's language rather than their browser's.
+Map country codes to locales:
+
+```go
+&i18nprovider.Provider{
+    Supported:      []string{"en", "de", "pt-BR"},
+    CountryLocales: map[string]string{"DE": "de", "AT": "de", "BR": "pt-BR"},
+}
+```
+
+The code is read from the `CF-IPCountry` header, which Cloudflare sets. Behind
+a different proxy, name its header in `CountryHeader`. The value is matched
+case-insensitively against the map's upper-case keys.
+
+The country only decides for somebody who has not chosen: `?lang=`, the
+cookie and a stored preference all win over it. A country you haven't mapped,
+or one mapped to a locale that isn't in `Supported`, falls through to
+`Accept-Language`. With no `CountryLocales`, the header is never read.
+
+{{< callout type="warning" >}}
+**Only trust the header behind a proxy that sets it.** Anyone can send
+`CF-IPCountry` themselves. The worst it does here is choose a language, but
+don't reuse it for anything that matters more.
+{{< /callout >}}
+
+### Letting the reader choose
+
+A language picker is a form or a button that posts the chosen locale to a
+route of yours. In that route's handler, call `provider.Remember`, and every
+later request from that browser is in the chosen language:
+
+```go
+import (
+    "errors"
+
+    "lemmego.org/app"
+    "lemmego.org/i18n"
+    i18nprovider "lemmego.org/i18n/provider"
+)
+
+func UpdateLocale(c app.Context) error {
+    err := i18nprovider.Remember(c, c.Request().FormValue("locale"))
+    var unsupported *i18n.UnsupportedLocaleError
+    if errors.As(err, &unsupported) {
+        return c.SetStatus(422).JSON(app.M{"supported": unsupported.Supported})
+    }
+    if err != nil {
+        return err
+    }
+    return c.Back()
+}
+```
+
+`Remember` writes the `locale` cookie (or the one named in `CookieName`) for a
+year, and switches this request too if nothing on it has been translated yet.
+Don't worry if something already has — a shared Inertia prop usually has —
+the cookie is still written, and the next request is in the new language.
+
+It checks the locale against `Supported` first. One you don't support is
+refused with `*i18n.UnsupportedLocaleError`, which carries the supported
+list, and nothing is written. Otherwise the supported locale it matches is
+stored, in your spelling of it, so `pt-br` from a form is remembered as
+`pt-BR`. With `CookieName: "-"` no cookie is written. If no i18n provider is
+registered, `Remember` returns an error.
+
+If you store the choice on the user's record as well, read it back through
+`UserLocale` so it follows them to another device.
 
 ## Validation messages
 

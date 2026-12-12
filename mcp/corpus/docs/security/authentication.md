@@ -42,6 +42,7 @@ func LoadProviders() []app.Provider {
                 DisableSession: false,
                 JwtSecret:      config.MustEnv("JWT_SECRET", ""),
                 HomeRoute:      "/dashboard",
+                LoginRoute:     "/login",
             },
         },
     }
@@ -138,10 +139,24 @@ func login(c app.Context) error {
 You still fetch the row yourself, because you need it to check the password.
 `Login` then writes only the id.
 
+For a browser, send the visitor back to the page they were trying to reach
+when they were asked to sign in. `auth.Intended` returns that page, or the
+fallback you give it when there is none:
+
+```go
+if result := auth.Login(c, user, input.Email, input.Password); result.Err != nil {
+    return c.Error(422, result.Err)
+}
+return c.Redirect(auth.Intended(c, "/dashboard"))
+```
+
+See [Sending visitors to the login page](#sending-visitors-to-the-login-page)
+for where that page comes from.
+
 ## Middleware
 
 ```go
-r.Get("/dashboard", auth.Protected, handlers.Dashboard)    // 401 if anonymous
+r.Get("/dashboard", auth.Protected, handlers.Dashboard)    // 401 if anonymous, or the login page
 r.Get("/login", auth.Guest, handlers.LoginForm)            // redirects if signed in
 r.Get("/profile", auth.OptionalAuth, handlers.Profile)     // populates, never blocks
 ```
@@ -150,13 +165,60 @@ r.Get("/profile", auth.OptionalAuth, handlers.Profile)     // populates, never b
 
 | Situation | Status |
 |---|---|
-| No credential, or one naming a user who no longer exists | 401 |
+| No credential, or one naming a user who no longer exists | 401, or a redirect to the login page when `LoginRoute` is set |
 | The user store is unreachable | 503 |
 | No `UserLoader` is configured | 500 |
 
 A 401 also **revokes the credential** — the session is destroyed and the `jwt`
 cookie expired — so a token naming a deleted user stops being presented rather
 than failing a lookup on every request until it expires.
+
+### Sending visitors to the login page
+
+A 401 is the right answer for an API client, but a person who follows a link
+to `/dashboard` while signed out should land on your login form, not an error
+page. Set `LoginRoute` and `Protected` does that for you:
+
+```go
+&auth.Opts{
+    UserLoader: loadUser,
+    LoginRoute: "/login",
+}
+```
+
+```go
+r.Get("/dashboard", auth.Protected, handlers.Dashboard)
+r.Get("/login", auth.Guest, handlers.LoginForm)
+r.Post("/login", auth.Guest, handlers.Login)
+```
+
+Now a signed-out `GET /dashboard?tab=billing` is redirected to `/login`, and
+`/dashboard?tab=billing` is remembered in the session under
+`auth.IntendedKey`. After a successful `auth.Login`, redirect to
+`auth.Intended(c, "/dashboard")` and the visitor is back where they started.
+`Intended` forgets the page as it returns it, so it is used once.
+
+What each kind of request gets:
+
+| Request | Response |
+|---|---|
+| Asks for JSON (`Accept: application/json`) | 401 — a script cannot use a login page |
+| `GET` or `HEAD` from a browser, including an Inertia visit | Redirect to `LoginRoute`; the page is remembered |
+| `POST`, `PUT`, `PATCH`, `DELETE` from a browser | `303 See Other` to `LoginRoute`; nothing is remembered |
+
+A form submission is not remembered because replaying it as a `GET` after
+sign-in would not repeat it. The `303` makes the browser follow the redirect
+with a `GET`, rather than repeating the `PUT` or `DELETE` against your login
+page; Inertia requires a `303` there for the same reason.
+
+`Intended` only ever returns a path on your own site — `/dashboard`, never
+`https://elsewhere.example` or `//elsewhere.example`. If the session holds
+anything else, you get the fallback, so the login form cannot be turned into
+an open redirect.
+
+Leave `LoginRoute` empty and `Protected` answers 401 to every request. With
+`DisableSession: true` there is nowhere to remember the page: visitors are
+still redirected, and `Intended` returns the fallback.
 
 ## Logout
 

@@ -3,7 +3,7 @@ title: Consent screen
 type: docs
 prev: docs/oauth2/protecting-routes
 next: docs/oauth2/tokens-and-keys
-weight: 146
+weight: 156
 sidebar:
   open: true
 ---

@@ -1,9 +1,9 @@
 ---
 title: Dependency Injection
 type: docs
-prev: docs/core-concepts/provider-plugin-system
+prev: docs/core-concepts/tenant-feature-modules
 next: docs/core-concepts/event-system
-weight: 24
+weight: 26
 sidebar:
   open: true
 ---

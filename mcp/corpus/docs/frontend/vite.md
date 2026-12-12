@@ -147,6 +147,27 @@ The `command === "build"` half matters too — the plugin is what builds
 
 Changes to `resources/js/` and `resources/css/` files are instantly reflected in the browser without a full page reload.
 
+### React Fast Refresh
+
+React's hot reloading needs a short script — the **preamble** — on the page
+before any component loads. Put `{{ viteReactRefresh }}` in your root template
+just before your scripts, and you get it:
+
+```html
+{{ viteReactRefresh }}
+{{viteTags "resources/js/app.tsx"}}
+```
+
+It reads `public/hot` on every render and imports the refresh runtime from the
+dev server named there, whatever port Vite chose. When no dev server is running
+— in production, or before you start Vite — it emits nothing, so you can leave
+it in the template. A scaffolded React project already has it.
+
+If you see "@vitejs/plugin-react can't detect preamble" in the browser console,
+your template is missing this line or has a hard-coded
+`http://localhost:5173/@react-refresh` import in its place. Replace that block
+with `{{ viteReactRefresh }}`. A Vue project needs neither.
+
 ## Production Build
 
 Build assets for production:
@@ -179,23 +200,30 @@ The built assets are output to `public/build/` with a `manifest.json`:
 
 ## Root Layout
 
-The Inertia root layout is in `resources/views/root.html`:
+The Inertia root layout is in `resources/views/root.html`. In a React
+project it looks like this:
 
 ```html
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title inertia>{{ .appName }}</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {{viteTags "resources/css/app.css"}}
+    {{ .seoHead }}
     {{ .inertiaHead }}
 </head>
-<body>
-    {{ .inertia }}
-    @vite('resources/js/app.tsx')
+<body class="font-sans antialiased">
+{{ .inertia }}
+{{ viteReactRefresh }}
+{{viteTags "resources/js/app.tsx"}}
 </body>
 </html>
 ```
+
+`viteTags` writes the tags for an entry: from the dev server while Vite is
+running, and from `public/build/manifest.json` otherwise. `viteReactRefresh`
+is the [React preamble](#react-fast-refresh); a Vue template leaves it out.
 
 ## Tailwind CSS
 

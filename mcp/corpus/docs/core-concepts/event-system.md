@@ -3,7 +3,7 @@ title: Event System
 type: docs
 prev: docs/core-concepts/dependency-injection
 next: docs/http/
-weight: 25
+weight: 27
 sidebar:
   open: true
 ---

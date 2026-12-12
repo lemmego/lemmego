@@ -36,7 +36,7 @@ in a test, in a command, in a library you later extract.
 
 What Lemmego provides is the part `slog` leaves to you: a configured handler,
 installed as the process default. That is `logger.Provider`, which configures
-[`lemmego.org/log`](https://lemmego.org/log) from the
+[`lemmego.org/log`](https://pkg.go.dev/lemmego.org/log) from the
 environment.
 
 ```go
@@ -210,7 +210,7 @@ a package that formats text should not cost its importers a cloud SDK.
 A log file tells you what happened; it cannot tell you which request each
 line belongs to. When you need that — every query a page ran, with timings,
 and the log lines between them — reach for
-[`lemmego/observe`](https://lemmego.org/observe).
+[`lemmego/observe`](https://pkg.go.dev/lemmego.org/observe).
 
 ```go
 // bootstrap/providers.go

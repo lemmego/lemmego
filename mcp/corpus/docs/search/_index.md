@@ -8,9 +8,10 @@ sidebar:
   open: true
 ---
 
-`lemmego/search` adds full-text search over Postgres `tsvector` columns your
-tables already have. It turns what somebody typed into a safe query, and
-returns results grouped by source with highlighted snippets.
+`lemmego/search` provides full-text search over Postgres and external search
+engines. Its default Postgres engine queries the `tsvector` columns your tables
+already have, turns what somebody typed into a safe query, and returns results
+grouped by source with highlighted snippets.
 
 **The default engine holds no index of its own**: it queries generated
 `tsvector` columns and GIN indexes that your migrations created. If your tables
@@ -18,7 +19,7 @@ do not have them yet, add them first — it is cheap in a new migration and an
 expensive retrofit on a large live table.
 
 That is the default and not the only option. The engine is pluggable, and
-Meilisearch ships alongside Postgres; see [Choosing an
+Meilisearch and Typesense adapters ship alongside Postgres; see [Choosing an
 engine](#choosing-an-engine) for what changes when you switch.
 
 ```go
@@ -222,9 +223,12 @@ An engine is selected from configuration and built once:
 
 ```go
 engine, err := search.Build(ctx, &search.Config{
-    Engine:   search.EngineMeili,          // or EnginePostgres, the default
-    Prefix:   "myapp_prod",
-    Meili:    search.MeiliConfig{Host: "http://127.0.0.1:7700", APIKey: key},
+    Engine: search.EngineTypesense,
+    Prefix: "myapp_prod",
+    Typesense: search.TypesenseConfig{
+        Host: "http://127.0.0.1:8108", SearchAPIKey: searchKey,
+        WriteAPIKey: writeKey, // omit from read-only web processes
+    },
 })
 ```
 
@@ -237,53 +241,34 @@ of limits.
 `Flush`. An instance shared between environments wants one: without it, a
 `search:flush posts` run from a laptop empties production's `posts` index.
 
-Engines that are not built in register themselves when their package is
-imported, the same arrangement as [a filesystem
-driver](/docs/filesystem/#a-cloud-disk-needs-one-blank-import):
+Network-backed engines register themselves when their package is imported.
+This keeps their client dependencies out of applications that use only
+Postgres:
 
 ```go
-import _ "lemmego.org/search/engines"
+import _ "lemmego.org/search/engine/meili"
+import _ "lemmego.org/search/engine/typesense"
 ```
 
 Postgres is deliberately not in there — it needs nothing but `database/sql`, so
 it is in the root and registers itself. Without the import, `Build` says so:
 
 ```text
-search: no engine registered for "meilisearch" (registered: [postgres]);
-import lemmego.org/search/engines to register the ones that are not
-built in
+search: no engine registered for "typesense" (registered: [postgres]);
+import lemmego.org/search/engine/typesense to register it
 ```
-
-Typesense reads with a search-scoped key and writes with a separate,
-optional one. Keep the write key out of web processes that only search.
-Typesense needs explicit field types, so its collection schemas must exist
-before indexing — with `facet: true` on every field a visibility or request
-filter uses — and this engine does not guess them from the first document:
-
-```go
-engine, err := search.Build(ctx, &search.Config{
-    Engine: search.EngineTypesense,
-    Prefix: "myapp_staging",
-    Typesense: search.TypesenseConfig{
-        Host:         "http://127.0.0.1:8108",
-        SearchAPIKey: searchKey,
-        WriteAPIKey:  writeKey, // omit from read-only web processes
-    },
-})
-```
-
-Its `Flush` refuses to run without a `Prefix`.
 
 ### What changes when you switch
 
 Engines are not interchangeable, and `Capabilities()` is how one says so
 rather than pretending:
 
-| | Postgres | an external engine |
-|---|---|---|
-| `RelationalVisibility` | yes — `Visible` is SQL over your own rows | no |
-| `FilterVisibility` | no | yes — an expression over indexed fields |
-| `ExactTotals` | yes, `Group.Total` is a count | Typesense yes; Meilisearch no, it is an estimate |
+| | Postgres | Meilisearch | Typesense |
+|---|---|---|---|
+| `RelationalVisibility` | yes — `Visible` is SQL over your own rows | no | no |
+| `FilterVisibility` | no | yes — indexed filters | yes — indexed filters |
+| `ExactTotals` | yes, `Group.Total` is a count | no, it is an estimate | yes |
+| Semantic and hybrid search | no | no | yes |
 
 The first row is the one with teeth. A `Visible` rule like three nested
 `EXISTS` over `follows` and `circle_members` is a live join against mutable
@@ -294,29 +279,6 @@ somebody's private post to a stranger.
 
 `ExactTotals` matters at the other end: a page rendering "23 results" from an
 estimate is asserting something it was not told.
-
-### Semantic and hybrid retrieval
-
-Vector search is an optional interface rather than part of `Engine`, so an
-engine without it does not pretend. Typesense supports it through an
-auto-embedding field named in `typesense.Source.VectorField`:
-
-```go
-semantic, ok := engine.(search.SemanticSearcher)
-if !ok {
-    return errors.New("the selected search engine has no semantic retrieval")
-}
-page, err := semantic.SemanticSearch(ctx, search.SearchRequest{
-    Source: source, Text: "ideas for faster imports", Viewer: tenantID, Limit: 10,
-})
-```
-
-`Distance` is lower for a closer match and is comparable neither with
-`RawHit.Rank` nor with another engine's distance. `search.HybridSearcher`
-returns the engine's native keyword-and-vector ranking, with a vector distance
-on each hit that has one. `search/provider` registers whichever of the two the
-selected engine implements, so a handler resolves the capability without
-importing an engine package.
 
 ### Keeping an index fed
 
@@ -329,6 +291,61 @@ implements `Indexable` — `SearchIndex()`, `SearchKey()` and
 database, lands in another system's storage, and comes back to anyone who can
 reach that system, so a document carrying a password hash because the struct
 had one is a disclosure with no request behind it.
+
+### Re-syncing an index from code
+
+Sometimes a write never reaches the engine — the engine was down for a
+minute, or a row was changed by hand in the database. To catch those, run a
+full import on a schedule. You list what can be imported on the provider, as
+`search.Importable` values that walk a table in batches:
+
+```go
+// bootstrap/providers.go — after the database connector
+&searchprovider.Provider{
+    Importables: []search.Importable{repos.Posts(db), repos.People(db)},
+},
+```
+
+`lemmego run search:import` walks them from the command line. To do the same
+from your own code — a scheduled job, say — resolve the provider from the
+container and call `Import`:
+
+```go
+import (
+    "context"
+    "log/slog"
+
+    "lemmego.org/app"
+    searchprovider "lemmego.org/search/provider"
+)
+
+func resyncSearch(ctx context.Context, a app.App) error {
+    p := app.Get[*searchprovider.Provider](a)
+
+    count, err := p.Import(ctx, "") // "" imports every index
+    if err != nil {
+        return err
+    }
+    slog.Info("search re-synced", "documents", count)
+    return nil
+}
+```
+
+Pass an index name, such as `"posts"`, to import only that one. `Import`
+walks every batch to the end, then waits until the engine reports the new
+documents searchable, and returns how many documents it wrote. Progress goes
+to the log at debug level.
+
+What can go wrong:
+
+- **The Postgres engine has no index to import into.** It searches your rows
+  where they already are, so `Import` returns an error wrapping
+  `search.ErrUnsupported`.
+- **An index name that no `Importable` declares** is an error, and nothing is
+  imported. With no `Importables` listed at all, `Import("")` writes nothing
+  and returns 0.
+- **A failure part-way through** returns the count written so far together
+  with the error. The documents already written stay in the index.
 
 ## Limitations
 
