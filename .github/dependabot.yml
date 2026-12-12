@@ -1,0 +1,17 @@
+# Weekly version-update PRs. Security updates are enabled separately in the
+# repository settings and arrive whenever an advisory is published.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    # One PR for every minor and patch bump; a major version gets its own,
+    # since it usually needs code changes.
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
