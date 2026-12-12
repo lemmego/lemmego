@@ -157,6 +157,11 @@ INERTIA_SSR_PORT=13714
 # Set false to skip server-side rendering in the application. The dev command
 # will also skip starting the standalone renderer.
 INERTIA_SSR=
+
+# Inertia DevTools recording, for the browser extension's panel. Empty means
+# on in development and off in production; true or false forces it. Outside
+# development the entries are only served to whoever the app authorizes.
+INERTIA_DEVTOOLS_ENABLED=
 {{- end}}
 {{- if .HasModule "mail"}}
 

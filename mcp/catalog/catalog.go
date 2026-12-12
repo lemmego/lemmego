@@ -168,7 +168,7 @@ var All = []Module{
 
 	// Frontend.
 	{Name: "inertia", Category: Frontend, Docs: "frontend/inertia", Provider: true,
-		Summary: "Inertia.js: server-side routing with a React or Vue front end, including server-side rendering."},
+		Summary: "Inertia.js: server-side routing with a React or Vue front end, including server-side rendering and the Inertia DevTools browser extension's server half."},
 	{Name: "templ", Category: Frontend, Docs: "frontend/templ",
 		Summary: "Renders templ components from a Lemmego handler."},
 

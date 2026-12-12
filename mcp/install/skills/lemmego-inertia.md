@@ -33,6 +33,24 @@ and loads another project's runtime if one happens to be on 5173.
 `X-CSRF-TOKEN`, as Laravel-style frontends send it, beside `X-XSRF-TOKEN` and
 `_token`.
 
+## Inertia DevTools works out of the box
+
+The server half of the Inertia DevTools browser extension is built in: in
+development every request gets an `X-Inertia-Devtools-Id`, the first page a
+discovery script, and the extension reads entries from
+`/_inertia/devtools/entries/{id}`. Nothing to install on the server; the
+client needs `@inertiajs/*` 3.6 or newer, whose `dev` option defaults to Vite's
+dev mode.
+
+It is off in production. `INERTIA_DEVTOOLS_ENABLED` or
+`inertia.Provider{DevTools: inertia.DevToolsOptions{...}}` forces it either
+way, and outside development the entries are served only to whoever
+`DevToolsOptions.Authorize` allows — nobody when it is nil, because an entry
+holds request headers and props. Passwords, tokens, cookies and authorization
+headers are redacted before an entry is stored; `RedactKeys`, `RedactHeaders`
+and `Except` adjust that. Entries live in memory, 100 per browser tab for a
+day.
+
 ## The title is rendered in Go
 
 `lemmego/seo` writes the real `<title>` server-side, so Inertia's `<Head title>`
