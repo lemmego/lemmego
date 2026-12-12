@@ -508,10 +508,10 @@ func applyQueryOptions(query *bun.SelectQuery, opts ...gpa.QueryOption) *bun.Sel
 		query = query.OrderExpr(order.Field + " " + string(order.Direction))
 	}
 	if parsed.Limit != nil {
-		query = query.Limit(*parsed.Limit)
+		query = query.Limit(int64(*parsed.Limit))
 	}
 	if parsed.Offset != nil {
-		query = query.Offset(*parsed.Offset)
+		query = query.Offset(int64(*parsed.Offset))
 	}
 	return query
 }
