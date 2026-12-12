@@ -197,13 +197,7 @@ func lastHandlerName(handlers []Handler) string {
 func (r *httpRouter) Routes() []RouteInfo {
 	infos := make([]RouteInfo, 0, len(r.routes))
 	for _, route := range r.routes {
-		infos = append(infos, RouteInfo{
-			Method:      route.Method,
-			Path:        route.Path,
-			Handlers:    len(route.Handlers),
-			Middlewares: len(route.BeforeMiddleware) + len(route.AfterMiddleware),
-			Handler:     lastHandlerName(route.Handlers),
-		})
+		infos = append(infos, route.info())
 	}
 	return infos
 }

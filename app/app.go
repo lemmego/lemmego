@@ -539,6 +539,7 @@ func (a *application) registerRoutes() {
 	for _, route := range a.router.routes {
 		slog.Debug(fmt.Sprintf("Registering route: %s %s", route.Method, route.Path))
 		a.router.mux.HandleFunc(route.Method+" "+route.Path, func(w http.ResponseWriter, req *http.Request) {
+			notifyRouteObserver(req, route)
 			makeHandlerFunc(a, route)(w, req)
 		})
 	}
