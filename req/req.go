@@ -267,6 +267,14 @@ func HasJSON(r *http.Request) bool {
 // difference shows up as a value dropped in silence while the request answers
 // 302.
 func ParseInput(rr RequestResponder, inputStruct any) error {
+	// A request without a body binds from its query string whatever its
+	// Content-Type says. A fetch() wrapper commonly sets application/json on
+	// every call, GETs included, and decoding that empty body as JSON failed
+	// a request that carried everything it needed in the URL — Laravel's
+	// $request->input() reads the query there and never noticed.
+	if r := rr.Request(); hasNoBody(r) {
+		return DecodeForm(r, inputStruct)
+	}
 	switch KindOf(rr.Request()) {
 	case BodyJSON:
 		return DecodeJSONBody(rr.ResponseWriter(), rr.Request(), inputStruct)
@@ -284,4 +292,14 @@ func In(c Context, inputStruct any) error {
 	}
 	c.Set(InKey, inputStruct)
 	return nil
+}
+
+// hasNoBody reports a request that cannot carry a body: a GET or HEAD, or one
+// that declared a zero length. A body of unknown length (-1, chunked) is
+// still read.
+func hasNoBody(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	return r.ContentLength == 0 && (r.Body == nil || r.Body == http.NoBody)
 }
