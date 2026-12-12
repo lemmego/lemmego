@@ -62,8 +62,60 @@ func (mr *MalformedRequest) Error() string {
 	return mr.Message
 }
 
+// WantsJSON reports whether the client prefers JSON to a page: the type it
+// ranks first in Accept is JSON, or, from an XHR (X-Requested-With:
+// XMLHttpRequest, as fetch wrappers and axios send), it would take anything.
+// It is Laravel's expectsJson.
+//
+// Merely accepting JSON is not enough. Every browser ends its Accept with
+// */*;q=0.8, so a browser accepts JSON too, and treating that as a preference
+// answered a signed-out browser 401 where it should be sent to sign in, and
+// rendered its error pages as JSON.
 func WantsJSON(r *http.Request) bool {
-	return acceptsMediaType(r, "json")
+	preferred, ok := preferredMediaType(r)
+	if !ok {
+		return false
+	}
+	if preferred == "*/*" {
+		return strings.EqualFold(r.Header.Get("X-Requested-With"), "XMLHttpRequest")
+	}
+	specificity, matches := mediaTypeSpecificity(preferred, "json")
+	return matches && specificity == 2
+}
+
+// preferredMediaType is the type Accept ranks first: the highest quality,
+// then the most specific, then the earliest. A header with no acceptable
+// type has none.
+func preferredMediaType(r *http.Request) (string, bool) {
+	best, bestQuality, bestSpecificity := "", 0.0, -1
+	for _, headerValue := range r.Header.Values("Accept") {
+		for _, value := range strings.Split(headerValue, ",") {
+			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(value))
+			if err != nil {
+				continue
+			}
+			if kind, sub, ok := strings.Cut(mediaType, "/"); !ok || kind == "" || sub == "" {
+				continue // "not-a-media-type" parses, but is no type/subtype
+			}
+			quality := 1.0
+			if rawQuality, ok := params["q"]; ok {
+				quality, err = strconv.ParseFloat(rawQuality, 64)
+				if err != nil || quality <= 0 || quality > 1 {
+					continue
+				}
+			}
+			specificity := 2
+			if mediaType == "*/*" {
+				specificity = 0
+			} else if strings.HasSuffix(mediaType, "/*") {
+				specificity = 1
+			}
+			if quality > bestQuality || (quality == bestQuality && specificity > bestSpecificity) {
+				best, bestQuality, bestSpecificity = mediaType, quality, specificity
+			}
+		}
+	}
+	return best, best != ""
 }
 
 func WantsHTML(r *http.Request) bool {

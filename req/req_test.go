@@ -14,18 +14,23 @@ func TestWantsMediaTypes(t *testing.T) {
 		name       string
 		accept     string
 		acceptMore string
+		xhr        bool
 		json       bool
 		html       bool
 		xml        bool
 	}{
 		{name: "API JSON", accept: "application/json", json: true},
-		{name: "browser", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", json: true, html: true, xml: true},
-		{name: "quality values", accept: "application/json;q=0.2, text/html;q=0.9", json: true, html: true},
+		{name: "browser", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", html: true, xml: true},
+		{name: "quality values", accept: "application/json;q=0.2, text/html;q=0.9", html: true},
+		{name: "json preferred by quality", accept: "text/html;q=0.5, application/json", json: true, html: true},
 		{name: "zero quality", accept: "application/json;q=0, text/html", html: true},
 		{name: "specific zero overrides wildcard", accept: "application/json;q=0, */*;q=0.8", html: true, xml: true},
-		{name: "application wildcard", accept: "application/*", json: true, xml: true},
+		{name: "application wildcard", accept: "application/*", xml: true},
 		{name: "text wildcard", accept: "text/*", html: true, xml: true},
-		{name: "all wildcard", accept: "*/*", json: true, html: true, xml: true},
+		{name: "all wildcard", accept: "*/*", html: true, xml: true},
+		{name: "all wildcard from an XHR", accept: "*/*", xhr: true, json: true, html: true, xml: true},
+		{name: "inertia visit", accept: "text/html, application/xhtml+xml", xhr: true, html: true, xml: true},
+		{name: "json then html", accept: "application/json, text/html", json: true, html: true},
 		{name: "parameters", accept: "application/json; charset=utf-8; q=0.7", json: true},
 		{name: "vendor suffix", accept: "application/vnd.api+json", json: true},
 		{name: "multiple accept headers", accept: "text/plain", acceptMore: "application/xml", xml: true},
@@ -41,6 +46,9 @@ func TestWantsMediaTypes(t *testing.T) {
 			r.Header.Set("Accept", tt.accept)
 			if tt.acceptMore != "" {
 				r.Header.Add("Accept", tt.acceptMore)
+			}
+			if tt.xhr {
+				r.Header.Set("X-Requested-With", "XMLHttpRequest")
 			}
 
 			if got := WantsJSON(r); got != tt.json {
