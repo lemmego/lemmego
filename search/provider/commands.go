@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -100,7 +101,7 @@ func (p *Provider) importCommand(a app.App) *cobra.Command {
 					cmd.Printf("search: emptied %s\n", index)
 				}
 
-				count, last, err := p.walk(ctx, cmd, indexer, importable,
+				count, last, err := p.walk(ctx, cmd.Printf, indexer, importable,
 					search.Cursor{AfterKey: after, Limit: batch}, dryRun)
 				total += count
 				if err != nil {
@@ -154,7 +155,7 @@ func (p *Provider) importCommand(a app.App) *cobra.Command {
 
 // walk pages through one Importable, returning how many documents it wrote
 // and the last key it saw.
-func (p *Provider) walk(ctx context.Context, cmd *cobra.Command, indexer search.Indexer,
+func (p *Provider) walk(ctx context.Context, progress func(format string, args ...any), indexer search.Indexer,
 	importable search.Importable, cursor search.Cursor, dryRun bool) (int, string, error) {
 
 	index := importable.SearchIndex()
@@ -196,7 +197,7 @@ func (p *Provider) walk(ctx context.Context, cmd *cobra.Command, indexer search.
 			}
 		}
 		count += len(docs)
-		cmd.Printf("search: %s — %d so far (through %s)\n", index, count, last)
+		progress("search: %s — %d so far (through %s)\n", index, count, last)
 
 		// A cursor the Importable did not advance would loop forever on the
 		// same batch, which is a mistake in the application's walk rather
@@ -210,6 +211,38 @@ func (p *Provider) walk(ctx context.Context, cmd *cobra.Command, indexer search.
 		next.Limit = cursor.Limit
 		cursor = next
 	}
+}
+
+// Import indexes everything the application declares importable, or only the
+// index named, and waits until it is searchable: search:import as a call, for
+// a scheduled re-sync that catches what a missed write left behind. It
+// returns how many documents it wrote. Progress goes to the log.
+func (p *Provider) Import(ctx context.Context, index string) (int, error) {
+	indexer, err := p.indexer()
+	if err != nil {
+		return 0, err
+	}
+	chosen, err := p.choose(index)
+	if err != nil {
+		return 0, err
+	}
+	progress := func(format string, args ...any) {
+		slog.Debug(strings.TrimSpace(fmt.Sprintf(format, args...)))
+	}
+	total := 0
+	for _, importable := range chosen {
+		count, _, err := p.walk(ctx, progress, indexer, importable, search.Cursor{Limit: search.DefaultPageSize}, false)
+		total += count
+		if err != nil {
+			return total, err
+		}
+	}
+	if settler, ok := p.engine.(search.Settler); ok {
+		if err := settler.Settle(ctx); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
 }
 
 // choose narrows the Importables to one index, or returns all of them.

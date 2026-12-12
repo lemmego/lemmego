@@ -115,6 +115,10 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// interface another module would depend on. Registering only the
 	// concrete type would make this module's own seam unreachable from
 	// anything that does not import it.
+	// So a scheduled re-sync can call Import.
+	if err := a.Register(p); err != nil {
+		return err
+	}
 	if err := a.Register[*search.Finder](p.finder); err != nil {
 		return err
 	}
