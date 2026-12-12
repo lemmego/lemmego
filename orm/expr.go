@@ -1,6 +1,9 @@
 package orm
 
-import "strings"
+import (
+	"reflect"
+	"strings"
+)
 
 type predicateKind int
 
@@ -114,12 +117,33 @@ func NotLike(column string, pattern string) Predicate {
 	return simplePredicate(column, "NOT LIKE", pattern)
 }
 
+// In matches column against a list. The values may be given one by one, or
+// as a single slice: orm.In("id", ids) with ids a []string reads as the list
+// it looks like, rather than as one value the driver cannot bind.
 func In(column string, values ...any) Predicate {
-	return simplePredicate(column, "IN", values...)
+	return simplePredicate(column, "IN", spreadSlice(values)...)
 }
 
+// NotIn is In's opposite, and takes its values the same way.
 func NotIn(column string, values ...any) Predicate {
-	return simplePredicate(column, "NOT IN", values...)
+	return simplePredicate(column, "NOT IN", spreadSlice(values)...)
+}
+
+// spreadSlice turns a lone slice argument into its elements. A []byte stays
+// one value: it is a binary column's value, not a list.
+func spreadSlice(values []any) []any {
+	if len(values) != 1 || values[0] == nil {
+		return values
+	}
+	list := reflect.ValueOf(values[0])
+	if list.Kind() != reflect.Slice || list.Type().Elem().Kind() == reflect.Uint8 {
+		return values
+	}
+	spread := make([]any, list.Len())
+	for i := range spread {
+		spread[i] = list.Index(i).Interface()
+	}
+	return spread
 }
 
 func IsNull(column string) Predicate    { return simplePredicate(column, "IS NULL") }
