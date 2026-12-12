@@ -282,6 +282,10 @@ type Provider struct {
 	// RootTemplate is the path to the root HTML template file.
 	// Defaults to InertiaRootTemplatePath if empty.
 	RootTemplate string
+
+	// DevTools configures the Inertia DevTools recorder, which is on in
+	// development and off in production. See DevToolsOptions.
+	DevTools DevToolsOptions
 	// Options applied during initialization.
 	Options []Option
 }
@@ -347,6 +351,11 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 
 	if err := a.Register(inertia); err != nil {
 		return err
+	}
+	// Before the Inertia middleware, so the recorder sees the response it
+	// produces and times the whole request.
+	if env := configString(a, "app.env"); devToolsEnabled(p.DevTools, env) {
+		newDevTools(p.DevTools, env).install(a)
 	}
 	a.Router().Use(inertia.Middleware)
 	return nil
@@ -1044,6 +1053,9 @@ func (ir *InertiaResponse) Render(w io.Writer) error {
 	// Through the guard, so a document that came back without
 	// server-rendered markup is a reported failure rather than a silent
 	// blank page. See ssr_guard.go.
+	// Which props were shared, for an Inertia DevTools entry: only the render
+	// sees the shared props, the per-request ones and the page's own apart.
+	noteRendered(ir.ctx.Request().Context(), ir.inner.SharedProps(), GetProps(ir.ctx.Request().Context()))
 	return ir.guardedRender(w.(http.ResponseWriter), ir.ctx.Request(), ir.filePath,
 		func(target http.ResponseWriter) error {
 			return ir.inner.Render(target, ir.ctx.Request(), ir.filePath, ir.gProps)
