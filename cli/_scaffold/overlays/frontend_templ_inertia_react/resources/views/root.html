@@ -22,15 +22,7 @@
 
 <body class="font-sans antialiased">
 {{ .inertia }}
-{{if eq .env "development"}}
-<script type="module">
-    import RefreshRuntime from 'http://localhost:5173/@react-refresh'
-    RefreshRuntime.injectIntoGlobalHook(window)
-    window.$RefreshReg$ = () => { }
-    window.$RefreshSig$ = () => (type) => type
-    window.__vite_plugin_react_preamble_installed__ = true
-</script>
-{{end}}
+{{ viteReactRefresh }}
 {{viteTags "resources/js/app.tsx"}}
 </body>
 </html>

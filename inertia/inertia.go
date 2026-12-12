@@ -744,6 +744,11 @@ func setupVite(gi *gonertia.Inertia, cfg *ViteConfig) error {
 			return fmt.Errorf("vite setup: %w", err)
 		}
 	}
+	// After gonertia's own viteReactRefresh, to replace it: gonertia decides
+	// once, at boot, whether a dev server is running, so a process started
+	// before Vite wrote its hot file served no preamble until restarted.
+	// This one reads the hot file on every render.
+	gi.ShareTemplateFunc("viteReactRefresh", viteReactRefresh(hot))
 	return nil
 }
 
@@ -752,6 +757,7 @@ func setupLegacyVite(gi *gonertia.Inertia) {
 	// template does not have to know that a stylesheet is loaded differently
 	// in development than from a build.
 	gi.ShareTemplateFunc("viteTags", viteTags(ViteHotPath, InertiaManifestPath, InertiaBuildPath))
+	gi.ShareTemplateFunc("viteReactRefresh", viteReactRefresh(ViteHotPath))
 
 	_, err := os.Stat(ViteHotPath)
 	if err == nil {

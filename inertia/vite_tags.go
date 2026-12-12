@@ -112,3 +112,24 @@ func isStylesheet(entry string) bool {
 	}
 	return false
 }
+
+// viteReactRefresh is Laravel's @viteReactRefresh: the preamble
+// @vitejs/plugin-react needs before any component loads, imported from the
+// dev server the hot file names, and nothing when there is no dev server.
+// A template hardcoding localhost:5173 broke the moment Vite ran on another
+// port, and loaded some other project's refresh runtime when one was there.
+func viteReactRefresh(hotPath string) func() template.HTML {
+	return func() template.HTML {
+		devBase := readViteHotURL(hotPath)
+		if devBase == "" {
+			return ""
+		}
+		return template.HTML(`<script type="module">
+    import RefreshRuntime from '` + devBase + `/@react-refresh'
+    RefreshRuntime.injectIntoGlobalHook(window)
+    window.$RefreshReg$ = () => { }
+    window.$RefreshSig$ = () => (type) => type
+    window.__vite_plugin_react_preamble_installed__ = true
+</script>`)
+	}
+}
