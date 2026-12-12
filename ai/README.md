@@ -79,6 +79,7 @@ with the job payload:
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"lemmego.org/ai"
 	aitasker "lemmego.org/ai/tasker"
@@ -95,8 +96,10 @@ func (j *SummarizeJob) Handle(ctx context.Context) error {
 	return err
 }
 
+// A job is stored under its Go type name, so it is registered under the same
+// name: "*yourpkg.SummarizeJob". Any other name is never looked up.
 func registerSummarizeJob() {
-	tasker.RegisterJob("summarize", func() tasker.Job { return &SummarizeJob{} })
+	tasker.RegisterJob(fmt.Sprintf("%T", &SummarizeJob{}), func() tasker.Job { return &SummarizeJob{} })
 }
 
 func enqueueSummary(ctx context.Context, prompt string) error {
@@ -153,7 +156,7 @@ bounded depth and approval required by default.
 ## Provider capabilities
 
 | Capability | OpenAI adapter | Anthropic adapter | Google adapter | DeepSeek adapter |
-| --- | --- | --- | --- |
+| --- | --- | --- | --- | --- |
 | Text, streaming, tool calls | Yes | Yes | Yes | Yes |
 | Structured output | Yes | Yes | Yes | JSON mode; schema is best-effort |
 | Image input | Yes | Yes | Yes | — |
