@@ -7,8 +7,8 @@
 // already cost this project a day — on a page that read window.location.search
 // while rendering and answered 500 from the renderer.
 
-import { onMounted, onUnmounted, toValue, watch, type MaybeRefOrGetter } from "vue";
-import { broadcastDefaults, connect, type ConnectOptions, type Connection, type Handlers } from "./broadcast";
+import { onMounted, onUnmounted, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
+import { broadcastDefaults, connect, type ConnectOptions, type Connection, type ConnectionState, type Handlers } from "./broadcast";
 
 /**
  * Subscribe to a channel for as long as the component is mounted.
@@ -58,6 +58,25 @@ export function useBroadcast(
   });
 }
 
+/**
+ * The state of the tab's shared connection — "connecting", "open" or
+ * "closed" — for a component that shows whether it is live. Every component
+ * using it hears the state, unlike ConnectOptions.onStateChange, which only
+ * the component that opened the connection does. It reports the connection,
+ * not one channel.
+ */
+export function useBroadcastState(options: ConnectOptions = {}): Ref<ConnectionState> {
+  const state = ref<ConnectionState>("closed");
+  let stop: (() => void) | null = null;
+  onMounted(() => {
+    stop = listenToState(options, (next) => {
+      state.value = next;
+    });
+  });
+  onUnmounted(() => stop?.());
+  return state;
+}
+
 // One connection per transport and prefix, shared by every composable.
 //
 // A connection per component would open one HTTP connection per component,
@@ -70,15 +89,46 @@ export function useBroadcast(
 // one key, and one connection.
 const shared = new Map<string, Connection>();
 
-function sharedConnection(options: ConnectOptions): Connection {
+// Who wants to hear a shared connection's state, per key. The connection takes
+// one onStateChange — the first caller's — so useBroadcastState listens here
+// instead, beside it.
+const stateListeners = new Map<string, Set<(state: ConnectionState) => void>>();
+
+function connectionKey(options: ConnectOptions): { key: string; prefix: string; transport: "sse" | "ws" } {
   const fallback = broadcastDefaults();
   const prefix = options.prefix ?? fallback.prefix;
   const transport = options.transport ?? fallback.transport;
-  const key = `${prefix}:${transport}`;
+  return { key: `${prefix}:${transport}`, prefix, transport };
+}
+
+function sharedConnection(options: ConnectOptions): Connection {
+  const { key, prefix, transport } = connectionKey(options);
   let connection = shared.get(key);
   if (!connection) {
-    connection = connect({ ...options, prefix, transport });
+    connection = connect({
+      ...options,
+      prefix,
+      transport,
+      onStateChange: (state) => {
+        options.onStateChange?.(state);
+        for (const listener of stateListeners.get(key) ?? []) listener(state);
+      },
+    });
     shared.set(key, connection);
   }
   return connection;
+}
+
+// listenToState registers a state listener for the connection options name,
+// calls it with the state now, and returns the way to stop.
+function listenToState(options: ConnectOptions, listener: (state: ConnectionState) => void): () => void {
+  const { key } = connectionKey(options);
+  let listeners = stateListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    stateListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  listener(shared.get(key)?.state() ?? "closed");
+  return () => listeners?.delete(listener);
 }

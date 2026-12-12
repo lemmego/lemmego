@@ -7,8 +7,16 @@
 // window.location.search in a component body and answered 500 from the
 // renderer.
 
-import { useEffect, useRef } from "react";
-import { broadcastDefaults, connect, type BroadcastEvent, type ConnectOptions, type Connection, type Handlers } from "./broadcast";
+import { useEffect, useRef, useState } from "react";
+import {
+  broadcastDefaults,
+  connect,
+  type BroadcastEvent,
+  type ConnectOptions,
+  type Connection,
+  type ConnectionState,
+  type Handlers,
+} from "./broadcast";
 
 /**
  * Subscribe to a channel for as long as the component is mounted.
@@ -50,6 +58,26 @@ export function useBroadcast(
   }, [channel, options.prefix, options.transport]);
 }
 
+/**
+ * The state of the tab's shared connection — "connecting", "open" or
+ * "closed" — for a component that shows whether it is live, as Echo's
+ * `subscribed` callback was used for.
+ *
+ * It reports the connection, not one channel: the server acknowledges a
+ * channel added mid-connection only by refusing it, and a refusal is logged by
+ * the client. Unlike ConnectOptions.onStateChange, which only the component
+ * that opened the connection hears, every component using this hears it.
+ */
+export function useBroadcastState(options: ConnectOptions = {}): ConnectionState {
+  const [state, setState] = useState<ConnectionState>("closed");
+  useEffect(
+    () => listenToState(options, setState),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [options.prefix, options.transport],
+  );
+  return state;
+}
+
 // proxyHandlers builds a handler map that forwards to whatever is current.
 //
 // The keys have to be known at subscribe time, so the map is built from the
@@ -76,15 +104,46 @@ function proxyHandlers(latest: { current: Handlers }): Handlers {
 // one key, and one connection.
 const shared = new Map<string, Connection>();
 
-function sharedConnection(options: ConnectOptions): Connection {
+// Who wants to hear a shared connection's state, per key. The connection takes
+// one onStateChange — the first caller's — so useBroadcastState listens here
+// instead, beside it.
+const stateListeners = new Map<string, Set<(state: ConnectionState) => void>>();
+
+function connectionKey(options: ConnectOptions): { key: string; prefix: string; transport: "sse" | "ws" } {
   const fallback = broadcastDefaults();
   const prefix = options.prefix ?? fallback.prefix;
   const transport = options.transport ?? fallback.transport;
-  const key = `${prefix}:${transport}`;
+  return { key: `${prefix}:${transport}`, prefix, transport };
+}
+
+function sharedConnection(options: ConnectOptions): Connection {
+  const { key, prefix, transport } = connectionKey(options);
   let connection = shared.get(key);
   if (!connection) {
-    connection = connect({ ...options, prefix, transport });
+    connection = connect({
+      ...options,
+      prefix,
+      transport,
+      onStateChange: (state) => {
+        options.onStateChange?.(state);
+        for (const listener of stateListeners.get(key) ?? []) listener(state);
+      },
+    });
     shared.set(key, connection);
   }
   return connection;
+}
+
+// listenToState registers a state listener for the connection options name,
+// calls it with the state now, and returns the way to stop.
+function listenToState(options: ConnectOptions, listener: (state: ConnectionState) => void): () => void {
+  const { key } = connectionKey(options);
+  let listeners = stateListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    stateListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  listener(shared.get(key)?.state() ?? "closed");
+  return () => listeners?.delete(listener);
 }
