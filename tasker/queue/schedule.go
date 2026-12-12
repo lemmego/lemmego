@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"reflect"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -148,6 +149,46 @@ func ScheduleCommand(a app.App) *cobra.Command {
 			if err := sched.Stop(context.Background()); err != nil {
 				slog.Error("queue: the scheduler did not stop cleanly", "error", err)
 			}
+		},
+	}
+}
+
+// RunScheduledCommand runs one scheduled job now, in this process, and lists
+// them when given no id.
+//
+// The operator's handle on the schedule: the equivalent of running a
+// Laravel scheduled command by hand, without a command per job. It calls the
+// job's Handle directly rather than dispatching it, so it needs no worker and
+// reports the job's own error, and it does not stand in for the scheduler:
+// nothing it runs is recorded as a firing.
+func RunScheduledCommand(a app.App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "tasker:run [id]",
+		Short: "Run one scheduled job now, or list the scheduled jobs",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sched := Scheduler(a)
+			if sched == nil {
+				return fmt.Errorf("queue: nothing is scheduled; set queue.Provider.Schedule")
+			}
+			jobs := sched.List()
+			if len(args) == 0 {
+				for _, job := range jobs {
+					cmd.Printf("%-36s %s\n", job.ID, job.Schedule)
+				}
+				return nil
+			}
+			for _, job := range jobs {
+				if job.ID == args[0] {
+					started := time.Now()
+					if err := job.Job.Handle(cmd.Context()); err != nil {
+						return fmt.Errorf("queue: %s failed: %w", job.ID, err)
+					}
+					cmd.Printf("%s finished in %s\n", job.ID, time.Since(started).Round(time.Millisecond))
+					return nil
+				}
+			}
+			return fmt.Errorf("queue: no scheduled job %q; run tasker:run with no id to list them", args[0])
 		},
 	}
 }

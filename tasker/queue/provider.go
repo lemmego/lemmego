@@ -215,6 +215,7 @@ func (p *Provider) AddCommands() []app.Command {
 			return cmd.WorkCommand(mgr)
 		},
 		ScheduleCommand,
+		RunScheduledCommand,
 	}
 }
 
