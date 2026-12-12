@@ -60,6 +60,22 @@ a prefix needs every redirect in the application to re-prefix itself, and a
 the same message set is available both sides. `app` declares a two-method
 `Translator` interface, so the framework core depends on none of this.
 
+## Country, and remembering a choice
+
+`Provider.CountryLocales` maps a country code to a locale, read from
+`CountryHeader` (default `CF-IPCountry`, Cloudflare's). It ranks after every
+chosen locale — `?lang=`, the cookie, the stored preference — and before
+`Accept-Language`, so a visitor who never picked a language gets their
+country's. An unmapped country, or one mapped to an unsupported locale, falls
+through. Anybody can send the header, so trust it only behind a proxy that sets
+it; the worst it does is choose a language.
+
+A language picker's handler calls `provider.Remember(c, locale)`. It refuses an
+unsupported locale with `*i18n.UnsupportedLocaleError`, writes the canonical
+spelling to the cookie, and works even after the request has already been
+translated — a shared prop usually has been, and the choice is for the next
+request anyway.
+
 ## Check first
 
 `search-docs` section `localization`, `module-api` on `i18n`.

@@ -19,6 +19,20 @@ read `window.location.search` while rendering took down every request to it. Pas
 what you need as a prop, or read it in `useEffect`, which never runs in the
 renderer.
 
+## The React refresh preamble comes from the hot file
+
+Write `{{ viteReactRefresh }}` in `root.html`, before `viteTags`. It imports
+`@react-refresh` from the dev server `public/hot` names, reading it on every
+render, and emits nothing without a dev server. A hard-coded
+`http://localhost:5173/@react-refresh` fails every page with
+"@vitejs/plugin-react can't detect preamble" once Vite runs on another port —
+and loads another project's runtime if one happens to be on 5173.
+
+`middleware.CSRFToken(c)` is the session's token, for a
+`<meta name="csrf-token">` tag or a shared prop. `VerifyCSRF` accepts it back as
+`X-CSRF-TOKEN`, as Laravel-style frontends send it, beside `X-XSRF-TOKEN` and
+`_token`.
+
 ## The title is rendered in Go
 
 `lemmego/seo` writes the real `<title>` server-side, so Inertia's `<Head title>`

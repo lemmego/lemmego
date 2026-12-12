@@ -79,6 +79,13 @@ The module does not own your tables. Verified revenue is a **separate
 interface** from entitlement, so a reporting query cannot accidentally be
 answered from the same optimistic state a feature gate uses.
 
+## Reading Paddle's catalogue
+
+`paddle.Gateway.Product(ctx, id)` and `ProductPrices(ctx, productID)` read the
+catalogue, the latter following Paddle's pagination. Amounts are minor units and
+`Interval` is empty for a one-time price. Sync plans from it rather than copying
+price ids into configuration by hand.
+
 ## Check first
 
 `search-docs` section `payments`, `module-api` on `pay`. `ErrNoGateway` means

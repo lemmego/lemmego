@@ -40,6 +40,13 @@ Prefer a signed URL over proxying bytes through the application for anything
 large: a proxied download occupies a request goroutine for its whole duration,
 and a slow client then costs you a worker rather than a redirect.
 
+## Sizes without downloading
+
+`app.FileSize(disk, path)` asks a disk that is an `app.Sizer` — every fsys
+driver: a stat, an S3 HEAD, GCS attributes — and reads the whole file only from
+a disk that is not. Reconciling storage usage over a bucket should never read
+the objects.
+
 ## Writing your own driver
 
 `fsys.Register(driver, factory)` with a `Factory func(Settings) (FS, error)`.

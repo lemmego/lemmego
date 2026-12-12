@@ -42,6 +42,11 @@ application with no private channels. Authorisation runs on **subscribe**, not
 on publish, so a long-lived connection keeps whatever it was granted — revoke
 by closing the connection, not by changing a permission row.
 
+On the client, `useBroadcastState()` (React and Vue) reports the shared
+connection's state — `connecting`, `open`, `closed` — to every component that
+asks, which `ConnectOptions.onStateChange` does only for the component that
+opened it. A request naming no channel is a 400 (`ErrNoChannels`).
+
 ## Publishing
 
 Events are published to a channel through the `Broadcaster`. Keep the payload

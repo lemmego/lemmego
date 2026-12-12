@@ -44,6 +44,12 @@ every cron job fires twice.
 `tasker:work` process is running, and neither `lemmego dev` nor the server
 starts one. A dispatch with no worker is not an error; the job waits.
 
+**`tasker:run <id>` runs one scheduled job now**, in that process, and
+`tasker:run` with no id lists them. It calls the job's `Handle` directly: no
+worker is needed, the job's own error is what you see, and nothing is recorded
+as a scheduled firing. It runs the job for real, so a pruning job deletes real
+rows; it is the operator's handle, not a dry run.
+
 ## A job has to be registered to run
 
 A worker rebuilds each job from its kind (`%T`, such as `*jobs.SendWelcome`)

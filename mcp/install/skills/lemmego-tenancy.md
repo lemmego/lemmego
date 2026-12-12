@@ -61,6 +61,16 @@ returns. A named label always wins over a tenant slug, so a tenant registered
 under one would be unreachable: refuse those labels at sign-up, as you do the
 `Reserved` ones.
 
+## Custom domains need an origin route too
+
+An edge such as Cloudflare for SaaS terminates a customer's hostname, but the
+origin still has to route it. `tenancy/customdomain/traefik` writes one
+Traefik file-provider file per hostname (`custom-<host>.yml`, a router and a
+service pointing at `Config.ServiceURL`): `Write` when a domain is verified,
+`Remove` when it goes, and `Reconcile(verifiedHosts)` on a schedule, which also
+deletes files it cannot read. It refuses anything that is not a hostname, since
+a customer's input lands in a file name and a `Host()` rule.
+
 ## What this package deliberately does not do
 
 - **It does not know what a user is.** `Principal` is two strings.

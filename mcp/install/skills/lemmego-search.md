@@ -102,6 +102,13 @@ type-assert the engine and handle the engine that lacks them; a vector
 what an engine returns for an operation it does not have, rather than silently
 doing something else.
 
+## Re-syncing on a schedule
+
+`search:import` is also a call: resolve `*provider.Provider` from the container
+and `Import(ctx, index)` — empty for every Importable — which walks to the end,
+waits until the documents are searchable, and returns how many it wrote. A
+scheduled re-sync catches whatever a missed write left out of the index.
+
 ## Check first
 
 `search-docs` section `search`, `module-api` on `search`.
