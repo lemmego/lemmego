@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path"
 	"reflect"
+	"runtime"
 	"slices"
 
 	"lemmego.org/req"
@@ -32,14 +33,33 @@ type route struct {
 
 // RouteInfo describes one registered route, for enumeration.
 //
-// Counts rather than the handler slices themselves: a function value tells a
-// reader nothing useful, and exposing the chain would invite callers to depend
-// on an order the router is free to change.
+// Counts rather than the handler slices themselves: exposing the chain would
+// invite callers to depend on an order the router is free to change. The one
+// name given is the last handler's, which is the endpoint itself and what a
+// reader looking for "the code serving this URL" wants.
 type RouteInfo struct {
 	Method      string `json:"method"`
 	Path        string `json:"path"`
 	Handlers    int    `json:"handlers"`
 	Middlewares int    `json:"middlewares"`
+
+	// Handler is the final handler's function name, package-qualified, such
+	// as "example.com/app/internal/handlers/post.PostStoreHandler". A closure
+	// reads as its enclosing function with a ".funcN" suffix. Empty for a
+	// route with no handlers.
+	Handler string `json:"handler,omitempty"`
+}
+
+// handlerName is a handler's function name, as the runtime knows it.
+func handlerName(h Handler) string {
+	if h == nil {
+		return ""
+	}
+	fn := runtime.FuncForPC(reflect.ValueOf(h).Pointer())
+	if fn == nil {
+		return ""
+	}
+	return fn.Name()
 }
 
 type httpRouter struct {
@@ -167,6 +187,13 @@ func (r *httpRouter) HasRoute(method string, pattern string) bool {
 // Routes registered with Handle or HandleFunc are absent, because they go
 // straight to the ServeMux and this router never sees them. A caller must not
 // read an empty result as "nothing is served".
+func lastHandlerName(handlers []Handler) string {
+	if len(handlers) == 0 {
+		return ""
+	}
+	return handlerName(handlers[len(handlers)-1])
+}
+
 func (r *httpRouter) Routes() []RouteInfo {
 	infos := make([]RouteInfo, 0, len(r.routes))
 	for _, route := range r.routes {
@@ -175,6 +202,7 @@ func (r *httpRouter) Routes() []RouteInfo {
 			Path:        route.Path,
 			Handlers:    len(route.Handlers),
 			Middlewares: len(route.BeforeMiddleware) + len(route.AfterMiddleware),
+			Handler:     lastHandlerName(route.Handlers),
 		})
 	}
 	return infos

@@ -92,3 +92,20 @@ func TestRoutesReturnsCopies(t *testing.T) {
 		t.Errorf("mutating the result changed the router: path = %q", again[0].Path)
 	}
 }
+
+func namedEndpoint(c Context) error { return nil }
+
+// The function serving a route is what a reader of the table is usually
+// looking for; it is the last handler, not the middleware in front of it.
+func TestRoutesNamesTheFinalHandler(t *testing.T) {
+	r := newRouter()
+	r.Get("/named", noopHandler, namedEndpoint)
+
+	routes := r.Routes()
+	if len(routes) != 1 {
+		t.Fatalf("Routes() returned %d routes, want 1", len(routes))
+	}
+	if want := "lemmego.org/app.namedEndpoint"; routes[0].Handler != want {
+		t.Fatalf("Handler = %q, want %q", routes[0].Handler, want)
+	}
+}

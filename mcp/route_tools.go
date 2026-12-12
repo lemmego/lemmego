@@ -40,7 +40,8 @@ func (s *Server) addListRoutes(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "list-routes",
 		Description: "Every route this application registers, with its method, resolved path, " +
-			"and how many handlers and middlewares sit on it. Use it before adding a route, " +
+			"how many handlers and middlewares sit on it, and the function that serves it. " +
+			"Use it before adding a route, " +
 			"to find the one serving a URL, or to check whether a path is behind a guard. " +
 			"Routes mounted directly on the ServeMux with Handle or HandleFunc do not appear, " +
 			"so an empty result does not mean nothing is served.",
@@ -81,6 +82,9 @@ func (s *Server) listRoutes(_ context.Context, _ *sdk.CallToolRequest, in listRo
 		fmt.Fprintf(&b, "  %-7s %-44s handlers=%d", route.Method, route.Path, route.Handlers)
 		if route.Middlewares > 0 {
 			fmt.Fprintf(&b, " middlewares=%d", route.Middlewares)
+		}
+		if route.Handler != "" {
+			fmt.Fprintf(&b, " → %s", route.Handler)
 		}
 		b.WriteByte('\n')
 	}
