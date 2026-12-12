@@ -82,6 +82,12 @@ func tokensMatch(sessionToken, requestToken string) bool {
 
 func getTokenFromRequest(c app.HttpProvider) string {
 	token := c.Header("X-XSRF-TOKEN")
+	// The plain token a page embeds (see CSRFToken), as Laravel's frontends
+	// send it from <meta name="csrf-token">. Without it those requests carry
+	// a valid token in a header nobody reads and are refused with 419.
+	if token == "" {
+		token = c.Header("X-CSRF-TOKEN")
+	}
 	if token == "" {
 		token = c.Request().PostFormValue("_token")
 	}
@@ -141,6 +147,21 @@ func shouldExcludePath(path string, patterns []string) bool {
 		}
 	}
 	return false
+}
+
+// CSRFToken is the token VerifyCSRF established for this request's session,
+// for a page to embed — a <meta name="csrf-token"> tag or a shared prop — so
+// a script can send it back as X-CSRF-TOKEN or _token. Empty when VerifyCSRF
+// has not run on the request, which is the honest answer: a token made up
+// here would match nothing.
+func CSRFToken(c app.Context) string {
+	if token, ok := c.Get("_token").(string); ok && token != "" {
+		return token
+	}
+	if token, ok := c.Session("_token").(string); ok {
+		return token
+	}
+	return ""
 }
 
 // VerifyCSRF creates and returns a CSRF protection middleware handler with optional configuration.
