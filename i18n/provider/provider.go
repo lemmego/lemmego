@@ -7,6 +7,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -38,6 +39,9 @@ const DefaultPath = "resources/lang"
 
 // DefaultCookie is the cookie a reader's chosen locale is remembered in.
 const DefaultCookie = "locale"
+
+// DefaultCountryHeader is where Cloudflare puts the visitor's country.
+const DefaultCountryHeader = "CF-IPCountry"
 
 // Provider registers a translator and resolves each request's locale.
 type Provider struct {
@@ -99,6 +103,21 @@ type Provider struct {
 	// people got the signed-out sidebar; here it would be the wrong language.
 	UserLocale func(c app.Context) (string, bool)
 
+	// CountryLocales maps a country code, as a geolocating proxy reports it,
+	// to the locale a visitor from there gets: {"DE": "de", "BR": "pt-BR"}.
+	// It is consulted after a chosen locale (query parameter, cookie, stored
+	// preference) and before Accept-Language, so a visitor who never picked
+	// a language sees the country's rather than their browser's. A country
+	// not in the map, or a mapped locale that is not supported, falls
+	// through to Accept-Language. Nil turns the step off.
+	CountryLocales map[string]string
+
+	// CountryHeader is the request header holding the country code. Empty
+	// means DefaultCountryHeader, Cloudflare's. Trust it only behind a proxy
+	// that sets it and strips a client's own: anybody can send the header,
+	// and the worst it does here is choose a language.
+	CountryHeader string
+
 	catalog *i18n.Catalog
 	app     app.App
 }
@@ -119,6 +138,11 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// interface-typed service has to go in and come out through
 	// Lookup/Get.
 	if _, err := a.RegisterIfAbsent[app.Localizer](localizer{catalog.In(catalog.Default())}); err != nil {
+		return err
+	}
+	// So a language picker can reach Remember from a handler; see the
+	// package-level Remember.
+	if err := a.Register(p); err != nil {
 		return err
 	}
 
@@ -255,10 +279,33 @@ func (p *Provider) resolve(r *http.Request, neg *i18n.Negotiator, cookieName str
 			}
 		}
 	}
+	if res, ok := p.fromCountry(r, neg); ok {
+		return res, i18n.SourceCountry
+	}
 	if res, ok := neg.FromHeader(r.Header.Get("Accept-Language")); ok {
 		return res, i18n.SourceHeader
 	}
 	return neg.Default(), i18n.SourceDefault
+}
+
+// fromCountry maps the country header through CountryLocales.
+func (p *Provider) fromCountry(r *http.Request, neg *i18n.Negotiator) (i18n.Resolution, bool) {
+	if len(p.CountryLocales) == 0 {
+		return i18n.Resolution{}, false
+	}
+	header := p.CountryHeader
+	if header == "" {
+		header = DefaultCountryHeader
+	}
+	country := strings.ToUpper(strings.TrimSpace(r.Header.Get(header)))
+	if country == "" {
+		return i18n.Resolution{}, false
+	}
+	locale, ok := p.CountryLocales[country]
+	if !ok {
+		return i18n.Resolution{}, false
+	}
+	return neg.Lookup(locale)
 }
 
 // lateLocale adapts UserLocale into the hook the translator calls on first
@@ -307,10 +354,38 @@ func Prefer(c app.Context, locale string) error {
 	return From(c).Prefer(locale)
 }
 
+// Remember is Provider.Remember for the application's registered provider,
+// for a language picker's handler, which has no provider of its own to call
+// it on. An unsupported locale is refused with *i18n.UnsupportedLocaleError,
+// and an application with no i18n provider gets an error rather than a
+// cookie nothing reads.
+func Remember(c app.Context, locale string) error {
+	p, ok := c.App().Services().Lookup[*Provider]()
+	if !ok || p == nil {
+		return errors.New("i18n: no provider is registered")
+	}
+	return p.Remember(c, locale)
+}
+
 // Remember writes a reader's chosen locale to the cookie, for a language
 // picker.
+//
+// The locale is checked against the supported list first, and stored in its
+// canonical spelling. That this request has already been translated does not
+// stop it: the choice is for the requests after this one, and a picker that
+// silently remembered nothing because a shared prop translated a string first
+// is the failure this ordering avoids.
 func (p *Provider) Remember(c app.Context, locale string) error {
-	if err := Prefer(c, locale); err != nil {
+	catalog := p.Catalogue()
+	if catalog == nil {
+		return errors.New("i18n: the provider has no catalogue")
+	}
+	resolved, ok := catalog.Negotiator().Lookup(locale)
+	if !ok {
+		return &i18n.UnsupportedLocaleError{Locale: locale, Supported: catalog.Locales()}
+	}
+	locale = resolved.Locale
+	if err := Prefer(c, locale); err != nil && !errors.Is(err, i18n.ErrLocaleAlreadyUsed) {
 		return err
 	}
 	cookieName := p.CookieName

@@ -19,6 +19,11 @@ const (
 	SourceQuery                  // ?lang=
 	SourceUser                   // the signed-in reader's stored preference
 	SourceExplicit               // a handler called Prefer
+
+	// SourceCountry is a locale mapped from a country header such as
+	// Cloudflare's CF-IPCountry. Last in the list only so the values above
+	// keep their numbers; it ranks between the cookie and Accept-Language.
+	SourceCountry
 )
 
 func (s Source) String() string {
@@ -33,6 +38,8 @@ func (s Source) String() string {
 		return "user"
 	case SourceExplicit:
 		return "explicit"
+	case SourceCountry:
+		return "country"
 	default:
 		return "default"
 	}
