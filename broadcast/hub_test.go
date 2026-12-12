@@ -523,3 +523,12 @@ func TestAClosedCommandChannelDoesNotSpinTheLoop(t *testing.T) {
 		t.Fatal("Serve did not return after its context was cancelled")
 	}
 }
+
+// ErrNoChannels is a sentinel, so the transport can answer 400 for it.
+func TestAuthorizeWithNoChannelsIsErrNoChannels(t *testing.T) {
+	hub := New(Config{Authorizer: permit()})
+	r := httptest.NewRequest(http.MethodGet, "/broadcast/sse", nil)
+	if _, _, err := hub.Authorize(context.Background(), r, nil); !errors.Is(err, ErrNoChannels) {
+		t.Fatalf("err = %v, want ErrNoChannels", err)
+	}
+}

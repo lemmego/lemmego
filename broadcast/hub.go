@@ -186,7 +186,7 @@ func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channe
 		return nil, nil, ErrTooManyConnections
 	}
 	if len(requested) == 0 {
-		return nil, nil, fmt.Errorf("broadcast: no channels were requested")
+		return nil, nil, ErrNoChannels
 	}
 	if len(requested) > h.cfg.MaxChannelsPerConn {
 		return nil, nil, fmt.Errorf("%w: %d asked for, and the limit is %d",

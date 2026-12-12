@@ -362,6 +362,9 @@ func (p *Provider) handler(transport broadcast.Transport) app.Handler {
 				return c.Unauthorized(err)
 			case errors.Is(err, broadcast.ErrForbidden):
 				return c.Forbidden(err)
+			case errors.Is(err, broadcast.ErrNoChannels):
+				http.Error(w, "no channels were requested", http.StatusBadRequest)
+				return nil
 			case errors.Is(err, broadcast.ErrTooManyChannels),
 				errors.Is(err, broadcast.ErrTooManyConnections):
 				w.Header().Set("Retry-After", "5")

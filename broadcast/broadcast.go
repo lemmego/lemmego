@@ -57,6 +57,10 @@ var (
 	// it is allowed.
 	ErrTooManyChannels = errors.New("broadcast: too many channels on one connection")
 
+	// ErrNoChannels reports a connection that asked for no channel at all: a
+	// client's mistake, answered 400, not a server fault.
+	ErrNoChannels = errors.New("broadcast: no channels were requested")
+
 	// ErrTooManyConnections reports a process at its connection limit.
 	ErrTooManyConnections = errors.New("broadcast: too many connections")
 
