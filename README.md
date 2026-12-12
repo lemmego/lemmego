@@ -31,6 +31,18 @@ terminal after installation, then check that the CLI is available:
 lemmego --version
 ```
 
+To move to a newer release later, or to a specific one:
+
+```sh
+lemmego upgrade                    # the latest release
+lemmego upgrade --version v0.3.7   # a specific release, older ones included
+```
+
+It verifies the download against its published checksum and runs it once
+before replacing the binary. A binary installed into a directory you cannot
+write, such as `/usr/local/bin`, needs `sudo lemmego upgrade`. `lemmego upgrade`
+arrived after v0.3.7; to get it from an older CLI, re-run the installer once.
+
 ### 2. Scaffold an application
 
 ```sh

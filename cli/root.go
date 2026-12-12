@@ -54,6 +54,10 @@ func registerCommands() {
 	newCmd.Flags().StringVar(&projectFlags.Modules, "modules", "",
 		"Optional modules, comma-separated: "+strings.Join(ModuleNames(), ", ")+"; or all")
 	genCmd.PersistentFlags().BoolVarP(&shouldRunInteractively, "interactive", "i", false, "Run interactively")
+	upgradeCmd.Flags().StringVar(&upgradeVersion, "version", "",
+		"Release to install, such as v0.3.7 (default: the latest)")
+	upgradeCmd.Flags().BoolVar(&upgradeForce, "force", false,
+		"Reinstall even when this binary already is that version")
 
 	mcpInstallCmd.Flags().StringSliceVar(&mcpAgents, "agent", nil,
 		"Configure only these agents (claude-code, cursor, codex, copilot, windsurf); repeatable")
@@ -82,4 +86,5 @@ func registerCommands() {
 	AddCmd(cacheCleanCmd)
 	AddCmd(mcpInstallCmd)
 	AddCmd(pluginCmd)
+	AddCmd(upgradeCmd)
 }
