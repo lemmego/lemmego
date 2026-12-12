@@ -51,7 +51,7 @@ jobs:
       MONGODB_TEST_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=500
       REDIS_TEST_URL: redis://127.0.0.1:1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
