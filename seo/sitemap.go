@@ -42,6 +42,14 @@ type Sitemap struct {
 	CacheTTL time.Duration
 	// Robots is served at /robots.txt.
 	Robots Robots
+	// BaseURL, when set, gives the base each request's sitemap is built
+	// against, in place of Defaults.BaseURL. A multi-tenant application
+	// serves one sitemap per host, and a URL made absolute against the
+	// boot-time base would send every tenant's crawler to the same site.
+	// It also names that base's /sitemap.xml in robots.txt when
+	// Robots.SitemapURL is empty. An empty result falls back to the
+	// default base.
+	BaseURL func(c app.Context) string
 }
 
 // Robots is the robots.txt body.
@@ -205,11 +213,11 @@ const sitemapNS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 // All three bypass Inertia: they are not pages, they must be byte-exact, and
 // they must keep working when the SSR process does not.
 func (s *Sitemap) Routes(a app.App) {
-	base := strings.TrimRight(baseURL(a), "/")
+	fallback := strings.TrimRight(baseURL(a), "/")
 
 	a.Router().Get("/robots.txt", func(c app.Context) error {
 		c.SetHeader("Content-Type", "text/plain; charset=utf-8")
-		_, err := c.Write(s.Robots.Render())
+		_, err := c.Write(s.robotsFor(s.requestBase(c, fallback)))
 		return err
 	})
 
@@ -226,6 +234,7 @@ func (s *Sitemap) Routes(a app.App) {
 	// new article in the sitemap?", answers no for anyone who looks. A format
 	// nobody can read is one nobody audits.
 	a.Router().Get("/sitemap.xml", func(c app.Context) error {
+		base := s.requestBase(c, fallback)
 		total, err := s.total(c.RequestContext())
 		if err != nil {
 			return err
@@ -268,6 +277,7 @@ func (s *Sitemap) Routes(a app.App) {
 	// pattern mixing a literal and a wildcard in one segment panics at
 	// registration.
 	a.Router().Get("/sitemap/{shard}", func(c app.Context) error {
+		base := s.requestBase(c, fallback)
 		name, page, ok := parseShard(c.Param("shard"))
 		if !ok {
 			return c.NotFound()
@@ -295,6 +305,28 @@ func (s *Sitemap) Routes(a app.App) {
 		}
 		return c.NotFound()
 	})
+}
+
+// requestBase is the base this request's sitemap is built against: the
+// BaseURL hook's answer when there is one, else the boot-time default.
+func (s *Sitemap) requestBase(c app.Context, fallback string) string {
+	if s.BaseURL != nil {
+		if base := strings.TrimRight(s.BaseURL(c), "/"); base != "" {
+			return base
+		}
+	}
+	return fallback
+}
+
+// robotsFor renders robots.txt for one base. With a per-request base and no
+// explicit SitemapURL, it names that base's sitemap, so each host points
+// crawlers at its own.
+func (s *Sitemap) robotsFor(base string) []byte {
+	robots := s.Robots
+	if robots.SitemapURL == "" && s.BaseURL != nil && base != "" {
+		robots.SitemapURL = base + "/sitemap.xml"
+	}
+	return robots.Render()
 }
 
 // parseShard splits "profiles-12.xml" into its source name and page number.

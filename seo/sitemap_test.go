@@ -2,8 +2,11 @@ package seo
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+
+	"lemmego.org/app"
 )
 
 // fakeSource is a Source over a fixed slice, paging the way a real one does.
@@ -149,5 +152,51 @@ func TestPagesIsASourceLikeAnyOther(t *testing.T) {
 	}
 	if beyond, _ := pages.Page(context.Background(), 9, 1); len(beyond) != 0 {
 		t.Errorf("Page past the end returned %+v", beyond)
+	}
+}
+
+// A multi-tenant site serves one sitemap per host. With BaseURL set, each
+// request's base comes from the hook, so tenant A's crawler is never sent to
+// tenant B's pages, and an empty answer falls back to the boot-time base.
+func TestRequestBaseComesFromTheHookWhenSet(t *testing.T) {
+	s := &Sitemap{BaseURL: func(app.Context) string { return "https://acme.example.com/" }}
+	if got := s.requestBase(nil, "https://example.com"); got != "https://acme.example.com" {
+		t.Fatalf("requestBase = %q, want the hook's base without a trailing slash", got)
+	}
+
+	s.BaseURL = func(app.Context) string { return "" }
+	if got := s.requestBase(nil, "https://example.com"); got != "https://example.com" {
+		t.Fatalf("requestBase = %q, want the fallback when the hook has no answer", got)
+	}
+
+	s.BaseURL = nil
+	if got := s.requestBase(nil, "https://example.com"); got != "https://example.com" {
+		t.Fatalf("requestBase = %q, want the fallback without a hook", got)
+	}
+}
+
+// robots.txt names the requesting host's sitemap when the base is per
+// request, and keeps an explicit SitemapURL as it is.
+func TestRobotsNamesTheRequestingHostsSitemap(t *testing.T) {
+	s := &Sitemap{
+		Robots:  Robots{Disallow: []string{"/admin"}},
+		BaseURL: func(app.Context) string { return "https://acme.example.com" },
+	}
+	body := string(s.robotsFor("https://acme.example.com"))
+	if !strings.Contains(body, "Sitemap: https://acme.example.com/sitemap.xml") {
+		t.Fatalf("robots.txt does not name the host's sitemap:\n%s", body)
+	}
+	if !strings.Contains(body, "Disallow: /admin") {
+		t.Fatalf("robots.txt lost its rules:\n%s", body)
+	}
+
+	s.Robots.SitemapURL = "https://cdn.example.com/sitemap.xml"
+	if body := string(s.robotsFor("https://acme.example.com")); !strings.Contains(body, "Sitemap: https://cdn.example.com/sitemap.xml") || strings.Contains(body, "acme") {
+		t.Fatalf("an explicit SitemapURL was replaced:\n%s", body)
+	}
+
+	s.Robots.SitemapURL, s.BaseURL = "", nil
+	if body := string(s.robotsFor("https://example.com")); strings.Contains(body, "Sitemap:") {
+		t.Fatalf("robots.txt gained a Sitemap line without a per-request base:\n%s", body)
 	}
 }
