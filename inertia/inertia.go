@@ -306,7 +306,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	opts := make([]Option, 0, len(p.Options)+2)
 	opts = append(opts,
 		WithVersionFromFile(InertiaManifestPath),
-		WithFlashProvider(NewFlash()),
+		WithFlashProvider(defaultFlashProvider(a)),
 	)
 	opts = append(opts, p.Options...)
 
