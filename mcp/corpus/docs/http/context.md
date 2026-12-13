@@ -2,7 +2,7 @@
 title: Context
 type: docs
 prev: docs/http/error-handling
-next: docs/frontend/
+next: docs/http/api-docs
 weight: 36
 sidebar:
   open: true

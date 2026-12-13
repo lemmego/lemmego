@@ -1,7 +1,7 @@
 ---
 title: Frontend
 type: docs
-prev: docs/http/context
+prev: docs/http/api-docs
 next: docs/frontend/go-templates
 weight: 40
 sidebar:

@@ -223,6 +223,19 @@ ctx = inertia.SetFlashValue(ctx, "message", "Welcome")
 flash := inertia.GetFlash(ctx)
 ```
 
+### Where flash data is kept
+
+A flash, and validation errors sent with a redirect, belong to the request the
+redirect lands on, which may be served by another instance and may follow a
+login that renewed the session id. So when the application registers a
+session, Inertia keeps them in it: the next page reads them once and they are
+gone. List the session provider before Inertia's in `LoadProviders`, so it is
+registered when Inertia sets up. Without a session, an in-memory store is used,
+which only works within one process.
+
+`inertia.NewSessionFlash(sess)` builds the session store directly, for
+`inertia.WithFlashProvider`.
+
 ### Reading a flash message in the browser
 
 This is the part that is easy to get wrong, and getting it wrong looks like

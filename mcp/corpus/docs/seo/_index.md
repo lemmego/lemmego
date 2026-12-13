@@ -159,6 +159,30 @@ repository, a repository needs a connection, and neither exists where a
 provider literal is written — `LoadProviders` runs before anything is
 registered.
 
+### A sitemap per host
+
+A multi-tenant application serves one sitemap per host. Set `BaseURL` and
+each request's sitemap is built against the base it returns, in place of
+`Defaults.BaseURL`:
+
+```go
+Sitemap: &seo.Sitemap{
+    BaseURL: func(c app.Context) string {
+        tenant, ok := provider.Selected(c.RequestContext())
+        if !ok {
+            return "" // the boot-time base
+        }
+        return portalURL(tenant)
+    },
+},
+```
+
+A source can then return relative `Loc`s, such as `/posts/hello`, and each
+request makes them absolute against its own host. `robots.txt` names that
+host's `/sitemap.xml` unless `Robots.SitemapURL` is set. A source reads the
+tenant from the context it is given, so `Count` and `Page` list only that
+tenant's pages.
+
 ## Slugs
 
 ```go

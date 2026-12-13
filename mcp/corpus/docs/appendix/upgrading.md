@@ -16,10 +16,49 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.10`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.12`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.12 — flash messages survive a redirect, and `/docs/api`
+
+A flash set before a redirect is shown by the page the redirect lands on
+again. The default flash store kept it in memory, keyed by a value nothing
+set, so behind a session every flash was dropped. When the application
+registers a session, Inertia now keeps flash data, redirected validation
+errors and the clear-history flag in it: they are shown once, survive a login
+that renews the session id, and work behind several instances. See
+[Inertia](/docs/frontend/inertia/#where-flash-data-is-kept).
+
+Check one thing when you upgrade:
+
+- **List the session provider before Inertia's** in `LoadProviders`, so the
+  session is registered when Inertia sets up. Without one, the in-memory store
+  remains.
+
+New: `openapi.Provider` serves an OpenAPI 3.1 description of your routes at
+`/docs/api.json` and a page to browse it at `/docs/api`, outside production.
+See [API documentation](/docs/http/api-docs/).
+
+New CLI scaffolds pin the framework at v0.3.12:
+
+```sh
+go get lemmego.org@v0.3.12
+```
+
+### Framework v0.3.11 — a sitemap per host, and tool results as they happen
+
+`seo.Sitemap.BaseURL` builds each request's sitemap against its own base, so
+a multi-tenant application serves every tenant's crawler its own pages, and
+`robots.txt` names that host's sitemap. See
+[SEO](/docs/seo/#a-sitemap-per-host).
+
+`ai.Request.OnToolResult` is called after each tool the model invoked has
+run, while the run goes on, so an application can show what an agent is
+doing. See [Tools](/docs/ai/tools/#run-it).
+
+Both are additive; nothing changes unless you set them.
 
 ### Framework v0.3.10 — signed-out browsers are sent to sign in
 

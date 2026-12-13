@@ -101,6 +101,17 @@ final answer. Along the way:
   calls and your tools' results — so you can store or display them.
 - `response.Usage` is the total across every call in the loop.
 
+To see each tool as it finishes rather than at the end, set `OnToolResult`. It
+is called with the call and the text the tool returned, in the order the tools
+ran, from `Run`, `Stream`, and an approved call in `Resume`; it is never sent
+to the provider:
+
+```go
+request.OnToolResult = func(ctx context.Context, call ai.ToolCall, result string) {
+    activity.Record(ctx, call.Name, call.Arguments)
+}
+```
+
 `Stream` runs the same loop and sends text deltas to its callback as they
 arrive. `Generate`, by contrast, never runs a tool: it returns the model's
 `ToolCalls` and leaves them to you.
