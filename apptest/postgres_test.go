@@ -5,7 +5,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"lemmego.org/config"
@@ -162,11 +161,11 @@ func TestPointConfigAtRejectsUnusableConfigurations(t *testing.T) {
 			"sql.connections.pg is missing",
 		},
 		{
-			"default is not postgres",
-			config.M{"sql": config.M{"default": "mysql", "connections": config.M{
-				"mysql": config.M{"driver": "mysql"},
+			"default is neither postgres nor mysql",
+			config.M{"sql": config.M{"default": "mssql", "connections": config.M{
+				"mssql": config.M{"driver": "sqlserver"},
 			}}},
-			"implemented for postgres only",
+			"implemented for postgres and mysql",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,14 +227,14 @@ func TestTearDownDropsTheDatabaseAndIsIdempotent(t *testing.T) {
 		t.Fatalf("%s was not created", name)
 	}
 
-	a.tearDownPostgres()
+	a.tearDownScratch()
 	if databaseExists(t, adminDSN, name) {
 		t.Errorf("%s survived teardown", name)
 	}
 
 	// Called again by t.Cleanup at the end of the test; it must not fail or
 	// panic on an already-dropped database.
-	a.tearDownPostgres()
+	a.tearDownScratch()
 }
 
 func databaseExists(t *testing.T, adminDSN, name string) bool {
@@ -308,15 +307,15 @@ func TestAnEmptyPasswordIsLeftOutOfTheDSN(t *testing.T) {
 	}
 }
 
-// A non-Postgres application is told what is wrong, not handed a confusing
-// connection error.
-func TestANonPostgresConnectionIsRefusedClearly(t *testing.T) {
+// An application on an engine with no scratch support is told what is wrong,
+// not handed a confusing connection error.
+func TestAnUnsupportedConnectionIsRefusedClearly(t *testing.T) {
 	cfg := postgresConfig()
-	cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)["driver"] = "mysql"
+	cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)["driver"] = "sqlserver"
 
 	probe := &fatalRecorder{}
 	buildAdminDSN(probe, cfg)
-	if !strings.Contains(probe.message, "implemented for postgres only") {
+	if !strings.Contains(probe.message, "implemented for postgres and mysql") {
 		t.Errorf("message = %q, want it to name the limitation", probe.message)
 	}
 }
@@ -337,8 +336,8 @@ func TestANonPostgresConnectionIsRefusedClearly(t *testing.T) {
 func TestTheAdminDSNDoesNotFollowALaterRewrite(t *testing.T) {
 	// Deterministic regardless of which tests ran first, since the resolution
 	// is deliberately process-wide.
-	adminOnce, adminDSN = sync.Once{}, ""
-	t.Cleanup(func() { adminOnce, adminDSN = sync.Once{}, "" })
+	resetAdminDSNs()
+	t.Cleanup(resetAdminDSNs)
 
 	cfg := postgresConfig()
 	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)

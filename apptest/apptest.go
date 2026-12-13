@@ -30,8 +30,8 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/auth"
+	"lemmego.org/config"
 	"lemmego.org/inertia"
 )
 
@@ -70,7 +70,7 @@ type options struct {
 	middlewares     []app.Handler
 	httpMiddlewares []app.HTTPMiddleware
 	errMap          app.ErrMap
-	postgres        bool
+	serverScratch   bool
 	sqlite          bool
 	libsql          bool
 	migrate         bool
@@ -216,11 +216,11 @@ func New(t *testing.T, opts ...Option) *App {
 	// configured connection, so asking for both scratch kinds is a mistake in
 	// the test, and silently honouring one of them would point the config at
 	// a database the author did not expect.
-	if more := countTrue(o.postgres, o.sqlite, o.libsql); more > 1 {
+	if more := countTrue(o.serverScratch, o.sqlite, o.libsql); more > 1 {
 		t.Fatalf("apptest: WithScratchDB, WithScratchSQLite and WithScratchLibSQL are mutually exclusive; an application has one connection")
 	}
-	if o.postgres {
-		a.setUpPostgres(o)
+	if o.serverScratch {
+		a.setUpServerScratch(o)
 	}
 	if o.sqlite {
 		a.setUpSQLite(o)

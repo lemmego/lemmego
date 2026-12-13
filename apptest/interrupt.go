@@ -117,7 +117,11 @@ func dropLiveScratch() {
 // ordinary teardown and the interrupt handler go through, so the two cannot
 // disagree about how a database is removed.
 func dropScratch(s *scratchDB) error {
-	admin, err := sql.Open("postgres", s.adminDSN)
+	driver := s.driver
+	if driver == "" {
+		driver = "postgres"
+	}
+	admin, err := sql.Open(driver, s.adminDSN)
 	if err != nil {
 		return err
 	}
@@ -130,6 +134,12 @@ func dropScratch(s *scratchDB) error {
 	// pool that has not finished closing keeps the database alive and every
 	// subsequent run leaks another one. It is load-bearing on the interrupt
 	// path in particular, where nothing has closed its pool at all.
+	if driver == "mysql" {
+		// MySQL has no FORCE; DROP waits on locks held by open transactions,
+		// not on idle connections, so a pool left open does not keep it alive.
+		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS `"+s.name+"`")
+		return err
+	}
 	_, err = admin.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+s.name+`" WITH (FORCE)`)
 	return err
 }

@@ -45,9 +45,9 @@ func TestDatabaseAndCSRFOptions(t *testing.T) {
 		opt  Option
 		want options
 	}{
-		{name: "postgres migrated", opt: WithScratchDB(), want: options{postgres: true, migrate: true}},
-		{name: "postgres no migrate", opt: WithScratchDBNoMigrate(), want: options{postgres: true}},
-		{name: "postgres admin", opt: WithScratchDBAdmin("postgres://admin"), want: options{postgres: true, migrate: true, adminDSN: "postgres://admin"}},
+		{name: "postgres migrated", opt: WithScratchDB(), want: options{serverScratch: true, migrate: true}},
+		{name: "postgres no migrate", opt: WithScratchDBNoMigrate(), want: options{serverScratch: true}},
+		{name: "postgres admin", opt: WithScratchDBAdmin("postgres://admin"), want: options{serverScratch: true, migrate: true, adminDSN: "postgres://admin"}},
 		{name: "sqlite migrated", opt: WithScratchSQLite(), want: options{sqlite: true, migrate: true}},
 		{name: "sqlite no migrate", opt: WithScratchSQLiteNoMigrate(), want: options{sqlite: true}},
 		{name: "libsql migrated", opt: WithScratchLibSQL(), want: options{libsql: true, migrate: true}},

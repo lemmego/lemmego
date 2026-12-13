@@ -63,13 +63,13 @@ import (
 // about a migration, a trigger, a generated column or a deferred constraint,
 // which is most of what is worth testing at this layer.
 //
-// Scratch databases are implemented for Postgres only. The name does not say
-// so because the contract is not Postgres-shaped — an application configured
-// for another engine gets a clear failure rather than an option it was never
-// allowed to call.
+// Scratch databases are implemented for Postgres and MySQL. The name does not
+// say so because the contract is not engine-shaped — an application
+// configured for another engine gets a clear failure rather than an option it
+// was never allowed to call. SQLite and libSQL have their own options.
 func WithScratchDB() Option {
 	return func(o *options) {
-		o.postgres = true
+		o.serverScratch = true
 		o.migrate = true
 	}
 }
@@ -78,7 +78,7 @@ func WithScratchDB() Option {
 // test that wants to exercise the migrator itself.
 func WithScratchDBNoMigrate() Option {
 	return func(o *options) {
-		o.postgres = true
+		o.serverScratch = true
 		o.migrate = false
 	}
 }
@@ -103,7 +103,7 @@ func WithScratchDBNoMigrate() Option {
 // connection.
 func WithScratchDBAdmin(dsn string) Option {
 	return func(o *options) {
-		o.postgres = true
+		o.serverScratch = true
 		o.migrate = true
 		o.adminDSN = dsn
 	}
@@ -112,10 +112,21 @@ func WithScratchDBAdmin(dsn string) Option {
 type scratchDB struct {
 	adminDSN string
 	name     string
+	// driver is migration.DriverPostgres or migration.DriverMySQL; empty
+	// reads as Postgres, which is what every scratch database was before.
+	driver string
 }
 
-func (a *App) setUpPostgres(o *options) {
+func (a *App) setUpServerScratch(o *options) {
 	a.t.Helper()
+
+	driver := scratchDriver(a.t, o.config)
+	if o.adminDSN != "" && driver != migration.DriverPostgres {
+		// Handing a restricted role the database and its schema is how
+		// Postgres row-level security stays honest; MySQL has neither the
+		// policies nor the schema ownership, so there is nothing to hand over.
+		a.t.Fatalf("apptest: WithScratchDBAdmin is implemented for postgres only; use WithScratchDB for %s", driver)
+	}
 
 	// The connection that creates and drops. It is the application's own
 	// unless a test supplied a separate one, in which case the application's
@@ -126,7 +137,7 @@ func (a *App) setUpPostgres(o *options) {
 		adminDSN = adminDSNFromConfig(a.t, o.config)
 	}
 
-	scratch, err := createScratch(adminDSN)
+	scratch, err := createScratchFor(driver, adminDSN)
 	if err != nil {
 		a.t.Fatalf("apptest: %v", err)
 	}
@@ -147,7 +158,7 @@ func (a *App) setUpPostgres(o *options) {
 	//
 	// createScratch has already registered it for the interrupt handler,
 	// which is the half t.Cleanup cannot do.
-	a.t.Cleanup(a.tearDownPostgres)
+	a.t.Cleanup(a.tearDownScratch)
 
 	// And put it back when the test ends.
 	//
@@ -162,7 +173,7 @@ func (a *App) setUpPostgres(o *options) {
 	a.t.Cleanup(restore)
 
 	if o.migrate {
-		migrateAs := dsnForDatabase(adminDSN, scratch.name)
+		migrateAs := scratchDSN(driver, adminDSN, scratch.name)
 		if o.adminDSN != "" {
 			// As the application, not as the administrator. The role that
 			// runs a migration owns the table it creates, and FORCE ROW
@@ -174,7 +185,7 @@ func (a *App) setUpPostgres(o *options) {
 			// which is exactly what is wanted here.
 			migrateAs = dsnForDatabase(adminDSNFromConfig(a.t, o.config), scratch.name)
 		}
-		a.runMigrations(migrateAs)
+		a.runMigrations(driver, migrateAs)
 	}
 }
 
@@ -185,7 +196,11 @@ func (a *App) setUpPostgres(o *options) {
 // happen in the same breath as the CREATE: a database that exists and is not
 // registered is one nothing will ever remove.
 func createScratch(adminDSN string) (*scratchDB, error) {
-	admin, err := sql.Open("postgres", adminDSN)
+	return createScratchFor(migration.DriverPostgres, adminDSN)
+}
+
+func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
+	admin, err := sql.Open(driver, adminDSN)
 	if err != nil {
 		return nil, fmt.Errorf("opening the configured database server: %w", err)
 	}
@@ -197,16 +212,16 @@ func createScratch(adminDSN string) (*scratchDB, error) {
 	name := scratchName()
 	// The identifier is generated here, not supplied, so interpolating it is
 	// safe — CREATE DATABASE takes no parameters anyway.
-	if _, err := admin.Exec(`CREATE DATABASE "` + name + `"`); err != nil {
+	if _, err := admin.Exec(`CREATE DATABASE ` + quoteIdent(driver, name)); err != nil {
 		return nil, fmt.Errorf("creating database %s: %w", name, err)
 	}
 
-	scratch := &scratchDB{adminDSN: adminDSN, name: name}
+	scratch := &scratchDB{adminDSN: adminDSN, name: name, driver: driver}
 	registerScratch(scratch)
 	return scratch, nil
 }
 
-func (a *App) runMigrations(dsn string) {
+func (a *App) runMigrations(driver, dsn string) {
 	a.t.Helper()
 
 	// migration.Create resolves its dialect from the DB_DRIVER environment
@@ -220,15 +235,25 @@ func (a *App) runMigrations(dsn string) {
 	// The harness knows which database it just created, so it says so.
 	// t.Setenv restores the previous value and refuses to run in a parallel
 	// test, which is the correct constraint for a process-global variable.
-	a.t.Setenv("DB_DRIVER", migration.DriverPostgres)
+	a.t.Setenv("DB_DRIVER", driver)
 
-	db, err := sql.Open("postgres", dsn)
+	// An empty registry is a test that boots against an empty schema and
+	// fails somewhere else entirely — a 503 from a tenant lookup, a missing
+	// table three calls deep. Migrations register from their package's init,
+	// which a test binary runs only if something imports the package; the
+	// application's main does, a test usually does not.
+	if len(migration.GetMigrator().Versions) == 0 {
+		a.t.Fatalf("apptest: WithScratchDB found no migrations registered; blank-import the package that registers them " +
+			"(as main does), or use WithScratchDBNoMigrate for a test that wants an empty database")
+	}
+
+	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		a.t.Fatalf("apptest: opening the scratch database: %v", err)
 	}
 	defer db.Close()
 
-	m, err := migration.Init(db, migration.DriverPostgres)
+	m, err := migration.Init(db, driver)
 	if err != nil {
 		a.t.Fatalf("apptest: initialising the migrator: %v", err)
 	}
@@ -238,7 +263,7 @@ func (a *App) runMigrations(dsn string) {
 	}
 }
 
-func (a *App) tearDownPostgres() {
+func (a *App) tearDownScratch() {
 	if a.scratch == nil {
 		return
 	}
@@ -292,8 +317,9 @@ func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore fun
 		t.Fatalf("apptest: sql.connections.%s is missing; WithScratchDB needs a connection block", selected)
 		return func() {}
 	}
-	if driver, _ := conn["driver"].(string); driver != migration.DriverPostgres {
-		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres only", selected, driver)
+	driver, _ := conn["driver"].(string)
+	if driver != migration.DriverPostgres && driver != migration.DriverMySQL {
+		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql", selected, driver)
 		return func() {}
 	}
 
@@ -304,6 +330,17 @@ func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore fun
 	// an environment DSN and left options alone, which is how a managed URL's
 	// sslmode=require reached a local server.
 	settings := map[string]any{"database": name}
+	// A MySQL block may name its server with a url instead; that url is
+	// pointed at the scratch database too, or the connector would open the
+	// configured one and the test would write to it.
+	if raw, _ := conn["url"].(string); raw != "" && driver == migration.DriverMySQL {
+		rewritten, err := mysqlURL(raw, name)
+		if err != nil {
+			t.Fatalf("apptest: sql.connections.%s url: %v", selected, err)
+			return func() {}
+		}
+		settings["url"] = rewritten
+	}
 
 	previous := make(map[string]any, len(settings))
 	for key := range settings {
@@ -325,6 +362,51 @@ func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore fun
 		}
 		config.Set("sql.default", previousDefault)
 	}
+}
+
+// scratchDriver is the driver of the connection the application uses, which
+// decides how the scratch database is created, migrated and dropped.
+func scratchDriver(t testingT, cfg config.M) string {
+	t.Helper()
+	block, _ := cfg["sql"].(config.M)
+	selected, _ := block["default"].(string)
+	connections, _ := block["connections"].(config.M)
+	conn, _ := connections[selected].(config.M)
+	driver, _ := conn["driver"].(string)
+	switch driver {
+	case migration.DriverPostgres, migration.DriverMySQL:
+		return driver
+	}
+	if block == nil {
+		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(config.GetAll())")
+		return ""
+	}
+	t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql", selected, driver)
+	return ""
+}
+
+// scratchDSN points an administrative DSN at the scratch database, in the
+// driver's own DSN form.
+func scratchDSN(driver, dsn, name string) string {
+	if driver == migration.DriverMySQL {
+		rewritten, err := mysqlDSN(dsn, name)
+		if err != nil {
+			// The DSN was built or accepted moments ago by this package, so a
+			// parse failure here is a bug in it rather than in the caller's
+			// configuration.
+			panic(fmt.Sprintf("apptest: rewriting the MySQL DSN: %v", err))
+		}
+		return rewritten
+	}
+	return dsnForDatabase(dsn, name)
+}
+
+// quoteIdent quotes a generated database name for the driver's dialect.
+func quoteIdent(driver, name string) string {
+	if driver == migration.DriverMySQL {
+		return "`" + name + "`"
+	}
+	return `"` + name + `"`
 }
 
 // dsnForDatabase rewrites dbname in a key=value Postgres DSN.
@@ -444,20 +526,52 @@ func adminDSNFromConfig(t testingT, cfg config.M) string {
 	//
 	// The server does not change within a process; only the database name
 	// does. So the first resolution is the pristine one and the right one.
-	adminOnce.Do(func() { adminDSN = buildAdminDSN(t, cfg) })
-	if adminDSN == "" {
+	//
+	// Once per driver, not once per process: a package that tests against
+	// both Postgres and MySQL would otherwise open the first engine's DSN with
+	// the second engine's driver.
+	driver := configuredDriverName(cfg)
+	adminDSNs.Lock()
+	defer adminDSNs.Unlock()
+	dsn, resolved := adminDSNs.byDriver[driver]
+	if !resolved {
+		dsn = buildAdminDSN(t, cfg)
+		if adminDSNs.byDriver == nil {
+			adminDSNs.byDriver = map[string]string{}
+		}
+		adminDSNs.byDriver[driver] = dsn
+	}
+	if dsn == "" {
 		// The first resolution failed and called Fatalf, which stops that
 		// test. A later one gets the same answer rather than a confusing
 		// empty DSN.
 		t.Fatalf("apptest: the database server could not be resolved from the configuration")
 	}
-	return adminDSN
+	return dsn
 }
 
-var (
-	adminOnce sync.Once
-	adminDSN  string
-)
+var adminDSNs struct {
+	sync.Mutex
+	byDriver map[string]string
+}
+
+// resetAdminDSNs forgets every resolved server, for tests of the resolution.
+func resetAdminDSNs() {
+	adminDSNs.Lock()
+	adminDSNs.byDriver = nil
+	adminDSNs.Unlock()
+}
+
+// configuredDriverName reads the selected connection's driver without
+// judging it; buildAdminDSN reports an unsupported one.
+func configuredDriverName(cfg config.M) string {
+	block, _ := cfg["sql"].(config.M)
+	selected, _ := block["default"].(string)
+	connections, _ := block["connections"].(config.M)
+	conn, _ := connections[selected].(config.M)
+	driver, _ := conn["driver"].(string)
+	return driver
+}
 
 func buildAdminDSN(t testingT, cfg config.M) string {
 	t.Helper()
@@ -482,8 +596,12 @@ func buildAdminDSN(t testingT, cfg config.M) string {
 		t.Fatalf("apptest: sql.connections.%s is missing", selected)
 		return ""
 	}
-	if driver, _ := conn["driver"].(string); driver != migration.DriverPostgres {
-		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres only",
+	switch driver, _ := conn["driver"].(string); driver {
+	case migration.DriverPostgres:
+	case migration.DriverMySQL:
+		return mysqlAdminDSN(t, selected, conn)
+	default:
+		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql",
 			selected, driver)
 		return ""
 	}
