@@ -192,6 +192,12 @@ type Request struct {
 	// Output asks for the final answer as JSON matching a schema, which
 	// DecodeOutput reads back. Nil leaves the answer free text.
 	Output *OutputSchema
+	// OnToolResult, when set, is called after each tool the model invoked
+	// has run, with the call and the text it returned, in the order the
+	// tools ran — so an application can show what an agent is doing while
+	// it works rather than after the whole run. It is not sent to the
+	// provider, and a tool that failed ends the run before it is called.
+	OnToolResult func(ctx context.Context, call ToolCall, result string)
 }
 
 // OutputSchema names the JSON a structured answer must match. Schema is a

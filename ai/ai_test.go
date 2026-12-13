@@ -479,3 +479,43 @@ func requestWith(response ai.Response, request ai.Request) ai.Request {
 	request.Messages = append(request.Messages, ai.Message{Role: ai.RoleAssistant, Content: response.Content, ToolCalls: response.ToolCalls})
 	return request
 }
+
+// OnToolResult sees each tool the model ran, in order, as it finishes — what
+// an application needs to show an agent's work while it is still working.
+func TestRunReportsEachToolResultAsItFinishes(t *testing.T) {
+	provider := &scriptedProvider{responses: []ai.Response{
+		{ToolCalls: []ai.ToolCall{
+			{ID: "call-1", Name: "lookup", Arguments: json.RawMessage(`{"slug":"north"}`)},
+			{ID: "call-2", Name: "lookup", Arguments: json.RawMessage(`{"slug":"south"}`)},
+		}},
+		{Content: "done"},
+	}}
+	client, err := ai.NewClient("primary", map[string]ai.Provider{"primary": provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := ai.NewTool("lookup", "lookup", json.RawMessage(`{"type":"object"}`), func(struct {
+		Slug string `json:"slug"`
+	}) error {
+		return nil
+	}, func(_ context.Context, input struct {
+		Slug string `json:"slug"`
+	}) (string, error) {
+		return "record " + input.Slug, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	request := ai.Request{Model: "small", Messages: []ai.Message{{Role: ai.RoleUser, Content: "check"}}, Tools: []ai.Tool{tool},
+		OnToolResult: func(_ context.Context, call ai.ToolCall, result string) {
+			seen = append(seen, call.ID+" "+call.Name+" -> "+result)
+		}}
+	if _, err := client.Run(context.Background(), request, 3); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"call-1 lookup -> record north", "call-2 lookup -> record south"}
+	if len(seen) != len(want) || seen[0] != want[0] || seen[1] != want[1] {
+		t.Fatalf("reported %q, want %q", seen, want)
+	}
+}

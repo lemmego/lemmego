@@ -264,6 +264,7 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 			if err != nil {
 				return Response{}, err
 			}
+			reportToolResult(ctx, request, call, result)
 			toolResult := Message{Role: RoleTool, Content: result, ToolCallID: call.ID}
 			request.Messages = append(request.Messages, toolResult)
 			transcript = append(transcript, toolResult)
@@ -324,6 +325,7 @@ func (c *Client) Resume(ctx context.Context, request Request, maxSteps int, deci
 			if err != nil {
 				return Response{}, err
 			}
+			reportToolResult(ctx, request, call, result)
 			toolResult := Message{Role: RoleTool, Content: result, ToolCallID: call.ID}
 			request.Messages = append(request.Messages, toolResult)
 			transcript = append(transcript, toolResult)
@@ -535,6 +537,13 @@ func validToolName(name string) bool {
 		}
 	}
 	return true
+}
+
+// reportToolResult hands a finished tool call to Request.OnToolResult.
+func reportToolResult(ctx context.Context, request Request, call ToolCall, result string) {
+	if request.OnToolResult != nil {
+		request.OnToolResult(ctx, call, result)
+	}
 }
 
 func invokeTool(ctx context.Context, tools map[string]Tool, call ToolCall) (string, error) {
