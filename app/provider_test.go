@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestLookupMissingServiceDoesNotPanic(t *testing.T) {
 	a := Configure()
@@ -56,4 +59,23 @@ func TestLookupReportsAbsence(t *testing.T) {
 	if _, ok := Lookup[testServiceContract](Configure()); ok {
 		t.Fatal("Lookup should report false when nothing is registered")
 	}
+}
+
+// Get is MustGet under app.Get's name: the registered value, or a panic
+// naming the missing type.
+func TestServicesGet(t *testing.T) {
+	a := Configure()
+	registerTestService(t, a, "registered")
+	if got := a.Services().Get[string](); got != "registered" {
+		t.Fatalf("Services().Get[string]() = %q, want %q", got, "registered")
+	}
+
+	defer func() {
+		err, _ := recover().(error)
+		if !errors.Is(err, ErrServiceNotFound) {
+			t.Fatalf("Services().Get of a missing service panicked with %v, want ErrServiceNotFound", err)
+		}
+	}()
+	a.Services().Get[int]()
+	t.Fatal("Services().Get of a missing service returned")
 }

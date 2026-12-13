@@ -293,6 +293,12 @@ func actingAsMiddleware() app.Handler {
 // container.
 func (a *App) App() app.App { return a.engine }
 
+// Services is the booted application's container, as a handler's
+// c.Services() is: a.Services().Get[*orm.DB]() for a service the test needs,
+// Lookup for one it may not have. It is not a.Get[T](), because a.Get is the
+// GET request builder.
+func (a *App) Services() app.ServiceView { return a.engine.Services() }
+
 // Handler returns the HTTP handler under test, for a test that wants to drive
 // it directly rather than through the request builder.
 func (a *App) Handler() http.Handler { return a.handler }
