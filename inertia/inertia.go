@@ -902,11 +902,21 @@ func (i *Inertia) Redirect(c app.Context, url string) {
 
 // Back redirects the user to the previous URL.
 func (i *Inertia) Back(c app.Context) {
+	status := http.StatusFound
 	if c.Request().Method == "PUT" || c.Request().Method == "PATCH" || c.Request().Method == "DELETE" {
-		i.inner.Back(c.ResponseWriter(), c.Request(), http.StatusSeeOther)
-	} else {
-		i.inner.Back(c.ResponseWriter(), c.Request())
+		status = http.StatusSeeOther
 	}
+	// gonertia goes back to the Referer alone, and with none it redirects to
+	// "", which net/http resolves against the current path: /a/b/edit is sent
+	// to /a/b/, an address nothing serves. A request carries no Referer when
+	// it was typed, bookmarked or opened in a new tab, or when the browser's
+	// policy withholds it, so the home page is where it goes back to, as
+	// Laravel's back() does.
+	if c.Request().Referer() == "" {
+		i.inner.Redirect(c.ResponseWriter(), c.Request(), "/", status)
+		return
+	}
+	i.inner.Back(c.ResponseWriter(), c.Request(), status)
 }
 
 // Location performs an external redirect. For Inertia requests it sends a 409
