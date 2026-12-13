@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+
+	"lemmego.org/app"
+	"lemmego.org/inertia"
 )
 
 // dataPagePattern finds the page payload Inertia embeds in a document.
@@ -18,10 +21,13 @@ var dataPagePattern = regexp.MustCompile(`(?s)<script[^>]*data-page[^>]*>(.*?)</
 // that may not even exist yet. Asking every test to pass it would be asking
 // them to recompute something the application already did.
 //
-// Discovery is a plain GET of "/", whose rendered document carries the
-// version inside the data-page payload. That request is a side effect, which
-// is why it happens once and only for a test that actually makes an Inertia
-// request.
+// It is asked of the application's own Inertia instance, which reports the
+// version its middleware compares against. Failing that — an application
+// that registers no Inertia provider — discovery is a plain GET of "/",
+// whose rendered document carries the version inside the data-page payload.
+// That probe only works where "/" renders a page: an application whose root
+// redirects, to a login or to a tenant, yields no version, and every Inertia
+// request it then makes is answered 409.
 //
 // An application with no asset version — no manifest, or versioning switched
 // off — yields "", which is exactly what such an application expects a client
@@ -31,6 +37,11 @@ func (a *App) inertiaVersion() string {
 		return a.cachedInertiaVersion
 	}
 	a.inertiaVersionKnown = true
+
+	if instance, ok := app.Lookup[*inertia.Inertia](a.engine); ok && instance != nil {
+		a.cachedInertiaVersion = instance.Version()
+		return a.cachedInertiaVersion
+	}
 
 	recorder := httptest.NewRecorder()
 	probe := httptest.NewRequest(http.MethodGet, a.baseURL.String()+"/", nil)
