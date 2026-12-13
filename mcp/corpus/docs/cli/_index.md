@@ -301,7 +301,7 @@ version you name. `lemmego update` does the same.
 
 ```shell
 lemmego upgrade                    # the latest release
-lemmego upgrade --version v0.3.12  # a specific release; 0.3.12 works too
+lemmego upgrade --version v0.3.13  # a specific release; 0.3.13 works too
 lemmego upgrade --force            # reinstall the version you already have
 ```
 

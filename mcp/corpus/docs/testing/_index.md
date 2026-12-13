@@ -157,7 +157,7 @@ leaderboard with no score, a match with no contact details.
 `JSONValue(path)` returns the raw value for an assertion this package does not
 model.
 
-## A Postgres database per test
+## A database per test, on Postgres or MySQL
 
 `WithScratchDB()` creates a uniquely named database on the server your
 application is already configured to use, points the configuration at it, runs
@@ -167,12 +167,26 @@ test ends. Your tests do not see each other's rows and can run in any order.
 **The server comes from your own configuration**, which under a test binary
 means `.env.test`. There is no separate environment variable naming a
 database, and that is the point: two ways to say which server to use is two
-things that can disagree. Point `.env.test` at a Postgres you are running.
+things that can disagree. Point `.env.test` at a Postgres or MySQL you are
+running; the scratch database is created beside the one it names.
+
+The migrations come from `migration.GetMigrator`, which your migrations package
+fills from its `init`, so a test package imports it as `cmd/app` does:
+
+```go
+import _ "example.com/app/internal/migrations"
+```
+
+`WithScratchDB()` fails when no migration is registered. An empty schema would
+otherwise surface far from its cause, as a 503 from the first query a provider
+makes. `WithScratchDBAdmin` hands the database to another role for row-level
+security, which is Postgres's, so it stays Postgres-only.
 
 You do not need to import a driver for this. [Configuration](/docs/configuration)
 explains that your application registers the SQL driver it configured, and
-`apptest` is the one deliberate exception: it opens `postgres` by name itself,
-as the implementation of this helper, so it carries `lib/pq` for you. A harness
+`apptest` is the one deliberate exception: it opens `postgres` and `mysql` by
+name itself, as the implementation of this helper, so it carries `lib/pq` and
+`go-sql-driver/mysql` for you. A harness
 links into test binaries only, so the weight costs nobody — and the alternative
 was worse than it sounds. Until it did, a missing driver was read as "no
 postgres reachable" and the scratch-database tests **skipped**, reporting green

@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.12`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.13`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.13 — scratch databases on MySQL
+
+`apptest.WithScratchDB()` and `WithScratchDBNoMigrate()` now work when the
+configured connection is MySQL, not only Postgres: a scratch database is
+created beside the one `.env.test` names, migrated, and dropped when the test
+ends. See [Testing](/docs/testing/#a-database-per-test-on-postgres-or-mysql).
+
+Check one thing when you upgrade:
+
+- **`WithScratchDB()` fails when no migration is registered.** Import your
+  migrations package in the test, as `cmd/app` does; before, such a test ran
+  against an empty schema and failed somewhere unrelated.
+
+New CLI scaffolds pin the framework at v0.3.13:
+
+```sh
+go get lemmego.org@v0.3.13
+```
 
 ### Framework v0.3.12 — flash messages survive a redirect, and `/docs/api`
 
