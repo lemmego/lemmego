@@ -41,8 +41,23 @@ return boot.Register(NewNotifier(sender))
 
 Handlers and commands have a read view. Use `Lookup[T]` for a service
 that is genuinely optional. Use `Require[T]` when a missing dependency should
-be returned as an error, or `MustGet[T]` only when absence is a programming
+be returned as an error, or `Get[T]` only when absence is a programming
 error. Prefer passing required dependencies into handlers when constructing them.
+
+```go
+db := c.Services().Get[*orm.DB]()          // in a handler
+db := a.Services().Get[*orm.DB]()          // on an App, in a command or provider
+```
+
+`Get[T]` is `MustGet[T]` under the name the package function `app.Get[T](a)`
+uses, and either spelling panics naming the missing type.
+
+{{< callout type="info" >}}
+**Why `c.Services().Get[T]()` and not `c.Get[T]()`.** `App` and `Context` are
+interfaces, and Go does not allow an interface method to have type
+parameters — generic methods exist only on concrete types. `ServiceView` is
+one, so the type-parameterised lookups live there.
+{{< /callout >}}
 
 ```go
 sender, enabled := c.Services().Lookup[Sender]()

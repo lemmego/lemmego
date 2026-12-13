@@ -115,15 +115,18 @@ harness still passes — it sets the header itself — while the browser is
 answered **419**. Assert on the form, not only on the endpoint.
 {{< /callout >}}
 
-**The Inertia asset version** is discovered once per `App` and sent
-automatically. Inertia answers **409 Conflict** whenever the version a client
-sends differs from the server's, and sending none differs from any non-empty
-version — so without this, an application that hashes its Vite manifest (the
+**The Inertia asset version** is read once per `App` from the application's
+own Inertia instance and sent automatically. Inertia answers **409 Conflict**
+whenever the version a client sends differs from the server's, and sending
+none differs from any non-empty version — so without this, an application that hashes its Vite manifest (the
 default) would answer 409 to every Inertia request and the test would assert
 against an empty body.
 
 `InertiaVersion(v)` overrides it, for a test deliberately exercising the
 mismatch.
+
+An application without the Inertia provider falls back to rendering `/` and
+reading the version from the page, which finds none when `/` redirects.
 
 ## Assertions
 
@@ -296,9 +299,22 @@ failure the test should see.
 ## Escape hatches
 
 ```go
-a.App()      // the booted app.App, to reach into the container
-a.Handler()  // the http.Handler, to drive it directly
+a.Services().Get[*orm.DB]()   // a service, as a handler's c.Services() reads it
+a.App()                       // the booted app.App
+a.Handler()                   // the http.Handler, to drive it directly
 ```
+
+`a.Services()` is the container a handler sees, so a fixture is written the
+way the code under test reads it:
+
+```go
+db := a.Services().Get[*orm.DB]()
+if _, err := db.Model[models.Post]().Create(a.Ctx(), &post); err != nil {
+    t.Fatal(err)
+}
+```
+
+It is not `a.Get[T]()`, because `a.Get(path)` starts a GET request.
 
 ## Limitations
 

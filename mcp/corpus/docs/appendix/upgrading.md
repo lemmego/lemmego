@@ -21,6 +21,31 @@ application imports.
 
 ## Additive changes
 
+### Framework v0.3.14 — `Services().Get[T]()`, and Inertia fixes for tests and `Back`
+
+`ServiceView` has `Get[T]()`, so a handler reads a service as
+`c.Services().Get[*orm.DB]()` — the same lookup as `app.Get[*orm.DB](c.App())`
+without passing the application in. `apptest.App` has `Services()` too, so a
+test reads the container the way the handler under test does. See
+[The service container](/docs/core-concepts/service-container/) and
+[Testing](/docs/testing/#escape-hatches).
+
+Two fixes, neither needing a change to your code:
+
+- **Every Inertia request in a test answered 409 when `/` redirects.** The
+  harness learned the asset version by rendering `/`; an application whose
+  root redirects to a login or a tenant rendered nothing there, so the
+  harness sent no version. It now asks the application's Inertia instance,
+  which has a new `Version()` method.
+- **`inertia.Back` without a `Referer` went to a path nothing serves.**
+  `/roadmaps/main/edit` was sent to `/roadmaps/main/`. It now goes to `/`.
+
+New CLI scaffolds pin the framework at v0.3.14:
+
+```sh
+go get lemmego.org@v0.3.14
+```
+
 ### Framework v0.3.13 — scratch databases on MySQL
 
 `apptest.WithScratchDB()` and `WithScratchDBNoMigrate()` now work when the

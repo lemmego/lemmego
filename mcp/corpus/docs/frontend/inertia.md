@@ -103,6 +103,10 @@ inertia.Location(c, "https://example.com")
 
 For PUT, PATCH, DELETE requests, the redirect uses HTTP 303 (See Other).
 
+`Back` returns to the `Referer`. A request without one — a typed or
+bookmarked address, a new tab, a browser whose referrer policy withholds it —
+goes back to `/`, as Laravel's `back()` does.
+
 ## Prop Types
 
 Inertia supports several prop types through the inertia package:
