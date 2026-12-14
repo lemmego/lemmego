@@ -346,6 +346,11 @@ func (w *recordingWriter) responseBody(limit int64) capturedBody {
 		return capturedBody{note: tooLong(limit)}
 	}
 	contentType := w.Header().Get("Content-Type")
+	if contentType == "" {
+		// What net/http sends when the handler names none: it sniffs on the
+		// wire, and the header map never hears of it.
+		contentType = http.DetectContentType(w.response)
+	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	switch {
 	case err != nil:

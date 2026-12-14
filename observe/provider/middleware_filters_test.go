@@ -234,3 +234,37 @@ func TestFailedBodiesRecordsOnlyAFailedRequest(t *testing.T) {
 }
 
 func first(entries []observe.Entry, _ string) []observe.Entry { return entries }
+
+// bareWriter is a ResponseWriter that, as net/http's own does, sniffs a
+// missing Content-Type on the wire and leaves the header map without one.
+// httptest's recorder writes the sniffed type into the map, which would hide
+// exactly the case under test.
+type bareWriter struct {
+	header http.Header
+	status int
+}
+
+func (w *bareWriter) Header() http.Header         { return w.header }
+func (w *bareWriter) WriteHeader(status int)      { w.status = status }
+func (w *bareWriter) Write(b []byte) (int, error) { return len(b), nil }
+
+// A response that names no Content-Type is read as net/http would send it,
+// so a plain-text error written without a header is still recorded.
+func TestAResponseWithoutAContentTypeIsSniffed(t *testing.T) {
+	recorder, store := newRecorder(t)
+	handler := provider.MiddlewareWith(recorder, provider.MiddlewareOptions{Bodies: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "http: request body too large")
+	}))
+	handler.ServeHTTP(&bareWriter{header: http.Header{}}, jsonRequest("/sessions", `{}`))
+	if err := recorder.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.Entries(context.Background(), observe.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requestPayload(t, entries)["response_body"]; got != "http: request body too large" {
+		t.Fatalf("response_body = %#v, want the text the client was sent", got)
+	}
+}
