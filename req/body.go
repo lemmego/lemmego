@@ -63,21 +63,15 @@ func mediaType(r *http.Request) string {
 
 // DecodeXMLBody reads an XML body onto a struct's `xml:` tags.
 //
-// Bounded at the same 1 MiB as the JSON decoder, and for a sharper reason:
+// Bounded at the same 1 MiB as the JSON decoder, or the input's own
+// MaxBodyBytes, and for a sharper reason:
 // an XML parser is a traditional place to find a decompression bomb, and
 // encoding/xml does not expand entities — but it will still happily read a
 // gigabyte of nested elements if something hands it one.
 func DecodeXMLBody(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	body, err := io.ReadAll(r.Body)
+	body, err := readBody(w, r, bodyLimit(dst))
 	if err != nil {
-		if err.Error() == "http: request body too large" {
-			return &MalformedRequest{
-				Status:  http.StatusRequestEntityTooLarge,
-				Message: "Request body must not be larger than 1MB",
-			}
-		}
-		return &MalformedRequest{Status: http.StatusBadRequest, Message: err.Error()}
+		return err
 	}
 
 	// Put it back, so a handler that wants the raw body can still read it —

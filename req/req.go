@@ -198,6 +198,46 @@ type UnknownFieldsRejecter interface {
 	RejectUnknownFields() bool
 }
 
+// BodyLimiter is implemented by an input that takes bodies larger than the
+// 1 MiB every other input is limited to, such as a batch of recorded events.
+type BodyLimiter interface {
+	MaxBodyBytes() int64
+}
+
+// bodyLimit is the input's own limit, or the default.
+func bodyLimit(dst any) int64 {
+	if limiter, ok := dst.(BodyLimiter); ok && limiter.MaxBodyBytes() > 0 {
+		return limiter.MaxBodyBytes()
+	}
+	return maxBodyBytes
+}
+
+// tooLarge is the refusal of a body past limit: 413, and the limit in words
+// a client's developer can act on.
+func tooLarge(limit int64) *MalformedRequest {
+	size := strconv.FormatInt(limit, 10) + " bytes"
+	if limit%(1<<20) == 0 {
+		size = strconv.FormatInt(limit>>20, 10) + "MB"
+	}
+	return &MalformedRequest{Status: http.StatusRequestEntityTooLarge, Message: "Request body must not be larger than " + size}
+}
+
+// readBody reads a body up to limit. Past it, the refusal is a 413: the
+// error MaxBytesReader returns used to be passed on as a 400 carrying
+// net/http's own wording.
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	body, err := io.ReadAll(r.Body)
+	var maxBytes *http.MaxBytesError
+	if errors.As(err, &maxBytes) {
+		return nil, tooLarge(limit)
+	}
+	if err != nil {
+		return nil, &MalformedRequest{Status: http.StatusBadRequest, Message: err.Error()}
+	}
+	return body, nil
+}
+
 func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	// Classified the same way ParseInput classifies, so the two cannot
 	// disagree: a suffixed type such as application/vnd.api+json is JSON, and
@@ -213,10 +253,9 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 			Message: fmt.Sprintf("Content-Type %s is not JSON", media),
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	bodyBytes, err := io.ReadAll(r.Body)
+	bodyBytes, err := readBody(w, r, bodyLimit(dst))
 	if err != nil {
-		return &MalformedRequest{Status: http.StatusBadRequest, Message: err.Error()}
+		return err
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
@@ -298,7 +337,8 @@ func HasFormData(r *http.Request) bool {
 // One megabyte: a JSON or XML document bigger than that is not a form
 // submission, and reading an unbounded body into memory is how one request
 // takes a process down. A file upload is not affected — it travels as
-// multipart, which streams to disk past maxMultipartMemory.
+// multipart, which streams to disk past maxMultipartMemory. An input that
+// takes larger bodies raises its own limit with BodyLimiter.
 const maxBodyBytes = 1 << 20
 
 func HasFormUrlEncoded(r *http.Request) bool {

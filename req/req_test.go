@@ -228,3 +228,46 @@ func TestDecodeJSONBodyStrict(t *testing.T) {
 		t.Errorf("expected valid=true in result, got %s", b)
 	}
 }
+
+// A body past the limit is refused with 413 and a message saying so, not a
+// 400 carrying net/http's own wording.
+func TestDecodeJSONBodyRefusesABodyPastTheLimitWith413(t *testing.T) {
+	r := httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"`+strings.Repeat("x", 1<<20)+`"}`))
+	r.Header.Set("Content-Type", "application/json")
+
+	var input map[string]any
+	err := DecodeJSONBody(httptest.NewRecorder(), r, &input)
+	var malformed *MalformedRequest
+	if !errors.As(err, &malformed) || malformed.Status != http.StatusRequestEntityTooLarge || malformed.Message != "Request body must not be larger than 1MB" {
+		t.Fatalf("err = %#v, want a 413 saying the limit", err)
+	}
+}
+
+type largeInput struct {
+	Events []string `json:"events"`
+}
+
+func (*largeInput) MaxBodyBytes() int64 { return 4 << 20 }
+
+// An input that takes large bodies, such as a batch of recorded events, says
+// how large; the limit for every other input stays where it was.
+func TestAnInputRaisesItsOwnBodyLimit(t *testing.T) {
+	body := `{"events":["` + strings.Repeat("x", 2<<20) + `"]}`
+	r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	var input largeInput
+	if err := DecodeJSONBody(httptest.NewRecorder(), r, &input); err != nil {
+		t.Fatalf("a 2 MiB body was refused by an input allowing 4 MiB: %v", err)
+	}
+	if len(input.Events) != 1 || len(input.Events[0]) != 2<<20 {
+		t.Fatalf("decoded %d events", len(input.Events))
+	}
+
+	r = httptest.NewRequest("POST", "/", strings.NewReader(`{"events":["`+strings.Repeat("x", 5<<20)+`"]}`))
+	r.Header.Set("Content-Type", "application/json")
+	err := DecodeJSONBody(httptest.NewRecorder(), r, &input)
+	var malformed *MalformedRequest
+	if !errors.As(err, &malformed) || malformed.Status != http.StatusRequestEntityTooLarge || malformed.Message != "Request body must not be larger than 4MB" {
+		t.Fatalf("err = %#v, want a 413 at the input's own limit", err)
+	}
+}
