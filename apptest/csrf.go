@@ -52,7 +52,11 @@ func (a *App) csrfToken(target *url.URL) string {
 
 	// No session yet. A GET of "/" issues one, exactly as loading a page in a
 	// browser would, and the jar keeps the cookies.
-	root := a.baseURL.ResolveReference(&url.URL{Path: "/"})
+	//
+	// On the target's own host: the token cookie names no domain, so one
+	// issued to the base URL is never sent to a request made with Host, to
+	// a tenant's subdomain say, and that request would be answered 419.
+	root := target.ResolveReference(&url.URL{Path: "/"})
 	recorder := httptest.NewRecorder()
 	probe := httptest.NewRequest(http.MethodGet, root.String(), nil)
 	for _, cookie := range a.jar.Cookies(root) {
