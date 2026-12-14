@@ -3,6 +3,7 @@ package req
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -131,19 +132,41 @@ func TestDecodeJSONBodyInvalid(t *testing.T) {
 	_ = malformed
 }
 
-func TestDecodeJSONBodyUnknownField(t *testing.T) {
+// A field the input does not declare is ignored, as a form's or an XML
+// body's is: a client sending one more field than the server reads is the
+// ordinary case, and refusing it failed whole forms in production.
+func TestDecodeJSONBodyIgnoresAnUnknownField(t *testing.T) {
 	type Input struct {
 		Name string `json:"name"`
 	}
-	body := bytes.NewBufferString(`{"name":"John","extra":"field"}`)
-	r := httptest.NewRequest("POST", "/", body)
+	r := httptest.NewRequest("POST", "/", bytes.NewBufferString(`{"name":"John","extra":"field"}`))
 	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
 
 	var input Input
-	err := DecodeJSONBody(w, r, &input)
-	if err == nil {
-		t.Error("expected error for unknown field")
+	if err := DecodeJSONBody(httptest.NewRecorder(), r, &input); err != nil {
+		t.Fatalf("an unknown field was refused: %v", err)
+	}
+	if input.Name != "John" {
+		t.Fatalf("name = %q, want John", input.Name)
+	}
+}
+
+type strictInput struct {
+	Name string `json:"name"`
+}
+
+func (*strictInput) RejectUnknownFields() bool { return true }
+
+// An input that asks to be strict still refuses one, with a 400 naming it.
+func TestDecodeJSONBodyRefusesAnUnknownFieldWhenStrict(t *testing.T) {
+	r := httptest.NewRequest("POST", "/", bytes.NewBufferString(`{"name":"John","extra":"field"}`))
+	r.Header.Set("Content-Type", "application/json")
+
+	var input strictInput
+	err := DecodeJSONBody(httptest.NewRecorder(), r, &input)
+	var malformed *MalformedRequest
+	if !errors.As(err, &malformed) || malformed.Status != http.StatusBadRequest || !strings.Contains(malformed.Message, `"extra"`) {
+		t.Fatalf("err = %v, want a 400 naming the unknown field", err)
 	}
 }
 

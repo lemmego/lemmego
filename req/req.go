@@ -191,6 +191,13 @@ func mediaTypeSpecificity(mediaType, kind string) (int, bool) {
 	}
 }
 
+// UnknownFieldsRejecter is implemented by an input that wants a JSON body
+// naming a field it does not declare refused with 400. Without it the field
+// is ignored, as a form's or an XML body's always has been.
+type UnknownFieldsRejecter interface {
+	RejectUnknownFields() bool
+}
+
 func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	// Classified the same way ParseInput classifies, so the two cannot
 	// disagree: a suffixed type such as application/vnd.api+json is JSON, and
@@ -213,7 +220,14 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(bodyBytes))
-	dec.DisallowUnknownFields()
+	// Ignored unless the input asks otherwise. A client sending a field the
+	// server does not read is the ordinary case — a wizard's step number, a
+	// page title the server has no column for — and refusing it failed every
+	// such request with 400 while the same fields posted as a form went
+	// through.
+	if strict, ok := dst.(UnknownFieldsRejecter); ok && strict.RejectUnknownFields() {
+		dec.DisallowUnknownFields()
+	}
 
 	err = dec.Decode(&dst)
 
