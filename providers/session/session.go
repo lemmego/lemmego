@@ -13,7 +13,6 @@ import (
 	"github.com/alexedwards/scs/redisstore"
 	"github.com/alexedwards/scs/sqlite3store"
 	"github.com/alexedwards/scs/v2"
-	"github.com/alexedwards/scs/v2/memstore"
 	"github.com/gomodule/redigo/redis"
 	"lemmego.org/app"
 	"lemmego.org/config"
@@ -54,7 +53,7 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 
 	switch sessionDriver {
 	case session.DriverMemory:
-		sess = session.New(memstore.New(), cookie)
+		sess = session.New(session.NewMemoryStore(time.Minute), cookie)
 
 	case session.DriverFile:
 		files, ok := cfg.Get("session.files").(string)
