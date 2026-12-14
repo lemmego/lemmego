@@ -237,6 +237,29 @@ infrastructure your application does not already have. `Postgres.DB` takes the
 application's own handle rather than a DSN, so there is one pool with one set
 of limits.
 
+Typesense will not write to a collection that does not exist, and it cannot
+infer one: its fields are typed, and an auto-embedding field names its model.
+Give each collection's schema in `Typesense.Collections`, keyed by the
+unprefixed name. It is the body of a `POST /collections` without `"name"`,
+which the engine sets with the prefix:
+
+```go
+Typesense: search.TypesenseConfig{
+    // ...
+    Collections: map[string]json.RawMessage{
+        "posts": json.RawMessage(`{"fields": [
+            {"name": "title", "type": "string"},
+            {"name": "created_at", "type": "int64"}
+        ], "default_sorting_field": "created_at"}`),
+    },
+},
+```
+
+A write that finds its collection missing creates it from here, then sends
+the batch again, so a fresh instance fills on its first `search:import`. A
+collection with no schema here must be created before anything is written to
+it, or every write to it fails with `typesense answered 404: Not Found`.
+
 `Prefix` namespaces every index an engine writes, and it is what bounds
 `Flush`. An instance shared between environments wants one: without it, a
 `search:flush posts` run from a laptop empties production's `posts` index.

@@ -16,10 +16,32 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.13`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.16`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.16 — Typesense collections, and agents with more than 20 tools
+
+- **Typesense can create its own collections.** `TypesenseConfig` has
+  `Collections`, each collection's schema keyed by its unprefixed name. A
+  write that finds its collection missing creates it from there and is sent
+  again. Before, a fresh Typesense answered every write with
+  `typesense answered 404: Not Found`, and nothing created the collections.
+  See [Choosing an engine](/docs/search/#choosing-an-engine).
+- **An agent with more than 20 tools failed on Anthropic.** Every tool was
+  sent as strict, and Anthropic refuses more than 20 strict tools in one
+  request. Past 20 none is sent as strict now; each tool's validation still
+  checks its arguments. See [Tools](/docs/ai/tools/#behaviour-and-limits).
+
+Check one thing when you upgrade: if you run Typesense, give it
+`Collections`, unless you create the collections some other way.
+
+New CLI scaffolds pin the framework at v0.3.16:
+
+```sh
+go get lemmego.org@v0.3.16
+```
 
 ### Framework v0.3.15 — test writes to another host, and the scaffold's app test
 

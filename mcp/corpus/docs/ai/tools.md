@@ -229,6 +229,10 @@ decision — check it before you call `Resume`.
 - A tool name is 1–64 characters of letters, digits, `_` and `-`, and must be
   unique within a request. The schema must be a JSON object with
   `"type": "object"`. `NewTool` returns `ai.ErrInvalidInput` otherwise.
+- A request with up to 20 tools sends them as strict, so the provider holds
+  the model to each schema. Anthropic refuses a request with more than 20
+  strict tools, so past 20 none is sent as strict, for every provider; your
+  validation function still checks every call.
 - Tools run one after another, on the goroutine that called `Run`, in the
   order the model asked for them.
 - A tool's result is a string. Return plain text or JSON — whatever the model
