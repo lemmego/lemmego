@@ -678,10 +678,12 @@ func (a *application) serveHandler() http.Handler {
 	// service, so resolving it unconditionally here would take the process
 	// down at boot with "service *session.Session is not registered" rather
 	// than serving the API it was configured to serve. Hence Lookup.
+	// The memo outermost, so every context built from the request — by any
+	// middleware, at any point in the chain — shares it.
 	if sess, ok := Lookup[*session.Session](a); ok && sess != nil {
-		return sess.LoadAndSave(withSessionID(sess, a.router))
+		return withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router)))
 	}
-	return a.router
+	return withRequestMemo(a.router)
 }
 
 // withSessionID puts the current session's id on the request context.
