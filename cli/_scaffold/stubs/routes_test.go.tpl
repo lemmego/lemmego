@@ -50,6 +50,11 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 		apptest.WithConfig(config.GetAll()),
 		apptest.WithProviders(bootstrap.LoadProviders()...),
 		apptest.WithRoutes(bootstrap.LoadRoutes()...),
+		// What cmd/app wires besides: without these CSRF, the request
+		// logger and the error pages are not the ones that ship.
+		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
+		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
+		apptest.WithErrMap(bootstrap.LoadErrMap()),
 		apptest.WithScratchDB(),
 	)
 
