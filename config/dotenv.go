@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -53,6 +54,48 @@ func init() {
 		// variables simply stay unset and the defaults apply.
 		_ = godotenv.Load(path)
 	}
+	expandEnvReferences()
+}
+
+// envReference is ${NAME}, the one form expanded. A bare $NAME is not: a
+// password may hold a $ followed by letters, and turning it into an empty
+// string would be a fault nobody could trace.
+var envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// expandEnvReferences gives every variable whose value names another as
+// ${NAME} that variable's value, as Laravel's .env did.
+//
+// After the file is loaded and over the whole environment, not in the loader:
+// godotenv expands references in the file it reads, but a container started
+// with the file as Docker's env_file receives each value as written, and
+// MAIL_FROM_NAME=${APP_NAME} reached every recipient as that literal text. A
+// reference to a variable that is not set is left as it is.
+func expandEnvReferences() {
+	for _, entry := range os.Environ() {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.Contains(value, "${") {
+			continue
+		}
+		if expanded := expandEnvValue(value, 0); expanded != value {
+			_ = os.Setenv(name, expanded)
+		}
+	}
+}
+
+// expandEnvValue resolves references, following a reference to a value that
+// holds references in turn, to a fixed depth so a cycle ends.
+func expandEnvValue(value string, depth int) string {
+	if depth > 8 {
+		return value
+	}
+	return envReference.ReplaceAllStringFunc(value, func(reference string) string {
+		name := envReference.FindStringSubmatch(reference)[1]
+		resolved, ok := os.LookupEnv(name)
+		if !ok {
+			return reference
+		}
+		return expandEnvValue(resolved, depth+1)
+	})
 }
 
 // findEnvFile returns the environment file this process should load.

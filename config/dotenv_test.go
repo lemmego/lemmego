@@ -186,3 +186,30 @@ func TestWithoutATestFileTheOrdinaryOneIsUsed(t *testing.T) {
 		t.Errorf("found %q, want %s", found, DotEnvFile)
 	}
 }
+
+// A value naming another variable as ${NAME} gets that variable's value, as
+// Laravel's .env did. A file Docker hands to a container as env_file arrives
+// unexpanded, so MAIL_FROM_NAME=${APP_NAME} reached every recipient as the
+// literal text.
+func TestEnvReferencesAreExpanded(t *testing.T) {
+	t.Setenv("LEMMEGO_TEST_APP", "FeatureShark")
+	t.Setenv("LEMMEGO_TEST_FROM", "${LEMMEGO_TEST_APP}")
+	t.Setenv("LEMMEGO_TEST_TITLE", "${LEMMEGO_TEST_FROM} Support")
+	t.Setenv("LEMMEGO_TEST_PASSWORD", "pa$word$")
+	t.Setenv("LEMMEGO_TEST_MISSING", "${LEMMEGO_TEST_UNSET}")
+	t.Setenv("LEMMEGO_TEST_LOOP", "${LEMMEGO_TEST_LOOP}")
+
+	expandEnvReferences()
+
+	for name, want := range map[string]string{
+		"LEMMEGO_TEST_FROM":     "FeatureShark",
+		"LEMMEGO_TEST_TITLE":    "FeatureShark Support",
+		"LEMMEGO_TEST_PASSWORD": "pa$word$",
+		"LEMMEGO_TEST_MISSING":  "${LEMMEGO_TEST_UNSET}",
+		"LEMMEGO_TEST_LOOP":     "${LEMMEGO_TEST_LOOP}",
+	} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
