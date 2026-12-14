@@ -137,6 +137,16 @@ func (a *App) setUpServerScratch(o *options) {
 		adminDSN = adminDSNFromConfig(a.t, o.config)
 	}
 
+	// Under Main, a migrated database is shared rather than built for every
+	// test. Not one with a separate administrator, whose role hand-over is
+	// per database, nor one left unmigrated for a test of the migrator.
+	if o.migrate && o.adminDSN == "" && scratchPool.on() {
+		scratch := a.sharedScratch(driver, adminDSN)
+		a.t.Setenv("DB_DRIVER", driver)
+		a.t.Cleanup(pointConfigAt(a.t, o.config, adminDSN, scratch.name))
+		return
+	}
+
 	scratch, err := createScratchFor(driver, adminDSN)
 	if err != nil {
 		a.t.Fatalf("apptest: %v", err)

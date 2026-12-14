@@ -1,6 +1,7 @@
 package routes_test
 
 import (
+	"os"
 	"testing"
 
 	"lemmego.org/config"
@@ -17,6 +18,12 @@ import (
 // installs, routes mount. A harness that reassembled those pieces itself
 // would drift from production, and a test that passes against a drifted
 // harness is worse than no test.
+
+// The package migrates once rather than once per test. Every test still has
+// a database of its own: a copy of one migrated database on Postgres, and on
+// MySQL a database emptied after the last test with the migrations' own rows
+// put back.
+func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }
 
 // Routes and nothing else: no providers, so no database, so this runs
 // anywhere. Useful for routing, redirects and status codes.
