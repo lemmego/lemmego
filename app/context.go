@@ -1088,6 +1088,11 @@ func (c *ctx) Error(status int, err error) error {
 	if c.WantsJSON() {
 		return c.SetStatus(status).JSON(M{"message": err.Error()})
 	}
+	// Set rather than left to net/http, which sniffs it on the wire where
+	// middleware reading the header, observe's among them, never sees it.
+	if c.writer.Header().Get("Content-Type") == "" {
+		c.writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	c.writer.WriteHeader(status)
 	if _, e := c.writer.Write([]byte(err.Error())); e != nil {
 		return err

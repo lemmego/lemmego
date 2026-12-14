@@ -437,6 +437,11 @@ func TestError(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "not found") {
 		t.Errorf("expected error message in body, got %s", w.Body.String())
 	}
+	// Said, not left to net/http to sniff on the wire, where middleware
+	// reading the header never sees it.
+	if ct := w.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", ct)
+	}
 }
 
 func TestErrorWantsJSON(t *testing.T) {
