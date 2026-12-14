@@ -86,7 +86,24 @@ Available accessor methods on `config.M`:
 
 ### Environment Variables
 
-The framework loads `.env` files automatically via `github.com/joho/godotenv/autoload`. For type-safe environment variable access:
+The framework loads `.env` at startup, searching upward from the working
+directory. Variables the shell, CI or a container already set win over the
+file.
+
+**A value can name another variable as `${NAME}`**, as Laravel's `.env` allows:
+
+```bash
+APP_NAME=Acme
+MAIL_FROM_NAME=${APP_NAME}
+```
+
+The reference is expanded at startup over the whole environment, so it works
+however the value arrived, including a container given the file as Docker's
+`env_file`, which passes every value exactly as written. Only the `${NAME}` form
+is expanded; a bare `$` is left alone, so a password containing one is safe. A
+reference to a variable that isn't set stays as written.
+
+For type-safe environment variable access:
 
 ```go
 port := config.MustEnv("APP_PORT", 1490)

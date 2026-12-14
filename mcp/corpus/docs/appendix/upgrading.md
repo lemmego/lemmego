@@ -16,10 +16,27 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.22`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.23`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.23 — `${NAME}` in the environment
+
+- **A variable's value can name another as `${NAME}`**, and it is expanded at
+  startup over the whole environment. A container given `.env` as Docker's
+  `env_file` receives each value as written, so `MAIL_FROM_NAME=${APP_NAME}`
+  reached every recipient as that literal text. See
+  [Configuration](/docs/configuration/#environment-variables).
+
+Check one thing when you upgrade: a value that contains `${…}` and was meant
+literally is now expanded, if a variable of that name is set.
+
+New CLI scaffolds pin the framework at v0.3.23:
+
+```sh
+go get lemmego.org@v0.3.23
+```
 
 ### Framework v0.3.22 — load once per request
 
