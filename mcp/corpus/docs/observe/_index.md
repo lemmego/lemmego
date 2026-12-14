@@ -165,6 +165,40 @@ arrives.
 | `observe-errors` | error-level entries of every kind |
 | `observe-tagged` | everything carrying a set of tags, across requests |
 
+## What a request records
+
+Each request entry holds the method, path, query string, status, response
+size, client IP and headers, with credentials withheld. It is tagged
+`method:POST`, `status:422` and `status:4xx`. On the Requests panel the
+**method** and **status** dropdowns filter on those tags, and the tags box
+takes any of them, so `method:POST,status:5xx` is every failed write.
+
+**The body**, when it is JSON or a form, is recorded too. Any key that names
+a secret (`password`, `token`, `secret` and the like) is withheld at any
+depth, as in a header. Other bodies, multipart uploads among them, are not
+read. A body longer than 64 KiB is noted rather than recorded, because a
+cut-off body cannot be parsed to find its secrets. Bodies are on in the
+development profile and off in production:
+
+```bash
+OBSERVE_RECORD_BODIES=false   # or true, to record them in production
+```
+
+**Some paths are better left out.** The dashboard's own requests are, by
+default: otherwise reading it would fill it with the requests that reading
+it makes. Add more with `OBSERVE_IGNORE_PATHS`, comma separated, where a
+trailing `*` matches everything under a path:
+
+```bash
+OBSERVE_IGNORE_PATHS=/readyz,/build/*,/_inertia/devtools/*
+OBSERVE_RECORD_DASHBOARD=true   # to see the dashboard's own requests after all
+```
+
+An ignored request is recorded nowhere, and neither are its queries or log
+lines. Set the same things in code with the provider's `IgnorePaths`,
+`RecordBodies`, `RecordDashboard` and `MaxBodyBytes`; a field you set wins
+over the environment.
+
 ## Wire the rest of the watchers
 
 Requests and queries come from the provider and the driver wrapper. Everything
@@ -272,6 +306,9 @@ place". The provider warns you when it falls back to it.
 - `DashboardAuth` nil means **no access**, not no authentication — the
   dashboard answers 401 to everything until you give it a predicate.
 - Set `OBSERVE_SAMPLE` before using this under real traffic.
+- Request bodies are recorded in development and not in production. A body
+  carries personal data a header rarely does, so think before turning
+  `OBSERVE_RECORD_BODIES` on there.
 - The live tail sits behind the same guard as everything else.
 - Pausing is a `POST`, so your CSRF middleware applies to it.
 

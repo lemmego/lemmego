@@ -16,10 +16,34 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.17`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.18`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.18 — observe leaves paths out, records bodies, and filters requests
+
+- **The dashboard no longer records itself.** Reading it filled it with the
+  requests reading it made. Its own paths are left out by default;
+  `OBSERVE_RECORD_DASHBOARD=true` puts them back, and `OBSERVE_IGNORE_PATHS`
+  leaves out more, such as `/readyz,/build/*`. An ignored request's queries
+  and log lines are left out with it.
+- **Request bodies are recorded**, JSON and form only, with secret keys
+  withheld at any depth: on in the development profile, off in production,
+  and `OBSERVE_RECORD_BODIES` decides either way.
+- **Requests can be filtered by method and status.** Each is tagged with its
+  status class, such as `status:5xx`, and the Requests panel has method and
+  status dropdowns.
+
+Check one thing when you upgrade: if you run the development profile
+anywhere real data passes, set `OBSERVE_RECORD_BODIES=false` there. See
+[Observe](/docs/observe/#what-a-request-records).
+
+New CLI scaffolds pin the framework at v0.3.18:
+
+```sh
+go get lemmego.org@v0.3.18
+```
 
 ### Framework v0.3.17 — to-many relations into slices of pointers, and the memory session store
 
