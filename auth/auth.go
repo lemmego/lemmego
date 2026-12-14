@@ -372,7 +372,11 @@ func (a *Auth) Check(c app.Context) error {
 		c.Set(UserIDKey, id)
 	}
 
-	user, err := a.loadUser(c, id)
+	// Through the request's memo as well as c.Set: a Context built earlier
+	// from the same request — i18n's late locale hook builds one to read the
+	// reader's language — loads the user on a context nobody else sees, and
+	// without the memo the route's own Protected loaded it a second time.
+	user, err := app.Memo(c, "auth:user:"+id, func() (any, error) { return a.loadUser(c, id) })
 	if err != nil {
 		c.Set(loadErrorKey, err)
 		return err

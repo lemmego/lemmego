@@ -319,3 +319,27 @@ type idlessUser struct{ password string }
 func (u *idlessUser) GetID() string       { return "" }
 func (u *idlessUser) GetUsername() string { return "user@example.com" }
 func (u *idlessUser) GetPassword() string { return u.password }
+
+// Two Contexts built from one request load the user once. i18n's late locale
+// hook builds a Context of its own from the request to read the reader's
+// language; the route's Protected then built another, found nothing set on
+// it, and loaded the user a second time on every signed-in page.
+func TestTwoContextsOfOneRequestLoadTheUserOnce(t *testing.T) {
+	a, ctx := newSessionAuth(t)
+	loads := 0
+	a.userLoader = func(app.Context, string) (any, error) { loads++; return &struct{ ID string }{"7"}, nil }
+	a.sess.Put(ctx, UserIDKey, "7")
+	ctx = app.WithMemo(ctx)
+
+	for _, c := range []*checkContext{newCheckContext(ctx, nil), newCheckContext(ctx, nil)} {
+		if err := a.Check(c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Get(UserKey) == nil {
+			t.Fatal("the user was not set on the context")
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("the user was loaded %d times for one request, want once", loads)
+	}
+}
