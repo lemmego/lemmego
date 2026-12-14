@@ -127,6 +127,27 @@ c.Set("user", currentUser)
 user := c.Get("user").(*User)
 ```
 
+### Load something once per request
+
+When several parts of one request read the same thing, such as the tenant's
+settings or the user's permissions, `app.Memo` loads it the first time and hands
+every later caller the same value:
+
+```go
+settings, err := app.Memo(c, "settings:"+tenantID, func() (*Settings, error) {
+    return repo.Settings(ctx, tenantID)
+})
+```
+
+Unlike `c.Set`, the memo is shared by every `Context` built from the request,
+however early in the chain it was built. A repository that has only a
+`context.Context` uses `app.MemoContext`. A failed load is not kept, so the next
+caller tries again. After the request changes something it memoized, call
+`app.ForgetMemo(ctx, key)` so the rest of the request reads it afresh.
+
+Outside a request, as in a queued job, there is no memo and every call loads.
+Give a job's context one with `app.WithMemo(ctx)`.
+
 ## Session Access
 
 ```go

@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.21`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.22`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.22 — load once per request
+
+- **`app.Memo` loads something once per request.** Every `Context` built from
+  the request shares it, which `c.Set` cannot do. See
+  [Load something once per request](/docs/http/context/#load-something-once-per-request).
+- **The signed-in user is loaded once per request.** i18n's late locale hook
+  builds a `Context` of its own to read the reader's language, and auth's
+  per-request memo lived on that `Context`, so the route's `Protected` loaded
+  the user a second time on every signed-in page. It now goes through
+  `app.Memo`.
+
+Nothing needs changing when you upgrade.
+
+New CLI scaffolds pin the framework at v0.3.22:
+
+```sh
+go get lemmego.org@v0.3.22
+```
 
 ### Framework v0.3.21 — a test package migrates once
 
