@@ -177,12 +177,29 @@ takes any of them, so `method:POST,status:5xx` is every failed write.
 a secret (`password`, `token`, `secret` and the like) is withheld at any
 depth, as in a header. Other bodies, multipart uploads among them, are not
 read. A body longer than 64 KiB is noted rather than recorded, because a
-cut-off body cannot be parsed to find its secrets. Bodies are on in the
-development profile and off in production:
+cut-off body cannot be parsed to find its secrets.
+
+**A failed request keeps its response** as well, the 4xx or 5xx it answered,
+since an error's message is usually the only thing that says why it failed.
+JSON is redacted as a request body is and plain text is kept; an HTML error
+page is noted rather than recorded. A successful response is never kept.
+
+The request view shows all of it: the response first, then the query string,
+the body and the headers.
+
+Which requests keep their bodies depends on the profile. Development records
+every request's; production records a failed request's only, so the bodies
+somebody reads are there and the rest are not stored:
 
 ```bash
-OBSERVE_RECORD_BODIES=false   # or true, to record them in production
+OBSERVE_RECORD_BODIES=failed   # production's default
+OBSERVE_RECORD_BODIES=true     # every request's
+OBSERVE_RECORD_BODIES=false    # none
 ```
+
+A sampled-out request that succeeded is not recorded at all, and a
+sampled-out 4xx is not either: sampling keeps errors, and a 4xx is a warning.
+Leave `OBSERVE_SAMPLE` at 1 while you are chasing a client error.
 
 **Some paths are better left out.** The dashboard's own requests are, by
 default: otherwise reading it would fill it with the requests that reading
@@ -306,9 +323,9 @@ place". The provider warns you when it falls back to it.
 - `DashboardAuth` nil means **no access**, not no authentication — the
   dashboard answers 401 to everything until you give it a predicate.
 - Set `OBSERVE_SAMPLE` before using this under real traffic.
-- Request bodies are recorded in development and not in production. A body
-  carries personal data a header rarely does, so think before turning
-  `OBSERVE_RECORD_BODIES` on there.
+- Request bodies are recorded for every request in development and for a
+  failed request only in production. A body carries personal data a header
+  rarely does, so think before setting `OBSERVE_RECORD_BODIES=true` there.
 - The live tail sits behind the same guard as everything else.
 - Pausing is a `POST`, so your CSRF middleware applies to it.
 

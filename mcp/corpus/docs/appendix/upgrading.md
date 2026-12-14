@@ -16,10 +16,37 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.18`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.19`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.19 — unknown JSON fields are ignored, and a failed request keeps its bodies
+
+- **A JSON body's unknown fields are ignored**, as a form's and an XML body's
+  already were. Refusing them answered 400 to any client that sent one field
+  more than the input declared, which a frontend written for Laravel does all
+  the time. An input that wants the old refusal implements
+  `RejectUnknownFields() bool`; see
+  [JSON body decoding](/docs/http/request-handling/#json-body-decoding).
+- **A failed request keeps its response.** The 4xx or 5xx it answered is
+  recorded when it is JSON (redacted) or plain text, so the request view says
+  why the request failed.
+- **Production records a failed request's bodies.** `OBSERVE_RECORD_BODIES`
+  now also takes `failed`, which is production's default; development still
+  records every request's.
+- **The request view shows them**: the response, the query string, the body
+  and the headers, none of which it showed before.
+
+Check one thing when you upgrade: a test that expected an unknown field to be
+refused now sees it accepted. If the refusal was deliberate, add
+`RejectUnknownFields` to that input.
+
+New CLI scaffolds pin the framework at v0.3.19:
+
+```sh
+go get lemmego.org@v0.3.19
+```
 
 ### Framework v0.3.18 — observe leaves paths out, records bodies, and filters requests
 

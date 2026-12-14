@@ -199,9 +199,19 @@ func MyHandler(c app.Context) error {
 
 The low-level `DecodeJSONBody` function enforces:
 - 1MB maximum body size
-- Rejection of unknown fields
 - Single JSON object enforcement
 - Detailed error messages
+
+**A field the input does not declare is ignored**, as it is in a form or an
+XML body. Clients routinely send one more field than the server reads, such as
+a wizard's step number or a page title, and refusing those requests failed
+them with 400. An input that wants such a body refused says so:
+
+```go
+func (*WebhookInput) RejectUnknownFields() bool { return true }
+```
+
+The refusal is a 400 naming the field.
 
 ## Content-Type Detection
 
