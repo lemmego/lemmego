@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.16`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.17`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.17 — to-many relations into slices of pointers, and the memory session store
+
+Two fixes, neither needing a change to your code:
+
+- **Eager-loading a to-many relation declared as `[]*T` panicked.** A
+  `hasMany` or `many2many` field holding pointers failed in `reflect.Append`
+  with `value of type T is not assignable to type *T`, nested paths
+  included. It loads like a slice of values now.
+- **The memory session driver raced on shutdown.** scs's memstore assigns its
+  stop channel inside its cleanup goroutine, so stopping an application soon
+  after booting it, as every test does, was a data race. The driver uses
+  lemmego's own `session.MemoryStore` now.
+
+New CLI scaffolds pin the framework at v0.3.17:
+
+```sh
+go get lemmego.org@v0.3.17
+```
 
 ### Framework v0.3.16 — Typesense collections, and agents with more than 20 tools
 

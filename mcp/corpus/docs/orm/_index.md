@@ -112,6 +112,9 @@ users, err := db.Model[User]().
 - **Column names** default to the snake_case field name. `orm:"column:email_address"` overrides.
 - **Primary keys** are declared with `orm:"primaryKey"`, and `autoIncrement` marks a generated key so it is written back to the entity after insert.
 - A `db:"..."` tag is honoured as a fallback, so models generated before the ORM existed map without edits.
+- **A relation field** holds values or pointers: `[]Post` or `[]*Post` for a
+  to-many relation, `Post` or `*Post` for a single one. A loaded pointer
+  points at the ORM's own copy of the row.
 - Fields that cannot round-trip through a single column — nested structs, slices of structs — are skipped rather than mapped.
 
 ## Next steps
