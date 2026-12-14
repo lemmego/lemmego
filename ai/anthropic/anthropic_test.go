@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -41,6 +42,58 @@ func TestAnthropicProviderGeneratesThroughGenkit(t *testing.T) {
 	}
 	if request["max_tokens"] != float64(1024) {
 		t.Fatalf("request max_tokens = %v", request["max_tokens"])
+	}
+}
+
+// Anthropic refuses a request with more than 20 strict tools, so an agent
+// with more is sent none as strict rather than failing outright.
+func TestAnthropicSendsStrictToolsOnlyWithinItsLimit(t *testing.T) {
+	var request struct {
+		Tools []map[string]any `json:"tools"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request.Tools = nil
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}`))
+	}))
+	defer server.Close()
+	provider, err := anthropic.New(anthropic.Config{APIKey: "key", BaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := func(count int) int {
+		t.Helper()
+		tools := make([]ai.Tool, count)
+		for i := range tools {
+			tools[i], err = ai.NewTool(fmt.Sprintf("tool_%d", i), "A tool.", json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}`),
+				func(struct{ Q string }) error { return nil },
+				func(context.Context, struct{ Q string }) (string, error) { return "", nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := provider.Generate(context.Background(), ai.Request{Model: "claude-sonnet-4-5", Messages: []ai.Message{{Role: ai.RoleUser, Content: "hi"}}, Tools: tools}); err != nil {
+			t.Fatal(err)
+		}
+		if len(request.Tools) != count {
+			t.Fatalf("sent %d tools, want %d", len(request.Tools), count)
+		}
+		n := 0
+		for _, tool := range request.Tools {
+			if tool["strict"] == true {
+				n++
+			}
+		}
+		return n
+	}
+	if n := strict(20); n != 20 {
+		t.Errorf("20 tools: %d sent as strict, want all 20", n)
+	}
+	if n := strict(34); n != 0 {
+		t.Errorf("34 tools: %d sent as strict, want none", n)
 	}
 }
 

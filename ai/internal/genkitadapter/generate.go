@@ -133,7 +133,14 @@ func Messages(messages []ai.Message) ([]*genkitai.Message, error) {
 	return result, nil
 }
 
+// maxStrictTools is the most strict tools Anthropic accepts in one request; it
+// refuses the whole request past it. Tools strictly decode their own
+// arguments, so a request over the limit is sent with none strict rather than
+// with an arbitrary twenty.
+const maxStrictTools = 20
+
 func Tools(tools []ai.Tool) ([]genkitai.ToolRef, error) {
+	strict := len(tools) <= maxStrictTools
 	result := make([]genkitai.ToolRef, 0, len(tools))
 	for _, tool := range tools {
 		var schema map[string]any
@@ -142,7 +149,7 @@ func Tools(tools []ai.Tool) ([]genkitai.ToolRef, error) {
 		}
 		dispatch := genkitai.NewTool[any, any](tool.Name(), tool.Description(), func(*genkitai.ToolContext, any) (any, error) {
 			return nil, fmt.Errorf("ai: tool execution belongs to the Lemmego client")
-		}, genkitai.WithInputSchema(schema), genkitai.WithStrictSchema(true))
+		}, genkitai.WithInputSchema(schema), genkitai.WithStrictSchema(strict))
 		result = append(result, dispatch)
 	}
 	return result, nil
