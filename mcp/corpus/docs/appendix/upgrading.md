@@ -16,10 +16,33 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.19`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.20`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.20 — an input raises its own body limit
+
+- **An input can take a body larger than 1 MiB** by implementing
+  `MaxBodyBytes() int64`. The decoder's fixed limit refused a large JSON batch
+  even when the route's own middleware allowed it. See
+  [JSON body decoding](/docs/http/request-handling/#json-body-decoding).
+- **A body past the limit is a 413** saying the limit. It was a 400 carrying
+  net/http's own wording, `http: request body too large`.
+- **`c.Error` names its Content-Type**, `text/plain; charset=utf-8`, when it
+  writes plain text. net/http sniffed it on the wire, so middleware reading
+  the header saw none.
+- **observe reads a response with no Content-Type** as net/http sends it, so
+  such an error's text is recorded, not noted as unreadable.
+
+Check one thing when you upgrade: a client that branched on a 400 for an
+oversized body now gets a 413.
+
+New CLI scaffolds pin the framework at v0.3.20:
+
+```sh
+go get lemmego.org@v0.3.20
+```
 
 ### Framework v0.3.19 — unknown JSON fields are ignored, and a failed request keeps its bodies
 

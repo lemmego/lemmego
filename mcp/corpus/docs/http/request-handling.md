@@ -213,6 +213,16 @@ func (*WebhookInput) RejectUnknownFields() bool { return true }
 
 The refusal is a 400 naming the field.
 
+**A body past 1 MiB is refused with 413**, saying the limit. An input that
+takes larger bodies, such as a batch of recorded events, raises its own:
+
+```go
+func (*ReplayBatchInput) MaxBodyBytes() int64 { return 20 << 20 }
+```
+
+Every other input keeps the 1 MiB limit. Uploads are not affected: they
+travel as multipart, which streams to disk.
+
 ## Content-Type Detection
 
 Check what format a client expects:
