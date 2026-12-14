@@ -178,3 +178,67 @@ func TestHybridSearchMapsHitsAndValidatesCapability(t *testing.T) {
 		t.Error("HybridSearch accepted an invalid page size")
 	}
 }
+
+// A fresh Typesense has no collections and refuses a write to one it does
+// not have. A collection with a configured schema is created on that refusal,
+// named with the prefix, and the batch sent again; one created by another
+// writer in between is not an error.
+func TestIndexCreatesAMissingCollectionFromItsSchema(t *testing.T) {
+	for _, raced := range []bool{false, true} {
+		var calls []string
+		var created map[string]any
+		exists := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls = append(calls, r.Method+" "+r.URL.Path)
+			switch {
+			case r.URL.Path == "/collections":
+				_ = json.NewDecoder(r.Body).Decode(&created)
+				exists = true
+				if raced {
+					w.WriteHeader(http.StatusConflict)
+					_, _ = fmt.Fprint(w, `{"message":"A collection with name tenant_workers already exists."}`)
+				}
+			case !exists:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+			default:
+				_, _ = fmt.Fprintln(w, `{"success":true}`)
+			}
+		}))
+		engine, err := typesense.New(search.TypesenseConfig{Host: server.URL, SearchAPIKey: "read", WriteAPIKey: "write",
+			Collections: map[string]json.RawMessage{"workers": json.RawMessage(`{"fields":[{"name":"name","type":"string"}]}`)}}, "tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Index(context.Background(), []search.Document{{Index: "workers", Key: "1", Fields: map[string]any{"name": "Ada"}}}); err != nil {
+			t.Fatalf("raced=%v: %v", raced, err)
+		}
+		server.Close()
+		want := []string{"POST /collections/tenant_workers/documents/import", "POST /collections", "POST /collections/tenant_workers/documents/import"}
+		if fmt.Sprint(calls) != fmt.Sprint(want) {
+			t.Fatalf("raced=%v: calls = %v, want %v", raced, calls, want)
+		}
+		if created["name"] != "tenant_workers" || created["fields"] == nil {
+			t.Fatalf("created = %v, want the schema named tenant_workers", created)
+		}
+	}
+
+	// Without a schema there is nothing to create it from, so the refusal
+	// stands.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+	}))
+	defer server.Close()
+	engine, _ := typesense.New(search.TypesenseConfig{Host: server.URL, SearchAPIKey: "read", WriteAPIKey: "write"}, "tenant")
+	if err := engine.Index(context.Background(), []search.Document{{Index: "workers", Key: "1"}}); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("an unknown collection: err = %v, want Typesense's 404", err)
+	}
+
+	for _, schema := range []string{`[]`, `{"fields":"name"}`} {
+		if _, err := typesense.New(search.TypesenseConfig{Host: "http://localhost:8108", SearchAPIKey: "read",
+			Collections: map[string]json.RawMessage{"workers": json.RawMessage(schema)}}, ""); err == nil {
+			t.Errorf("New accepted the schema %s", schema)
+		}
+	}
+}

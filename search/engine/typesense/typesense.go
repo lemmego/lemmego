@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,7 @@ type Engine struct {
 	writeKey  string
 	prefix    string
 	client    *http.Client
+	schemas   map[string]map[string]any
 }
 
 // New creates a Typesense engine after validating its endpoint and prefix.
@@ -45,6 +47,20 @@ func New(cfg search.TypesenseConfig, prefix string) (*Engine, error) {
 			return nil, fmt.Errorf("typesense: invalid collection prefix %q: %w", prefix, err)
 		}
 	}
+	schemas := make(map[string]map[string]any, len(cfg.Collections))
+	for collection, raw := range cfg.Collections {
+		if err := search.ValidKey(collection); err != nil {
+			return nil, fmt.Errorf("typesense: invalid collection %q: %w", collection, err)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil || schema == nil {
+			return nil, fmt.Errorf("typesense: the schema for %q must be a JSON object", collection)
+		}
+		if _, ok := schema["fields"].([]any); !ok {
+			return nil, fmt.Errorf("typesense: the schema for %q has no fields", collection)
+		}
+		schemas[collection] = schema
+	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
@@ -55,6 +71,7 @@ func New(cfg search.TypesenseConfig, prefix string) (*Engine, error) {
 		writeKey:  cfg.WriteAPIKey,
 		prefix:    prefix,
 		client:    &http.Client{Timeout: timeout},
+		schemas:   schemas,
 	}, nil
 }
 
@@ -381,6 +398,25 @@ func (e *Engine) Flush(ctx context.Context, collection string) error {
 		"/collections/"+e.name(collection)+"/documents?truncate=true", nil, nil)
 }
 
+// createCollection creates a collection from its configured schema. Another
+// writer that created it first is not an error.
+func (e *Engine) createCollection(ctx context.Context, collection string) error {
+	schema := make(map[string]any, len(e.schemas[collection])+1)
+	for key, value := range e.schemas[collection] {
+		schema[key] = value
+	}
+	schema["name"] = e.name(collection)
+	err := e.do(ctx, e.writeKey, http.MethodPost, "/collections", schema, nil)
+	var status *statusError
+	if errors.As(err, &status) && status.status == http.StatusConflict {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("typesense: create collection %s: %w", e.name(collection), err)
+	}
+	return nil
+}
+
 func (e *Engine) importBatch(ctx context.Context, collection string, docs []search.Document) error {
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
@@ -398,9 +434,21 @@ func (e *Engine) importBatch(ctx context.Context, collection string, docs []sear
 		}
 	}
 	path := "/collections/" + e.name(collection) + "/documents/import?action=upsert"
-	resp, err := e.request(ctx, e.writeKey, http.MethodPost, path, &body)
+	resp, err := e.request(ctx, e.writeKey, http.MethodPost, path, bytes.NewReader(body.Bytes()))
 	if err != nil {
 		return err
+	}
+	// A collection Typesense does not have yet is created from its schema,
+	// and the batch sent again.
+	if _, known := e.schemas[collection]; known && resp.StatusCode == http.StatusNotFound {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if err := e.createCollection(ctx, collection); err != nil {
+			return err
+		}
+		if resp, err = e.request(ctx, e.writeKey, http.MethodPost, path, bytes.NewReader(body.Bytes())); err != nil {
+			return err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -632,7 +680,18 @@ func responseError(status int, payload []byte) error {
 	if body.Message == "" {
 		body.Message = http.StatusText(status)
 	}
-	return fmt.Errorf("typesense answered %d: %s (%s)", status, body.Message, body.Code)
+	return &statusError{status: status, message: body.Message, code: body.Code}
+}
+
+// statusError is a response Typesense answered with something other than
+// success, so a caller can tell a missing collection from a conflict.
+type statusError struct {
+	status        int
+	message, code string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("typesense answered %d: %s (%s)", e.status, e.message, e.code)
 }
 
 func validateHost(raw string) (string, error) {

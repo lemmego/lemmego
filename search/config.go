@@ -1,6 +1,7 @@
 package search
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -83,6 +84,14 @@ type TypesenseConfig struct {
 	// Timeout bounds search and indexing HTTP requests. Zero selects the
 	// engine's default.
 	Timeout time.Duration
+
+	// Collections are Typesense collection schemas, keyed by the unprefixed
+	// collection name: the body of a POST /collections without its "name",
+	// which the engine sets with the prefix. Typesense refuses a write to a
+	// collection that does not exist, so a write that finds one missing
+	// creates it from here and is retried once. A collection with no schema
+	// here must be created some other way before anything is written to it.
+	Collections map[string]json.RawMessage
 }
 
 func (c *Config) normalizeAndValidate() error {
