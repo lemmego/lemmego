@@ -19,6 +19,9 @@ func TestAProfileIsPublic(t *testing.T) {
         apptest.WithConfig(configs.All()),
         apptest.WithProviders(bootstrap.LoadProviders()...),
         apptest.WithRoutes(bootstrap.LoadRoutes()...),
+        apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
+        apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
+        apptest.WithErrMap(bootstrap.LoadErrMap()),
         apptest.WithScratchDB(),
     )
 
@@ -33,6 +36,11 @@ func TestAProfileIsPublic(t *testing.T) {
 ```shell
 go get lemmego.org/apptest
 ```
+
+Pass everything `cmd/app` passes. The middleware lists and the error map are
+yours, not the framework's, so a test that leaves them out runs without your
+CSRF check, your shared Inertia props and your error pages — and passes
+against an application that does not ship.
 
 `New` goes through `app.Configure()` and `engine.Handler()` — the same sequence
 `Run` performs before it starts listening — and fails the test if the
@@ -100,7 +108,9 @@ an integer.
 Both are handled for you, and neither weakens what a test proves.
 
 **CSRF.** The harness presents the token on unsafe requests the way a browser
-does. The token is session-backed — the middleware compares what the request
+does, taking it from the host the request goes to — a request sent with
+`Host("acme.example.test")` gets the token that host issued, since the
+cookie names no domain. The token is session-backed — the middleware compares what the request
 presents against what the session holds — so a request can only satisfy it by
 having obtained a session first. A route that is not behind the middleware is
 still caught.

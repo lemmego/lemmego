@@ -21,6 +21,29 @@ application imports.
 
 ## Additive changes
 
+### Framework v0.3.15 — test writes to another host, and the scaffold's app test
+
+Two fixes to tests, neither needing a change to your application code:
+
+- **A write sent with `Host(...)` was answered 419.** With no session yet,
+  the harness took the CSRF token from the base URL, whatever host the
+  request went to; the token cookie names no domain, so a request to a
+  tenant's subdomain carried none. The token now comes from the target host.
+- **The scaffolded `TestTheApplicationBootsWithEveryProvider` ran without
+  your middleware.** It passed config, providers and routes, but not
+  `LoadHTTPMiddlewares`, `LoadMiddlewares` or `LoadErrMap`, so it ran
+  without the CSRF check and the error pages. New projects wire all three.
+
+Check one thing when you upgrade: if your own tests call `apptest.New` with
+only config, providers and routes, add the three options so they test the
+application that ships. See [Testing](/docs/testing/).
+
+New CLI scaffolds pin the framework at v0.3.15:
+
+```sh
+go get lemmego.org@v0.3.15
+```
+
 ### Framework v0.3.14 — `Services().Get[T]()`, and Inertia fixes for tests and `Back`
 
 `ServiceView` has `Get[T]()`, so a handler reads a service as
