@@ -45,6 +45,18 @@ const dashboardHTML = `<!DOCTYPE html>
         <option value="warn">warn and above</option>
         <option value="error">errors only</option>
       </select>
+      <select id="method" title="Only requests with this method">
+        <option value="">every method</option>
+        <option>GET</option><option>POST</option><option>PUT</option>
+        <option>PATCH</option><option>DELETE</option>
+      </select>
+      <select id="status" title="Only requests answered with this status">
+        <option value="">every status</option>
+        <option value="2xx">2xx success</option>
+        <option value="3xx">3xx redirect</option>
+        <option value="4xx">4xx client error</option>
+        <option value="5xx">5xx server error</option>
+      </select>
       <button id="reload">Reload</button>
       <span class="spacer"></span>
       <span class="sub" id="stats"></span>

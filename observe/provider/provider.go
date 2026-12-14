@@ -106,6 +106,27 @@ type Provider struct {
 	// Options are passed to the recorder.
 	Options []observe.Option
 
+	// RecordDashboard records the dashboard's own requests. Nil defers to
+	// OBSERVE_RECORD_DASHBOARD, whose absence means they are left out:
+	// reading the dashboard would otherwise fill it with the requests that
+	// reading it makes.
+	RecordDashboard *bool
+
+	// IgnorePaths are paths not recorded at all, nor anything under them. A
+	// path ending in "*" matches every path that starts with the rest, such
+	// as "/build/*". Nil defers to OBSERVE_IGNORE_PATHS, comma separated.
+	IgnorePaths []string
+
+	// RecordBodies records JSON and form request bodies, with secret keys
+	// withheld. Nil defers to OBSERVE_RECORD_BODIES, whose absence means on
+	// in the development profile and off in production: a body carries the
+	// personal data a header rarely does.
+	RecordBodies *bool
+
+	// MaxBodyBytes caps a recorded body. Zero means 64 KiB; a longer body is
+	// noted and not recorded.
+	MaxBodyBytes int64
+
 	mu       sync.RWMutex
 	recorder *observe.Recorder
 	shutdown sync.Once
@@ -194,7 +215,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// because the router's own middleware runs after pattern matching — so a
 	// request that matched no route would go unrecorded, and that is a
 	// request somebody is often trying to explain.
-	a.Router().Use(Middleware(recorder))
+	a.Router().Use(MiddlewareWith(recorder, p.middlewareOptions(profile)))
 
 	if p.DashboardAuth == nil {
 		slog.Warn("observe: the dashboard is mounted but closed; set " +
@@ -397,6 +418,47 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 		}
 	})
 	return err
+}
+
+// middlewareOptions resolves what the request middleware leaves out and
+// records, from the fields and then the environment.
+func (p *Provider) middlewareOptions(profile observe.Profile) MiddlewareOptions {
+	ignore := p.IgnorePaths
+	if ignore == nil {
+		for _, path := range strings.Split(os.Getenv("OBSERVE_IGNORE_PATHS"), ",") {
+			if path = strings.TrimSpace(path); path != "" {
+				ignore = append(ignore, path)
+			}
+		}
+	}
+	if !envFlag(p.RecordDashboard, "OBSERVE_RECORD_DASHBOARD", false) {
+		ignore = append(ignore, p.prefix(), p.prefix()+"/*")
+	}
+	return MiddlewareOptions{
+		Ignore:       ignore,
+		Bodies:       envFlag(p.RecordBodies, "OBSERVE_RECORD_BODIES", profile != observe.ProfileProduction),
+		MaxBodyBytes: p.MaxBodyBytes,
+	}
+}
+
+// envFlag is a field that was set, or else the variable, or else fallback.
+// A value that is not a boolean is warned about and falls back, as
+// OBSERVE_ENABLED does, rather than taking the process down.
+func envFlag(field *bool, name string, fallback bool) bool {
+	if field != nil {
+		return *field
+	}
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	on, err := strconv.ParseBool(raw)
+	if err != nil {
+		slog.Warn("observe: "+name+" could not be read as a boolean, so the default applies",
+			"value", raw, "default", fallback)
+		return fallback
+	}
+	return on
 }
 
 func (p *Provider) prefix() string {

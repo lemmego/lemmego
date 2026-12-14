@@ -261,6 +261,12 @@ OBSERVE_ENABLED=false
 OBSERVE_TOKEN=
 # The fraction of requests recorded, 0 to 1. Leave it at 1 in development.
 OBSERVE_SAMPLE=1
+# Paths left out, comma separated; a trailing * matches everything under one.
+# The dashboard's own requests are left out already.
+OBSERVE_IGNORE_PATHS=/readyz,/build/*
+# JSON and form request bodies, with secrets withheld. Empty means on in
+# development and off in production.
+OBSERVE_RECORD_BODIES=
 {{- end}}
 {{- if .HasModule "i18n"}}
 

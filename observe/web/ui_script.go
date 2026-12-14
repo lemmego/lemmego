@@ -43,7 +43,7 @@ var PANELS = [
   {kind:'',             title:'Everything',    group:'Other'}
 ];
 
-var state = {panel:'request', q:'', level:'', tags:[], source:'', cursor:null, rows:[], view:null, tailing:true};
+var state = {panel:'request', q:'', level:'', tags:[], method:'', status:'', source:'', cursor:null, rows:[], view:null, tailing:true};
 var source = null;
 
 /* ---- helpers --------------------------------------------------------- */
@@ -306,12 +306,24 @@ function panel(){
   return PANELS[PANELS.length-1];
 }
 
+/* The method and status filters are tags every request entry carries, so
+ * they narrow the requests panel and mean nothing on the others: the queries
+ * and logs under a request carry neither. */
+function requestTags(){
+  if (state.panel !== 'request') return [];
+  var tags = [];
+  if (state.method) tags.push('method:'+state.method);
+  if (state.status) tags.push('status:'+state.status);
+  return tags;
+}
+
 function params(extra){
   var p = [];
   if (state.panel) p.push('kind='+encodeURIComponent(state.panel));
   if (state.level) p.push('level='+encodeURIComponent(state.level));
   if (state.q) p.push('q='+encodeURIComponent(state.q));
-  if (state.tags.length) p.push('tags='+encodeURIComponent(state.tags.join(',')));
+  var tags = state.tags.concat(requestTags());
+  if (tags.length) p.push('tags='+encodeURIComponent(tags.join(',')));
   if (state.source) p.push('source='+encodeURIComponent(state.source));
   if (extra) p.push(extra);
   return p.length ? '?'+p.join('&') : '';
@@ -599,7 +611,12 @@ function stats(){
   });
 }
 
-function refresh(){ showChips(); load(false); stats(); retail(); }
+function refresh(){
+  var requests = state.panel === 'request' ? '' : 'none';
+  el('method').style.display = requests;
+  el('status').style.display = requests;
+  showChips(); load(false); stats(); retail();
+}
 
 function retail(){
   if (source) { source.close(); source = null; }
@@ -634,6 +651,8 @@ function paintTail(){
 
 el('reload').onclick = function(){ refresh(); };
 el('level').onchange = function(){ state.level = this.value; refresh(); };
+el('method').onchange = function(){ state.method = this.value; refresh(); };
+el('status').onchange = function(){ state.status = this.value; refresh(); };
 el('q').onkeydown = function(ev){ if (ev.key === 'Enter') { state.q = this.value; refresh(); } };
 el('source').onkeydown = function(ev){
   if (ev.key === 'Enter') { state.source = this.value.trim(); refresh(); }
