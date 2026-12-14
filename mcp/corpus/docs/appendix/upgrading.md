@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.20`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.21`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.21 — a test package migrates once
+
+- **`apptest.Main` shares migrated scratch databases** across a package's
+  tests. Each test still has a database to itself: a copy of a template on
+  Postgres, and on MySQL a database emptied after the last test with the
+  migrations' rows put back. A package of seventy route tests went from 155s
+  to 42s. See [Testing](/docs/testing/#migrate-once-per-package).
+
+Nothing changes until a package adds
+`func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }`. When it does, a
+MySQL test that expected an auto-increment id to start at 1 needs to stop
+expecting it.
+
+New CLI scaffolds pin the framework at v0.3.21:
+
+```sh
+go get lemmego.org@v0.3.21
+```
 
 ### Framework v0.3.20 — an input raises its own body limit
 

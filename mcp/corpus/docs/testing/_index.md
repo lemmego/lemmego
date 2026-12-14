@@ -190,6 +190,27 @@ fills from its `init`, so a test package imports it as `cmd/app` does:
 import _ "example.com/app/internal/migrations"
 ```
 
+### Migrate once per package
+
+Migrating is nearly all of what a scratch database costs: an application with
+sixty migrations spends over a second on them per test against MySQL. Add a
+`TestMain` and the package migrates once:
+
+```go
+func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }
+```
+
+Every test still has a database of its own. On Postgres each is a copy of a
+template migrated once, made with `CREATE DATABASE … TEMPLATE`. MySQL has no
+templates, so a database passes from one test to the next: every table emptied
+and the rows your migrations inserted put back. `Main` drops the shared
+databases when the package's tests are done.
+
+Two things can tell the difference. On MySQL an `AUTO_INCREMENT` counter
+carries on from the previous test, so do not expect a first row to have id 1.
+And a test that changes the schema itself should use `WithScratchDBNoMigrate`,
+which is never shared, as `WithScratchDBAdmin` is not.
+
 `WithScratchDB()` fails when no migration is registered. An empty schema would
 otherwise surface far from its cause, as a 503 from the first query a provider
 makes. `WithScratchDBAdmin` hands the database to another role for row-level
