@@ -279,7 +279,7 @@ func assignRelation(parents, children reflect.Value, info, childInfo *ModelInfo,
 		if relation.Kind == HasMany {
 			slice := reflect.MakeSlice(target.Type(), 0, len(matches))
 			for _, match := range matches {
-				slice = reflect.Append(slice, match)
+				slice = appendRelated(slice, match)
 			}
 			target.Set(slice)
 			continue
@@ -292,6 +292,17 @@ func assignRelation(parents, children reflect.Value, info, childInfo *ModelInfo,
 		}
 	}
 	return nil
+}
+
+// appendRelated appends one related row to a to-many relation's slice,
+// allocating a copy when the slice holds pointers.
+func appendRelated(slice, value reflect.Value) reflect.Value {
+	if slice.Type().Elem().Kind() == reflect.Pointer {
+		pointer := reflect.New(value.Type())
+		pointer.Elem().Set(value)
+		value = pointer
+	}
+	return reflect.Append(slice, value)
 }
 
 // setRelated assigns a single related row, allocating when the field is a
@@ -764,7 +775,7 @@ func assignManyToMany(parents, children reflect.Value, relation RelationInfo, pl
 		slice := reflect.MakeSlice(target.Type(), 0, len(links[key]))
 		for _, targetKey := range links[key] {
 			if child, found := index[targetKey]; found {
-				slice = reflect.Append(slice, child)
+				slice = appendRelated(slice, child)
 			}
 		}
 		target.Set(slice)
