@@ -264,8 +264,9 @@ OBSERVE_SAMPLE=1
 # Paths left out, comma separated; a trailing * matches everything under one.
 # The dashboard's own requests are left out already.
 OBSERVE_IGNORE_PATHS=/readyz,/build/*
-# JSON and form request bodies, with secrets withheld. Empty means on in
-# development and off in production.
+# JSON and form request bodies, with secrets withheld, and what a failed
+# request answered: true, false, or failed for a failed request's only.
+# Empty means true in development and failed in production.
 OBSERVE_RECORD_BODIES=
 {{- end}}
 {{- if .HasModule "i18n"}}

@@ -474,6 +474,36 @@ function openEntry(id){
     });
 }
 
+/* What was sent and what came back. A failed request's answer comes first:
+ * it is usually the only thing that says why it failed. */
+function exchange(d){
+  var html = '';
+  if (d.response_body !== undefined || d.response_body_note) {
+    html += '<div class="card"><h2>Response</h2>'+
+      (d.response_body !== undefined ? '<pre>'+esc(pretty(d.response_body))+'</pre>'
+        : '<p class="note">'+esc(d.response_body_note)+'</p>')+'</div>';
+  }
+  var body;
+  if (d.body !== undefined) { body = '<pre>'+esc(pretty(d.body))+'</pre>'; }
+  else if (d.body_note) { body = '<p class="note">'+esc(d.body_note)+'</p>'; }
+  else if (d.method !== 'GET' && d.method !== 'HEAD') {
+    body = '<p class="note faint">The body was not recorded. JSON and form bodies are, when '+
+      '<span class="mono">OBSERVE_RECORD_BODIES</span> allows it: every request&rsquo;s in development, '+
+      'a failed request&rsquo;s in production.</p>';
+  }
+  var names = Object.keys(d.headers || {}).sort();
+  if (!d.query && !body && !names.length) return html;
+  html += '<div class="card"><h2>Request</h2>';
+  if (d.query) { html += '<p class="mono" style="word-break:break-all">?'+esc(d.query)+'</p>'; }
+  if (body) { html += body; }
+  if (names.length) {
+    html += '<details style="margin-top:10px"><summary>Headers ('+names.length+')</summary><pre>'+
+      names.map(function(n){ return esc(n)+': '+esc([].concat(d.headers[n]).join(', ')); }).join('\n')+
+      '</pre></details>';
+  }
+  return html+'</div>';
+}
+
 function openRequest(id){
   fetch('requests/'+encodeURIComponent(id))
     .then(function(r){ return r.json(); })
@@ -501,6 +531,7 @@ function openRequest(id){
           fact('entries', String(entries.length - 1))+
         '</div>'+(req.tags && req.tags.length ? '<div style="margin-top:12px">'+tagsOf(req, '')+'</div>' : '')+
         '</div>';
+        html += exchange(d);
       }
 
       (body.repetitions || []).forEach(function(rep){

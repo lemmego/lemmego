@@ -24,8 +24,17 @@ func TestTheProviderResolvesWhatTheMiddlewareLeavesOut(t *testing.T) {
 	if !opts.Bodies {
 		t.Error("bodies are off in development, want on")
 	}
-	if (&Provider{}).middlewareOptions(observe.ProfileProduction).Bodies {
-		t.Error("bodies are on in production without being asked for")
+	if production := (&Provider{}).middlewareOptions(observe.ProfileProduction); production.Bodies || !production.FailedBodies {
+		t.Errorf("production records Bodies=%v FailedBodies=%v, want a failed request's bodies only",
+			production.Bodies, production.FailedBodies)
+	}
+	t.Setenv("OBSERVE_RECORD_BODIES", "failed")
+	if dev := (&Provider{}).middlewareOptions(observe.ProfileDevelopment); dev.Bodies || !dev.FailedBodies {
+		t.Errorf("OBSERVE_RECORD_BODIES=failed gave Bodies=%v FailedBodies=%v", dev.Bodies, dev.FailedBodies)
+	}
+	t.Setenv("OBSERVE_RECORD_BODIES", "false")
+	if prod := (&Provider{}).middlewareOptions(observe.ProfileProduction); prod.Bodies || prod.FailedBodies {
+		t.Errorf("OBSERVE_RECORD_BODIES=false still records bodies: %+v", prod)
 	}
 
 	t.Setenv("OBSERVE_RECORD_DASHBOARD", "true")
@@ -40,7 +49,7 @@ func TestTheProviderResolvesWhatTheMiddlewareLeavesOut(t *testing.T) {
 
 	off, none := false, []string{}
 	opts = (&Provider{RecordBodies: &off, IgnorePaths: none, RoutePrefix: "debug"}).middlewareOptions(observe.ProfileDevelopment)
-	if opts.Bodies || len(opts.Ignore) != 0 {
+	if opts.Bodies || opts.FailedBodies || len(opts.Ignore) != 0 {
 		t.Errorf("fields set in code lost to the environment: %+v", opts)
 	}
 

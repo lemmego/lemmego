@@ -118,9 +118,12 @@ type Provider struct {
 	IgnorePaths []string
 
 	// RecordBodies records JSON and form request bodies, with secret keys
-	// withheld. Nil defers to OBSERVE_RECORD_BODIES, whose absence means on
-	// in the development profile and off in production: a body carries the
-	// personal data a header rarely does.
+	// withheld, and what a failed request answered. True records them for
+	// every request and false for none. Nil defers to OBSERVE_RECORD_BODIES
+	// — true, false, or "failed" for a failed request's only — whose absence
+	// means every request's in the development profile and a failed
+	// request's in production: a body carries the personal data a header
+	// rarely does, and the failed ones are the ones somebody reads.
 	RecordBodies *bool
 
 	// MaxBodyBytes caps a recorded body. Zero means 64 KiB; a longer body is
@@ -434,11 +437,25 @@ func (p *Provider) middlewareOptions(profile observe.Profile) MiddlewareOptions 
 	if !envFlag(p.RecordDashboard, "OBSERVE_RECORD_DASHBOARD", false) {
 		ignore = append(ignore, p.prefix(), p.prefix()+"/*")
 	}
-	return MiddlewareOptions{
-		Ignore:       ignore,
-		Bodies:       envFlag(p.RecordBodies, "OBSERVE_RECORD_BODIES", profile != observe.ProfileProduction),
-		MaxBodyBytes: p.MaxBodyBytes,
+	opts := MiddlewareOptions{Ignore: ignore, MaxBodyBytes: p.MaxBodyBytes}
+	opts.Bodies, opts.FailedBodies = p.recordBodies(profile)
+	return opts
+}
+
+// recordBodies resolves RecordBodies into every request's bodies, or a
+// failed request's only.
+func (p *Provider) recordBodies(profile observe.Profile) (every, failed bool) {
+	if p.RecordBodies != nil {
+		return *p.RecordBodies, false
 	}
+	raw := strings.TrimSpace(os.Getenv("OBSERVE_RECORD_BODIES"))
+	if strings.EqualFold(raw, "failed") {
+		return false, true
+	}
+	if raw == "" && profile == observe.ProfileProduction {
+		return false, true
+	}
+	return envFlag(nil, "OBSERVE_RECORD_BODIES", profile != observe.ProfileProduction), false
 }
 
 // envFlag is a field that was set, or else the variable, or else fallback.

@@ -18,13 +18,19 @@ import (
 // entries recorded, and what the handler read of the body.
 func serve(t *testing.T, opts provider.MiddlewareOptions, request *http.Request) ([]observe.Entry, string) {
 	t.Helper()
+	return serveWith(t, opts, request, func(w http.ResponseWriter) { w.WriteHeader(http.StatusUnprocessableEntity) })
+}
+
+// serveWith is serve with the handler's answer written by respond.
+func serveWith(t *testing.T, opts provider.MiddlewareOptions, request *http.Request, respond func(http.ResponseWriter)) ([]observe.Entry, string) {
+	t.Helper()
 	recorder, store := newRecorder(t)
 	var read string
 	handler := provider.MiddlewareWith(recorder, opts)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		read = string(body)
 		recorder.Record(r.Context(), observe.Entry{Kind: observe.KindQuery, Summary: "SELECT 1"})
-		w.WriteHeader(http.StatusUnprocessableEntity)
+		respond(w)
 	}))
 	handler.ServeHTTP(httptest.NewRecorder(), request)
 	if err := recorder.Close(context.Background()); err != nil {
@@ -139,6 +145,91 @@ func TestABodyIsNotRecordedWhenItCannotBeRedacted(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	if payload := requestPayload(t, first(serve(t, provider.MiddlewareOptions{}, request))); payload["body"] != nil {
 		t.Errorf("a body was recorded with bodies off: %v", payload)
+	}
+}
+
+func answer(status int, contentType, body string) func(http.ResponseWriter) {
+	return func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+func jsonRequest(path, body string) *http.Request {
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	return request
+}
+
+// A failed request keeps what it answered, which is usually the only thing
+// that says why: JSON with its secrets withheld, and plain text as it was.
+func TestAFailedRequestKeepsItsResponseBody(t *testing.T) {
+	opts := provider.MiddlewareOptions{Bodies: true}
+
+	entries, _ := serveWith(t, opts, jsonRequest("/posts", `{"title":"x"}`),
+		answer(http.StatusBadRequest, "application/json", `{"message":"unknown field \"title\"","token":"s3cret"}`))
+	response, _ := requestPayload(t, entries)["response_body"].(map[string]any)
+	if response["message"] != `unknown field "title"` || response["token"] != observe.Redacted {
+		t.Fatalf("response_body = %v, want the message kept and the token withheld", response)
+	}
+
+	entries, _ = serveWith(t, opts, jsonRequest("/posts", `{}`),
+		answer(http.StatusBadRequest, "text/plain; charset=utf-8", "Request body contains unknown field \"next_step\"\n"))
+	if got := requestPayload(t, entries)["response_body"]; got != "Request body contains unknown field \"next_step\"\n" {
+		t.Fatalf("response_body = %#v, want the plain text", got)
+	}
+
+	entries, _ = serveWith(t, opts, jsonRequest("/posts", `{}`), answer(http.StatusNotFound, "text/html", "<html>not found</html>"))
+	payload := requestPayload(t, entries)
+	if payload["response_body"] != nil || !strings.Contains(payload["response_body_note"].(string), "text/html") {
+		t.Fatalf("an HTML page was recorded: %v", payload)
+	}
+
+	opts.MaxBodyBytes = 32
+	entries, _ = serveWith(t, opts, jsonRequest("/posts", `{}`),
+		answer(http.StatusBadRequest, "application/json", `{"message":"`+strings.Repeat("x", 100)+`"}`))
+	if payload := requestPayload(t, entries); payload["response_body"] != nil || !strings.Contains(payload["response_body_note"].(string), "longer than 32 bytes") {
+		t.Fatalf("a cut-off response was recorded: %v", payload)
+	}
+}
+
+// A request that succeeded keeps its own body when bodies are on, but not
+// what it answered: that is the page or the record, and it is large.
+func TestASuccessfulResponseBodyIsNotRecorded(t *testing.T) {
+	entries, _ := serveWith(t, provider.MiddlewareOptions{Bodies: true}, jsonRequest("/posts", `{"title":"x"}`),
+		answer(http.StatusOK, "application/json", `{"id":1}`))
+	payload := requestPayload(t, entries)
+	if payload["body"] == nil {
+		t.Fatalf("the request body was not recorded: %v", payload)
+	}
+	if payload["response_body"] != nil || payload["response_body_note"] != nil {
+		t.Fatalf("a successful response was recorded: %v", payload)
+	}
+}
+
+// FailedBodies records both bodies for a request that failed and neither
+// for one that did not, which is what production does by default.
+func TestFailedBodiesRecordsOnlyAFailedRequest(t *testing.T) {
+	opts := provider.MiddlewareOptions{FailedBodies: true}
+
+	entries, read := serveWith(t, opts, jsonRequest("/posts", `{"title":"x"}`), answer(http.StatusOK, "application/json", `{"id":1}`))
+	if read != `{"title":"x"}` {
+		t.Fatalf("the handler read %q", read)
+	}
+	if payload := requestPayload(t, entries); payload["body"] != nil || payload["response_body"] != nil {
+		t.Fatalf("a successful request's bodies were recorded: %v", payload)
+	}
+
+	entries, _ = serveWith(t, opts, jsonRequest("/posts", `{"title":"x","password":"hunter2"}`),
+		answer(http.StatusBadRequest, "application/json", `{"message":"no"}`))
+	payload := requestPayload(t, entries)
+	body, _ := payload["body"].(map[string]any)
+	if body["title"] != "x" || body["password"] != observe.Redacted {
+		t.Fatalf("body = %v, want it recorded without its password", body)
+	}
+	if response, _ := payload["response_body"].(map[string]any); response["message"] != "no" {
+		t.Fatalf("response_body = %v", payload["response_body"])
 	}
 }
 

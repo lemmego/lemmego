@@ -760,9 +760,10 @@ goroutine, a command — is always kept. "Nobody sampled this" does not read as
 - The dashboard is mounted on the bare mux, so none of your router's
   middleware runs for it. The guard is applied by this package, by hand.
 - Set `OBSERVE_SAMPLE` before using this under real traffic.
-- Request bodies are recorded in development and not in production
-  (`OBSERVE_RECORD_BODIES`). Secret keys are withheld at any depth, but a body
-  carries personal data a header rarely does.
+- Request bodies are recorded for every request in development and for a
+  failed request only in production, along with what the failed request
+  answered (`OBSERVE_RECORD_BODIES`). Secret keys are withheld at any depth,
+  but a body carries personal data a header rarely does.
 - The dashboard's own requests are not recorded; `OBSERVE_IGNORE_PATHS` leaves
   out more, and `OBSERVE_RECORD_DASHBOARD=true` puts them back.
 - The tail is behind the same guard as everything else: an unauthenticated
