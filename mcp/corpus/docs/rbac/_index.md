@@ -3,7 +3,7 @@ title: Roles and Permissions
 type: docs
 prev: docs/authz/
 next: docs/tenancy/
-weight: 108
+weight: 110
 sidebar:
   open: true
 ---

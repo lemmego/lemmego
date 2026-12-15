@@ -16,10 +16,96 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.23`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.27`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.27 — audit subjects named after their route
+
+- **An audit entry's subject type is the route parameter's own name**, so
+  `/admin/categories/{category}` records a `category`; it was `categorie`.
+  A generic parameter such as `{id}` or `{slug}` takes the path word before
+  it, made singular. See
+  [How actions are named](/docs/security/audit-log/#how-actions-are-named).
+
+Check one thing when you upgrade: if you filter the log by `SubjectType`,
+entries recorded before the upgrade keep the old type.
+
+New CLI scaffolds pin the framework at v0.3.27:
+
+```sh
+go get lemmego.org@v0.3.27
+```
+
+### Framework v0.3.26 — an audit log
+
+- **`lemmego.org/audit` keeps an audit log** in your own database: who did
+  what to which record, and when, scoped by tenant, listed newest first and
+  filtered by actor, action or subject. Create its table in a migration from
+  `sqlstore.SchemaStatements`. See
+  [Audit log](/docs/security/audit-log/#create-the-table).
+- **`audit.Middleware` records every successful change** — a `POST`, `PUT`,
+  `PATCH` or `DELETE` under the paths you name — after its handler, named
+  after its route, with the fields it was sent and secrets left out. See
+  [Record every change in your admin](/docs/security/audit-log/#record-every-change-in-your-admin).
+- **`audit.PruneJob` deletes entries older than a retention period**, run
+  daily from the scheduler. See
+  [Keep entries for a limited time](/docs/security/audit-log/#keep-entries-for-a-limited-time).
+
+Nothing needs changing when you upgrade.
+
+New CLI scaffolds pin the framework at v0.3.26:
+
+```sh
+go get lemmego.org@v0.3.26
+```
+
+### Framework v0.3.25 — missing static files are never cached
+
+- **A missing file under `/static/`, `/public/` or `/build/` is answered with
+  `Cache-Control: no-store`.** During a rolling deploy, a page from the new
+  release can ask an instance still on the old release for an asset only the
+  new one has. That brief 404 carried no caching header, so a CDN or browser
+  could keep it for hours. See
+  [Static files and caching](/docs/deployment/#static-files-and-caching).
+- **A file under an `assets/` directory is cached for a year**, with
+  `public, max-age=31536000, immutable`: it is a bundler's content-hashed
+  output, renamed whenever it changes.
+
+Nothing needs changing when you upgrade. If a CDN sits in front of your
+application, check that it respects the origin's `Cache-Control` rather than
+overriding it with its own browser-cache or edge-cache TTL.
+
+New CLI scaffolds pin the framework at v0.3.25:
+
+```sh
+go get lemmego.org@v0.3.25
+```
+
+### Framework v0.3.24 — outbound webhooks
+
+- **`lemmego.org/webhook` sends your events to URLs your users give**, signed
+  the [Standard Webhooks](https://www.standardwebhooks.com) way
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`), so receivers can
+  check them with any Standard Webhooks library or with `webhook.Verify`. See
+  [Webhooks](/docs/security/webhooks/).
+- **`webhook.Sender` refuses private addresses** — loopback, private networks,
+  link-local and carrier-grade NAT — checked on the address it actually
+  dials. It follows no redirects, ignores proxy environment variables, and
+  requires `https` unless `AllowHTTP` is set. See
+  [Private addresses](/docs/security/webhooks/#private-addresses).
+- **`Send` makes one attempt and says whether another could help.** Retry
+  from a queued job while `Result.Retryable` is true. See
+  [Retry from a queued job](/docs/security/webhooks/#retry-from-a-queued-job).
+
+Nothing needs changing when you upgrade.
+
+New CLI scaffolds pin the framework at v0.3.24:
+
+```sh
+go get lemmego.org@v0.3.24
+```
 
 ### Framework v0.3.23 — `${NAME}` in the environment
 

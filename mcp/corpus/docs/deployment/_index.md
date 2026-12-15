@@ -258,6 +258,50 @@ EnvironmentFile=/opt/app/.env
 WantedBy=multi-user.target
 ```
 
+## Static files and caching
+
+Your application serves files from disk on three paths, relative to its
+working directory:
+
+| Path | Directory |
+|---|---|
+| `/build/` | `public/build/`, where Vite writes your production assets |
+| `/public/` | `public/` |
+| `/static/` | `static/` |
+
+Each response tells browsers and CDNs how long they may keep it, through its
+`Cache-Control` header:
+
+| Request | `Cache-Control` |
+|---|---|
+| A file under an `assets/` directory, such as `/build/assets/app-3f9a1c.js` | `public, max-age=31536000, immutable` |
+| A file that doesn't exist | `no-store` |
+| Any other file | none, so the browser or CDN applies its own default |
+
+A file under `assets/` is your bundler's output, and its name contains a hash
+of its contents. A changed file gets a new name, so the old one can be cached
+for a year without anyone seeing a stale copy.
+
+A missing file is never cached, because during a deploy "missing" is often
+true only for a moment. While a rolling deploy replaces your instances one at
+a time, a page from the new release can ask for
+`/build/assets/app-NEWHASH.css` and have the request land on an instance still
+running the old release, which answers 404. If that 404 were cached, the page
+would go without its stylesheet for as long as the cache kept it — hours, on a
+CDN — even after every instance was on the new release. With `no-store`, the
+next request asks again and finds the file.
+
+You don't need to configure any of this. If you put a CDN in front of your
+application, make sure it follows the `Cache-Control` your application sends
+rather than imposing its own lifetime. A setting that overrides the origin's
+headers — a browser-cache TTL or an edge-cache TTL applied to every response
+— caches the 404 anyway. On Cloudflare, for example, set **Browser Cache
+TTL** to *Respect Existing Headers*.
+
+If Nginx serves `/build/` from disk itself, as in the example below, its own
+`expires` and `add_header` apply instead. Nginx adds both only to successful
+responses, not to a 404.
+
 ## Reverse Proxy
 
 For production, run behind a reverse proxy (Nginx, Caddy, Traefik):

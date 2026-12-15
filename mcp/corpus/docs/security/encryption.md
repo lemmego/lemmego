@@ -2,7 +2,7 @@
 title: Encryption
 type: docs
 prev: docs/security/signed-urls
-next: docs/session
+next: docs/security/webhooks
 weight: 105
 sidebar:
   open: true

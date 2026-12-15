@@ -1,9 +1,9 @@
 ---
 title: Session
 type: docs
-prev: docs/security/encryption
+prev: docs/security/audit-log
 next: docs/authz/
-weight: 106
+weight: 108
 sidebar:
   open: true
 ---

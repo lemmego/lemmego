@@ -3,7 +3,7 @@ title: Rate Limiting
 type: docs
 prev: docs/tenancy/
 next: docs/cache/
-weight: 110
+weight: 112
 sidebar:
   open: true
 ---
