@@ -68,13 +68,30 @@ func HasFormTags(inputStruct any) bool {
 		return false
 	}
 
-	t := value.Type()
+	return hasFormTags(value.Type())
+}
+
+func hasFormTags(t reflect.Type) bool {
 	for i := 0; i < t.NumField(); i++ {
-		if _, ok := FieldName(t.Field(i)); ok {
+		field := t.Field(i)
+		if _, ok := FieldName(field); ok {
+			return true
+		}
+		if embedded, ok := embeddedStruct(field); ok && hasFormTags(embedded) {
 			return true
 		}
 	}
 	return false
+}
+
+// embeddedStruct is the struct type an untagged embedded field promotes
+// its fields from, as encoding/json treats one: a struct shared by several
+// inputs, such as their paging, binds as though its fields were theirs.
+func embeddedStruct(field reflect.StructField) (reflect.Type, bool) {
+	if !field.Anonymous || field.Tag.Get("form") != "" || field.Type.Kind() != reflect.Struct {
+		return nil, false
+	}
+	return field.Type, true
 }
 
 // DecodeForm binds a URL-encoded or multipart form onto a struct by its `form:`
@@ -102,9 +119,19 @@ func DecodeForm(r *http.Request, inputStruct any) error {
 		return fmt.Errorf("req: DecodeForm needs a pointer to a struct, got %T", inputStruct)
 	}
 
+	return decodeStruct(r, values, target)
+}
+
+func decodeStruct(r *http.Request, values map[string][]string, target reflect.Value) error {
 	t := target.Type()
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
+		if _, ok := embeddedStruct(field); ok {
+			if err := decodeStruct(r, values, target.Field(i)); err != nil {
+				return err
+			}
+			continue
+		}
 		name, binds := FieldName(field)
 		if !binds || !target.Field(i).CanSet() {
 			continue

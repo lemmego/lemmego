@@ -471,3 +471,27 @@ func TestHttpinRefusesANonBoolean(t *testing.T) {
 		t.Error("\"maybe\" was accepted as a boolean")
 	}
 }
+
+// A struct embedded without a tag binds as though its fields were the
+// outer struct's, as encoding/json treats it: inputs can share one paging.
+func TestDecodeFormBindsEmbeddedStructs(t *testing.T) {
+	type paging struct {
+		Page    string `form:"page"`
+		PerPage string `form:"per_page"`
+	}
+	type listInput struct {
+		paging
+		Search string `form:"search"`
+	}
+	r := httptest.NewRequest(http.MethodGet, "/things?page=2&per_page=50&search=dark", nil)
+	var input listInput
+	if err := DecodeForm(r, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Page != "2" || input.PerPage != "50" || input.Search != "dark" {
+		t.Errorf("bound %+v", input)
+	}
+	if !HasFormTags(&struct{ paging }{}) {
+		t.Error("a struct whose only tags are in an embedded struct reports none")
+	}
+}
