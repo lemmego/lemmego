@@ -102,3 +102,31 @@ func TestAssetCaching(t *testing.T) {
 		}
 	}
 }
+
+// A browser asks for /favicon.ico at the site's root without being told,
+// and Brave and Safari show nothing else when a page names no icon. public/
+// answered only under /public/, so every app's tab was blank in them.
+func TestTheFaviconIsServedAtTheRoot(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "public", "favicon.ico"), []byte("icon"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if response.Code != http.StatusOK || response.Body.String() != "icon" {
+		t.Fatalf("GET /favicon.ico = %d %q, want public/favicon.ico", response.Code, response.Body.String())
+	}
+
+	// An icon the app doesn't have is a 404 that isn't cached.
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/apple-touch-icon.png", nil))
+	if missing.Code != http.StatusNotFound || missing.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("a missing icon = %d, Cache-Control %q; want an uncached 404", missing.Code, missing.Header().Get("Cache-Control"))
+	}
+}

@@ -565,6 +565,16 @@ func (a *application) registerRoutes() {
 	// and the handler answers 404, exactly as the catch-all did.
 	a.router.mux.Handle("GET /build/", staticFiles("/build/", "public/build"))
 
+	// The icons a browser asks for at the site's root without being told:
+	// /favicon.ico above all, which Brave and Safari fall back to when a page
+	// names no icon. public/ answered only under /public/, so every app's
+	// tab was blank in those browsers. An app's own route for one wins.
+	for _, name := range rootIconFiles {
+		if !a.router.HasRoute("GET", "/"+name) {
+			a.router.mux.Handle("GET /"+name, staticFiles("/", "public"))
+		}
+	}
+
 	// Catch-all 404 — unmatched routes render the error page
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := &ctx{app: a, request: r, writer: w, handlers: []Handler{func(_ Context) error { return ErrNotFound }}, index: -1}

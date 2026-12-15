@@ -16,6 +16,10 @@ import (
 //
 // A file under an assets/ directory is a bundler's content-hashed output,
 // whose name changes whenever its content does, so it is cached for a year.
+// rootIconFiles are served from public/ at the site's root, where browsers
+// look for them unprompted.
+var rootIconFiles = []string{"favicon.ico", "favicon.svg", "apple-touch-icon.png", "apple-touch-icon-precomposed.png"}
+
 func staticFiles(prefix, dir string) http.Handler {
 	files := http.StripPrefix(prefix, http.FileServer(http.Dir(dir)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
