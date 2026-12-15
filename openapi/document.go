@@ -20,11 +20,13 @@ import (
 
 // Document is an OpenAPI 3.1 document: the subset this package writes.
 type Document struct {
-	OpenAPI string              `json:"openapi"`
-	Info    Info                `json:"info"`
-	Servers []Server            `json:"servers,omitempty"`
-	Paths   map[string]PathItem `json:"paths"`
-	Tags    []Tag               `json:"tags,omitempty"`
+	OpenAPI    string              `json:"openapi"`
+	Info       Info                `json:"info"`
+	Servers    []Server            `json:"servers,omitempty"`
+	Paths      map[string]PathItem `json:"paths"`
+	Tags       []Tag               `json:"tags,omitempty"`
+	Components map[string]any      `json:"components,omitempty"`
+	Security   []map[string][]any  `json:"security,omitempty"`
 }
 
 type Info struct {
@@ -55,10 +57,11 @@ type Operation struct {
 }
 
 type Parameter struct {
-	Name     string `json:"name"`
-	In       string `json:"in"`
-	Required bool   `json:"required"`
-	Schema   Schema `json:"schema"`
+	Name        string `json:"name"`
+	In          string `json:"in"`
+	Required    bool   `json:"required"`
+	Description string `json:"description,omitempty"`
+	Schema      Schema `json:"schema"`
 }
 
 type Schema struct {
@@ -98,7 +101,11 @@ func Build(info Info, routes []app.RouteInfo, prefixes ...string) Document {
 		if tag != "" {
 			tags[tag] = true
 		}
-		item[method] = operation(method, path, route.Handler, tag)
+		op := operation(method, path, route.Handler, tag)
+		if spec, ok := described(route.Method, route.Path); ok {
+			op.apply(spec)
+		}
+		item[method] = op
 	}
 	for name := range tags {
 		doc.Tags = append(doc.Tags, Tag{Name: name})

@@ -32,6 +32,14 @@ type Provider struct {
 	DocsPath string
 	// Authorize, when set, decides who may read the docs.
 	Authorize func(c app.Context) bool
+	// Servers are the base URLs the API is called at. ServersFor, when
+	// set, gives them per request: an API on each tenant's own host.
+	Servers    []Server
+	ServersFor func(c app.Context) []Server
+	// BearerAuth documents every operation as taking an
+	// Authorization: Bearer token, with BearerDescription saying what it is.
+	BearerAuth        bool
+	BearerDescription string
 }
 
 func (p *Provider) Provide(*app.ProviderContext) error { return nil }
@@ -45,7 +53,20 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 			}
 			// Built on request: the route table is complete only once every
 			// route callback has run, which is after this one.
-			encoded, err := json.MarshalIndent(Build(p.Info, a.Router().Routes(), p.Prefixes...), "", "  ")
+			doc := Build(p.Info, a.Router().Routes(), p.Prefixes...)
+			doc.Servers = p.Servers
+			if p.ServersFor != nil {
+				doc.Servers = p.ServersFor(c)
+			}
+			if p.BearerAuth {
+				scheme := map[string]any{"type": "http", "scheme": "bearer"}
+				if p.BearerDescription != "" {
+					scheme["description"] = p.BearerDescription
+				}
+				doc.Components = map[string]any{"securitySchemes": map[string]any{"bearerAuth": scheme}}
+				doc.Security = []map[string][]any{{"bearerAuth": {}}}
+			}
+			encoded, err := json.MarshalIndent(doc, "", "  ")
 			if err != nil {
 				return err
 			}
