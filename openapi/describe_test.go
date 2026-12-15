@@ -63,13 +63,32 @@ func TestDescribedOperations(t *testing.T) {
 		t.Errorf("a pointer field isn't nullable: %v", note)
 	}
 	required := schema["required"].([]string)
+	has := map[string]bool{}
 	for _, name := range required {
-		if name == "tags" || name == "note" {
-			t.Errorf("%s is required, though omitempty or a pointer", name)
-		}
+		has[name] = true
+	}
+	if has["tags"] || !has["note"] {
+		t.Errorf("required = %v; want note (a pointer, always written, maybe null) and not tags (omitempty)", required)
 	}
 	owner := properties["owner"].(map[string]any)
 	if owner["properties"].(map[string]any)["name"] == nil {
 		t.Errorf("a nested struct = %v", owner)
+	}
+}
+
+// An upsert's other success status answers the same body, and errors
+// carry their body's schema.
+func TestAlsoStatusAndErrorBodies(t *testing.T) {
+	type problem struct {
+		Message string `json:"message"`
+	}
+	Describe("PUT /api/v1/widgets", Spec{Response: widget{}, AlsoStatus: []int{201}, ErrorBody: problem{}, Errors: map[int]string{422: "Invalid"}})
+	doc := Build(Info{Title: "T", Version: "1"}, []app.RouteInfo{{Method: "PUT", Path: "/api/v1/widgets", Handler: "WidgetUpdateHandler"}}, "/api")
+	op := doc.Paths["/api/v1/widgets"]["put"]
+	if op.Responses["201"].Content == nil || op.Responses["200"].Content == nil {
+		t.Errorf("200 and 201 should both carry the body: %+v", op.Responses)
+	}
+	if op.Responses["422"].Content == nil {
+		t.Error("the error has no body schema")
 	}
 }

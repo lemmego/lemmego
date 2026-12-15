@@ -54,6 +54,9 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 			// Built on request: the route table is complete only once every
 			// route callback has run, which is after this one.
 			doc := Build(p.Info, a.Router().Routes(), p.Prefixes...)
+			// The docs are not operations of the API they describe.
+			delete(doc.Paths, path)
+			delete(doc.Paths, path+".json")
 			doc.Servers = p.Servers
 			if p.ServersFor != nil {
 				doc.Servers = p.ServersFor(c)

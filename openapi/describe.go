@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"net/http"
 	"reflect"
 	"sort"
 	"strconv"
@@ -32,6 +33,11 @@ type Spec struct {
 	Response any
 	// Status is the success status: 200 when zero.
 	Status int
+	// AlsoStatus are other success statuses answering the same body, as an
+	// upsert answers 201 or 200.
+	AlsoStatus []int
+	// ErrorBody is the type of every error response's body.
+	ErrorBody any
 	// Errors are the error statuses it can answer, with what each means.
 	Errors map[int]string
 	// Example is a success body to show, as it would be encoded.
@@ -123,13 +129,22 @@ func (op *Operation) apply(spec Spec) {
 		success.Content = jsonContent(schema, spec.Example)
 	}
 	op.Responses = map[string]Response{strconv.Itoa(status): success}
+	for _, also := range spec.AlsoStatus {
+		alternative := success
+		alternative.Description = http.StatusText(also)
+		op.Responses[strconv.Itoa(also)] = alternative
+	}
 	codes := make([]int, 0, len(spec.Errors))
 	for code := range spec.Errors {
 		codes = append(codes, code)
 	}
 	sort.Ints(codes)
 	for _, code := range codes {
-		op.Responses[strconv.Itoa(code)] = Response{Description: spec.Errors[code]}
+		failure := Response{Description: spec.Errors[code]}
+		if spec.ErrorBody != nil {
+			failure.Content = jsonContent(SchemaOf(spec.ErrorBody), nil)
+		}
+		op.Responses[strconv.Itoa(code)] = failure
 	}
 }
 
@@ -219,7 +234,9 @@ func structFields(t reflect.Type, seen map[reflect.Type]bool, properties map[str
 			property["description"] = doc
 		}
 		properties[name] = property
-		if !strings.Contains(options, "omitempty") && field.Type.Kind() != reflect.Pointer {
+		// encoding/json writes every field without omitempty, a nil
+		// pointer as null: present, so required (and nullable).
+		if !strings.Contains(options, "omitempty") {
 			*required = append(*required, name)
 		}
 	}
