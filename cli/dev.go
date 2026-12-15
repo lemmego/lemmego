@@ -45,6 +45,27 @@ func standaloneRendererPort() (int, error) {
 	return port, nil
 }
 
+// ssrWatchCommand rebuilds the standalone renderer's bundle on every change,
+// through the project's own package manager. The output directory is left
+// as it is: emptied, the bundle would be missing for the moment of each
+// rebuild, and the renderer, restarting then, would fail to start.
+func ssrWatchCommand(manager string) (string, []string) {
+	args := []string{"vite", "build", "--ssr", "--watch", "--emptyOutDir", "false"}
+	if manager == "npm" {
+		return "npx", args
+	}
+	return manager, append([]string{"exec"}, args...)
+}
+
+// ssrRendererArgs runs the renderer, under node --watch when its bundle is
+// being rebuilt, so that each rebuild is the one rendering.
+func ssrRendererArgs(watching bool) []string {
+	if watching {
+		return []string{"--watch", ssrBundlePath}
+	}
+	return []string{ssrBundlePath}
+}
+
 func devSSRDisabled() bool {
 	raw := strings.TrimSpace(os.Getenv("INERTIA_SSR"))
 	enabled, err := strconv.ParseBool(raw)
@@ -94,10 +115,13 @@ var devCmd = &cobra.Command{
 		// started, so there is no warm-up and rebuilding the Go binary does
 		// not touch it.
 		//
-		// The cost, which the printed line says out loud: the bundle is only
-		// as current as the last `vite build --ssr`. A component change
-		// reaches the browser over HMR and the server-rendered document only
-		// after a rebuild.
+		// The bundle is kept current beside it: `vite build --ssr --watch`
+		// rebuilds it on every component change, and the renderer runs under
+		// `node --watch`, which restarts it when the bundle changes. It used
+		// to be only as current as the last manual `build:ssr`, so the server
+		// drew one version of a page and the browser another: React threw
+		// the server's markup away on every page changed since, and printed
+		// a hydration error for each.
 		appEnv := append([]string(nil), devEnv...)
 		ssrDisabled := devSSRDisabled()
 		if ssrDisabled {
@@ -105,10 +129,17 @@ var devCmd = &cobra.Command{
 		}
 		if fileExists(ssrBundlePath) && !ssrDisabled {
 			standaloneRendererURL := fmt.Sprintf("http://127.0.0.1:%d", ssrPort)
-			processes = append(processes, startDevProcess("ssr", ".", "node", ssrBundlePath))
+			watching := hasInertiaSSREntry() && fileExists("package.json")
+			if watching {
+				command, args := ssrWatchCommand(npmBinary())
+				processes = append(processes, startDevProcess("ssr-build", ".", command, args...))
+			}
+			processes = append(processes, startDevProcess("ssr", ".", "node", ssrRendererArgs(watching)...))
 			appEnv = append(appEnv, "INERTIA_SSR_URL="+standaloneRendererURL)
 			fmt.Printf("Server rendering through %s (%s).\n", standaloneRendererURL, ssrBundlePath)
-			fmt.Println("  Run `" + npmBinary() + " run build:ssr` after a component change for it to render server-side.")
+			if watching {
+				fmt.Println("  The bundle rebuilds on each component change and the renderer restarts with it.")
+			}
 		}
 
 		// vite gets the same variable, and not only for symmetry: when

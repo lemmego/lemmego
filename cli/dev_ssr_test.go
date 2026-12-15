@@ -83,3 +83,25 @@ func TestInertiaSSRTemplatesPassConfiguredPortAtRuntime(t *testing.T) {
 		})
 	}
 }
+
+// In development the renderer's bundle is rebuilt on every change and the
+// renderer restarts with it: a bundle built once and served for days drew
+// stale pages that React threw away with a hydration error each.
+func TestDevKeepsTheRendererBundleCurrent(t *testing.T) {
+	for manager, want := range map[string]string{
+		"pnpm": "pnpm exec vite build --ssr --watch --emptyOutDir false",
+		"yarn": "yarn exec vite build --ssr --watch --emptyOutDir false",
+		"npm":  "npx vite build --ssr --watch --emptyOutDir false",
+	} {
+		command, args := ssrWatchCommand(manager)
+		if got := strings.Join(append([]string{command}, args...), " "); got != want {
+			t.Errorf("%s: %q, want %q", manager, got, want)
+		}
+	}
+	if got := strings.Join(ssrRendererArgs(true), " "); got != "--watch "+ssrBundlePath {
+		t.Errorf("a watched renderer runs as node %s", got)
+	}
+	if got := strings.Join(ssrRendererArgs(false), " "); got != ssrBundlePath {
+		t.Errorf("an unwatched renderer runs as node %s", got)
+	}
+}
