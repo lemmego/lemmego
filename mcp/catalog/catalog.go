@@ -163,6 +163,8 @@ var All = []Module{
 		Summary: "The distributed, multi-node background job engine underneath queue. Use queue in an application."},
 	{Name: "signedurl", Category: Application, Docs: "security/signed-urls",
 		Summary: "Signed, expiring links that prove this application issued them: email verification, unsubscribe and one-off download URLs, with middleware that refuses a tampered or expired link."},
+	{Name: "webhook", Category: Application,
+		Summary: "Outbound webhooks to URLs your users give: Standard Webhooks signing and verification, secrets, and a sender that refuses private addresses and says whether a failure is worth retrying."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,
 		Summary: "One file-storage interface over local disk, S3, Google Cloud Storage and memory."},
 
