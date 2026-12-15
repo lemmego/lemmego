@@ -16,10 +16,25 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.29`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.30`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.30 — the client's real address, and a favicon at the root
+
+- **`ratelimit.TrustProxies` reads the client's address past your proxies.**
+  Behind a load balancer or Cloudflare, every request's peer is the proxy, so
+  `ClientIP` was one address for everybody and every per-IP limit one shared
+  limit. Name your proxies' networks at boot and `ClientIP` reads
+  `X-Forwarded-For` from the right, past them, to an address a client cannot
+  choose. `PrivateNetworks` and `CloudflareNetworks` are provided. See
+  [Trusting a proxy](/docs/ratelimit/#trusting-a-proxy).
+- **`/favicon.ico` is served at the site's root.** Browsers ask for it there
+  without being told, and Brave and Safari show nothing else when a page names
+  no icon; `public/` answered only under `/public/`. `favicon.ico`,
+  `favicon.svg` and the Apple touch icons in `public/` are served at the root
+  now, unless your app routes one itself.
 
 ### Framework v0.3.29 — server rendering in `lemmego dev` follows your code
 

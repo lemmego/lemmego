@@ -93,15 +93,29 @@ not vary by route.
 
 ## Trusting a proxy
 
+Behind a proxy, every request's peer address is the proxy's, so `ClientIP`
+returns one address for everybody and a per-IP limit throttles your whole site
+as one caller. Name the networks your proxies are on, once at boot:
+
 ```go
-ratelimit.TrustProxy(true)
+// An ingress on your own network, behind Cloudflare.
+if err := ratelimit.TrustProxies(append(ratelimit.PrivateNetworks, ratelimit.CloudflareNetworks...)...); err != nil {
+    log.Fatal(err)
+}
 ```
 
-`ClientIP` ignores `X-Forwarded-For` until you enable this, because the header
-is supplied by the client. Enable it only when a proxy you control sets the
-header and strips any incoming copy. Behind a proxy without it, every request
-appears to come from the proxy and a per-IP limit throttles your whole site as
-one caller.
+A request from one of those networks is read through its `X-Forwarded-For`
+from the right, past every trusted hop, to the first address that isn't one:
+the client, as the last of your proxies saw it. Whatever a client writes into
+the header itself sits to the left of that and is never read, so it cannot
+choose its own address. A request from anywhere else is its peer address.
+
+`PrivateNetworks` covers the private and loopback ranges a load balancer or a
+container network uses; `CloudflareNetworks` is Cloudflare's published edge.
+Pass your own CIDRs for anything else.
+
+`ratelimit.TrustProxy(true)`, the older switch, believes the left-most
+`X-Forwarded-For` entry, which a client can write: prefer `TrustProxies`.
 
 ## What a refused request looks like
 
