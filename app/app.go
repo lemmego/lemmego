@@ -544,8 +544,8 @@ func (a *application) registerRoutes() {
 		})
 	}
 
-	a.router.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
-	a.router.mux.Handle("GET /public/", http.StripPrefix("/public/", http.FileServer(http.Dir("public"))))
+	a.router.mux.Handle("GET /static/", staticFiles("/static/", "static"))
+	a.router.mux.Handle("GET /public/", staticFiles("/public/", "public"))
 
 	// The built frontend bundle, which nothing served.
 	//
@@ -563,7 +563,7 @@ func (a *application) registerRoutes() {
 	//
 	// Harmless for a project with no frontend build: the directory is absent
 	// and the handler answers 404, exactly as the catch-all did.
-	a.router.mux.Handle("GET /build/", http.StripPrefix("/build/", http.FileServer(http.Dir("public/build"))))
+	a.router.mux.Handle("GET /build/", staticFiles("/build/", "public/build"))
 
 	// Catch-all 404 — unmatched routes render the error page
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {

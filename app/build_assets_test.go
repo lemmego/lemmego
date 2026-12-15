@@ -64,3 +64,41 @@ func TestAMissingBuildDirectoryStillAnswers404(t *testing.T) {
 		t.Errorf("GET a missing asset = %d, want 404", response.Code)
 	}
 }
+
+// A missing asset is never cached: during a rolling deploy a page from the
+// new release can ask the old one for an asset only the new release has.
+// That 404, cached by the CDN for one host, left a portal without its
+// stylesheet for hours while every other host was fine. A hashed asset that
+// is there is cached for good, its name changing with its content.
+func TestAssetCaching(t *testing.T) {
+	root := t.TempDir()
+	assets := filepath.Join(root, "public", "build", "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assets, "app-C4N2RF6k.css"), []byte("body{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "public", "robots.txt"), []byte("User-agent: *"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+
+	for path, want := range map[string]struct {
+		status int
+		cache  string
+	}{
+		"/public/build/assets/app-C4N2RF6k.css": {200, "public, max-age=31536000, immutable"},
+		"/build/assets/app-C4N2RF6k.css":        {200, "public, max-age=31536000, immutable"},
+		"/public/build/assets/app-NEWHASH.css":  {404, "no-store"},
+		"/build/assets/app-NEWHASH.css":         {404, "no-store"},
+		"/public/robots.txt":                    {200, ""},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != want.status || response.Header().Get("Cache-Control") != want.cache {
+			t.Errorf("GET %s = %d, Cache-Control %q; want %d, %q", path, response.Code, response.Header().Get("Cache-Control"), want.status, want.cache)
+		}
+	}
+}
