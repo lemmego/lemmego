@@ -117,10 +117,7 @@ func (op *Operation) apply(spec Spec) {
 	if status == 0 {
 		status = 200
 	}
-	success := Response{Description: "OK"}
-	if status == 201 {
-		success.Description = "Created"
-	}
+	success := Response{Description: http.StatusText(status)}
 	if spec.Response != nil || spec.Example != nil {
 		schema := map[string]any{}
 		if spec.Response != nil {
@@ -209,10 +206,10 @@ func schemaOf(t reflect.Type, seen map[reflect.Type]bool) map[string]any {
 func structFields(t reflect.Type, seen map[reflect.Type]bool, properties map[string]any, required *[]string) {
 	for i := range t.NumField() {
 		field := t.Field(i)
-		if !field.IsExported() {
+		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if !field.IsExported() && !(field.Anonymous && name == "") {
 			continue
 		}
-		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if name == "-" {
 			continue
 		}

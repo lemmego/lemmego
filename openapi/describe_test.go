@@ -21,6 +21,15 @@ type widgetRef struct {
 	Name string `json:"name"`
 }
 
+type audited struct {
+	CreatedBy string `json:"created_by"`
+}
+
+type withEmbedded struct {
+	audited
+	Title string `json:"title"`
+}
+
 // A described route's operation says what it takes and answers, with
 // schemas read from Go types; an undescribed one keeps what its route says.
 func TestDescribedOperations(t *testing.T) {
@@ -90,5 +99,19 @@ func TestAlsoStatusAndErrorBodies(t *testing.T) {
 	}
 	if op.Responses["422"].Content == nil {
 		t.Error("the error has no body schema")
+	}
+}
+
+// An unexported struct embedded without a tag promotes its exported fields,
+// as encoding/json does; a 204's description is its own status text.
+func TestEmbeddedFieldsAndStatusText(t *testing.T) {
+	properties := SchemaOf(withEmbedded{})["properties"].(map[string]any)
+	if properties["created_by"] == nil || properties["title"] == nil {
+		t.Errorf("properties = %v; want the embedded created_by and title", properties)
+	}
+	Describe("DELETE /api/v1/widgets/{widget}", Spec{Status: 204})
+	doc := Build(Info{Title: "T", Version: "1"}, []app.RouteInfo{{Method: "DELETE", Path: "/api/v1/widgets/{widget}", Handler: "WidgetDeleteHandler"}}, "/api")
+	if got := doc.Paths["/api/v1/widgets/{widget}"]["delete"].Responses["204"].Description; got != "No Content" {
+		t.Errorf("204 description = %q", got)
 	}
 }

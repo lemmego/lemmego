@@ -208,10 +208,24 @@ func (s *Store) Revoke(ctx context.Context, scope string, id int64, at time.Time
 	if err != nil {
 		return fmt.Errorf("apikey/sqlstore: revoke: %w", err)
 	}
+	// MySQL counts changed rows, not matched ones, so a key revoked
+	// already changes nothing: it is not missing for that.
 	if n, _ := result.RowsAffected(); n == 0 {
-		return apikey.ErrNotFound
+		if _, err := s.find(ctx, scope, id); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// find is a scope's key by id, or ErrNotFound.
+func (s *Store) find(ctx context.Context, scope string, id int64) (*apikey.Key, error) {
+	row := s.pool.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE scope = %s AND id = %s", columns, quote(s.dialect, s.table), s.p(1), s.p(2)), scope, id)
+	key, err := s.scan(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, apikey.ErrNotFound
+	}
+	return key, err
 }
 
 func (s *Store) Touch(ctx context.Context, id int64, at time.Time) error {

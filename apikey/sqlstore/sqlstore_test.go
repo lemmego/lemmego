@@ -76,6 +76,9 @@ func TestTheStoreContract(t *testing.T) {
 			if err := store.Revoke(ctx, "acme", key.ID, time.Now()); err != nil {
 				t.Fatal(err)
 			}
+			if err := store.Revoke(ctx, "acme", key.ID, time.Now()); err != nil {
+				t.Errorf("revoking a revoked key again: %v, want nil", err)
+			}
 			if _, err := apikey.Verify(ctx, store, plaintext); !errors.Is(err, apikey.ErrRevoked) {
 				t.Errorf("a revoked key: %v, want ErrRevoked", err)
 			}
