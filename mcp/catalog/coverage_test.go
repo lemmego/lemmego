@@ -23,6 +23,8 @@ var exemptFromASkill = map[string]string{
 	"mcp": "this server. An agent reads from it rather than writing against it",
 	"signedurl": "one small package — Sign, Verify and Middleware — whose doc " +
 		"comments are the whole contract, and module-api shows them",
+	"apikey": "one package and its SQL store — New, Verify, Middleware, " +
+		"Require and sqlstore.SchemaStatements — whose doc comments are the whole contract",
 	"audit": "one package and its SQL store — Entry, Store, Diff and " +
 		"sqlstore.SchemaStatements — whose doc comments are the whole contract",
 	"webhook": "one small package — Sign, Verify, NewSecret and Sender — whose " +

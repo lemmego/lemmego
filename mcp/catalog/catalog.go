@@ -163,6 +163,8 @@ var All = []Module{
 		Summary: "The distributed, multi-node background job engine underneath queue. Use queue in an application."},
 	{Name: "signedurl", Category: Application, Docs: "security/signed-urls",
 		Summary: "Signed, expiring links that prove this application issued them: email verification, unsubscribe and one-off download URLs, with middleware that refuses a tampered or expired link."},
+	{Name: "apikey", Category: Identity,
+		Summary: "API keys your users create: shown once, stored hashed, scoped by tenant, limited to abilities, revocable, with their last use; middleware authenticates a Bearer key and Require checks an ability."},
 	{Name: "audit", Category: Application,
 		Summary: "An audit log: who did what to which record and when, with the fields it changed, scoped by tenant, kept in your own database (MySQL, Postgres, SQLite) and listed newest first."},
 	{Name: "webhook", Category: Application,
