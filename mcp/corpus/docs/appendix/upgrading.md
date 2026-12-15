@@ -16,10 +16,21 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.28`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.29`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.29 — server rendering in `lemmego dev` follows your code
+
+- **`lemmego dev` keeps the server renderer's bundle current.** It runs
+  `vite build --ssr --watch` beside the renderer and the renderer under
+  `node --watch`, so a component change reaches the server-rendered HTML a few
+  seconds after it reaches the browser. Until now the bundle stayed as it was
+  last built: every page changed since rendered one version on the server and
+  another in the browser, and React threw the server's markup away with a
+  "Hydration failed" error for each. Update the CLI with `lemmego upgrade`; a
+  project needs no change. See [Inertia](/docs/frontend/inertia/).
 
 ### Framework v0.3.28 — API keys and described operations
 

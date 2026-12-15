@@ -341,9 +341,13 @@ pnpm build:ssr
 lemmego dev
 ```
 
-The trade-off to know: that bundle is only as current as your last
-`pnpm build:ssr`. Change a component and the browser picks it up over HMR,
-but the server-rendered HTML keeps the old version until you rebuild.
+From then on `dev` keeps it current: it runs `vite build --ssr --watch`
+beside the renderer, which rebuilds the bundle a few seconds after each
+component change, and runs the renderer under `node --watch`, which restarts it
+on the new bundle. The server-rendered HTML follows your code the way the
+browser does over HMR. (Before 0.3.29 it did not: the bundle stayed as it was
+built, and every page changed since rendered one version on the server and
+another in the browser, which React reports as a hydration error.)
 
 ### Choosing a renderer yourself
 

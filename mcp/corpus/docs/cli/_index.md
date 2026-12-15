@@ -177,13 +177,13 @@ from other devices on the local network. If omitted, the app uses `APP_HOST`
 and `APP_PORT` from its environment; generated projects default to all
 interfaces on port `1490`.
 
-1. **the Inertia renderer** — `node bootstrap/ssr/ssr.js` on `:13714` (if that bundle exists)
+1. **the Inertia renderer** — `node --watch bootstrap/ssr/ssr.js` on `:13714`, with `vite build --ssr --watch` keeping that bundle current (if it exists)
 2. **vite dev** — Frontend dev server (if `package.json` exists)
 3. **sqld** — a [libSQL](/docs/database/libsql/) server, when `DB_DRIVER=libsql`, `DB_URL` points at your own machine and nothing is answering there yet
 4. **air** — Go hot reload on `:1490`
 5. **templ generate --watch** — Templ file watcher (if `.templ` files exist)
 
-Output is color-coded with `[ssr]`, `[vite]`, `[libsql]`, `[air]` and `[templ]` prefixes.
+Output is color-coded with `[ssr]`, `[ssr-build]`, `[vite]`, `[libsql]`, `[air]` and `[templ]` prefixes.
 
 The database starts before `air`, because your application migrates its queue
 tables at startup and cannot boot without one. If a server is already answering
@@ -201,9 +201,9 @@ Without it your pages are rendered by the Vite dev server instead, which
 compiles them on demand — so the first page you open after starting `dev`
 takes a while. `dev` tells you so, and tells you the command above. See
 [Inertia](/docs/frontend/inertia) for the difference between the two
-renderers, and for the one thing to remember: the bundle is only as current
-as your last `pnpm build:ssr`, so rebuild it when you want a component change
-to show up in the server-rendered HTML.
+renderers. Once the bundle exists, `dev` rebuilds it on every component
+change and restarts the renderer with it, so the server-rendered HTML keeps
+up with your code.
 
 ### `lemmego build`
 
@@ -301,7 +301,7 @@ version you name. `lemmego update` does the same.
 
 ```shell
 lemmego upgrade                    # the latest release
-lemmego upgrade --version v0.3.28  # a specific release; 0.3.28 works too
+lemmego upgrade --version v0.3.29  # a specific release; 0.3.29 works too
 lemmego upgrade --force            # reinstall the version you already have
 ```
 
