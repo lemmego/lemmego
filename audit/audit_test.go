@@ -2,7 +2,9 @@ package audit_test
 
 import (
 	"testing"
+	"time"
 
+	"lemmego.org/app"
 	"lemmego.org/audit"
 )
 
@@ -30,5 +32,20 @@ func TestMatchesAction(t *testing.T) {
 		if got := audit.MatchesAction(action, "feedback"); got != want {
 			t.Errorf("%s under feedback: %v, want %v", action, got, want)
 		}
+	}
+}
+
+func TestPruneJob(t *testing.T) {
+	store := audit.NewMemoryStore()
+	old := &audit.Entry{Action: "a", At: time.Now().Add(-48 * time.Hour)}
+	fresh := &audit.Entry{Action: "b"}
+	_ = store.Append(t.Context(), old)
+	_ = store.Append(t.Context(), fresh)
+	job := &audit.PruneJob{StoreFor: func(app.App) (audit.Store, error) { return store, nil }, Retention: 24 * time.Hour}
+	if err := job.Handle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := store.List(t.Context(), audit.Query{}); len(left) != 1 || left[0].Action != "b" {
+		t.Errorf("left = %+v; want only the fresh entry", left)
 	}
 }
