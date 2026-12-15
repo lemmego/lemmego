@@ -16,10 +16,51 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.27`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.28`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.28 — API keys and described operations
+
+- **`lemmego.org/apikey` lets your users create API keys** to call your API:
+  shown once, stored only as a SHA-256 hash, scoped (usually to a tenant),
+  limited to abilities such as `read` and `write`, revocable, and remembering
+  when each was last used. Create its table in a migration from
+  `sqlstore.SchemaStatements`. See [API keys](/docs/security/api-keys/).
+- **`apikey.Middleware` authenticates a request by its
+  `Authorization: Bearer` key**, answering `401` to a missing, unknown,
+  revoked or other tenant's key, and `apikey.Require("write")` answers `403`
+  to a key without that ability. See
+  [Protect your API's routes](/docs/security/api-keys/#protect-your-apis-routes).
+- **`openapi.Describe` documents what an operation takes and answers**: its
+  summary, query parameters, request and response bodies, and its success and
+  error statuses. See
+  [Describe an operation](/docs/http/api-docs/#describe-an-operation).
+- **`openapi.SchemaOf` reads a body's schema from a Go type**, as
+  `encoding/json` encodes it: every field without `omitempty` is required,
+  and a pointer is nullable. A `doc:"..."` tag describes a field. See
+  [Types become schemas](/docs/http/api-docs/#types-become-schemas).
+- **The provider documents where the API is and how to authenticate**, with
+  `Servers`, `ServersFor`, `BearerAuth` and `BearerDescription`. See
+  [Document authentication and servers](/docs/http/api-docs/#document-authentication-and-servers).
+- **`openapi.Described` lets a test require every route to be described.**
+  See [Keep the docs honest](/docs/http/api-docs/#keep-the-docs-honest).
+- **A form or query string binds the fields of an embedded struct**, as a
+  JSON body already did, so inputs can share one paging struct. See
+  [Fields shared between inputs](/docs/http/request-handling/#fields-shared-between-inputs).
+
+Check one thing when you upgrade: an input whose `form:`-tagged fields sit in
+an embedded struct without a tag of its own now binds them from a form or
+query string. They were left at their zero values before. If a field there
+should never be set by a request, tag the embedded field `form:"-"`. The
+OpenAPI document also no longer lists the provider's own two docs routes.
+
+New CLI scaffolds pin the framework at v0.3.28:
+
+```sh
+go get lemmego.org@v0.3.28
+```
 
 ### Framework v0.3.27 — audit subjects named after their route
 

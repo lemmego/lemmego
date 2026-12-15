@@ -22,6 +22,7 @@ a scaffolded project; read it when a form starts returning 419.
 {{< card link="encryption" title="Encryption" subtitle="AES-256-GCM encryption" >}}
 {{< card link="webhooks" title="Webhooks" subtitle="Signed events sent to your users' URLs" >}}
 {{< card link="audit-log" title="Audit Log" subtitle="Who did what to which record, and when" >}}
+{{< card link="api-keys" title="API Keys" subtitle="Keys your users create to call your API" >}}
 {{< card link="/docs/oauth2" title="OAuth2 Server" subtitle="Issue and revoke tokens for third-party apps" >}}
 {{< card link="/docs/rbac" title="Roles and Permissions" subtitle="Database-backed roles, checked through authz" >}}
 {{< card link="/docs/tenancy" title="Multi-tenancy" subtitle="Which tenant a request is about, and keeping rows apart" >}}

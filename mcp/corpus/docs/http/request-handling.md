@@ -60,6 +60,30 @@ Email string `json:"email" form:"email"`
 
 The form binder also handles what a browser really sends: an unchecked box is absent rather than `false`, a checked one is `on`; a repeated field binds to a slice as `tags`, `tags[]` or `tags[0]` alike; a pointer field distinguishes absent from present-and-empty; and a `*multipart.FileHeader` or `[]*multipart.FileHeader` field binds the uploaded files themselves.
 
+### Fields shared between inputs
+
+Several inputs often take the same fields — every list endpoint reads `page`
+and `per_page`, say. Put them in a struct of their own and embed it. Its
+fields bind as though they were declared on the outer struct, from a form or
+a query string just as from JSON:
+
+```go
+type Paging struct {
+    Page    int `json:"page" form:"page"`
+    PerPage int `json:"per_page" form:"per_page"`
+}
+
+type PostIndexInput struct {
+    Paging
+    Tag string `json:"tag" form:"tag"`
+}
+```
+
+`GET /posts?page=2&per_page=50&tag=go` fills `input.Page`, `input.PerPage`
+and `input.Tag`. Embed the struct itself, not a pointer to it, and give the
+embedded field no `form:` tag of its own: a pointer, or a tagged embedded
+struct, isn't bound field by field.
+
 ### Input Structs and Validation
 
 Define input structs with a `Validate(app.Context)` method. The context is

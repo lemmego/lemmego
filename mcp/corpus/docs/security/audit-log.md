@@ -2,7 +2,7 @@
 title: Audit Log
 type: docs
 prev: docs/security/webhooks
-next: docs/session
+next: docs/security/api-keys
 weight: 107
 sidebar:
   open: true
