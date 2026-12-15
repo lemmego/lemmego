@@ -193,8 +193,8 @@ var deliberateHolds = map[string]string{
 // has to hold. The failure is therefore CI's to report.
 func TestUnifiedModulePinUsesFlattenedAPIVersion(t *testing.T) {
 	pins := scaffoldPins(t)
-	if got := pins["lemmego.org"]; got != "v0.3.25" {
-		t.Fatalf("lemmego.org pin = %q, want v0.3.25", got)
+	if got := pins["lemmego.org"]; got != "v0.3.26" {
+		t.Fatalf("lemmego.org pin = %q, want v0.3.26", got)
 	}
 	for path := range pins {
 		if strings.HasPrefix(path, "lemmego.org/") {
