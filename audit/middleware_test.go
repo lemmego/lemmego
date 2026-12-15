@@ -76,3 +76,33 @@ func TestActionName(t *testing.T) {
 		}
 	}
 }
+
+// A record is typed by its param's own name, or, for a generic {slug} or
+// {id}, by the collection word before it, made singular properly.
+func TestTheSubjectIsTypedByItsParam(t *testing.T) {
+	store := audit.NewMemoryStore()
+	trail := audit.Middleware(audit.MiddlewareOptions{StoreFor: func(app.App) (audit.Store, error) { return store, nil }})
+	a := apptest.New(t,
+		apptest.WithConfig(config.M{"app": config.M{"name": "test"}}),
+		apptest.WithRoutes(func(a app.App) {
+			ok := func(c app.Context) error { return c.JSON(app.M{"ok": true}) }
+			a.Router().Delete("/admin/categories/{category}", trail, ok)
+			a.Router().Delete("/admin/feedback/{slug}", trail, ok)
+			a.Router().Delete("/admin/statuses/{id}", trail, ok)
+			a.Router().Delete("/admin/categories/{id}/archive", trail, ok)
+		}),
+	)
+	for _, path := range []string{"/admin/categories/c1", "/admin/feedback/dark-mode", "/admin/statuses/s1"} {
+		a.Delete(path).Send().AssertStatus(200)
+	}
+	entries, _ := store.List(t.Context(), audit.Query{})
+	got := map[string]string{}
+	for _, entry := range entries {
+		got[entry.Subject.ID] = entry.Subject.Type
+	}
+	for id, want := range map[string]string{"c1": "category", "dark-mode": "feedback", "s1": "status"} {
+		if got[id] != want {
+			t.Errorf("%s typed %q, want %q", id, got[id], want)
+		}
+	}
+}

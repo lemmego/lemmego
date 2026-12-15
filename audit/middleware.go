@@ -170,7 +170,9 @@ func ActionName(method, pattern string) string {
 }
 
 // routeSubject is the record a route names: its last param, typed by the
-// word before it ("boards/{board}" is a board).
+// param's own name ({category} is a category) or, for a generic one like
+// {slug} or {id}, by the word before it, singular ("feedback/{slug}" is a
+// feedback, "statuses/{id}" a status).
 func routeSubject(r *http.Request, pattern string) Subject {
 	segments := strings.Split(pattern, "/")
 	for i := len(segments) - 1; i >= 0; i-- {
@@ -180,12 +182,29 @@ func routeSubject(r *http.Request, pattern string) Subject {
 		}
 		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}"), "...")
 		kind := name
-		if i > 0 && !strings.HasPrefix(segments[i-1], "{") {
-			kind = strings.TrimSuffix(segments[i-1], "s")
+		if genericParams[name] && i > 0 && !strings.HasPrefix(segments[i-1], "{") {
+			kind = singular(strings.ReplaceAll(segments[i-1], "-", "_"))
 		}
 		return Subject{Type: kind, ID: r.PathValue(name)}
 	}
 	return Subject{}
+}
+
+// genericParams are param names that say nothing about the record.
+var genericParams = map[string]bool{"id": true, "slug": true, "uuid": true, "ulid": true, "key": true}
+
+// singular is a collection word's singular, by the common English endings:
+// categories is category, statuses status, boxes box, boards board.
+func singular(word string) string {
+	switch {
+	case strings.HasSuffix(word, "ies") && len(word) > 3:
+		return strings.TrimSuffix(word, "ies") + "y"
+	case strings.HasSuffix(word, "ses"), strings.HasSuffix(word, "xes"), strings.HasSuffix(word, "ches"), strings.HasSuffix(word, "shes"):
+		return strings.TrimSuffix(word, "es")
+	case strings.HasSuffix(word, "s") && !strings.HasSuffix(word, "ss"):
+		return strings.TrimSuffix(word, "s")
+	}
+	return word
 }
 
 // requestFields is a JSON or form body's fields, redacted, with the body
