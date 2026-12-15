@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"lemmego.org/app"
@@ -165,6 +166,9 @@ func Route(c app.Context) string {
 // bypass an IP limit by sending a different value on every request, which is
 // worse than having no limiter at all.
 func ClientIP(c app.Context) string {
+	if networks := trustedNetworks; len(networks) > 0 {
+		return forwardedClient(c.Request(), networks)
+	}
 	if trustProxy {
 		if forwarded := c.Header("X-Forwarded-For"); forwarded != "" {
 			// The left-most entry is the original client; the rest were added
@@ -247,4 +251,85 @@ func trimSpace(s string) string {
 		end--
 	}
 	return s[start:end]
+}
+
+// trustedNetworks are the proxies TrustProxies believes, set at boot.
+var trustedNetworks []*net.IPNet
+
+// PrivateNetworks are the addresses of proxies on your own network: a load
+// balancer, an ingress or a container network's gateway.
+var PrivateNetworks = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"}
+
+// CloudflareNetworks are Cloudflare's published edge addresses
+// (https://www.cloudflare.com/ips/), for an application behind Cloudflare.
+var CloudflareNetworks = []string{
+	"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+	"108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+	"162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+	"2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+	"2a06:98c0::/29", "2c0f:f248::/32",
+}
+
+// TrustProxies tells ClientIP which proxies stand in front of the
+// application, by network. A request from one of them is read through its
+// X-Forwarded-For from the right, past every trusted hop, to the first
+// address that is not one: the client, as the last proxy it reached saw it.
+// What a client writes into the header itself sits to the left of that and
+// is never read, so it cannot pick its own address. A request from anywhere
+// else is its peer address, as without a proxy.
+//
+// Behind your own load balancer and Cloudflare:
+//
+//	ratelimit.TrustProxies(append(ratelimit.PrivateNetworks, ratelimit.CloudflareNetworks...)...)
+//
+// It replaces TrustProxy, whose left-most entry a client could choose.
+func TrustProxies(networks ...string) error {
+	parsed := make([]*net.IPNet, 0, len(networks))
+	for _, network := range networks {
+		_, ipNet, err := net.ParseCIDR(trimSpace(network))
+		if err != nil {
+			return fmt.Errorf("ratelimit: trusted proxy %q is not a network: %w", network, err)
+		}
+		parsed = append(parsed, ipNet)
+	}
+	trustedNetworks = parsed
+	return nil
+}
+
+func forwardedClient(r *http.Request, networks []*net.IPNet) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	if !trustedAddress(peer, networks) {
+		return peer
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := trimSpace(hops[i])
+		if hop == "" {
+			continue
+		}
+		if net.ParseIP(hop) == nil {
+			// A hop that isn't an address is the client's own invention.
+			return peer
+		}
+		if !trustedAddress(hop, networks) {
+			return hop
+		}
+	}
+	return peer
+}
+
+func trustedAddress(address string, networks []*net.IPNet) bool {
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return false
+	}
+	for _, network := range networks {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

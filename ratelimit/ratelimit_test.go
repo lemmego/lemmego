@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/apptest"
 	"lemmego.org/cache"
 	_ "lemmego.org/cache/store/memory"
+	"lemmego.org/config"
 )
 
 // The provider is configured explicitly rather than through a config map, so
@@ -294,5 +294,44 @@ func TestRouteFallsBackToThePathWithoutAPattern(t *testing.T) {
 	request.Pattern = "POST /a/{id}"
 	if got := Route(c); got != "POST /a/{id}" {
 		t.Errorf("Route() = %q, want the matched pattern", got)
+	}
+}
+
+// Behind trusted proxies the client is the first address from the right of
+// X-Forwarded-For that isn't a proxy: what a client writes into the header
+// itself sits to its left and is never read. Behind Cloudflare and an
+// ingress, every request read as the ingress, so every per-IP limit was one
+// limit shared by everybody.
+func TestClientIPReadsPastTrustedProxies(t *testing.T) {
+	t.Cleanup(func() { trustedNetworks = nil })
+	if err := TrustProxies(append(PrivateNetworks, CloudflareNetworks...)...); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrustProxies("not-a-network"); err == nil {
+		t.Error("a malformed network was accepted")
+	}
+	if err := TrustProxies(append(PrivateNetworks, CloudflareNetworks...)...); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, peer, forwarded, want string
+	}{
+		{"through Cloudflare and the ingress", "10.0.0.2:443", "203.0.113.7, 172.70.1.1", "203.0.113.7"},
+		{"a client writing its own header", "10.0.0.2:443", "1.2.3.4, 203.0.113.7, 172.70.1.1", "203.0.113.7"},
+		{"straight to the ingress", "10.0.0.2:443", "198.51.100.9", "198.51.100.9"},
+		{"not from a proxy at all", "198.51.100.9:5000", "1.2.3.4", "198.51.100.9"},
+		{"a hop that isn't an address", "10.0.0.2:443", "evil, 172.70.1.1", "10.0.0.2"},
+		{"no header", "10.0.0.2:443", "", "10.0.0.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = tc.peer
+			if tc.forwarded != "" {
+				r.Header.Set("X-Forwarded-For", tc.forwarded)
+			}
+			if got := forwardedClient(r, trustedNetworks); got != tc.want {
+				t.Errorf("client = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
