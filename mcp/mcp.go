@@ -37,7 +37,7 @@ import (
 )
 
 // Version is reported to the client in the server handshake.
-const Version = "0.8.27"
+const Version = "0.8.28"
 
 // Server serves one application's state.
 type Server struct {
