@@ -232,13 +232,18 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 	}
 	var totalUsage Usage
 	var transcript []Message
+	// failed is what a run that stops on an error still reports: the tokens
+	// already spent and the turns already taken, so a caller can bill them.
+	failed := func(err error) (Response, error) {
+		return Response{Usage: totalUsage, Transcript: cloneMessages(transcript)}, err
+	}
 	for step := 0; step < steps; step++ {
 		if err := validateRequest(request); err != nil {
-			return Response{}, err
+			return failed(err)
 		}
 		response, usedProvider, err := c.call(ctx, request, onText)
 		if err != nil {
-			return Response{}, err
+			return failed(err)
 		}
 		request.Provider = usedProvider
 		totalUsage.InputTokens += response.Usage.InputTokens
@@ -262,7 +267,7 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 			}
 			result, err := invokeTool(ctx, tools, call)
 			if err != nil {
-				return Response{}, err
+				return failed(err)
 			}
 			reportToolResult(ctx, request, call, result)
 			toolResult := Message{Role: RoleTool, Content: result, ToolCallID: call.ID}
@@ -276,10 +281,10 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 			return response, nil
 		}
 		if step+1 == steps {
-			return Response{}, ErrMaxSteps
+			return failed(ErrMaxSteps)
 		}
 	}
-	return Response{}, ErrMaxSteps
+	return failed(ErrMaxSteps)
 }
 
 // Resume continues a paused tool loop after every pending approval has an
@@ -336,11 +341,8 @@ func (c *Client) Resume(ctx context.Context, request Request, maxSteps int, deci
 		}
 	}
 	response, err := c.Run(ctx, request, maxSteps)
-	if err != nil {
-		return Response{}, err
-	}
 	response.Transcript = append(transcript, response.Transcript...)
-	return response, nil
+	return response, err
 }
 
 func unresolvedApprovals(messages []Message, tools map[string]Tool) (map[string]ToolCall, error) {

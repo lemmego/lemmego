@@ -167,6 +167,24 @@ func NewTool[T any](name, description string, parameters json.RawMessage, valida
 // Name is the stable name sent to the model.
 func (t Tool) Name() string { return t.name }
 
+// With returns a copy of the tool with options applied, for a caller that
+// decides at run time what a tool it did not build must do: an application
+// whose users choose which of an agent's actions wait for their approval.
+func (t Tool) With(options ...ToolOption) (Tool, error) {
+	if t.execute == nil {
+		return Tool{}, fmt.Errorf("%w: tool is not initialised", ErrInvalidInput)
+	}
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		if err := option(&t); err != nil {
+			return Tool{}, err
+		}
+	}
+	return t, nil
+}
+
 // Description explains the tool's safe intended use to the model.
 func (t Tool) Description() string { return t.description }
 
