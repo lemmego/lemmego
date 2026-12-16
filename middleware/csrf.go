@@ -180,13 +180,15 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 			// Skipping it on an XHR navigation leaves the client with no
 			// token to send on the next write.
 			if !strings.HasPrefix(c.Request().URL.Path, "/static") {
-				token := ""
-				if val, ok := c.Session("_token").(string); ok && val != "" {
-					token = val
-				} else {
+				// Stored only when new. Putting the same token back marked
+				// the session changed on every read: a session-store write
+				// and a fresh session cookie on each response, and a CDN
+				// does not cache a response that sets a cookie.
+				token, _ := c.Session("_token").(string)
+				if token == "" {
 					token = getRandomToken(40)
+					c.PutSession("_token", token)
 				}
-				c.PutSession("_token", token)
 				c.Set("_token", token)
 
 				// TODO: Find a way to share the token with inertia
