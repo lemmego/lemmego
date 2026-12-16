@@ -209,21 +209,41 @@ project it looks like this:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {{viteTags "resources/css/app.css"}}
+    {{ viteReactRefresh }}
+    {{viteTags "resources/css/app.css" "resources/js/app.tsx"}}
+    {{ vitePreload (printf "resources/js/Pages/%s.tsx" .inertiaComponent) }}
     {{ .seoHead }}
     {{ .inertiaHead }}
 </head>
 <body class="font-sans antialiased">
 {{ .inertia }}
-{{ viteReactRefresh }}
-{{viteTags "resources/js/app.tsx"}}
 </body>
 </html>
 ```
 
 `viteTags` writes the tags for an entry: from the dev server while Vite is
-running, and from `public/build/manifest.json` otherwise. `viteReactRefresh`
-is the [React preamble](#react-fast-refresh); a Vue template leaves it out.
+running, and from `public/build/manifest.json` otherwise. For a script it also
+writes a `modulepreload` for each file the script imports, so the browser
+fetches them together instead of one after another. Name every entry in one
+call: a stylesheet the script imports and a stylesheet entry of its own are
+then linked once, not twice. A module script runs after the page is parsed
+wherever it appears, so putting it in `<head>` only starts its download sooner.
+
+`vitePreload` names a page's own code before the application bundle asks for
+it: `.inertiaComponent` is the page being rendered, and the tags are a
+`modulepreload` for its chunk and everything it imports. Its stylesheets are
+left to Vite, which adds them when the page loads, so none is linked twice.
+Without it, the page's code is requested only once the bundle has downloaded
+and run. Match the path to where your pages live. Both emit nothing extra while
+the dev server runs.
+
+`viteReactRefresh` is the [React preamble](#react-fast-refresh); a Vue
+template leaves it out.
+
+The tags name your build at `/build/`, the base `@lemmego/vite` builds for.
+Vite's runtime fetches a lazy chunk's dependencies from that base, so tags
+naming the same files at another URL would have the browser download each one
+twice.
 
 ## Tailwind CSS
 

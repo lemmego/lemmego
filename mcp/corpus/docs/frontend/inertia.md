@@ -438,7 +438,8 @@ Your root template gets these functions without any setup:
 
 | Function | Emits |
 |---|---|
-| `{{viteTags "resources/js/app.tsx"}}` | The `<script>` or `<link>` tags for an entry, from the dev server or the build manifest |
+| `{{viteTags "resources/js/app.tsx"}}` | The `<script>` or `<link>` tags for an entry, from the dev server or the build manifest, with a `modulepreload` for each file a script imports |
+| `{{ vitePreload (printf "resources/js/Pages/%s.tsx" .inertiaComponent) }}` | `modulepreload` tags for an entry that loads later, such as the current page, and everything it imports; nothing in development |
 | `{{ viteReactRefresh }}` | The React refresh preamble — see [Vite](/docs/frontend/vite#react-fast-refresh) |
 | `{{ vite "resources/js/app.tsx" }}` | Just the URL of an entry |
 

@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.32`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.33`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.33 — one URL for the build, preloads, and a quieter session
+
+- **Build tags name `/build/`.** The default build URL was `/public/build/`,
+  but `@lemmego/vite` builds for `/build/`, and Vite's runtime fetches a lazy
+  chunk's dependencies from that base: each one was downloaded twice, once
+  under each URL. Both URLs are still served, so pages cached before the
+  upgrade keep working. If you set `WithBuildDir`, it should match your Vite
+  base.
+- **Preloads.** `viteTags` adds a `modulepreload` for each file a script
+  imports, and the new `vitePreload` does the same for an entry that loads
+  later, such as the current page (`.inertiaComponent` in the root template).
+  To use it, follow the [root layout](/docs/frontend/vite/#root-layout): one
+  `viteTags` call in `<head>` for the stylesheet and the script, so a
+  stylesheet both name is linked once, and a `vitePreload` line.
+- **The manifest is parsed once per build,** not on every `viteTags` call.
+- **Reading a page no longer rewrites the session.** `VerifyCSRF` stored the
+  CSRF token on every GET, which wrote the session and set its cookie on
+  every response. It stores a token only when it is new.
 
 ### Framework v0.3.32 — MCP servers your users name, and guarded outbound requests
 
