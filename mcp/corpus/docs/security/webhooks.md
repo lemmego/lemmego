@@ -1,7 +1,7 @@
 ---
 title: Webhooks
 type: docs
-prev: docs/security/encryption
+prev: docs/security/outbound-requests
 next: docs/security/audit-log
 weight: 106
 sidebar:

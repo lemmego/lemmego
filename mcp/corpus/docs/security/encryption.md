@@ -2,7 +2,7 @@
 title: Encryption
 type: docs
 prev: docs/security/signed-urls
-next: docs/security/webhooks
+next: docs/security/outbound-requests
 weight: 105
 sidebar:
   open: true

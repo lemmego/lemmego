@@ -16,10 +16,28 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.31`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.32`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.32 — MCP servers your users name, and guarded outbound requests
+
+- **`netguard` keeps requests to user-given URLs off your own network.**
+  `netguard.Client` checks every address it dials, after DNS, and refuses
+  loopback, private, link-local and reserved ranges; `netguard.CheckURL`
+  checks a URL as it is entered. `webhook` and `seo/opengraph` now share its
+  rules, so both also refuse the reserved ranges only one of them did before.
+  See [Outbound requests](/docs/security/outbound-requests).
+- **`aimcp.Connect` reaches a remote MCP server safely.** It goes through
+  `netguard`, sends your headers, and falls back to HTTP+SSE for older
+  servers.
+- **Review and pin MCP tools.** `aimcp.Snapshot` lists a server's tools with a
+  `Fingerprint` each; `aimcp.Import` with `OnlyTools` and `PinnedTo` imports
+  only the reviewed ones and reports any that changed or went missing.
+- **Bound and gate each MCP call.** `WithCallTimeout`, `WithMaxResultBytes`
+  (cut rather than fail) and `WithApproval` (decide per tool). See
+  [MCP tools](/docs/ai/mcp-tools).
 
 ### Framework v0.3.31 — approval decided at run time, and a failed run's usage
 
