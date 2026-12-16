@@ -23,7 +23,13 @@ import (
 const ViteHotPath = "./public/hot"
 const InertiaRootTemplatePath = "resources/views/root.html"
 const InertiaManifestPath = "./public/build/manifest.json"
-const InertiaBuildPath = "/public/build/"
+
+// InertiaBuildPath is the URL a build's files are served at. It must be the
+// base the build was made with (@lemmego/vite builds for /build/): Vite's
+// runtime fetches a lazy chunk's dependencies from that base, so a page whose
+// tags named another URL for the same files downloaded each chunk twice, once
+// under each, and cached both.
+const InertiaBuildPath = "/build/"
 
 // ---------------------------------------------------------------------------
 // Lemmego-owned types (no gonertia leak)
@@ -736,6 +742,7 @@ func setupVite(gi *gonertia.Inertia, cfg *ViteConfig) error {
 		build = InertiaBuildPath
 	}
 	gi.ShareTemplateFunc("viteTags", viteTags(hot, manifest, build))
+	gi.ShareTemplateFunc("vitePreload", vitePreload(hot, manifest, build))
 
 	viteOpts := viteConfigToGonertiaOpts(cfg)
 	if cfg.EmbedFS != nil {
@@ -766,6 +773,7 @@ func setupLegacyVite(gi *gonertia.Inertia) {
 	// template does not have to know that a stylesheet is loaded differently
 	// in development than from a build.
 	gi.ShareTemplateFunc("viteTags", viteTags(ViteHotPath, InertiaManifestPath, InertiaBuildPath))
+	gi.ShareTemplateFunc("vitePreload", vitePreload(ViteHotPath, InertiaManifestPath, InertiaBuildPath))
 	gi.ShareTemplateFunc("viteReactRefresh", viteReactRefresh(ViteHotPath))
 
 	_, err := os.Stat(ViteHotPath)
@@ -1066,9 +1074,13 @@ func (ir *InertiaResponse) Render(w io.Writer) error {
 	// Which props were shared, for an Inertia DevTools entry: only the render
 	// sees the shared props, the per-request ones and the page's own apart.
 	noteRendered(ir.ctx.Request().Context(), ir.inner.SharedProps(), GetProps(ir.ctx.Request().Context()))
-	return ir.guardedRender(w.(http.ResponseWriter), ir.ctx.Request(), ir.filePath,
+	// The page's component, for the root template: with it, vitePreload can
+	// start the page's own code downloading alongside the application bundle.
+	r := ir.ctx.Request()
+	r = r.WithContext(gonertia.SetTemplateDatum(r.Context(), "inertiaComponent", ir.filePath))
+	return ir.guardedRender(w.(http.ResponseWriter), r, ir.filePath,
 		func(target http.ResponseWriter) error {
-			return ir.inner.Render(target, ir.ctx.Request(), ir.filePath, ir.gProps)
+			return ir.inner.Render(target, r, ir.filePath, ir.gProps)
 		})
 }
 

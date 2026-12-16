@@ -6,6 +6,8 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
+	"time"
 )
 
 // viteTags renders the markup an entry needs, which is not the same in
@@ -54,17 +56,49 @@ func devTags(base string, entries []string) template.HTML {
 
 // manifestEntry is the part of a Vite manifest record this needs.
 type manifestEntry struct {
-	File string   `json:"file"`
-	CSS  []string `json:"css"`
+	File    string   `json:"file"`
+	CSS     []string `json:"css"`
+	Imports []string `json:"imports"`
 }
 
-func buildTags(manifestPath, buildDir string, entries []string) (template.HTML, error) {
+// cachedManifest is a parsed manifest and the file it was read from.
+type cachedManifest struct {
+	modified time.Time
+	size     int64
+	entries  map[string]manifestEntry
+}
+
+var manifestCache sync.Map // manifest path -> *cachedManifest
+
+// loadManifest parses a build manifest once per build. A large application's
+// manifest runs to megabytes, and a page asks for it more than once per
+// render; the file is read again only when a new build has replaced it.
+func loadManifest(manifestPath string) (map[string]manifestEntry, error) {
+	info, err := os.Stat(manifestPath)
+	if err != nil {
+		return nil, err
+	}
+	if cached, ok := manifestCache.Load(manifestPath); ok {
+		c := cached.(*cachedManifest)
+		if c.modified.Equal(info.ModTime()) && c.size == info.Size() {
+			return c.entries, nil
+		}
+	}
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var manifest map[string]manifestEntry
 	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, err
+	}
+	manifestCache.Store(manifestPath, &cachedManifest{modified: info.ModTime(), size: info.Size(), entries: manifest})
+	return manifest, nil
+}
+
+func buildTags(manifestPath, buildDir string, entries []string) (template.HTML, error) {
+	manifest, err := loadManifest(manifestPath)
+	if err != nil {
 		return "", err
 	}
 
@@ -101,8 +135,64 @@ func buildTags(manifestPath, buildDir string, entries []string) (template.HTML, 
 		src := path.Join("/", buildDir, record.File)
 		out.WriteString(`<script type="module" src="` + template.HTMLEscapeString(src) + `"></script>`)
 		out.WriteString("\n    ")
+		// What the entry imports statically, so the browser fetches it
+		// alongside the entry instead of finding it only once the entry runs.
+		writePreloads(&out, manifest, buildDir, record.Imports, seen)
 	}
 	return template.HTML(out.String()), nil
+}
+
+// vitePreload renders what a lazily loaded entry needs before it runs, as
+// hints rather than scripts: a modulepreload for its chunk and everything it
+// imports, and the stylesheets they pulled in. Given the current page's
+// component, it starts that page's code downloading with the application
+// bundle, instead of after the bundle has run and asked for it. Nothing in
+// development, where the dev server serves modules one by one.
+func vitePreload(hotPath, manifestPath, buildDir string) func(entries ...string) (template.HTML, error) {
+	return func(entries ...string) (template.HTML, error) {
+		if readViteHotURL(hotPath) != "" {
+			return "", nil
+		}
+		manifest, err := loadManifest(manifestPath)
+		if err != nil {
+			return "", err
+		}
+		var out strings.Builder
+		seen := map[string]bool{}
+		for _, entry := range entries {
+			if _, ok := manifest[entry]; ok {
+				writePreloads(&out, manifest, buildDir, []string{entry}, seen)
+			}
+		}
+		return template.HTML(out.String()), nil
+	}
+}
+
+// writePreloads emits a modulepreload for each of keys' chunks and,
+// depth-first, the chunks they import, with the stylesheets each pulled in.
+func writePreloads(out *strings.Builder, manifest map[string]manifestEntry, buildDir string, keys []string, seen map[string]bool) {
+	for _, key := range keys {
+		record, ok := manifest[key]
+		if !ok {
+			continue
+		}
+		href := path.Join("/", buildDir, record.File)
+		if seen[href] {
+			continue
+		}
+		seen[href] = true
+		for _, css := range record.CSS {
+			cssHref := path.Join("/", buildDir, css)
+			if !seen[cssHref] {
+				seen[cssHref] = true
+				out.WriteString(`<link rel="stylesheet" href="` + template.HTMLEscapeString(cssHref) + `">`)
+				out.WriteString("\n    ")
+			}
+		}
+		out.WriteString(`<link rel="modulepreload" href="` + template.HTMLEscapeString(href) + `">`)
+		out.WriteString("\n    ")
+		writePreloads(out, manifest, buildDir, record.Imports, seen)
+	}
 }
 
 func isStylesheet(entry string) bool {

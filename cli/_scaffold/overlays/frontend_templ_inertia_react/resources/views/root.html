@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {{viteTags "resources/css/app.css"}}
+    {{ viteReactRefresh }}
+    {{viteTags "resources/css/app.css" "resources/js/app.tsx"}}
+    {{/* The page's own code, fetched alongside the application bundle
+         rather than after it has run. */}}
+    {{ vitePreload (printf "resources/js/Pages/%s.tsx" .inertiaComponent) }}
     {{/*
       The head rendered in Go, published by seo.Share — so the title, the
       canonical URL and any structured data survive a server-rendering
@@ -22,7 +26,5 @@
 
 <body class="font-sans antialiased">
 {{ .inertia }}
-{{ viteReactRefresh }}
-{{viteTags "resources/js/app.tsx"}}
 </body>
 </html>
