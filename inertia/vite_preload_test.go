@@ -45,8 +45,9 @@ func TestABuiltEntryPreloadsWhatItImports(t *testing.T) {
 }
 
 // A page's own code was requested only after the application bundle had run
-// and asked for it. vitePreload names it, its imports and its stylesheets
-// up front, each once.
+// and asked for it. vitePreload names it and its imports up front, each
+// once, and leaves its stylesheets to Vite's runtime: the entry's tags link
+// the ones they share, and naming them here too linked them twice.
 func TestAPagesChunkIsPreloadedWithItsImports(t *testing.T) {
 	dir, manifest := writeManifest(t, preloadManifest)
 	html, err := vitePreload(filepath.Join(dir, "absent-hot"), manifest, "build")("resources/js/pages/Dashboard.tsx", "resources/js/pages/Missing.tsx")
@@ -57,7 +58,6 @@ func TestAPagesChunkIsPreloadedWithItsImports(t *testing.T) {
 	for _, want := range []string{
 		`<link rel="modulepreload" href="/build/assets/Dashboard-4.js">`,
 		`<link rel="modulepreload" href="/build/assets/card-5.js">`,
-		`<link rel="stylesheet" href="/build/assets/Dashboard-6.css">`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in:\n%s", want, got)
@@ -66,8 +66,8 @@ func TestAPagesChunkIsPreloadedWithItsImports(t *testing.T) {
 	if n := strings.Count(got, "runtime-2.js"); n != 1 {
 		t.Errorf("a chunk two others import was preloaded %d times, want once:\n%s", n, got)
 	}
-	if strings.Contains(got, "<script") {
-		t.Errorf("a preload ran a script:\n%s", got)
+	if strings.Contains(got, "<script") || strings.Contains(got, "stylesheet") {
+		t.Errorf("a preload ran a script or linked a stylesheet:\n%s", got)
 	}
 }
 

@@ -144,9 +144,11 @@ func buildTags(manifestPath, buildDir string, entries []string) (template.HTML, 
 
 // vitePreload renders what a lazily loaded entry needs before it runs, as
 // hints rather than scripts: a modulepreload for its chunk and everything it
-// imports, and the stylesheets they pulled in. Given the current page's
-// component, it starts that page's code downloading with the application
-// bundle, instead of after the bundle has run and asked for it. Nothing in
+// imports. Given the current page's component, it starts that page's code
+// downloading with the application bundle, instead of after the bundle has
+// run and asked for it. Its stylesheets are left to Vite's runtime, which
+// adds them when the chunk is imported: the entry's tags already link the
+// ones they share, and linking them here would link them twice. Nothing in
 // development, where the dev server serves modules one by one.
 func vitePreload(hotPath, manifestPath, buildDir string) func(entries ...string) (template.HTML, error) {
 	return func(entries ...string) (template.HTML, error) {
@@ -161,10 +163,29 @@ func vitePreload(hotPath, manifestPath, buildDir string) func(entries ...string)
 		seen := map[string]bool{}
 		for _, entry := range entries {
 			if _, ok := manifest[entry]; ok {
-				writePreloads(&out, manifest, buildDir, []string{entry}, seen)
+				writeModulePreloads(&out, manifest, buildDir, []string{entry}, seen)
 			}
 		}
 		return template.HTML(out.String()), nil
+	}
+}
+
+// writeModulePreloads emits a modulepreload for each of keys' chunks and,
+// depth-first, the chunks they import.
+func writeModulePreloads(out *strings.Builder, manifest map[string]manifestEntry, buildDir string, keys []string, seen map[string]bool) {
+	for _, key := range keys {
+		record, ok := manifest[key]
+		if !ok {
+			continue
+		}
+		href := path.Join("/", buildDir, record.File)
+		if seen[href] {
+			continue
+		}
+		seen[href] = true
+		out.WriteString(`<link rel="modulepreload" href="` + template.HTMLEscapeString(href) + `">`)
+		out.WriteString("\n    ")
+		writeModulePreloads(out, manifest, buildDir, record.Imports, seen)
 	}
 }
 
