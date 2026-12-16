@@ -29,6 +29,8 @@ var exemptFromASkill = map[string]string{
 		"sqlstore.SchemaStatements — whose doc comments are the whole contract",
 	"webhook": "one small package — Sign, Verify, NewSecret and Sender — whose " +
 		"doc comments are the whole contract, and module-api shows them",
+	"netguard": "one small package — Client, CheckURL, Check and Control — whose " +
+		"doc comments are the whole contract, and module-api shows them",
 	"tasker": "covered by lemmego-queue. An application uses queue; tasker is " +
 		"the engine underneath and is not what you call",
 

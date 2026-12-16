@@ -167,6 +167,8 @@ var All = []Module{
 		Summary: "API keys your users create: shown once, stored hashed, scoped by tenant, limited to abilities, revocable, with their last use; middleware authenticates a Bearer key and Require checks an ability."},
 	{Name: "audit", Category: Application,
 		Summary: "An audit log: who did what to which record and when, with the fields it changed, scoped by tenant, kept in your own database (MySQL, Postgres, SQLite) and listed newest first."},
+	{Name: "netguard", Category: Application, Docs: "security/outbound-requests",
+		Summary: "Keeps requests to URLs your users give off your own network: an HTTP client that checks every address it dials, after DNS, against loopback, private, link-local and cloud-metadata ranges (SSRF protection)."},
 	{Name: "webhook", Category: Application,
 		Summary: "Outbound webhooks to URLs your users give: Standard Webhooks signing and verification, secrets, and a sender that refuses private addresses and says whether a failure is worth retrying."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,

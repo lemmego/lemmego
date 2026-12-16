@@ -8,11 +8,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"lemmego.org/netguard"
 )
 
 // ErrForbiddenAddress means an endpoint's host resolves to an address a
@@ -184,15 +187,9 @@ func (s Sender) client() *http.Client {
 	}
 }
 
-// forbidden is whether a webhook may not reach an address.
+// forbidden is whether a webhook may not reach an address: netguard's
+// rules, shared with every other outbound guard.
 func forbidden(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || sharedAddressSpace(ip)
-}
-
-// sharedAddressSpace is 100.64.0.0/10, carrier-grade NAT, which net.IP
-// does not count as private.
-func sharedAddressSpace(ip net.IP) bool {
-	v4 := ip.To4()
-	return v4 != nil && v4[0] == 100 && v4[1]&0xc0 == 64
+	addr, ok := netip.AddrFromSlice(ip)
+	return !ok || netguard.Check(addr) != nil
 }
