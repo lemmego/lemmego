@@ -150,6 +150,22 @@ is down. When a lookup simply finds nothing, return a sentence saying so, as
 `find_order` does above. That is useful information for the model, and it can
 tell the user.
 
+A run that stops on an error has still paid for the model calls it made.
+Alongside the error, the response holds what those calls used and the turns
+taken so far, so bill them as you would a run that finished:
+
+```go
+response, err := client.Run(ctx, request, 0)
+recordUsage(ctx, response.Usage) // also when err is not nil
+if err != nil {
+    return err
+}
+```
+
+This holds for every error after the first call to the model, including
+`ai.ErrMaxSteps` and a cancelled context. An error found before anything is
+sent, such as an invalid request, returns an empty response.
+
 ## Tools that need approval
 
 Some tools should not run just because a model asked: refunding a payment,
@@ -214,6 +230,24 @@ this action.", so the model can tell the user. The loop then continues as
 
 `Resume` returns `ai.ErrInvalidInput` unless it gets exactly one decision for
 each pending call, and no decisions for calls that are not pending.
+
+### Deciding at run time
+
+When whether a tool needs approval is your user's setting, not something you
+know when you write the tool, mark a copy with `With`:
+
+```go
+if settings.RequireApproval {
+    refund, err = refund.With(ai.WithApprovalRequired())
+    if err != nil {
+        return err
+    }
+}
+```
+
+`With` leaves the original as it was. Give `Resume` the same marked tools the
+run paused with: a pending call to a tool that no longer needs approval is
+refused with `ai.ErrInvalidInput`.
 
 If you keep the history in a [conversation](/docs/ai/conversations),
 `Runtime.ResumeConversation` loads and saves it for you.

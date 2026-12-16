@@ -16,10 +16,24 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.30`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.31`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.31 — approval decided at run time, and a failed run's usage
+
+- **`Tool.With` applies options to a tool you already built.** When whether a
+  tool waits for a person is your user's setting, mark a copy with
+  `tool.With(ai.WithApprovalRequired())` at run time; the original is
+  unchanged. Give `Resume` the same marked tools the run paused with. See
+  [Deciding at run time](/docs/ai/tools/#deciding-at-run-time).
+- **A run that fails still reports what it used.** `Run`, `Stream` and
+  `Resume` returned an empty `Response` with any error, so the tokens a run
+  had already spent — on `ai.ErrMaxSteps`, a tool's error or a cancelled
+  context — could not be billed. The response now holds the usage and the
+  turns taken so far alongside the error. Code that ignored the response on
+  error is unaffected. See [When a tool fails](/docs/ai/tools/#when-a-tool-fails).
 
 ### Framework v0.3.30 — the client's real address, and a favicon at the root
 
