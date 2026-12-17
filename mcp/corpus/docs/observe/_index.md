@@ -304,6 +304,11 @@ that interpolates doesn't. Normalising statements to shapes is what removes
 those, and the profile turns on both.
 {{< /callout >}}
 
+Whatever the profile, a statement's entry has a size limit. A bulk insert binding
+thousands of values is recorded as its first 8KB, its first 100 bound
+parameters (each up to 512 bytes) and a count of the ones left out, not as
+megabytes no column holds.
+
 ## Choosing a store
 
 | Store | Use it when |

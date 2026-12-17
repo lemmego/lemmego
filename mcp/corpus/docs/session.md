@@ -3,7 +3,7 @@ title: Session
 type: docs
 prev: docs/security/api-keys
 next: docs/authz/
-weight: 109
+weight: 110
 sidebar:
   open: true
 ---

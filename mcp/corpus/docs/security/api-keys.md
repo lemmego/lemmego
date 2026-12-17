@@ -3,7 +3,7 @@ title: API Keys
 type: docs
 prev: docs/security/audit-log
 next: docs/session
-weight: 108
+weight: 109
 sidebar:
   open: true
 ---

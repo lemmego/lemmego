@@ -16,10 +16,23 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.33`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.34`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.34 — a bulk statement no longer costs you its neighbours' entries
+
+- **A statement's entry has a size limit.** It keeps the statement's first
+  8KB, its first 100 bound parameters (each up to 512 bytes) and a count of
+  the rest, in `args_omitted`. Recorded whole, a bulk insert's entry ran to
+  megabytes.
+- **The SQL store cuts what still wouldn't fit.** The published migration
+  makes the text columns `TEXT`, which holds 64KB on MySQL and MariaDB, and
+  one entry larger than that failed the write of its whole batch of up to 64.
+  If a bulk job logged `observe: a batch of entries could not be stored ...
+  Error 1406 (22001): Data too long for column 'data'`, that was this, and
+  those entries are now kept. No action is needed.
 
 ### Framework v0.3.33 — one URL for the build, preloads, and a quieter session
 

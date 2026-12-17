@@ -3,7 +3,7 @@ title: Webhooks
 type: docs
 prev: docs/security/outbound-requests
 next: docs/security/audit-log
-weight: 106
+weight: 107
 sidebar:
   open: true
 ---

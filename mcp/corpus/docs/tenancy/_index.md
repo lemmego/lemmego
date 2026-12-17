@@ -3,7 +3,7 @@ title: Multi-tenancy
 type: docs
 prev: docs/rbac/
 next: docs/ratelimit/
-weight: 112
+weight: 113
 sidebar:
   open: true
 ---
