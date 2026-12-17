@@ -3,10 +3,12 @@ package sqlstore_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	_ "github.com/glebarez/go-sqlite"
 	"lemmego.org/observe"
@@ -278,6 +280,40 @@ func TestSQLiteCannotReadATimestampDeclaredWithAPrecision(t *testing.T) {
 	for _, statement := range sqlstore.SchemaStatements(sqlstore.SQLite, "observe_entries")[:1] {
 		if strings.Contains(statement, "DATETIME(") {
 			t.Errorf("the SQLite schema declares a precision: %s", statement)
+		}
+	}
+}
+
+// TestAnEntryTooLargeForItsColumnsIsCutToFit: a column holds 64KB on MySQL,
+// and one entry larger than that failed the write of its whole batch. It is
+// stored cut to fit, and the entries beside it are stored with it.
+func TestAnEntryTooLargeForItsColumnsIsCutToFit(t *testing.T) {
+	store := newSQLiteStore(t)
+	ctx := context.Background()
+	huge := strings.Repeat("é", 100<<10)
+	payload, _ := json.Marshal(map[string]string{"sql": huge})
+	err := store.Record(ctx, []observe.Entry{
+		{Kind: observe.KindQuery, RequestID: "cut", Summary: huge, Data: payload, Err: huge},
+		{Kind: observe.KindQuery, RequestID: "cut", Summary: "SELECT 1", Data: json.RawMessage(`{"sql":"SELECT 1"}`)},
+	})
+	if err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	entries, err := store.Entries(ctx, observe.Query{RequestID: "cut"})
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("got %d entries (%v), want both", len(entries), err)
+	}
+	for _, entry := range entries {
+		for column, value := range map[string]string{"summary": entry.Summary, "data": string(entry.Data), "error": entry.Err} {
+			if len(value) > 64<<10 {
+				t.Errorf("%s stored %d bytes; a MySQL TEXT column holds 64KB", column, len(value))
+			}
+			if !utf8.ValidString(value) {
+				t.Errorf("%s was cut mid-character", column)
+			}
+		}
+		if !json.Valid(entry.Data) {
+			t.Errorf("data %.60q is not JSON", entry.Data)
 		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"lemmego.org/observe"
@@ -520,5 +522,60 @@ func TestCorrelationTellsItsThreeCausesApart(t *testing.T) {
 				t.Errorf("payload %s does not carry %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestABulkStatementIsRecordedBounded: a bulk insert binding thousands of
+// values is recorded as its shape and first values, small enough for any
+// store to hold. Recorded whole, one such entry failed the store's write of
+// its whole batch.
+func TestABulkStatementIsRecordedBounded(t *testing.T) {
+	store := memory.New()
+	recorder := observe.New(store)
+	t.Cleanup(func() { _ = recorder.Close(context.Background()) })
+
+	observe.SetDefault(recorder)
+	t.Cleanup(func() { observe.SetDefault(nil) })
+
+	conn, err := observe.Wrap(&fullDriver{log: &callLog{}}).Open("dsn")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	const rows = 5000
+	query := "INSERT INTO t (a) VALUES " + strings.TrimSuffix(strings.Repeat("(?), ", rows), ", ")
+	args := make([]driver.NamedValue, rows)
+	for i := range args {
+		args[i] = driver.NamedValue{Ordinal: i + 1, Value: strings.Repeat("x", 2000)}
+	}
+	ctx := observe.WithRequestID(context.Background(), "bulk")
+	if _, err := assertImplements[driver.ExecerContext](t, conn).ExecContext(ctx, query, args); err != nil {
+		t.Fatalf("ExecContext: %v", err)
+	}
+	if err := recorder.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	entries, err := store.Entries(context.Background(), observe.Query{RequestID: "bulk"})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("got %d entries (%v), want 1", len(entries), err)
+	}
+	entry := entries[0]
+	if len(entry.Data) > 64<<10 || len(entry.Summary) > 64<<10 {
+		t.Errorf("entry data is %d bytes and its summary %d; a store's column holds 64KB", len(entry.Data), len(entry.Summary))
+	}
+	var payload struct {
+		SQL         string   `json:"sql"`
+		Args        []string `json:"args"`
+		ArgsOmitted int      `json:"args_omitted"`
+	}
+	if err := json.Unmarshal(entry.Data, &payload); err != nil {
+		t.Fatalf("entry data is not JSON: %v", err)
+	}
+	if len(payload.Args)+payload.ArgsOmitted != rows || payload.ArgsOmitted == 0 {
+		t.Errorf("kept %d arguments and counted %d omitted; want the first few kept and the rest of %d counted", len(payload.Args), payload.ArgsOmitted, rows)
+	}
+	if !strings.HasPrefix(payload.SQL, "INSERT INTO t") {
+		t.Errorf("statement = %.40q…, want its start kept", payload.SQL)
 	}
 }

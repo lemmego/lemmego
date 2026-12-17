@@ -60,6 +60,17 @@ func WrapConnector(c driver.Connector) driver.Connector {
 	return &observedConnector{wrapped: c}
 }
 
+// A statement's entry is bounded, whatever the statement. A bulk insert binds
+// thousands of values, and recorded whole, one entry outgrew the column it
+// was stored in: the store's write failed, and with it every entry in the
+// same batch. What a reader needs from a bulk statement is its shape and its
+// first few values, which is what is kept.
+const (
+	maxRecordedStatement = 8 << 10
+	maxRecordedArgs      = 100
+	maxRecordedArg       = 512
+)
+
 // recordStatement is the one place a statement becomes an entry.
 func recordStatement(ctx context.Context, query string, args []driver.NamedValue, started time.Time, err error, result driver.Result) {
 	rec := Default()
@@ -94,6 +105,7 @@ func recordStatement(ctx context.Context, query string, args []driver.NamedValue
 	if rec.NormalisesStatements() {
 		statement = NormaliseSQL(query)
 	}
+	statement = Clip(statement, maxRecordedStatement)
 
 	payload := sqlPayload{
 		SQL:         statement,
@@ -104,7 +116,7 @@ func recordStatement(ctx context.Context, query string, args []driver.NamedValue
 	// parameter is the most expensive thing on this path, so asking first is
 	// the whole of what WithoutArgs buys.
 	if rec.RecordsArgs() {
-		payload.Args = renderArgs(args)
+		payload.Args, payload.ArgsOmitted = renderArgs(args)
 	}
 	data, merr := json.Marshal(payload)
 	if merr != nil {
@@ -135,7 +147,10 @@ func recordStatement(ctx context.Context, query string, args []driver.NamedValue
 type sqlPayload struct {
 	SQL  string   `json:"sql"`
 	Args []string `json:"args,omitempty"`
-	Rows int64    `json:"rows"`
+	// ArgsOmitted counts the bound parameters past the first
+	// maxRecordedArgs, which are not kept.
+	ArgsOmitted int   `json:"args_omitted,omitempty"`
+	Rows        int64 `json:"rows"`
 
 	// Correlation says why this statement is, or is not, tied to a request.
 	//
@@ -194,15 +209,21 @@ var noContextAvailable = contextless{context.Background()}
 // thing anybody does with a bound argument in a debugger is read it. Every
 // value goes through Redact first: a bound parameter is where a password
 // arrives.
-func renderArgs(args []driver.NamedValue) []string {
+//
+// The first maxRecordedArgs are kept, each clipped; the rest are counted.
+func renderArgs(args []driver.NamedValue) (rendered []string, omitted int) {
 	if len(args) == 0 {
-		return nil
+		return nil, 0
 	}
-	out := make([]string, 0, len(args))
-	for _, arg := range args {
-		out = append(out, RedactValue(arg.Name, arg.Value))
+	kept := args
+	if len(kept) > maxRecordedArgs {
+		kept = kept[:maxRecordedArgs]
 	}
-	return out
+	rendered = make([]string, 0, len(kept))
+	for _, arg := range kept {
+		rendered = append(rendered, Clip(RedactValue(arg.Name, arg.Value), maxRecordedArg))
+	}
+	return rendered, len(args) - len(kept)
 }
 
 // ---------------------------------------------------------------------------

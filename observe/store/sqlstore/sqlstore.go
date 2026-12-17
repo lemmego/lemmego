@@ -134,9 +134,9 @@ func (s *Store) Record(ctx context.Context, entries []observe.Entry) error {
 			entry.At.UTC(),
 			int64(entry.Duration),
 			int(entry.Level),
-			entry.Summary,
-			string(entry.Data),
-			entry.Err,
+			observe.Clip(entry.Summary, maxColumnBytes),
+			boundedData(entry.Data),
+			observe.Clip(entry.Err, maxColumnBytes),
 			entry.Watcher,
 			encodeTags(entry.Tags),
 			entry.Source,
@@ -147,6 +147,23 @@ func (s *Store) Record(ctx context.Context, entries []observe.Entry) error {
 		return fmt.Errorf("observe/sqlstore: recording %d entries: %w", len(entries), err)
 	}
 	return nil
+}
+
+// maxColumnBytes is what one text column is trusted to hold.
+//
+// The published migration makes summary, data and error TEXT, which on MySQL
+// and MariaDB is 64KB, and the write of an entry larger than that failed the
+// whole batch it was in, losing every entry with it. The rest of the store's
+// dialects hold more; nobody reads a 64KB summary.
+const maxColumnBytes = 60 << 10
+
+// boundedData is an entry's payload as stored: whole when it fits, else a
+// note of its size. Clipping would leave JSON nobody could decode.
+func boundedData(data []byte) string {
+	if len(data) <= maxColumnBytes {
+		return string(data)
+	}
+	return fmt.Sprintf(`{"truncated":true,"bytes":%d}`, len(data))
 }
 
 // Entries returns matching entries, newest first.
