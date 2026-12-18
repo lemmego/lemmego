@@ -8,9 +8,12 @@
 // a provider through the ProviderContext, a handler through c.Config(), and
 // code holding only a context.Context through FromContext.
 //
-// The environment is the one thing that is process-wide, because it is:
-// MustEnv reads a variable, and the package loads .env (or .env.test under a
-// test binary) when it is first imported.
+// The environment is the one thing that is process-wide, because it is: the
+// package loads .env (or .env.test under a test binary) when it is first
+// imported. Env reads it — ProcessEnv for the process, With for a per-app
+// overlay — and collects every missing or unreadable variable as a Problem,
+// so an application reports them all at once instead of panicking on the
+// first. MustEnv, which panics, remains for configuration still written as M.
 package config
 
 import (

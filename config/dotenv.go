@@ -51,11 +51,34 @@ func init() {
 	if path, ok := findEnvFile(); ok {
 		// A malformed file is worth knowing about, but not worth taking the
 		// process down for at init time, before logging is configured. The
-		// variables simply stay unset and the defaults apply.
-		_ = godotenv.Load(path)
+		// error is kept instead, and ProcessEnv reports it as the first
+		// problem, so an application refuses to start with its cause at the
+		// top of the list rather than with a dozen variables that look unset.
+		dotEnv.path = path
+		dotEnv.err = godotenv.Load(path)
 	}
 	expandEnvReferences()
 }
+
+// dotEnv is the environment file this process loaded, and what went wrong
+// reading it. Process-level by nature: there is one environment.
+var dotEnv struct {
+	path string
+	err  error
+}
+
+// LoadedEnvFile returns the path of the environment file this process loaded
+// at startup, or "" when there was none.
+func LoadedEnvFile() string {
+	if dotEnv.err != nil {
+		return ""
+	}
+	return dotEnv.path
+}
+
+// dotEnvLoadError returns the environment file and the error loading it, or a
+// nil error when it loaded (or there was none).
+func dotEnvLoadError() (string, error) { return dotEnv.path, dotEnv.err }
 
 // envReference is ${NAME}, the one form expanded. A bare $NAME is not: a
 // password may hold a $ followed by letters, and turning it into an empty
