@@ -156,7 +156,6 @@ func (a *App) setUpServerScratch(o *options, cfg *db.Config) func(*db.Config) {
 	// per database, nor one left unmigrated for a test of the migrator.
 	if o.migrate && o.adminDSN == "" && scratchPool.on() {
 		scratch := a.sharedScratch(driver, adminDSN)
-		a.t.Setenv("DB_DRIVER", driver)
 		return point(cfg, scratch.name)
 	}
 
@@ -236,18 +235,12 @@ func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
 func (a *App) runMigrations(driver, dsn string) {
 	a.t.Helper()
 
-	// migration.Create resolves its dialect from the DB_DRIVER environment
-	// variable at the moment a migration's Up runs, defaulting to sqlite when
-	// it is unset — and a project's .env is loaded relative to the working
-	// directory, which under `go test ./internal/...` is the package
-	// directory, not the project root. So a migration written with the
-	// dialect-agnostic builder emits SQLite DDL and Postgres rejects it with
-	// a syntax error near AUTOINCREMENT.
-	//
-	// The harness knows which database it just created, so it says so.
-	// t.Setenv restores the previous value and refuses to run in a parallel
-	// test, which is the correct constraint for a process-global variable.
-	a.t.Setenv("DB_DRIVER", driver)
+	// The harness knows which database it just created, and
+	// migration.Migrate renders every migration's schema for that dialect
+	// rather than for DB_DRIVER — which under `go test ./internal/...` may
+	// say nothing, making the dialect-agnostic builder emit SQLite DDL that
+	// Postgres rejects near AUTOINCREMENT. It also takes turns with any other
+	// test migrating in parallel, so nothing here touches the environment.
 
 	// An empty registry is a test that boots against an empty schema and
 	// fails somewhere else entirely — a 503 from a tenant lookup, a missing
@@ -265,13 +258,8 @@ func (a *App) runMigrations(driver, dsn string) {
 	}
 	defer db.Close()
 
-	m, err := migration.Init(db, driver)
-	if err != nil {
-		a.t.Fatalf("apptest: initialising the migrator: %v", err)
-	}
-	// -1 runs everything pending, which is what a fresh database needs.
-	if err := m.Up(-1); err != nil {
-		a.t.Fatalf("apptest: running migrations: %v", err)
+	if err := migration.Migrate(db, driver); err != nil {
+		a.t.Fatalf("apptest: %v", err)
 	}
 }
 

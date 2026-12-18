@@ -76,8 +76,8 @@ type options struct {
 	sqlite          bool
 	libsql          bool
 	migrate         bool
-	workingDir      string
-	keepWorkingDir  bool
+	projectRoot     string
+	chdir           bool
 	sharedCache     bool
 	skipCSRF        bool
 	strictSSR       bool
@@ -222,13 +222,11 @@ func New(t *testing.T, opts ...Option) *App {
 
 	a := &App{t: t, baseURL: base, skipCSRF: o.skipCSRF}
 
-	// Before anything reads a project-relative path.
-	switch {
-	case o.keepWorkingDir:
-	case o.workingDir != "":
-		t.Chdir(o.workingDir)
-	default:
-		chdirToProjectRoot(t)
+	// The application's files are found under its root, not the working
+	// directory, which is one per process — see workdir.go.
+	root := rootFor(t, o)
+	if o.chdir && root != "" {
+		t.Chdir(root)
 	}
 
 	jar, err := cookiejar.New(nil)
@@ -265,7 +263,14 @@ func New(t *testing.T, opts ...Option) *App {
 	// The With* methods mutate the engine and return it as a Bootstrapper, so
 	// the returns are discarded and the AppEngine reference is kept — it is
 	// the wider interface, and the test needs it for App() and Handler().
-	appOpts := append([]app.OptFunc(nil), o.appOpts...)
+	// One of several applications in this process (see app.WithSharedProcess),
+	// rooted at its project, ahead of the test's own options so an Override
+	// of *app.Config still wins.
+	appOpts := []app.OptFunc{app.WithSharedProcess()}
+	if root != "" {
+		appOpts = append(appOpts, rootOption(root))
+	}
+	appOpts = append(appOpts, o.appOpts...)
 	if o.env != nil {
 		appOpts = append(appOpts, app.WithEnv(o.env))
 	}

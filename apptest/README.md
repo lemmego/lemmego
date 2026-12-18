@@ -53,7 +53,8 @@ go get lemmego.org/apptest
 | `WithStrictSSR()` | A failed server-side render becomes a 500 |
 | `WithoutCSRFToken()` | Send unsafe requests with no token, to assert the protection exists |
 | `WithSharedCache()` | Opt out of per-App cache isolation |
-| `WithWorkingDir(dir)` / `WithoutChdir()` | Override the chdir to the project root |
+| `WithProjectRoot(dir)` | Resolve the project's files against `dir` rather than the nearest `go.mod` |
+| `WithChdir()` | Also `t.Chdir` to the project root, for code that opens relative paths itself; keeps the test sequential |
 
 Without `WithConfig` the application gets only the minimum needed to boot,
 which is enough for routing tests and nothing else.
@@ -295,9 +296,31 @@ a.App()      // the booted app.App, to reach into the container
 a.Handler()  // the http.Handler, to drive it directly
 ```
 
+## Parallel tests
+
+Route tests can be marked `t.Parallel()`. Every App has its own configuration,
+scratch database (`WithScratchDB`, `WithScratchSQLite`), cache, mailer and
+queue; it finds the project's files through `app.Config.Root` instead of the
+working directory; and migrations render for the database being migrated
+rather than for `DB_DRIVER`. The package-level functions — `cache.Put`,
+`mail.Send`, `queue.Dispatch`, `notify.Send`, `i18n.FromContext`, observe's
+watchers — use the App on the context they are given, so pass
+`c.RequestContext()` in a handler and `a.Ctx()` in the test.
+
+An App is booted `app.WithSharedProcess()`: its providers install a
+process-wide default only into an empty slot, and the logger leaves
+`slog.SetDefault` alone. A call whose context carries no application reaches
+whichever App filled the slot, so it is not parallel-safe.
+
+What keeps a test sequential is anything it changes for the whole process:
+`t.Setenv`/`os.Setenv` (use `WithEnv`), `WithChdir`, a default it installs
+itself (`cache.SetGlobal`, `ratelimit.TrustProxies`), the clock, or rows it
+shares with other tests on one server (`WithScratchLibSQL` empties a shared
+server).
+
 ## Limitations
 
-No parallel-safe containers, no HTTP recording, no snapshot testing. Model
+No HTTP recording, no snapshot testing. Model
 factories are the application's own business — a factory that knows your
 models belongs next to them.
 

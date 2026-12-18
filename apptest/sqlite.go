@@ -130,26 +130,16 @@ func sqliteConnection(t testingT, cfg *db.Config) bool {
 func (a *App) runSQLiteMigrations(path string) {
 	a.t.Helper()
 
-	// The same trap postgres.go documents, in the other direction:
-	// migration.Create resolves its dialect from DB_DRIVER when a migration's
-	// Up runs, and defaults to sqlite when it is unset. That default happens
-	// to be right here, but relying on it would mean a suite that passes for
-	// the wrong reason and breaks the moment anything sets DB_DRIVER — which
-	// the Postgres path in this very package does, with t.Setenv.
-	a.t.Setenv("DB_DRIVER", migration.DriverSQLite)
-
 	db, err := sql.Open(migration.DriverSQLite, path)
 	if err != nil {
 		a.t.Fatalf("apptest: opening the scratch database: %v", err)
 	}
 	defer db.Close()
 
-	m, err := migration.Init(db, migration.DriverSQLite)
-	if err != nil {
-		a.t.Fatalf("apptest: initialising the migrator: %v", err)
-	}
-	// -1 runs everything pending, which is what a fresh database needs.
-	if err := m.Up(-1); err != nil {
-		a.t.Fatalf("apptest: running migrations: %v", err)
+	// migration.Migrate renders each migration's schema for the dialect it is
+	// migrating, not for DB_DRIVER, and takes turns with any other test
+	// migrating in parallel — so nothing here touches the environment.
+	if err := migration.Migrate(db, migration.DriverSQLite); err != nil {
+		a.t.Fatalf("apptest: %v", err)
 	}
 }

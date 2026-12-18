@@ -20,8 +20,8 @@ func TestOptionsSetApplicationConfiguration(t *testing.T) {
 	WithErrMap(app.ErrMap{})(&o)
 	WithStrictSSR()(&o)
 	WithBaseURL("https://tenant.example.test")(&o)
-	WithWorkingDir("/tmp/project")(&o)
-	WithoutChdir()(&o)
+	WithProjectRoot("/tmp/project")(&o)
+	WithChdir()(&o)
 	WithSharedCache()(&o)
 
 	if o.env["APP_NAME"] != "test" {
@@ -33,7 +33,7 @@ func TestOptionsSetApplicationConfiguration(t *testing.T) {
 	if o.errMap == nil || !o.strictSSR || o.baseURL != "https://tenant.example.test" {
 		t.Errorf("application options were not applied: %+v", o)
 	}
-	if o.workingDir != "/tmp/project" || !o.keepWorkingDir || !o.sharedCache {
+	if o.projectRoot != "/tmp/project" || !o.chdir || !o.sharedCache {
 		t.Errorf("working-directory or cache options were not applied: %+v", o)
 	}
 }

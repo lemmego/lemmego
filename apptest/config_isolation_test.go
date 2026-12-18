@@ -94,7 +94,6 @@ func bootIsolated(t *testing.T, name string, db *orm.DB) *App {
 			c.Set("probe_db", db)
 			return c.Next()
 		}),
-		WithoutChdir(),
 	)
 }
 
@@ -158,7 +157,7 @@ func TestAppsWithDifferentConfigurationsRunInParallel(t *testing.T) {
 func TestWithEnvLeavesTheCallersMapAlone(t *testing.T) {
 	shared := map[string]string{"SESSION_DRIVER": "memory"}
 
-	a := New(t, WithEnv(shared), WithEnv(map[string]string{"APP_NAME": "own"}), WithoutChdir())
+	a := New(t, WithEnv(shared), WithEnv(map[string]string{"APP_NAME": "own"}))
 
 	if len(shared) != 1 {
 		t.Errorf("the caller's map was written to: %v", shared)

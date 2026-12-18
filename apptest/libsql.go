@@ -39,8 +39,9 @@ const DriverLibSQL = "libsql"
 // expose.
 //
 // So: one database, emptied between tests. The cost is that tests sharing a
-// server cannot run in parallel — which t.Setenv already forbids in the
-// Postgres path for the same kind of reason.
+// server cannot run in parallel: each empties the tables the others are
+// using. Unlike WithScratchDB and WithScratchSQLite, do not mark a test that
+// uses this t.Parallel().
 //
 // # Why it empties before rather than after
 //
@@ -103,19 +104,11 @@ func (a *App) setUpLibSQL(o *options, cfg *db.Config) func(*db.Config) {
 func (a *App) runLibSQLMigrations(sqlDB *sql.DB) {
 	a.t.Helper()
 
-	// libSQL is a fork of SQLite, so the DDL is SQLite's. migration.Create
-	// resolves its dialect from DB_DRIVER when a migration's Up runs, and
-	// NormaliseDialect maps "libsql" onto sqlite — but this says so outright
-	// rather than relying on the project's .env being found, which under
-	// `go test ./internal/...` it is not.
-	a.t.Setenv("DB_DRIVER", migration.DriverSQLite)
-
-	m, err := migration.Init(sqlDB, DriverLibSQL)
-	if err != nil {
-		a.t.Fatalf("apptest: initialising the migrator: %v", err)
-	}
-	if err := m.Up(-1); err != nil {
-		a.t.Fatalf("apptest: running migrations: %v", err)
+	// libSQL is a fork of SQLite, so the DDL is SQLite's: migration.Migrate
+	// normalises "libsql" onto sqlite and renders every migration's schema
+	// for it, whatever DB_DRIVER says.
+	if err := migration.Migrate(sqlDB, DriverLibSQL); err != nil {
+		a.t.Fatalf("apptest: %v", err)
 	}
 }
 

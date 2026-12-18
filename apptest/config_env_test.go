@@ -24,7 +24,7 @@ func TestWithEnvIsPerAppAndNeverTouchesTheProcess(t *testing.T) {
 	for _, name := range []string{"alpha", "beta", "gamma", "delta"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a := New(t, WithoutChdir(), WithEnv(map[string]string{"APP_NAME": name}), WithRoutes(nameRoute))
+			a := New(t, WithEnv(map[string]string{"APP_NAME": name}), WithRoutes(nameRoute))
 			if got := a.App().Config().Name; got != name {
 				t.Fatalf("Config().Name = %q, want %q", got, name)
 			}
@@ -37,13 +37,13 @@ func TestWithEnvIsPerAppAndNeverTouchesTheProcess(t *testing.T) {
 }
 
 func TestInProductionFollowsAPP_ENVFromWithEnv(t *testing.T) {
-	production := New(t, WithoutChdir(), WithEnv(map[string]string{"APP_ENV": "production"}), WithRoutes(nameRoute))
+	production := New(t, WithEnv(map[string]string{"APP_ENV": "production"}), WithRoutes(nameRoute))
 	if !production.App().InProduction() {
 		t.Fatalf("InProduction() = false with APP_ENV=production (Env %q)", production.App().Config().Env)
 	}
 	production.Get("/name").Send().AssertJSONPath("production", true)
 
-	local := New(t, WithoutChdir(), WithEnv(map[string]string{"APP_ENV": "local"}))
+	local := New(t, WithEnv(map[string]string{"APP_ENV": "local"}))
 	if local.App().InProduction() {
 		t.Fatal("an App given APP_ENV=local is in production")
 	}
@@ -55,7 +55,7 @@ type billingSettings struct {
 }
 
 func TestWithSettingsAndOverride(t *testing.T) {
-	a := New(t, WithoutChdir(),
+	a := New(t,
 		WithEnv(map[string]string{"STRIPE_KEY": "sk_test", "TRIAL_DAYS": "14"}),
 		WithSettings(func(env *config.Env) billingSettings {
 			return billingSettings{StripeKey: env.Require("STRIPE_KEY"), Trial: env.Int("TRIAL_DAYS", 30)}
@@ -78,7 +78,7 @@ func TestNewFailsWithTheProblemList(t *testing.T) {
 	const childEnv = "LEMMEGO_APPTEST_PROBLEMS_CHILD"
 	if os.Getenv(childEnv) == "1" {
 		type neverResolved struct{}
-		New(t, WithoutChdir(),
+		New(t,
 			WithEnv(map[string]string{"APP_PORT": "54x2", "STRIPE_KEY": ""}),
 			WithSettings(func(env *config.Env) billingSettings { return billingSettings{StripeKey: env.Require("STRIPE_KEY")} }),
 			Override(func(*neverResolved) {}),

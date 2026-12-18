@@ -30,7 +30,7 @@ func TestAnInertiaVisitIsServedWhenTheRootRedirects(t *testing.T) {
 	write("public/build/manifest.json", `{"resources/js/app.tsx":{"file":"assets/app-abc123.js","isEntry":true}}`)
 
 	a := New(t,
-		WithWorkingDir(dir),
+		WithProjectRoot(dir),
 		WithProviders(&inertia.Provider{}),
 		WithRoutes(func(a app.App) {
 			a.Router().Get("/{$}", func(c app.Context) error { return c.Redirect("/login") })
@@ -72,12 +72,12 @@ func TestATestBootIsLenientAboutSSRUnlessAsked(t *testing.T) {
 	// Development, where the application would be strict.
 	env := WithEnv(map[string]string{"APP_ENV": "development", "INERTIA_SSR": "", "INERTIA_SSR_URL": ""})
 
-	lenient := New(t, WithWorkingDir(dir), env, WithProviders(&inertia.Provider{}))
+	lenient := New(t, WithProjectRoot(dir), env, WithProviders(&inertia.Provider{}))
 	if cfg := app.Get[*inertia.Config](lenient.App()); cfg.StrictSSR || inertia.Get(lenient.App()).StrictSSR() {
 		t.Errorf("a test boot is strict (config %v, instance %v), want lenient", cfg.StrictSSR, inertia.Get(lenient.App()).StrictSSR())
 	}
 
-	strict := New(t, WithWorkingDir(dir), env, WithStrictSSR(), WithProviders(&inertia.Provider{}))
+	strict := New(t, WithProjectRoot(dir), env, WithStrictSSR(), WithProviders(&inertia.Provider{}))
 	if cfg := app.Get[*inertia.Config](strict.App()); !cfg.StrictSSR || !inertia.Get(strict.App()).StrictSSR() {
 		t.Errorf("WithStrictSSR left the boot lenient (config %v, instance %v)", cfg.StrictSSR, inertia.Get(strict.App()).StrictSSR())
 	}

@@ -30,7 +30,7 @@ func TestBackWithoutARefererGoesHome(t *testing.T) {
 		}
 	}
 	a := apptest.New(t,
-		apptest.WithWorkingDir(dir),
+		apptest.WithProjectRoot(dir),
 		apptest.WithProviders(&inertia.Provider{}),
 		apptest.WithRoutes(func(a app.App) {
 			back := func(c app.Context) error { inertia.Back(c); return nil }

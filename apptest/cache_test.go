@@ -117,7 +117,9 @@ func TestWithSharedCacheLeavesTheDirectoryAlone(t *testing.T) {
 		t.Errorf("CacheDir() = %q, want empty under WithSharedCache", got)
 	}
 	cfg := app.Get[*cache.Config](a.App())
-	if cfg.File.Path != "chosen/by/the/project" {
+	// The project's own directory, resolved against the project root as
+	// every project-relative path is — not a directory of the harness's.
+	if want := a.App().Config().Path("chosen/by/the/project"); cfg.File.Path != want {
 		t.Errorf("the configured path became %q, so WithSharedCache rewrote it anyway", cfg.File.Path)
 	}
 	if cfg.Prefix != "chosen_by_the_project:" {
