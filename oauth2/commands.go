@@ -177,7 +177,7 @@ func (p *Provider) clientCommand(a app.App) *cobra.Command {
 			}
 
 			for _, uri := range redirects {
-				if err := ValidateRedirectURI(uri); err != nil {
+				if err := server.ValidateRedirectURI(uri); err != nil {
 					return fmt.Errorf("%s: %w", uri, err)
 				}
 			}

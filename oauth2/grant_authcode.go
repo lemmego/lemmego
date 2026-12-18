@@ -60,7 +60,7 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 	case redirectURI == "":
 		return nil, errorf(ErrCodeInvalidRequest,
 			"redirect_uri is required because this client registered more than one")
-	case !matchRedirectURI(client.RedirectURIs, redirectURI):
+	case !s.redirectMatches(client.RedirectURIs, redirectURI):
 		return nil, errorf(ErrCodeInvalidRequest, "redirect_uri does not match a registered URI")
 	}
 

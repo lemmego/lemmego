@@ -197,6 +197,15 @@ authorize and token endpoints treat it as unknown under any other.
 `Server.Prune` — what `oauth:purge` runs — also deletes dynamic clients older
 than `UnusedClientTTL` (24h) that hold no code or token.
 
+## Redirect URIs
+
+Matched by exact string equality, except that a loopback redirect
+(`127.0.0.1`, `[::1]`) may arrive on any port, per RFC 8252 section 7.3.
+`http://localhost` is not loopback by default, as RFC 8252 section 8.3
+recommends; `LoopbackLocalhost` makes it one, for the native and CLI clients
+— MCP clients among them — that register it anyway. The host must then be
+exactly `localhost`: `localhost.evil.test` and `localhost@evil.test` are not.
+
 ## The consent screen
 
 The default is one self-contained HTML document: inline styles, no

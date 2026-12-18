@@ -57,6 +57,16 @@ type Config struct {
 	// way, or shows them in its own interface, can turn it off.
 	ManagementRoutes bool
 
+	// LoopbackLocalhost accepts http://localhost redirect URIs as loopback
+	// ones, including RFC 8252's any-port match at authorization time.
+	//
+	// It is off by default because RFC 8252 section 8.3 says to use the
+	// literal addresses: "localhost" goes through the resolver, and a hosts
+	// file or a DNS answer can point it elsewhere. Many native and CLI
+	// clients register http://localhost regardless — the MCP clients among
+	// them — so a server that has to accept them turns this on.
+	LoopbackLocalhost bool
+
 	// Scopes maps a scope to the description shown on the consent screen. A
 	// scope absent from here is rejected rather than silently dropped, which
 	// is what stops a client believing it has access it was never granted.
@@ -213,6 +223,7 @@ func (cfg *Config) apply(section config.M) error {
 	applyBool(section, "refresh_rotation", &cfg.RefreshRotation)
 	applyBool(section, "skip_consent_for_first_party", &cfg.SkipConsentForFirstParty)
 	applyBool(section, "management_routes", &cfg.ManagementRoutes)
+	applyBool(section, "loopback_localhost", &cfg.LoopbackLocalhost)
 	applyInt(section, "prune_after_hours", &cfg.PruneAfterHours)
 
 	if keys, ok := section["keys"].(config.M); ok {

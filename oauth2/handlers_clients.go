@@ -193,7 +193,7 @@ func (p *Provider) createClient(c app.Context) error {
 
 	var redirects []string
 	if redirect != "" {
-		if err := ValidateRedirectURI(redirect); err != nil {
+		if err := server.ValidateRedirectURI(redirect); err != nil {
 			return p.clientError(c, server, asProtocolError(err).Description)
 		}
 		redirects = []string{redirect}

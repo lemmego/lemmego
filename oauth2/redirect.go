@@ -15,21 +15,32 @@ import (
 //
 // The one exception is RFC 8252 section 7.3 loopback redirection, where a
 // native application cannot know in advance which ephemeral port it will be
-// given. For 127.0.0.1 and [::1] the port is ignored and everything else
-// still has to match exactly.
+// given. For 127.0.0.1 and [::1] — and localhost, when LoopbackLocalhost is
+// set — the port is ignored and everything else still has to match exactly.
 func matchRedirectURI(registered []string, requested string) bool {
+	return matchRedirectURIWith(registered, requested, false)
+}
+
+// matchRedirectURIWith is matchRedirectURI, with "localhost" counted as a
+// loopback host when allowLocalhost is set.
+func matchRedirectURIWith(registered []string, requested string, allowLocalhost bool) bool {
 	for _, candidate := range registered {
 		if candidate == requested {
 			return true
 		}
-		if loopbackMatch(candidate, requested) {
+		if loopbackMatch(candidate, requested, allowLocalhost) {
 			return true
 		}
 	}
 	return false
 }
 
-func loopbackMatch(registered, requested string) bool {
+// redirectMatches is matchRedirectURI under this server's configuration.
+func (s *Server) redirectMatches(registered []string, requested string) bool {
+	return matchRedirectURIWith(registered, requested, s.cfg.LoopbackLocalhost)
+}
+
+func loopbackMatch(registered, requested string, allowLocalhost bool) bool {
 	a, err := url.Parse(registered)
 	if err != nil {
 		return false
@@ -38,7 +49,7 @@ func loopbackMatch(registered, requested string) bool {
 	if err != nil {
 		return false
 	}
-	if !isLoopbackHost(a.Hostname()) || !isLoopbackHost(b.Hostname()) {
+	if !loopbackHost(a, allowLocalhost) || !loopbackHost(b, allowLocalhost) {
 		return false
 	}
 	// Everything but the port must still be identical.
@@ -54,7 +65,8 @@ func loopbackMatch(registered, requested string) bool {
 //
 // "localhost" is deliberately excluded. RFC 8252 section 8.3 says to use the
 // literal addresses, because "localhost" goes through the resolver and can
-// be pointed elsewhere by a hosts file or a DNS answer.
+// be pointed elsewhere by a hosts file or a DNS answer. Config's
+// LoopbackLocalhost admits it, through loopbackHost.
 func isLoopbackHost(host string) bool {
 	if host == "" {
 		return false
@@ -63,11 +75,36 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// loopbackHost reports whether a parsed URI points at the loopback
+// interface: a literal address always, and the name "localhost" when the
+// server is configured to trust it.
+//
+// "localhost" is compared as the whole host, case-insensitively, and only on
+// a URI with no userinfo. localhost.evil.example is another machine, and in
+// http://localhost@evil.example the host is evil.example.
+func loopbackHost(u *url.URL, allowLocalhost bool) bool {
+	if u.User != nil {
+		return false
+	}
+	host := u.Hostname()
+	if isLoopbackHost(host) {
+		return true
+	}
+	return allowLocalhost && strings.EqualFold(host, "localhost")
+}
+
 // ValidateRedirectURI checks whether a URI may be registered.
 //
 // Registration is where a bad redirect target has to be stopped: once it is
 // in the client's list, exact matching will faithfully send tokens to it.
+//
+// It applies the strict default, under which "localhost" is not a loopback
+// host. Server.ValidateRedirectURI applies the server's configuration.
 func ValidateRedirectURI(raw string) error {
+	return validateRedirectURI(raw, false)
+}
+
+func validateRedirectURI(raw string, allowLocalhost bool) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return errorf(ErrCodeInvalidRequest, "the redirect URI is not a valid URI")
@@ -85,7 +122,7 @@ func ValidateRedirectURI(raw string) error {
 		// human and resolves to evil.test.
 		return errorf(ErrCodeInvalidRequest, "the redirect URI must not contain userinfo")
 	}
-	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+	if parsed.Scheme == "http" && !loopbackHost(parsed, allowLocalhost) {
 		return errorf(ErrCodeInvalidRequest,
 			"an http redirect URI is only allowed for loopback addresses; use https")
 	}
@@ -106,7 +143,7 @@ func ValidateRedirectURI(raw string) error {
 // ValidateRedirectURI checks whether a URI may be registered with this
 // server, under its configuration.
 func (s *Server) ValidateRedirectURI(raw string) error {
-	return ValidateRedirectURI(raw)
+	return validateRedirectURI(raw, s.cfg.LoopbackLocalhost)
 }
 
 // isPrivateUseScheme reports whether a scheme is a reverse-domain name, which

@@ -198,11 +198,24 @@ Registration itself refuses a URI carrying a fragment, one with userinfo, a
 relative URI, and plaintext `http` to anything but a loopback address.
 
 {{< callout type="warning" >}}
-`http://localhost:1234/callback` is **not** treated as loopback.
+By default `http://localhost:1234/callback` is **not** treated as loopback.
 `localhost` resolves through the resolver and can be pointed elsewhere by a
 hosts file or a DNS answer; `127.0.0.1` and `[::1]` cannot. RFC 8252 §8.3 says
 to use the literal addresses.
 {{< /callout >}}
+
+Plenty of native and command-line clients register `http://localhost`
+regardless — MCP clients among them. A server that has to accept them sets
+`LoopbackLocalhost`:
+
+```go
+cfg.LoopbackLocalhost = true // or loopback_localhost in the configuration
+```
+
+`http://localhost` is then accepted at registration and matched on any port
+at authorization, exactly like `127.0.0.1`. The name must be `localhost`
+itself: `http://localhost.evil.test`, `http://localhost@evil.test` and
+`https://localhost.evil.test` get none of the loopback allowances.
 
 ## Limiting a client's scopes
 
