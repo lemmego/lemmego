@@ -21,6 +21,7 @@ package apptest
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -65,6 +66,8 @@ type App struct {
 
 type options struct {
 	config          config.M
+	env             map[string]string
+	appOpts         []app.OptFunc // WithSettings and Override, in the order given
 	providers       []app.Provider
 	routes          []app.RouteCallback
 	middlewares     []app.Handler
@@ -98,6 +101,48 @@ type Option func(*options)
 // application reads. So the map passed here is never modified, and two Apps
 // in one test binary, parallel or not, each see only their own settings.
 func WithConfig(c config.M) Option { return func(o *options) { o.config = c } }
+
+// WithEnv overlays values on the environment for this App only, as if they
+// were exported before it started: every module reads them, and the process
+// environment is neither read for these keys nor written — so two Apps in one
+// test binary, parallel or not, each see their own. A key mapped to "" is
+// unset for this App, whatever the machine exports.
+//
+//	a := apptest.New(t, apptest.WithEnv(map[string]string{
+//	    "APP_ENV":     "production",
+//	    "MAIL_MAILER": "log",
+//	}))
+//
+// Several calls merge, a later value winning. Process-wide settings stay
+// process-wide: BCRYPT_ROUNDS, and which .env file was loaded.
+func WithEnv(values map[string]string) Option {
+	return func(o *options) {
+		if o.env == nil {
+			o.env = make(map[string]string, len(values))
+		}
+		for key, value := range values {
+			o.env[key] = value
+		}
+	}
+}
+
+// WithSettings registers the application's typed settings, as main does with
+// app.WithSettings(configs.New): build reads them from this App's
+// environment, and the result is registered as *T.
+func WithSettings[T any](build func(env *config.Env) T) Option {
+	return func(o *options) { o.appOpts = append(o.appOpts, app.WithSettings(build)) }
+}
+
+// Override changes a resolved configuration for this App, after the
+// environment and the provider's Configure hook:
+//
+//	apptest.Override(func(cfg *app.Config) { cfg.URL = "https://acme.test" })
+//
+// An override nothing resolves fails the test at boot, which is how a
+// misspelled type or a missing provider shows up.
+func Override[T any](fn func(*T)) Option {
+	return func(o *options) { o.appOpts = append(o.appOpts, app.WithOverride(fn)) }
+}
 
 // WithProviders registers providers, in order. Pass bootstrap.LoadProviders()
 // to test against the real stack, or a subset to isolate one concern.
@@ -240,7 +285,11 @@ func New(t *testing.T, opts ...Option) *App {
 	// The With* methods mutate the engine and return it as a Bootstrapper, so
 	// the returns are discarded and the AppEngine reference is kept — it is
 	// the wider interface, and the test needs it for App() and Handler().
-	engine := app.Configure()
+	appOpts := append([]app.OptFunc(nil), o.appOpts...)
+	if o.env != nil {
+		appOpts = append(appOpts, app.WithEnv(o.env))
+	}
+	engine := app.Configure(appOpts...)
 	engine.WithConfig(cfg)
 	if len(o.providers) > 0 {
 		engine.WithProviders(o.providers)
@@ -260,6 +309,12 @@ func New(t *testing.T, opts ...Option) *App {
 
 	a.engine = engine
 	if err := engine.Boot(); err != nil {
+		// A configuration with problems is reported as its list, which
+		// already says what is wrong; "boot:" would only be noise.
+		var problems config.Problems
+		if errors.As(err, &problems) {
+			t.Fatalf("apptest: %v", err)
+		}
 		t.Fatalf("apptest: boot: %v", err)
 	}
 	t.Cleanup(func() {
