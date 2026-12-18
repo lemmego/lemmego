@@ -298,10 +298,10 @@ is a row in `oauth_access_tokens`. That row is what makes revocation real: the
 signature proves the token was issued, and the row proves it still counts.
 
 The cost is one RSA verification and one indexed primary-key read per
-authenticated request. `revocation` can be set to `cached` (which reopens a
-revocation window as long as its TTL) or `never` (under which revoking does
-nothing until the token expires), and the configuration comment says so in
-those words.
+authenticated request. `revocation` can be set to `never` (under which
+revoking does nothing until the token expires), and the configuration comment
+says so in those words. `cached` is accepted, but no cache is implemented: it
+currently behaves exactly like `always`.
 
 The `kid` is the **RFC 7638 JWK thumbprint** rather than a name. The same key
 therefore has the same `kid` in every process with no state to keep in sync —
@@ -320,6 +320,23 @@ refresh token revoked without being spent — by `RevokeAuthorization`,
 `RevokeClient` or the family revocation that follows a reuse — answers
 `invalid_grant` with `this refresh token has been revoked` instead, so a
 disconnected client is not reported as a thief.
+
+`reuse_grace_period` (`Config.ReuseGracePeriod`, default `0s`, which keeps
+the behaviour above exactly) forgives a client that refreshes from two
+workers at once, or crashes before saving what a refresh returned (RFC 9700
+section 4.14.2). A spent token presented again no later than that after its
+rotation is answered with a new pair instead of revoking anything, provided
+it is the **immediate predecessor** of the family's live refresh token: its
+successor must be unrevoked, unrotated and unexpired, and the rotation —
+the successor's `created_at` — within the period. Only hashes are stored, so
+the successor itself cannot be handed back; it is rotated, atomically, to a
+new refresh token returned with a new access token, which leaves the family
+exactly one live refresh token. Scopes are the successor's, narrowable as on
+any refresh. A token two rotations back, one whose family was revoked, or one
+presented after the period is handled as reuse, as without a grace period. If
+a third refresh in the same burst moves the successor on first, that caller
+gets `the refresh token is invalid or has expired` and the family is left
+alone.
 
 Each access token records when it was last used. `Verify`, `VerifyFor` — and
 so `Protect` — set `AccessToken.LastUsedAt` on the row they have just read,

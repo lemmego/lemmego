@@ -49,14 +49,16 @@ func init() {
 		// server cannot tell which.
 		"refresh_rotation": config.MustEnv("OAUTH_REFRESH_ROTATION", true),
 
-		// How long a rotated refresh token still works, for clients that
-		// crash between receiving one and storing it. Any non-zero value
-		// measurably weakens reuse detection.
+		// How long after its rotation a refresh token presented again is
+		// answered with a new pair rather than taken for theft — for a client
+		// that refreshes from two workers at once, or crashes before saving
+		// what a refresh returned. Only the token just before the live one
+		// qualifies. Any non-zero value measurably weakens reuse detection.
 		"reuse_grace_period": config.MustEnv("OAUTH_REUSE_GRACE_PERIOD", "0s"),
 
 		// Whether each request checks the token's revocation row.
 		//   always — correct, one indexed read per request
-		//   cached — reopens a revocation window as long as the cache TTL
+		//   cached — accepted, but currently behaves exactly like always
 		//   never  — a revoked token works until it expires
 		"revocation": config.MustEnv("OAUTH_REVOCATION", "always"),
 

@@ -13,6 +13,9 @@ import (
 // an over-reaction: one of the two holders is an attacker, the server cannot
 // tell which, so both are made to authenticate again. RFC 6819 section
 // 5.2.2.3.
+//
+// With a ReuseGracePeriod, a spent token presented again within that long of
+// its rotation is answered instead — see refreshWithinGrace.
 func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (*TokenResponse, error) {
 	if !client.AllowsGrant(GrantRefreshToken) {
 		return nil, errorf(ErrCodeUnauthorizedClient,
@@ -91,6 +94,11 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 	old, err := s.store.RotateRefresh(ctx, presentedID, issued, s.now())
 	switch {
 	case errors.Is(err, ErrRefreshReused):
+		if old != nil && old.RotatedTo != "" && s.cfg.ReuseGracePeriod > 0 {
+			if response, handled, err := s.refreshWithinGrace(ctx, client, params, old); handled {
+				return response, err
+			}
+		}
 		if err := s.store.RevokeFamily(ctx, stored.FamilyID, s.now()); err != nil {
 			return nil, errorf(ErrCodeServerError, "could not revoke the token family").WithCause(err)
 		}
@@ -114,6 +122,81 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 		return nil, errorf(ErrCodeServerError, "could not rotate the refresh token").WithCause(err)
 	}
 	return response, nil
+}
+
+// refreshWithinGrace answers a rotated refresh token presented again within
+// ReuseGracePeriod of its rotation — a client that refreshed from two workers
+// at once, or crashed before saving what the first refresh returned — instead
+// of treating it as theft (RFC 9700 section 4.14.2).
+//
+// Only the immediate predecessor of the family's live refresh token is
+// honoured: the token presented must have been rotated to a successor that
+// is itself unrevoked, unrotated and unexpired, and that rotation — the
+// successor's CreatedAt — must be no older than the grace period. A token two
+// rotations back, or one whose family has been revoked, gets no grace and is
+// handled as reuse.
+//
+// Only hashes are stored, so the successor's plaintext cannot be handed back.
+// The successor is rotated instead, atomically, to a new refresh token issued
+// with a new access token: the caller receives the new pair, and the family
+// still has exactly one live refresh token. The successor's holder, if it
+// presents it within the grace period, is answered the same way.
+//
+// handled is false when no grace applies and the caller should treat the
+// token as reused.
+func (s *Server) refreshWithinGrace(ctx Context, client *Client, params url.Values, old *RefreshToken) (*TokenResponse, bool, error) {
+	successor, err := s.store.RefreshToken(ctx, old.RotatedTo)
+	if err != nil {
+		return nil, false, nil
+	}
+	now := s.now()
+	if successor.Revoked || successor.RotatedTo != "" || !successor.ExpiresAt.After(now) ||
+		successor.FamilyID != old.FamilyID || !constantTimeEqual(successor.ClientID, client.ID) ||
+		now.Sub(successor.CreatedAt) > s.cfg.ReuseGracePeriod {
+		return nil, false, nil
+	}
+
+	// What the grant holds now is the successor's, which a refresh may
+	// already have narrowed; the presented token cannot widen it back.
+	scopes := successor.Scopes
+	if requested := ParseScopes(params.Get("scope")); len(requested) > 0 {
+		if !requested.Subset(successor.Scopes) {
+			return nil, true, errorf(ErrCodeInvalidScope,
+				"a refreshed token cannot be granted scopes the original was not")
+		}
+		scopes = requested
+	}
+	audience := successor.Audience
+	if audience == "" {
+		audience = s.defaultAudience(ctx)
+	}
+
+	issued, response, err := s.issuePair(ctx, issueParams{
+		UserID:      successor.UserID,
+		ClientID:    client.ID,
+		Scopes:      scopes,
+		FamilyID:    successor.FamilyID,
+		Audience:    audience,
+		AccessTTL:   s.cfg.AccessTokenTTL,
+		RefreshTTL:  s.cfg.RefreshTokenTTL,
+		WithRefresh: true,
+	})
+	if err != nil {
+		return nil, true, errorf(ErrCodeServerError, "could not issue a token").WithCause(err)
+	}
+
+	_, err = s.store.RotateRefresh(ctx, successor.ID, issued, now)
+	switch {
+	case err == nil:
+		return response, true, nil
+	case errors.Is(err, ErrRefreshReused), errors.Is(err, ErrExpired), errors.Is(err, ErrNotFound):
+		// The successor moved on between the read and the rotation: another
+		// refresh in the same burst won. This caller is refused, but nothing
+		// suggests theft, so the family is left alone.
+		return nil, true, errInvalidRefresh
+	default:
+		return nil, true, errorf(ErrCodeServerError, "could not rotate the refresh token").WithCause(err)
+	}
 }
 
 // errInvalidRefresh is one message for every way a refresh token can be

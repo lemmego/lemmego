@@ -18,8 +18,9 @@ const (
 	// takes effect immediately.
 	RevocationAlways RevocationMode = "always"
 
-	// RevocationCached remembers that a token was live for a short while.
-	// It reopens a revocation window exactly as long as that TTL.
+	// RevocationCached is meant to remember that a token was live for a
+	// short while. No cache is implemented yet: it currently behaves exactly
+	// like RevocationAlways, reading the row on every request.
 	RevocationCached RevocationMode = "cached"
 
 	// RevocationNever trusts the signature alone. Revoking a token then does
@@ -43,8 +44,14 @@ type Config struct {
 	DeviceCodeTTL    time.Duration
 	PersonalTokenTTL time.Duration
 
-	RequirePKCE      bool
-	RefreshRotation  bool
+	RequirePKCE     bool
+	RefreshRotation bool
+
+	// ReuseGracePeriod is how long after its rotation a refresh token
+	// presented again is answered with a new pair instead of revoking its
+	// family as reuse. Zero, the default, allows no grace. Only the immediate
+	// predecessor of the family's live refresh token qualifies; see
+	// RefreshTokens.
 	ReuseGracePeriod time.Duration
 	Revocation       RevocationMode
 
