@@ -10,15 +10,17 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/logger"
 )
 
 func logToolServer(t *testing.T, dir string) *Server {
 	t.Helper()
-	return New(app.Configure(app.WithConfig(config.M{
-		"log": config.M{"dir": dir},
-	})))
+	// The configure phase alone: the logger provider resolves its
+	// *logger.Config, LOG_FILE in dir, and opens nothing.
+	a := app.Configure(app.WithEnv(map[string]string{"LOG_FILE": filepath.Join(dir, "app.log")}))
+	a.WithProviders([]app.Provider{&logger.Provider{}})
+	app.Configs(a)
+	return New(a)
 }
 
 // The directory comes from the *logger.Config the logger provider resolved:

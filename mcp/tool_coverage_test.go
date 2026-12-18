@@ -10,23 +10,29 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"lemmego.org/app"
-	"lemmego.org/config"
+	"lemmego.org/cache"
+	_ "lemmego.org/cache/store/memory"
 	"lemmego.org/db"
+	sessionprovider "lemmego.org/providers/session"
+	"lemmego.org/tasker/queue"
 )
 
 func TestConfigToolReturnsOneRedactedValueAndTheTree(t *testing.T) {
-	application := app.Configure(app.WithConfig(config.M{
-		"app": config.M{"env": "test", "key": "base64:private"},
-		"sql": config.M{"default": "postgres"},
-	}))
+	application := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test", "APP_KEY": "base64:private"}))
 	server := New(application)
 
-	_, single, err := server.config(context.Background(), nil, configInput{Key: " app.key "})
+	_, single, err := server.config(context.Background(), nil, configInput{Key: " app.Config.Key "})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if single.Key != "app.key" || single.Value != Redacted {
+	if single.Key != "app.Config.Key" || single.Value != Redacted {
 		t.Fatalf("single config = %#v", single)
+	}
+	if _, env, _ := server.config(context.Background(), nil, configInput{Key: "app.config.env"}); env.Value != "test" {
+		t.Fatalf("a field matched without regard to case = %#v", env)
+	}
+	if missing, out, _ := server.config(context.Background(), nil, configInput{Key: "nope.Config"}); out.Value != nil || !strings.Contains(toolText(missing), "not a resolved configuration") {
+		t.Fatalf("an unknown key = %#v, %q", out, toolText(missing))
 	}
 
 	result, tree, err := server.config(context.Background(), nil, configInput{})
@@ -36,22 +42,23 @@ func TestConfigToolReturnsOneRedactedValueAndTheTree(t *testing.T) {
 	if !strings.Contains(toolText(result), "configuration (secrets withheld)") {
 		t.Fatalf("tree text = %q", toolText(result))
 	}
-	appTree := tree.Value.(map[string]any)["app"].(map[string]any)
-	if appTree["key"] != Redacted || appTree["env"] != "test" {
+	appTree := tree.Value.(map[string]any)["app.Config"].(map[string]any)
+	if appTree["Key"] != Redacted || appTree["Env"] != "test" {
 		t.Fatalf("redacted app config = %#v", appTree)
+	}
+	if strings.Contains(toolText(result), "base64:private") {
+		t.Fatal("the tree's text prints APP_KEY")
 	}
 }
 
 func TestAbsoluteURLRequiresBaseAndNormalizesPath(t *testing.T) {
-	noBase := New(app.Configure())
+	noBase := New(app.Configure(app.WithAppConfig(func(cfg *app.Config, _ *app.ConfigContext) { cfg.URL = "" })))
 	missing, _, err := noBase.absoluteURL(context.Background(), nil, absoluteURLInput{Path: "/login"})
 	if err != nil || missing == nil || !missing.IsError {
 		t.Fatalf("missing base result = %#v, err = %v", missing, err)
 	}
 
-	withBase := New(app.Configure(app.WithConfig(config.M{
-		"app": config.M{"url": "https://example.test/"},
-	})))
+	withBase := New(app.Configure(app.WithEnv(map[string]string{"APP_URL": "https://example.test/"})))
 	_, out, err := withBase.absoluteURL(context.Background(), nil, absoluteURLInput{Path: "login"})
 	if err != nil {
 		t.Fatal(err)
@@ -120,11 +127,9 @@ func TestSchemaQueriesCoverSupportedDialects(t *testing.T) {
 }
 
 func TestAppInfoAndDatabaseToolsReportUnregisteredDatabase(t *testing.T) {
-	application := app.Configure(app.WithConfig(config.M{
-		"app":     config.M{"env": "test"},
-		"session": config.M{"driver": "file"},
-		"cache":   config.M{"driver": "memory"},
-	}))
+	application := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test", "SESSION_DRIVER": "file", "CACHE_DRIVER": "memory", "TASKER_DRIVER": "redis"}))
+	application.WithProviders([]app.Provider{&sessionprovider.Provider{}, &cache.Provider{}, &queue.Provider{}})
+	app.Configs(application)
 	server := New(application)
 
 	result, info, err := server.appInfo(context.Background(), nil, emptyInput{})
@@ -133,6 +138,9 @@ func TestAppInfoAndDatabaseToolsReportUnregisteredDatabase(t *testing.T) {
 	}
 	if info.GoVersion == "" || info.Platform == "" || info.Environment != "test" || info.Production {
 		t.Fatalf("app info = %#v", info)
+	}
+	if info.Drivers["session"] != "file" || info.Drivers["cache"] != "memory" || info.Drivers["tasker"] != "redis" {
+		t.Fatalf("drivers = %#v, want them from the resolved configurations", info.Drivers)
 	}
 	if !strings.Contains(toolText(result), "environment: test") {
 		t.Fatalf("app info text = %q", toolText(result))

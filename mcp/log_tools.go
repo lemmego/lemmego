@@ -134,9 +134,6 @@ func (s *Server) resolveLogFile(requested string) (string, error) {
 		dir = filepath.Dir(cfg.Path)
 	}
 	if dir == "" {
-		dir = asString(s.app.Config().Get("log.dir"))
-	}
-	if dir == "" {
 		dir = defaultLogDir
 	}
 

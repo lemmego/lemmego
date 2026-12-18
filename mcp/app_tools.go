@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/session"
 )
 
 type emptyInput struct{}
@@ -37,20 +39,21 @@ func (s *Server) addAppInfo(server *sdk.Server) {
 }
 
 func (s *Server) appInfo(_ context.Context, _ *sdk.CallToolRequest, _ emptyInput) (*sdk.CallToolResult, appInfoOutput, error) {
-	cfg := s.app.Config()
-
 	out := appInfoOutput{
 		GoVersion:   runtime.Version(),
-		Environment: asString(cfg.Get("app.env")),
+		Environment: s.app.AppConfig().Env,
 		Production:  s.app.InProduction(),
 		Platform:    runtime.GOOS + "/" + runtime.GOARCH,
-		Drivers: map[string]string{
-			"session": asString(cfg.Get("session.driver")),
-			"cache":   asString(cfg.Get("cache.driver")),
-			"tasker":  asString(cfg.Get("tasker.driver")),
-		},
-		Modules: lemmegoModules(),
+		Drivers:     map[string]string{},
+		Modules:     lemmegoModules(),
 	}
+	// From the resolved configurations, so a driver is reported only for a
+	// module this application actually registered.
+	if cfg, ok := app.Lookup[*session.Config](s.app); ok && cfg != nil {
+		out.Drivers["session"] = cfg.Driver
+	}
+	out.Drivers["cache"] = driverOf(s.app, "lemmego.org/cache")
+	out.Drivers["tasker"] = driverOf(s.app, "lemmego.org/tasker/queue")
 	// The dialect from the live connection rather than from configuration:
 	// configuration says what was asked for, the connection says what answered.
 	if conn, ok := db.Resolve(s.app); ok && conn != nil {
@@ -108,7 +111,7 @@ func lemmegoModules() map[string]string {
 // --- config -----------------------------------------------------------------
 
 type configInput struct {
-	Key string `json:"key,omitempty" jsonschema:"a dot-separated key such as session.driver; omit for the whole tree"`
+	Key string `json:"key,omitempty" jsonschema:"a configuration's name and then its fields, dot-separated, such as session.Config.Driver or app.Config.URL; omit for every configuration"`
 }
 
 type configOutput struct {
@@ -119,26 +122,34 @@ type configOutput struct {
 func (s *Server) addConfig(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "config",
-		Description: "Read this application's resolved configuration, with secrets withheld. " +
-			"Pass a dot-separated key for one value, or omit it for the whole tree. " +
-			"Values are post-resolution, so this is what the application actually believes, " +
-			"not what .env says.",
+		Description: "Read this application's resolved configuration, with secrets withheld: " +
+			"app.Config, the application's settings and every module's typed configuration " +
+			"(cache.Config, session.Config, db.Config…). Pass a configuration's name and field " +
+			"path, such as session.Config.Cookie.Name, for one value, or omit it for all of them. " +
+			"Values are post-resolution — defaults, .env, Configure hooks and overrides applied — " +
+			"so this is what the application actually believes, not what .env says.",
 	}, s.config)
 }
 
 func (s *Server) config(_ context.Context, _ *sdk.CallToolRequest, in configInput) (*sdk.CallToolResult, configOutput, error) {
-	cfg := s.app.Config()
+	all := configTree(s.app)
 
 	if key := strings.TrimSpace(in.Key); key != "" {
-		value := RedactValue(key, cfg.Get(key))
-		if nested, ok := value.(map[string]any); ok {
-			value = RedactMap(nested)
+		value, ok := lookupConfig(all, key)
+		if !ok {
+			return text(fmt.Sprintf("%s is not a resolved configuration or field; omit the key to list them", key)),
+				configOutput{Key: key}, nil
 		}
 		out := configOutput{Key: key, Value: value}
+		if nested, ok := value.(map[string]any); ok {
+			var b strings.Builder
+			fmt.Fprintf(&b, "%s:\n", key)
+			writeTree(&b, nested, 1)
+			return text(b.String()), out, nil
+		}
 		return text(fmt.Sprintf("%s = %v", key, value)), out, nil
 	}
 
-	all := RedactMap(cfg.GetAll())
 	out := configOutput{Value: all}
 
 	var b strings.Builder
@@ -181,9 +192,9 @@ func (s *Server) addAbsoluteURL(server *sdk.Server) {
 }
 
 func (s *Server) absoluteURL(_ context.Context, _ *sdk.CallToolRequest, in absoluteURLInput) (*sdk.CallToolResult, absoluteURLOutput, error) {
-	base := strings.TrimRight(asString(s.app.Config().Get("app.url")), "/")
+	base := strings.TrimRight(s.app.AppConfig().URL, "/")
 	if base == "" {
-		return failure("app.url is not configured, so there is no base to build on"), absoluteURLOutput{}, nil
+		return failure("APP_URL is not configured, so there is no base to build on"), absoluteURLOutput{}, nil
 	}
 	path := in.Path
 	if path != "" && !strings.HasPrefix(path, "/") {

@@ -8,7 +8,6 @@ import (
 
 	_ "github.com/glebarez/go-sqlite"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 )
 
@@ -17,6 +16,14 @@ type coverageSQLConnection struct{ pool *sql.DB }
 func (c coverageSQLConnection) SQLDB() *sql.DB    { return c.pool }
 func (coverageSQLConnection) Dialect() db.Dialect { return db.SQLite }
 func (coverageSQLConnection) Name() string        { return "sqlite" }
+
+// dbConfigLoader resolves *db.Config from DB_* as a connector does, and
+// registers the connection it wraps.
+type dbConfigLoader struct{ app.ProviderFunc }
+
+func (dbConfigLoader) LoadConfig(c *app.ConfigContext) {
+	app.ResolveConfig(c, "db", db.ConfigFromEnv, nil)
+}
 
 func newMCPDatabaseServer(t *testing.T, maxRows int) *Server {
 	t.Helper()
@@ -28,14 +35,11 @@ func newMCPDatabaseServer(t *testing.T, maxRows int) *Server {
 	pool.SetMaxOpenConns(1)
 
 	engine := app.Configure(
-		app.WithConfig(config.M{"sql": config.M{
-			"default":     "sqlite",
-			"connections": config.M{"sqlite": config.M{"dsn": "file:local.db?password=super-secret"}},
-		}}),
-		app.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error {
+		app.WithEnv(map[string]string{"DB_CONNECTION": "sqlite", "DB_URL": "file:local.db?password=super-secret"}),
+		app.WithProviders([]app.Provider{dbConfigLoader{app.ProviderFunc(func(p *app.ProviderContext) error {
 			_, err := db.Register(p, coverageSQLConnection{pool: pool})
 			return err
-		})}),
+		})}}),
 	)
 	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
@@ -62,7 +66,8 @@ func TestDatabaseConnectionSchemaQueryAndMigrationToolsAgainstSQLite(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !connection.Registered || connection.Dialect != string(db.SQLite) || strings.Contains(connection.DSN, "super-secret") {
+	if !connection.Registered || connection.Dialect != string(db.SQLite) || connection.Default != "sqlite" ||
+		!strings.Contains(connection.DSN, "local.db") || strings.Contains(connection.DSN, "super-secret") {
 		t.Fatalf("connection output exposed or omitted connection details: %#v", connection)
 	}
 

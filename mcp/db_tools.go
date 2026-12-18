@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"lemmego.org/app"
 	"lemmego.org/db"
 )
 
@@ -79,8 +80,10 @@ func (s *Server) addDatabaseConnections(server *sdk.Server) {
 }
 
 func (s *Server) databaseConnections(_ context.Context, _ *sdk.CallToolRequest, _ emptyInput) (*sdk.CallToolResult, dbConnectionsOutput, error) {
-	cfg := s.app.Config()
-	out := dbConnectionsOutput{Default: asString(cfg.Get("sql.default"))}
+	out := dbConnectionsOutput{}
+	if cfg, ok := app.Lookup[*db.Config](s.app); ok && cfg != nil {
+		out.Default = cfg.Default
+	}
 
 	conn, ok := db.Resolve(s.app)
 	if !ok || conn == nil {
@@ -90,7 +93,11 @@ func (s *Server) databaseConnections(_ context.Context, _ *sdk.CallToolRequest, 
 	out.Registered = true
 	out.Name = conn.Name()
 	out.Dialect = string(conn.Dialect())
-	out.DSN = RedactDSN(asString(cfg.Get(fmt.Sprintf("sql.connections.%s.dsn", conn.Name()))))
+	if configured, _, err := db.ConnectionFor(s.app, conn.Name()); err == nil {
+		if dsn, err := configured.DSN(); err == nil {
+			out.DSN = RedactDSN(dsn)
+		}
+	}
 	if pool := conn.SQLDB(); pool != nil {
 		stats := pool.Stats()
 		out.OpenConns = stats.OpenConnections
