@@ -55,7 +55,7 @@ func TestSetupVitesPreambleFindsADevServerStartedAfterBoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := setupVite(gi, &ViteConfig{HotFile: hot, BuildManifest: filepath.Join(dir, "manifest.json"), BuildDir: "/build/"}); err != nil {
+	if err := setupVite(gi, &ViteConfig{HotFile: hot, BuildManifest: filepath.Join(dir, "manifest.json"), BuildDir: "/build/"}, func(p string) string { return p }); err != nil {
 		t.Fatal(err)
 	}
 	// Vite starts now, after the application booted.

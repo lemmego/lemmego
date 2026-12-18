@@ -3,6 +3,7 @@ package fs
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 
 	"lemmego.org/app"
@@ -58,6 +59,27 @@ type Provider struct {
 // and refuses a PublicDisk that names no configured disk.
 func (fss *Provider) LoadConfig(c *app.ConfigContext) {
 	cfg := app.ResolveConfig(c, "fs", fs.ConfigFromEnv, fss.Configure)
+	// A local disk's directory is the project's, so it is resolved against
+	// the application's root, as every other project-relative path is.
+	for name, disk := range cfg.Disks {
+		if disk.Driver != fsys.DRIVER_LOCAL {
+			continue
+		}
+		settings := maps.Clone(disk.Settings)
+		if settings == nil {
+			settings = fsys.Settings{}
+		}
+		if settings["path"] == "" {
+			settings["path"] = "./storage"
+		}
+		for _, key := range []string{"path", "root"} {
+			if settings[key] != "" {
+				settings[key] = c.App().Path(settings[key])
+			}
+		}
+		disk.Settings = settings
+		cfg.Disks[name] = disk
+	}
 	if fss.PublicDisk != "" {
 		if _, ok := cfg.Disks[fss.PublicDisk]; !ok {
 			c.Problem("fs", fmt.Errorf("fs.Provider.PublicDisk names %q, which is not a configured disk", fss.PublicDisk))

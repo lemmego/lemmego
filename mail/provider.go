@@ -56,9 +56,10 @@ type Provider struct {
 // name, and outside production the log transport writes bodies.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
 	appCfg := c.App()
-	app.ResolveConfig(c, "mail", func(env *config.Env) Config {
+	cfg := app.ResolveConfig(c, "mail", func(env *config.Env) Config {
 		return readEnv(env, defaultsFor(appCfg.Name, appCfg.InProduction()))
 	}, p.Configure)
+	cfg.Templates = appCfg.Path(cfg.Templates)
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {

@@ -115,19 +115,19 @@ func TestAHotFileIsRefusedInProduction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := guardHotFile(true); err == nil {
+	if err := guardHotFile(true, ViteHotPath); err == nil {
 		t.Error("a hot file was allowed in production")
 	}
 	// Development is where a hot file belongs, so it must not be refused
 	// there.
-	if err := guardHotFile(false); err != nil {
+	if err := guardHotFile(false, ViteHotPath); err != nil {
 		t.Errorf("a hot file was refused outside production: %v", err)
 	}
 }
 
 func TestNoHotFileIsFine(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := guardHotFile(true); err != nil {
+	if err := guardHotFile(true, ViteHotPath); err != nil {
 		t.Errorf("production boot was refused with no hot file: %v", err)
 	}
 }

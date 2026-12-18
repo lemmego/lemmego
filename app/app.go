@@ -528,8 +528,11 @@ func (a *application) registerRoutes() {
 		})
 	}
 
-	a.router.mux.Handle("GET /static/", staticFiles("/static/", "static"))
-	a.router.mux.Handle("GET /public/", staticFiles("/public/", "public"))
+	// Under the application's root, which is the working directory unless
+	// something (apptest) says otherwise.
+	appCfg := a.Config()
+	a.router.mux.Handle("GET /static/", staticFiles("/static/", appCfg.Path("static")))
+	a.router.mux.Handle("GET /public/", staticFiles("/public/", appCfg.Path("public")))
 
 	// The built frontend bundle, which nothing served.
 	//
@@ -547,7 +550,7 @@ func (a *application) registerRoutes() {
 	//
 	// Harmless for a project with no frontend build: the directory is absent
 	// and the handler answers 404, exactly as the catch-all did.
-	a.router.mux.Handle("GET /build/", staticFiles("/build/", "public/build"))
+	a.router.mux.Handle("GET /build/", staticFiles("/build/", appCfg.Path("public/build")))
 
 	// The icons a browser asks for at the site's root without being told:
 	// /favicon.ico above all, which Brave and Safari fall back to when a page
@@ -555,7 +558,7 @@ func (a *application) registerRoutes() {
 	// tab was blank in those browsers. An app's own route for one wins.
 	for _, name := range rootIconFiles {
 		if !a.router.HasRoute("GET", "/"+name) {
-			a.router.mux.Handle("GET /"+name, staticFiles("/", "public"))
+			a.router.mux.Handle("GET /"+name, staticFiles("/", appCfg.Path("public")))
 		}
 	}
 

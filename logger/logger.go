@@ -212,13 +212,14 @@ type Provider struct {
 // under a test is whatever .env says.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
 	appCfg := c.App()
-	app.ResolveConfig(c, "logger", func(env *config.Env) Config {
+	cfg := app.ResolveConfig(c, "logger", func(env *config.Env) Config {
 		cfg := readEnv(env, Defaults(appCfg.InProduction(), appCfg.Debug, c.Console()))
 		if runningUnderTest() {
 			cfg.Channel = log.ChannelNull
 		}
 		return cfg
 	}, p.Configure)
+	cfg.Path = appCfg.Path(cfg.Path)
 }
 
 // Provide builds the logger and installs it.

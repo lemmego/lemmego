@@ -117,6 +117,7 @@ type Provider struct {
 // phase.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
 	p.cfg = app.ResolveConfig(c, "i18n", ConfigFromEnv, p.Configure)
+	p.cfg.Path = c.App().Path(p.cfg.Path)
 }
 
 // config is the resolved configuration, or the defaults for a provider used

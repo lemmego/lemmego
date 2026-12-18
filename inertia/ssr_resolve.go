@@ -69,6 +69,10 @@ type ssrRedirector struct {
 	// renderer and a discovered one must not override a chosen one.
 	pinned bool
 
+	// hotFile is the Vite hot file consulted for the renderer's address,
+	// resolved against the application's root. Empty means ViteHotPath.
+	hotFile string
+
 	mu       sync.Mutex
 	resolved string
 	at       time.Time
@@ -304,7 +308,11 @@ func (s *ssrRedirector) current() string {
 	if s.resolved != "" && time.Since(s.at) < ssrResolveTTL {
 		return s.resolved
 	}
-	s.resolved = detectSSRURL()
+	hot := s.hotFile
+	if hot == "" {
+		hot = ViteHotPath
+	}
+	s.resolved = detectSSRURL(hot)
 	s.at = time.Now()
 	return s.resolved
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,7 +88,29 @@ type Setup struct {
 	// renderer produces documents. Empty means a shallow probe. See
 	// CheckSSR.
 	SSRProbeComponent string
+	// Root is the directory the Vite hot file, the build manifest and the
+	// version file are resolved against when their paths are relative. Empty
+	// means the working directory. The provider sets it to the application's
+	// app.Config.Root.
+	Root string
 }
+
+// path resolves a project-relative path against Root.
+func (s *Setup) path(p string) string {
+	if s == nil || s.Root == "" || p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(s.Root, p)
+}
+
+type withRoot string
+
+func (r withRoot) Apply(c *Setup) { c.Root = string(r) }
+
+// WithRoot resolves the hot file, the build manifest and the version file
+// against dir rather than the working directory. The provider passes the
+// application's app.Config.Root.
+func WithRoot(dir string) Option { return withRoot(dir) }
 
 // ---------------------------------------------------------------------------
 // Option interface + concrete option types
@@ -312,7 +335,8 @@ type Provider struct {
 // phase, with the defaults for its APP_ENV.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
 	appEnv := c.App().Env
-	app.ResolveConfig(c, "inertia", func(env *config.Env) Config { return configFromEnv(env, appEnv) }, p.Configure)
+	cfg := app.ResolveConfig(c, "inertia", func(env *config.Env) Config { return configFromEnv(env, appEnv) }, p.Configure)
+	cfg.RootTemplate = c.App().Path(cfg.RootTemplate)
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
@@ -324,12 +348,14 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// Before anything reads the hot file. A production process that finds one
 	// points both its assets and its renderer at a dev server that is not
 	// running, and says nothing about it.
-	if err := guardHotFile(a.InProduction()); err != nil {
+	appCfg := a.Config()
+	if err := guardHotFile(a.InProduction(), appCfg.Path(ViteHotPath)); err != nil {
 		return err
 	}
 
-	opts := make([]Option, 0, len(p.Options)+4)
+	opts := make([]Option, 0, len(p.Options)+5)
 	opts = append(opts,
+		WithRoot(appCfg.Root),
 		WithVersionFromFile(InertiaManifestPath),
 		WithFlashProvider(defaultFlashProvider(a)),
 	)
@@ -623,15 +649,16 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 	// silently ignored.
 	pinnedSSRURL := cfg.SSRURL != ""
 
+	hotFile := cfg.path(ViteHotPath)
 	if cfg.SSREnabled && cfg.SSRURL == "" {
-		cfg.SSRURL = detectSSRURL()
+		cfg.SSRURL = detectSSRURL(hotFile)
 	}
 
 	if cfg.Version != "" {
 		gOpts = append(gOpts, gonertia.WithVersion(cfg.Version))
 	}
 	if cfg.VersionFromFile != "" {
-		gOpts = append(gOpts, gonertia.WithVersionFromFile(cfg.VersionFromFile))
+		gOpts = append(gOpts, gonertia.WithVersionFromFile(cfg.path(cfg.VersionFromFile)))
 	}
 	if cfg.VersionFS != nil && cfg.VersionFSPath != "" {
 		rootFS := cfg.VersionFS.(fs.FS)
@@ -651,7 +678,7 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 		// The copy is so the caller's own client is not mutated; it may be
 		// shared with something else.
 		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(
-			ssrClient(cfg.SSRHTTPClient.(*http.Client), cfg.SSRTimeout, pinnedSSRURL),
+			ssrClient(cfg.SSRHTTPClient.(*http.Client), cfg.SSRTimeout, pinnedSSRURL, hotFile),
 		))
 	} else if cfg.SSRURL != "" {
 		// gonertia defaults to a bare &http.Client{}, which has no timeout.
@@ -673,7 +700,7 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 		// every page under `lemmego dev`, because air starts before vite has
 		// published ./public/hot and the address was then fixed for the
 		// process.
-		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(ssrClient(nil, cfg.SSRTimeout, pinnedSSRURL)))
+		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(ssrClient(nil, cfg.SSRTimeout, pinnedSSRURL, hotFile)))
 	}
 	if cfg.ContainerID != "" && cfg.ContainerID != "app" {
 		gOpts = append(gOpts, gonertia.WithContainerID(cfg.ContainerID))
@@ -713,11 +740,11 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 
 	// Vite integration
 	if cfg.ViteEnabled {
-		if err := setupVite(gi, cfg.ViteCfg); err != nil {
+		if err := setupVite(gi, cfg.ViteCfg, cfg.path); err != nil {
 			return nil, err
 		}
 	} else {
-		setupLegacyVite(gi)
+		setupLegacyVite(gi, cfg.path)
 	}
 
 	var env string
@@ -735,19 +762,26 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 // Vite setup
 // ---------------------------------------------------------------------------
 
-func setupVite(gi *gonertia.Inertia, cfg *ViteConfig) error {
-	if cfg == nil {
+func setupVite(gi *gonertia.Inertia, vc *ViteConfig, at func(string) string) error {
+	if vc == nil {
 		return errors.New("vite setup: nil configuration")
 	}
+	// The files are the project's, so a relative path is the application
+	// root's rather than the working directory's.
+	resolved := *vc
+	resolved.HotFile = at(vc.HotFile)
+	resolved.BuildManifest = at(vc.BuildManifest)
+	resolved.FallbackManifest = at(vc.FallbackManifest)
+	cfg := &resolved
 
 	// Available on the configured path too, so a template written against it
 	// works however Vite was set up.
 	hot, manifest, build := cfg.HotFile, cfg.BuildManifest, cfg.BuildDir
 	if hot == "" {
-		hot = ViteHotPath
+		hot = at(ViteHotPath)
 	}
 	if manifest == "" {
-		manifest = InertiaManifestPath
+		manifest = at(InertiaManifestPath)
 	}
 	if build == "" {
 		build = InertiaBuildPath
@@ -779,18 +813,19 @@ func setupVite(gi *gonertia.Inertia, cfg *ViteConfig) error {
 	return nil
 }
 
-func setupLegacyVite(gi *gonertia.Inertia) {
+func setupLegacyVite(gi *gonertia.Inertia, at func(string) string) {
+	hot, manifest := at(ViteHotPath), at(InertiaManifestPath)
 	// viteTags emits the whole tag for an entry rather than just its URL, so a
 	// template does not have to know that a stylesheet is loaded differently
 	// in development than from a build.
-	gi.ShareTemplateFunc("viteTags", viteTags(ViteHotPath, InertiaManifestPath, InertiaBuildPath))
-	gi.ShareTemplateFunc("vitePreload", vitePreload(ViteHotPath, InertiaManifestPath, InertiaBuildPath))
-	gi.ShareTemplateFunc("viteReactRefresh", viteReactRefresh(ViteHotPath))
+	gi.ShareTemplateFunc("viteTags", viteTags(hot, manifest, InertiaBuildPath))
+	gi.ShareTemplateFunc("vitePreload", vitePreload(hot, manifest, InertiaBuildPath))
+	gi.ShareTemplateFunc("viteReactRefresh", viteReactRefresh(hot))
 
-	_, err := os.Stat(ViteHotPath)
+	_, err := os.Stat(hot)
 	if err == nil {
 		gi.ShareTemplateFunc("vite", func(entry string) (string, error) {
-			url := readViteHotURL(ViteHotPath)
+			url := readViteHotURL(hot)
 			if url == "" {
 				url = probeVitePort(5173)
 			}
@@ -800,7 +835,7 @@ func setupLegacyVite(gi *gonertia.Inertia) {
 			return url + entry, nil
 		})
 	} else {
-		gi.ShareTemplateFunc("vite", Vite(InertiaManifestPath, InertiaBuildPath))
+		gi.ShareTemplateFunc("vite", Vite(manifest, InertiaBuildPath))
 	}
 }
 
@@ -862,8 +897,8 @@ func readViteHotURL(hotPath string) string {
 // In development (when Vite hot file exists), it returns the Vite dev server URL
 // with the Inertia SSR path. In production, it returns the default standalone SSR
 // server URL.
-func detectSSRURL() string {
-	hotContent, err := os.ReadFile(ViteHotPath)
+func detectSSRURL(hotFile string) string {
+	hotContent, err := os.ReadFile(hotFile)
 	if err == nil {
 		viteURL := strings.TrimSpace(string(hotContent))
 		if strings.HasPrefix(viteURL, "http://") || strings.HasPrefix(viteURL, "https://") {
@@ -1238,7 +1273,7 @@ const viteSSRTimeout = 60 * time.Second
 // A supplied client is copied rather than mutated — it may be shared with
 // something else — and its own Timeout is kept, where it then caps the
 // per-renderer budget.
-func ssrClient(supplied *http.Client, budget time.Duration, pinned bool) *http.Client {
+func ssrClient(supplied *http.Client, budget time.Duration, pinned bool, hotFile string) *http.Client {
 	client := &http.Client{}
 	var base http.RoundTripper
 	if supplied != nil {
@@ -1247,6 +1282,7 @@ func ssrClient(supplied *http.Client, budget time.Duration, pinned bool) *http.C
 		base = supplied.Transport
 	}
 	transport := newSSRTransport(base).withBudget(budget)
+	transport.hotFile = hotFile
 	if pinned {
 		transport = transport.pin()
 	}

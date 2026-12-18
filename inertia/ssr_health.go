@@ -232,11 +232,11 @@ var ErrHotFileInProduction = fmt.Errorf(
 		"Delete it — `lemmego build` does, and it belongs in .gitignore", ViteHotPath)
 
 // guardHotFile refuses to boot a production process with a hot file present.
-func guardHotFile(inProduction bool) error {
+func guardHotFile(inProduction bool, hotFile string) error {
 	if !inProduction {
 		return nil
 	}
-	if info, err := os.Stat(ViteHotPath); err == nil && !info.IsDir() {
+	if info, err := os.Stat(hotFile); err == nil && !info.IsDir() {
 		return ErrHotFileInProduction
 	}
 	return nil

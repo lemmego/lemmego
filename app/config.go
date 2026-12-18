@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"sync"
@@ -25,6 +26,28 @@ type Config struct {
 	Key   string `secret:"true"` // APP_KEY
 
 	Paths ProjectPaths // CONFIG_PATH … AI_AGENT_PATH, where generated code goes
+
+	// Root is the directory the application's project-relative paths are
+	// resolved against: public/, resources/, storage/ and the defaults every
+	// module reads from them. Empty, the default, means the working
+	// directory, which is the project root when the binary is started there.
+	//
+	// apptest sets it to the project root, so a test in a package directory
+	// finds those files without changing the process's working directory —
+	// which is process-wide, and so cannot differ between parallel tests.
+	// Resolve a path of the application's own with Path.
+	Root string
+}
+
+// Path resolves a project-relative path against Root. An absolute path, an
+// empty one, and any path while Root is empty are returned unchanged.
+//
+//	os.ReadFile(app.ConfigFrom(ctx).Path("resources/json/countries.json"))
+func (c *Config) Path(p string) string {
+	if c == nil || c.Root == "" || p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(c.Root, p)
 }
 
 // DefaultConfig is the application configuration with nothing set.

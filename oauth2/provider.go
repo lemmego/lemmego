@@ -103,7 +103,7 @@ var (
 // application's URL, then the Configure hook.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
 	appURL := c.App().URL
-	app.ResolveConfig(c, "oauth2", func(env *config.Env) Config {
+	resolved := app.ResolveConfig(c, "oauth2", func(env *config.Env) Config {
 		cfg := ConfigFromEnv(env)
 		if cfg.Issuer == "" {
 			// The iss claim of every token. A wrong issuer breaks every
@@ -113,6 +113,7 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 		}
 		return cfg
 	}, p.Configure)
+	resolved.KeysPath = c.App().Path(resolved.KeysPath)
 }
 
 // Provide resolves configuration, opens the store and builds the server.

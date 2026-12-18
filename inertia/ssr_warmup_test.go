@@ -157,7 +157,7 @@ func TestOnlyTheViteEndpointIsRecognised(t *testing.T) {
 func TestASuppliedClientKeepsTheResolvingTransport(t *testing.T) {
 	supplied := &http.Client{Timeout: 42 * time.Second}
 
-	client := ssrClient(supplied, 0, false)
+	client := ssrClient(supplied, 0, false, "")
 
 	if _, ok := client.Transport.(*ssrRedirector); !ok {
 		t.Fatalf("transport = %T, want *ssrRedirector", client.Transport)
@@ -174,7 +174,7 @@ func TestASuppliedClientKeepsTheResolvingTransport(t *testing.T) {
 }
 
 func TestTheDefaultSSRClientHasNoClientLevelTimeout(t *testing.T) {
-	client := ssrClient(nil, 0, false)
+	client := ssrClient(nil, 0, false, "")
 
 	// A Timeout here would have to be the larger of the two budgets and so
 	// could not bound the smaller one; the transport owns the deadline.

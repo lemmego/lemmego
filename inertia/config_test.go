@@ -121,3 +121,36 @@ func TestConfigureHookPrecedence(t *testing.T) {
 		t.Error("the override's StrictSSR=false lost to the hook")
 	}
 }
+
+// The root template, the build manifest and the hot file are the project's,
+// so they are found under the application's root — not the working
+// directory, which a parallel test cannot set.
+func TestTheProviderFindsItsFilesUnderTheApplicationsRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, dir := range []string{filepath.Join("resources", "views"), filepath.Join("public", "build")} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "public", "build", "manifest.json"), []byte(`{"v":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, InertiaRootTemplatePath), []byte("<html><body>{{ .inertia }}</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := app.Configure(
+		app.WithEnv(map[string]string{"APP_ENV": "test", EnvSSR: "false", EnvSSRURL: "", EnvDevTools: "false"}),
+		app.WithAppConfig(func(cfg *app.Config, _ *app.ConfigContext) { cfg.Root = root }),
+	)
+	a.WithProviders([]app.Provider{&Provider{}})
+	if err := a.Boot(); err != nil {
+		t.Fatalf("boot with the root template under Root, not the working directory: %v", err)
+	}
+	if got, want := app.Get[*Config](a).RootTemplate, filepath.Join(root, InertiaRootTemplatePath); got != want {
+		t.Errorf("RootTemplate = %q, want %q", got, want)
+	}
+	if got := Get(a).cfg.Root; got != root {
+		t.Errorf("Setup.Root = %q, want %q", got, root)
+	}
+}

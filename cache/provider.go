@@ -44,7 +44,8 @@ var _ app.Provider = (*Provider)(nil)
 // LoadConfig resolves the application's *cache.Config in the configure
 // phase.
 func (p *Provider) LoadConfig(c *app.ConfigContext) {
-	app.ResolveConfig(c, "cache", ConfigFromEnv, p.Configure)
+	cfg := app.ResolveConfig(c, "cache", ConfigFromEnv, p.Configure)
+	cfg.File.Path = c.App().Path(cfg.File.Path)
 }
 
 // Provide builds the cache and registers it.

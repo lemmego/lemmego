@@ -36,7 +36,7 @@ func TestProviderReturnsInitializationError(t *testing.T) {
 }
 
 func TestSetupViteMissingConfig(t *testing.T) {
-	if err := setupVite(nil, nil); err == nil {
+	if err := setupVite(nil, nil, func(p string) string { return p }); err == nil {
 		t.Fatal("setupVite() error = nil, want missing config error")
 	}
 }

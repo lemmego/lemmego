@@ -34,7 +34,8 @@ type Provider struct {
 // LoadConfig resolves the application's *session.Config in the configure
 // phase.
 func (s *Provider) LoadConfig(c *app.ConfigContext) {
-	app.ResolveConfig(c, "session", session.ConfigFromEnv, s.Configure)
+	cfg := app.ResolveConfig(c, "session", session.ConfigFromEnv, s.Configure)
+	cfg.Files = c.App().Path(cfg.Files)
 }
 
 func (s *Provider) Provide(a *app.ProviderContext) error {
