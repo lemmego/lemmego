@@ -126,16 +126,14 @@ func (a *App) runSQLiteMigrations(path string) {
 // pointConfigAtSQLite rewrites the sql block so the application's connector
 // opens the scratch database file.
 //
-// It writes to the configuration map the test passed AND to the package-level
-// config singleton, for the two reasons pointConfigAt sets out: the
-// application boots from the map, while ormconnector.sqlConfig and its
-// siblings resolve the global through config.Get.
+// It writes to this App's own copy of the configuration map, which is what
+// the application boots from and so what its connector reads.
 func pointConfigAtSQLite(t testingT, cfg config.M, path string) (restore func()) {
 	t.Helper()
 
 	block, ok := cfg["sql"].(config.M)
 	if !ok {
-		t.Fatalf("apptest: WithScratchSQLite needs the application's sql config; pass WithConfig(config.GetAll())")
+		t.Fatalf("apptest: WithScratchSQLite needs the application's sql config; pass WithConfig(configs.All())")
 		return func() {}
 	}
 	connections, ok := block["connections"].(config.M)
@@ -165,14 +163,11 @@ func pointConfigAtSQLite(t testingT, cfg config.M, path string) (restore func())
 	previous := conn["database"]
 	previousDefault, _ := block["default"]
 
-	key := "sql.connections." + selected + ".database"
 	conn["database"] = path
-	config.Set(key, path)
-	config.Set("sql.default", selected)
+	block["default"] = selected
 
 	return func() {
 		conn["database"] = previous
-		config.Set(key, previous)
-		config.Set("sql.default", previousDefault)
+		block["default"] = previousDefault
 	}
 }

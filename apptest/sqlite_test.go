@@ -85,6 +85,12 @@ func selectedSQLiteDatabase(t *testing.T, cfg config.M) string {
 	return path
 }
 
+// bootedDatabase is the database a booted App's own configuration names for
+// connection — what its connector opened.
+func bootedDatabase(a *App, connection string) string {
+	return a.App().Config().String("sql.connections." + connection + ".database")
+}
+
 // The application must end up pointed at the scratch file, not at the path
 // its configuration named. Getting this wrong means a suite writing into a
 // developer's working database — the same hazard WithScratchDB guards on
@@ -94,9 +100,9 @@ func TestWithScratchSQLiteCreatesAndMigratesAScratchDatabase(t *testing.T) {
 	onlyThisMigration(t, probeMigration())
 
 	cfg := sqliteConfig()
-	New(t, WithConfig(cfg), WithScratchSQLite())
+	a := New(t, WithConfig(cfg), WithScratchSQLite())
 
-	path := selectedSQLiteDatabase(t, cfg)
+	path := bootedDatabase(a, "sqlite")
 	if strings.Contains(path, "must-not-be-touched") {
 		t.Fatalf("the configuration still names the placeholder: %q", path)
 	}
@@ -107,9 +113,9 @@ func TestWithScratchSQLiteCreatesAndMigratesAScratchDatabase(t *testing.T) {
 		t.Fatalf("the scratch database does not exist: %v", err)
 	}
 
-	// The global the connectors actually read, not just the map.
-	if got := configString("sql.connections.sqlite.database"); got != path {
-		t.Errorf("config singleton says %q, the map says %q", got, path)
+	// And the map the test passed is left alone: the App rewrote its copy.
+	if got := selectedSQLiteDatabase(t, cfg); got == path {
+		t.Errorf("the caller's configuration was rewritten to %q", got)
 	}
 
 	// And the migration ran, in that file.
@@ -132,15 +138,12 @@ func TestWithScratchSQLiteCreatesAndMigratesAScratchDatabase(t *testing.T) {
 
 // Two applications in one package must not share a file, or tests see each
 // other's rows and start depending on order. One configuration map is passed
-// to both, which is what a real harness does with config.GetAll().
+// to both, as a harness that builds its configs.All() once and reuses it does.
 func TestWithScratchSQLiteIsolatesEachApp(t *testing.T) {
 	cfg := sqliteConfig()
 
-	New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate())
-	first := selectedSQLiteDatabase(t, cfg)
-
-	New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate())
-	second := selectedSQLiteDatabase(t, cfg)
+	first := bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
+	second := bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
 
 	if first == "" || first == second {
 		t.Fatalf("both apps got %q", first)
@@ -159,8 +162,7 @@ func TestTheScratchFileAndItsSiblingsAreGoneAfterTheTest(t *testing.T) {
 
 	t.Run("inner", func(t *testing.T) {
 		cfg := sqliteConfig()
-		New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate())
-		path = selectedSQLiteDatabase(t, cfg)
+		path = bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
 
 		// Force SQLite to create the -wal sibling, so the assertion below is
 		// about something that existed.
@@ -230,11 +232,10 @@ func TestPointConfigAtSQLiteRejectsUnusableConfigurations(t *testing.T) {
 	}
 }
 
-// The restore has to put both places back, or the next test in the package
-// boots against a scratch file that has already been deleted — a test that
-// passes alone and fails in the package, which is the hardest kind to
-// attribute. pointConfigAt documents the same hazard for Postgres.
-func TestPointConfigAtSQLiteRestoresBothPlaces(t *testing.T) {
+// The restore has to put the map back, or anything still holding it boots
+// against a scratch file that has already been deleted — a test that passes
+// alone and fails in the package, which is the hardest kind to attribute.
+func TestPointConfigAtSQLiteRestoresTheMap(t *testing.T) {
 	cfg := sqliteConfig()
 	original := selectedSQLiteDatabase(t, cfg)
 
@@ -242,23 +243,9 @@ func TestPointConfigAtSQLiteRestoresBothPlaces(t *testing.T) {
 	if got := selectedSQLiteDatabase(t, cfg); got != "/tmp/scratch.db" {
 		t.Fatalf("map was not pointed at the scratch file, got %q", got)
 	}
-	if got := configString("sql.connections.sqlite.database"); got != "/tmp/scratch.db" {
-		t.Fatalf("singleton was not pointed at the scratch file, got %q", got)
-	}
 
 	restore()
 	if got := selectedSQLiteDatabase(t, cfg); got != original {
 		t.Errorf("map = %q after restore, want %q", got, original)
 	}
-	if got := configString("sql.connections.sqlite.database"); got != original {
-		t.Errorf("singleton = %q after restore, want %q", got, original)
-	}
-}
-
-// configString reads the package-level singleton the connectors use.
-// config.Get returns any, so the assertion lives here rather than at three
-// call sites.
-func configString(key string) string {
-	value, _ := config.Get(key).(string)
-	return value
 }

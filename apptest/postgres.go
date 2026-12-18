@@ -290,25 +290,18 @@ func (a *App) tearDownScratch() {
 // pointConfigAt rewrites the sql block so the application's connector opens
 // the scratch database.
 //
-// It writes to two places, and both are necessary.
-//
-// The configuration map the test passed, because that is what the application
-// boots with — and it edits that map rather than the environment because a
-// project's internal/configs package reads the environment in init(), which
-// has already run by the time a test calls New.
-//
-// And the package-level config singleton, because the connectors do not read
-// the application's configuration instance: ormconnector.sqlConfig and its
-// siblings call the package-level config.Get, which resolves the global.
-// Setting only the application's copy leaves the connector opening whatever
-// the environment said, which under `go test ./internal/...` is nothing at
-// all, since .env is loaded relative to the working directory.
+// It writes to this App's own copy of the configuration map, because that is
+// what the application boots with and what its connector reads — and it edits
+// that map rather than the environment because the project's configs.All has
+// already read the environment by the time a test calls New. Nothing else is
+// touched, so two Apps in one process, each on its own scratch database, never
+// see each other's.
 func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore func()) {
 	t.Helper()
 
 	block, ok := cfg["sql"].(config.M)
 	if !ok {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(config.GetAll())")
+		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
 		return func() {}
 	}
 	connections, ok := block["connections"].(config.M)
@@ -358,19 +351,16 @@ func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore fun
 	}
 	previousDefault, _ := cfg["sql"].(config.M)["default"]
 
-	prefix := "sql.connections." + selected + "."
 	for key, value := range settings {
 		conn[key] = value
-		config.Set(prefix+key, value)
 	}
-	config.Set("sql.default", selected)
+	block["default"] = selected
 
 	return func() {
 		for key, value := range previous {
 			conn[key] = value
-			config.Set(prefix+key, value)
 		}
-		config.Set("sql.default", previousDefault)
+		block["default"] = previousDefault
 	}
 }
 
@@ -388,7 +378,7 @@ func scratchDriver(t testingT, cfg config.M) string {
 		return driver
 	}
 	if block == nil {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(config.GetAll())")
+		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
 		return ""
 	}
 	t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql", selected, driver)
@@ -588,7 +578,7 @@ func buildAdminDSN(t testingT, cfg config.M) string {
 
 	block, ok := cfg["sql"].(config.M)
 	if !ok {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(config.GetAll())")
+		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
 		return ""
 	}
 	selected, _ := block["default"].(string)

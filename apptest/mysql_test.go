@@ -80,12 +80,9 @@ func TestWithScratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T) {
 	var name string
 	t.Run("scratch", func(t *testing.T) {
 		a := New(t, WithConfig(cfg), WithScratchDB())
-		name, _ = conn["database"].(string)
+		name = bootedDatabase(a, "mysql")
 		if !strings.HasPrefix(name, "apptest_") || a.scratch == nil || a.scratch.name != name || a.scratch.driver != "mysql" {
 			t.Fatalf("config database %q, scratch %+v: want one mysql scratch database", name, a.scratch)
-		}
-		if got := config.Get("sql.connections.mysql.database"); got != name {
-			t.Fatalf("global config database = %v, want %s", got, name)
 		}
 
 		db, err := sql.Open("mysql", scratchDSN("mysql", server, name))

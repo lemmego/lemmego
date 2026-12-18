@@ -175,7 +175,7 @@ func libsqlURLFromConfig(t testingT, cfg config.M) string {
 
 	block, ok := cfg["sql"].(config.M)
 	if !ok {
-		t.Fatalf("apptest: WithScratchLibSQL needs the application's sql config; pass WithConfig(config.GetAll())")
+		t.Fatalf("apptest: WithScratchLibSQL needs the application's sql config; pass WithConfig(configs.All())")
 		return ""
 	}
 	connections, ok := block["connections"].(config.M)

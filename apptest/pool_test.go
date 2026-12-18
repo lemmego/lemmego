@@ -88,7 +88,7 @@ func TestMainSharesAMigratedMySQLDatabase(t *testing.T) {
 	for i := range 3 {
 		t.Run("test", func(t *testing.T) {
 			a := New(t, WithConfig(cfg), WithScratchDB())
-			name, _ := conn["database"].(string)
+			name := bootedDatabase(a, "mysql")
 			if i == 0 {
 				first = name
 			} else if name != first {
@@ -144,15 +144,13 @@ func TestMainCopiesAMigratedPostgresTemplate(t *testing.T) {
 		Down: func(tx *sql.Tx) error { return nil },
 	})
 	cfg := postgresConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)
 	server := testAdminDSN(t)
 	sharing(t, migration.DriverPostgres, server)
 
 	seen := map[string]bool{}
 	for i := range 3 {
 		t.Run("test", func(t *testing.T) {
-			New(t, WithConfig(cfg), WithScratchDB())
-			name, _ := conn["database"].(string)
+			name := bootedDatabase(New(t, WithConfig(cfg), WithScratchDB()), "postgres")
 			if seen[name] {
 				t.Fatalf("test %d reused database %s, want a copy of its own", i, name)
 			}

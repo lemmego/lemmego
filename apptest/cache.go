@@ -16,10 +16,8 @@ import (
 // third test to exercise it gets a 429 it did not earn, and the failure moves
 // around depending on which tests ran first.
 //
-// It rewrites cache.prefix in the configuration and in the package-level
-// config singleton, for the same reason WithScratchDB rewrites both: the cache
-// provider reads the application's config, but other packages read the
-// global.
+// It rewrites cache.prefix in this App's own copy of the configuration, which
+// is the one the cache provider reads.
 func (a *App) isolateCache(o *options) {
 	block, ok := o.config["cache"].(config.M)
 	if !ok {
@@ -31,7 +29,6 @@ func (a *App) isolateCache(o *options) {
 
 	prefix := "apptest_" + randomSuffix() + ":"
 	block["prefix"] = prefix
-	config.Set("cache.prefix", prefix)
 	a.cachePrefix = prefix
 
 	// A filesystem-backed cache also gets a directory of its own, because a
@@ -67,7 +64,6 @@ func (a *App) isolateCache(o *options) {
 		stores["file"] = fileStore
 	}
 	fileStore["path"] = dir
-	config.Set("cache.stores.file.path", dir)
 	a.cacheDir = dir
 }
 

@@ -90,8 +90,13 @@ type Option func(*options)
 // with the harness's own message instead of a panic from net/url.
 
 // WithConfig sets the configuration map, as cmd/app/main.go does with
-// config.GetAll(). Without it the application gets only the minimum needed to
-// boot, which is enough for routing tests and nothing else.
+// app.WithConfig(configs.All()). Without it the application gets only the
+// minimum needed to boot, which is enough for routing tests and nothing else.
+//
+// The App takes a deep copy, and everything it changes — the cache prefix, a
+// scratch database's name — it changes in that copy, which only this App's
+// application reads. So the map passed here is never modified, and two Apps
+// in one test binary, parallel or not, each see only their own settings.
 func WithConfig(c config.M) Option { return func(o *options) { o.config = c } }
 
 // WithProviders registers providers, in order. Pass bootstrap.LoadProviders()
@@ -169,10 +174,13 @@ func New(t *testing.T, opts ...Option) *App {
 		opt(o)
 	}
 
-	cfg := o.config
-	if cfg == nil {
-		cfg = config.M{}
+	// A copy of its own, before anything below rewrites a key in it. The
+	// application boots from this copy and nothing else reads it.
+	o.config = o.config.Clone()
+	if o.config == nil {
+		o.config = config.M{}
 	}
+	cfg := o.config
 	// app.Handler panics without these two, and a test that forgot to pass a
 	// config should get a working application rather than a panic.
 	if _, ok := cfg["app"]; !ok {
@@ -264,12 +272,11 @@ func New(t *testing.T, opts ...Option) *App {
 	a.handler = engine.Handler()
 
 	// After the providers have run, because inertia.Provider decides
-	// strictness from app.env and a test boot overrides that decision. The
-	// previous value is restored so one lenient test does not quietly
-	// relax a later strict one.
-	previous := inertia.StrictSSR()
-	inertia.SetStrictSSR(o.strictSSR)
-	t.Cleanup(func() { inertia.SetStrictSSR(previous) })
+	// strictness from app.env and a test boot overrides that decision. On
+	// this App's own Inertia, so one lenient test cannot relax another.
+	if in, ok := app.Lookup[*inertia.Inertia](engine); ok && in != nil {
+		in.SetStrictSSR(o.strictSSR)
+	}
 
 	return a
 }
@@ -324,9 +331,13 @@ func (a *App) Delete(path string) *Request { return a.request(http.MethodDelete,
 // It is the test's context, not a request's: a request gets its own from the
 // handler. This one is cancelled when the test ends, so a query left running
 // by a failed assertion does not outlive it.
+//
+// It carries the booted application, as a request's context does, so a model
+// hook run by the test's own query reads this App's configuration through
+// config.FromContext, and app.FromContext finds the application.
 func (a *App) Ctx() context.Context {
 	if a.ctx == nil {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(app.ContextWithApp(context.Background(), a.engine))
 		a.t.Cleanup(cancel)
 		a.ctx = ctx
 	}

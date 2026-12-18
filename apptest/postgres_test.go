@@ -97,8 +97,7 @@ func TestWithScratchDBCreatesAndMigratesAScratchDatabase(t *testing.T) {
 
 	// The configuration the application booted with now names the scratch
 	// database, and it is not the placeholder.
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)
-	name, _ := conn["database"].(string)
+	name := bootedDatabase(a, "postgres")
 	if !strings.HasPrefix(name, "apptest_") {
 		t.Fatalf("sql.connections.postgres.database = %q, want a scratch name", name)
 	}
@@ -128,12 +127,11 @@ func TestWithScratchDBCreatesAndMigratesAScratchDatabase(t *testing.T) {
 // each other's rows and start depending on order.
 func TestWithScratchDBIsolatesEachApp(t *testing.T) {
 	skipWithoutPostgres(t)
-	// One configuration passed to both, which is what a real harness does:
-	// it hands over config.GetAll(), the application's own singleton. Two
-	// fresh maps would not reproduce this, because then the second app never
-	// sees what the first wrote — and that is exactly why apptest's own
-	// suite was green while the consuming one failed on every test but the
-	// first.
+	// One configuration passed to both, as a harness that builds its
+	// configs.All() once and reuses it does. Two fresh maps would not
+	// reproduce the hazard, because then the second app never sees what the
+	// first wrote — and that is exactly why apptest's own suite was once
+	// green while the consuming one failed on every test but the first.
 	cfg := postgresConfig()
 	first := New(t, WithConfig(cfg), WithScratchDBNoMigrate())
 	second := New(t, WithConfig(cfg), WithScratchDBNoMigrate())
@@ -324,8 +322,8 @@ func TestAnUnsupportedConnectionIsRefusedClearly(t *testing.T) {
 //
 // This is the bug the first release shipped with. pointConfigAt writes the
 // scratch database's name into the configuration adminDSNFromConfig reads —
-// and config.Set writes it into the global singleton, which the next test's
-// config.GetAll() then returns. So the second test in a package derived its
+// and it used to write it into a process-wide configuration too, which the
+// next test's harness then handed back. So the second test in a package derived its
 // administrative connection from the first test's scratch database, which had
 // been dropped when that test ended, and every test after the first failed
 // with `database "apptest_…" does not exist`. A single test run alone passed,

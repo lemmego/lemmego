@@ -78,11 +78,10 @@ func TestTheCacheDirectoryIsTheTestsTempDir(t *testing.T) {
 		t.Errorf("cache directory %q does not exist: %v", dir, err)
 	}
 
-	// Both the App's configuration and the package-level singleton, for the
-	// reason the prefix does both: the provider reads the application's
-	// config and other packages read the global.
-	if got := config.Get("cache.stores.file.path"); got != dir {
-		t.Errorf("config.Get(cache.stores.file.path) = %v, want %q", got, dir)
+	// In the configuration the App's application booted with, which is the
+	// one its cache provider reads.
+	if got := a.App().Config().String("cache.stores.file.path"); got != dir {
+		t.Errorf("cache.stores.file.path = %q, want %q", got, dir)
 	}
 }
 
