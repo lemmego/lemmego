@@ -156,9 +156,9 @@ func (p *Provider) resolve(a app.App) (search.Engine, error) {
 		return p.Engine, nil
 	}
 
-	resolved, ok := app.Lookup[*search.Config](a)
-	if !ok || resolved == nil {
-		return nil, fmt.Errorf("search: no *search.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	resolved, err := app.RequireConfig[search.Config](a, "search")
+	if err != nil {
+		return nil, err
 	}
 	// A copy: the handle is filled in below, and the resolved configuration
 	// is read-only once the configure phase is over.

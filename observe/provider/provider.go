@@ -108,9 +108,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 // connection it borrows, and before anything whose queries you want
 // recorded. It does not create its tables; see AddPublishables.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return fmt.Errorf("observe: no *provider.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "observe")
+	if err != nil {
+		return err
 	}
 	p.mu.Lock()
 	p.cfg = cfg

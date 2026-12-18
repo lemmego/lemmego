@@ -19,7 +19,8 @@ import (
 //     WithAppConfig hooks, overrides and Validate, registered as *Config;
 //  3. the WithSettings builders, each registered as *T;
 //  4. app.Lazy and app.When providers expanded, in list order, nil dropped;
-//  5. each provider implementing ConfigLoader, in list order;
+//  5. each provider implementing ConfigLoader, in list order, or the
+//     provider it wraps when it implements Wrapper instead;
 //  6. every override nothing consumed, as a problem;
 //  7. the environment sealed.
 //
@@ -73,9 +74,10 @@ func (a *application) runConfigure() error {
 	// 4. Lazy and When, expanded where the environment can be read.
 	a.providers = a.expandProviders(c, a.providers)
 
-	// 5. Each provider resolves its configuration, in order.
+	// 5. Each provider resolves its configuration, in order — through the
+	// provider it wraps, when it implements Wrapper rather than LoadConfig.
 	for i, provider := range a.providers {
-		if loader, ok := provider.(ConfigLoader); ok {
+		if loader := configLoaderOf(provider); loader != nil {
 			label := fmt.Sprintf("provider %d (%T)", i+1, provider)
 			a.safely(c, label, func() { loader.LoadConfig(c) })
 		}
@@ -159,4 +161,24 @@ func (a *application) Config() *Config {
 	}
 	_ = a.configure()
 	return a.appConfig.Load()
+}
+
+// configLoaderOf is the ConfigLoader the configure phase runs for p: p
+// itself when it implements LoadConfig — which then answers for whatever it
+// wraps — or else the first ConfigLoader down its Unwrap chain.
+func configLoaderOf(p Provider) ConfigLoader {
+	for depth := 0; p != nil && depth <= 16; depth++ {
+		if loader, ok := p.(ConfigLoader); ok {
+			return loader
+		}
+		wrapper, ok := p.(Wrapper)
+		if !ok {
+			return nil
+		}
+		p = wrapper.Unwrap()
+		if isNilService(p) {
+			return nil
+		}
+	}
+	return nil
 }

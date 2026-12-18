@@ -115,9 +115,9 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 	if ap.Opts == nil {
 		ap.Opts = &Opts{}
 	}
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return errors.New("auth: no *auth.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "auth")
+	if err != nil {
+		return err
 	}
 
 	var sess *session.Session

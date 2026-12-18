@@ -340,9 +340,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return fmt.Errorf("inertia: no *inertia.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "inertia")
+	if err != nil {
+		return err
 	}
 
 	// Before anything reads the hot file. A production process that finds one

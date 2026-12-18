@@ -22,7 +22,6 @@ package db
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -168,9 +167,9 @@ func ConnectionFromEnv(env *config.Env, prefix string) ConnectionConfig {
 // DB_CONNECTION, when name is empty — from the *db.Config a's configure phase
 // resolved, along with the name it resolved. It is what a connector opens.
 func ConnectionFor(a app.App, name string) (ConnectionConfig, string, error) {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return ConnectionConfig{}, "", errors.New("db: no *db.Config was resolved; register the connector with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "db")
+	if err != nil {
+		return ConnectionConfig{}, "", err
 	}
 	if name == "" {
 		name = cfg.Default

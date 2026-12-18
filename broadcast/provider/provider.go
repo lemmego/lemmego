@@ -147,9 +147,9 @@ func OwnSubject(c app.Context, params Params) error {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	settings, ok := app.Lookup[*Settings](a)
-	if !ok || settings == nil {
-		return errors.New("broadcast: no *provider.Settings was resolved; register the provider with the application's providers so its LoadConfig runs")
+	settings, err := app.RequireConfig[Settings](a, "broadcast")
+	if err != nil {
+		return err
 	}
 	p.origins = append([]string(nil), settings.AllowedOrigins...)
 	if p.Prefix == "" {

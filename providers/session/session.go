@@ -39,9 +39,9 @@ func (s *Provider) LoadConfig(c *app.ConfigContext) {
 }
 
 func (s *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*session.Config](a)
-	if !ok || cfg == nil {
-		return fmt.Errorf("session: no *session.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[session.Config](a, "session")
+	if err != nil {
+		return err
 	}
 	var sess *session.Session
 	cookie := cfg.SessionCookie()

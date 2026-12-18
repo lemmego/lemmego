@@ -122,9 +122,9 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	p.migrationPath = a.Config().Paths.MigrationPath
 	p.mu.Unlock()
 
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return fmt.Errorf("oauth2: no *oauth2.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "oauth2")
+	if err != nil {
+		return err
 	}
 
 	// A wrong issuer breaks every consumer of a token and is invisible until

@@ -82,3 +82,19 @@ func TestConfigureHookPrecedence(t *testing.T) {
 		t.Errorf("cookies = %v, want the overridden name for the query's locale", cookies)
 	}
 }
+
+// hidingWrapper calls the i18n provider's Provide and never forwards
+// LoadConfig, so the configure phase never sees the provider.
+type hidingWrapper struct{ inner *provider.Provider }
+
+func (w *hidingWrapper) Provide(a *app.ProviderContext) error { return w.inner.Provide(a) }
+
+// A provider the configure phase never saw used to run on the defaults —
+// I18N_SUPPORTED and I18N_PATH ignored without a word. It fails the boot.
+func TestAProviderHiddenFromTheConfigurePhaseFailsTheBoot(t *testing.T) {
+	a := app.Configure(app.WithEnv(map[string]string{"I18N_SUPPORTED": "en,fr"}))
+	a.WithProviders([]app.Provider{&hidingWrapper{inner: &provider.Provider{}}})
+	if err := a.Boot(); !errors.Is(err, app.ErrConfigNotResolved) {
+		t.Fatalf("Boot() = %v, want ErrConfigNotResolved", err)
+	}
+}

@@ -110,3 +110,36 @@ func TestConfigureHookPrecedence(t *testing.T) {
 		t.Errorf("engine = %s, want memory", engine.Name())
 	}
 }
+
+// searchWrapper holds the search provider and calls its Provide, as an
+// application deciding the provider's fields at boot does.
+type searchWrapper struct{ inner *searchprovider.Provider }
+
+func (w *searchWrapper) Provide(a *app.ProviderContext) error { return w.inner.Provide(a) }
+
+type unwrappingSearchWrapper struct{ searchWrapper }
+
+func (w *unwrappingSearchWrapper) Unwrap() app.Provider { return w.inner }
+
+// Behind a wrapper that neither forwards LoadConfig nor implements Unwrap,
+// *search.Config is never resolved, and the boot says so and how to fix it
+// instead of searching with defaults. With Unwrap, it resolves.
+func TestAWrappedSearchProviderResolvesItsConfigurationOrFailsTheBoot(t *testing.T) {
+	env := map[string]string{"SEARCH_ENGINE": "memory", "SEARCH_PREFIX": "wrapped_"}
+
+	a := app.Configure(app.WithEnv(env))
+	a.WithProviders([]app.Provider{&searchWrapper{inner: &searchprovider.Provider{}}})
+	err := a.Boot()
+	if !errors.Is(err, app.ErrConfigNotResolved) || !strings.Contains(err.Error(), "forward LoadConfig") {
+		t.Fatalf("Boot() = %v, want ErrConfigNotResolved saying to forward LoadConfig", err)
+	}
+
+	a = app.Configure(app.WithEnv(env))
+	a.WithProviders([]app.Provider{&unwrappingSearchWrapper{searchWrapper{inner: &searchprovider.Provider{}}}})
+	if err := a.Boot(); err != nil {
+		t.Fatalf("Boot() behind Unwrap = %v", err)
+	}
+	if cfg := app.Get[*search.Config](a); cfg.Prefix != "wrapped_" {
+		t.Errorf("Prefix = %q, want the environment's", cfg.Prefix)
+	}
+}

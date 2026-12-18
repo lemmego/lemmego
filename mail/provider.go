@@ -2,7 +2,6 @@ package mail
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync/atomic"
 
@@ -78,9 +77,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return errors.New("mail: no *mail.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "mail")
+	if err != nil {
+		return err
 	}
 
 	renderer := p.Renderer

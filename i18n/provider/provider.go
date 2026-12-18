@@ -134,6 +134,11 @@ func (p *Provider) config() *Config {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	cfg, err := app.RequireConfig[Config](a, "i18n")
+	if err != nil {
+		return err
+	}
+	p.cfg = cfg
 	catalog, err := p.Load()
 	if err != nil {
 		return err

@@ -100,9 +100,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	resolved, ok := app.Lookup[*Config](a)
-	if !ok || resolved == nil {
-		return fmt.Errorf("queue: no *queue.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	resolved, err := app.RequireConfig[Config](a, "queue")
+	if err != nil {
+		return err
 	}
 	// The application's connections resolve as *db.Config, which is what the
 	// connector opened — and what apptest points at a scratch database — so

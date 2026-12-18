@@ -224,9 +224,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 
 // Provide builds the logger and installs it.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return errors.New("logger: no *logger.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "logger")
+	if err != nil {
+		return err
 	}
 	opts := p.options(cfg)
 

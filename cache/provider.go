@@ -2,7 +2,6 @@ package cache
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 
@@ -54,9 +53,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 // is Lenient; a configuration that cannot work at all has already been
 // reported by the configure phase.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	resolved, ok := app.Lookup[*Config](a)
-	if !ok || resolved == nil {
-		return fmt.Errorf("cache: no *cache.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	resolved, err := app.RequireConfig[Config](a, "cache")
+	if err != nil {
+		return err
 	}
 	// Build fills blanks in what it is given, and the resolved configuration
 	// is read-only once the configure phase is over.

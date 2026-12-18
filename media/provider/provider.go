@@ -76,9 +76,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 // application that serves upload forms and discovers at the first upload that
 // it has nowhere to put the file — and by then somebody has typed a post.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	cfg, ok := app.Lookup[*Config](a)
-	if !ok || cfg == nil {
-		return errors.New("media: no *provider.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[Config](a, "media")
+	if err != nil {
+		return err
 	}
 	store, err := p.store(a, cfg.Disk)
 	if err != nil {

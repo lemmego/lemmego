@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -138,6 +139,51 @@ func (c *Config) InProduction() bool { return c != nil && c.Env == "production" 
 //	cfg := app.Get[*cache.Config](p)
 type ConfigLoader interface {
 	LoadConfig(c *ConfigContext)
+}
+
+// Wrapper is a provider that wraps another — to decide its fields in Provide,
+// say — and calls the wrapped provider's Provide itself:
+//
+//	type tenantProvider struct{ inner *tenancyprovider.Provider }
+//
+//	func (p *tenantProvider) Unwrap() app.Provider { return p.inner }
+//
+// The configure phase runs LoadConfig on what Unwrap returns, so the wrapped
+// module's configuration is resolved and checked as if it were listed
+// itself. Without Unwrap, a wrapper that does not forward LoadConfig hides
+// the wrapped provider from the configure phase: its configuration is never
+// resolved, and its Provide fails with ErrConfigNotResolved. A wrapper that
+// implements LoadConfig itself answers for what it wraps, and Unwrap is not
+// followed.
+type Wrapper interface {
+	Unwrap() Provider
+}
+
+// ErrConfigNotResolved is what RequireConfig returns, and so what a module's
+// Provide fails with, when the configure phase never resolved the module's
+// configuration: its provider is not in the application's providers, or is
+// wrapped by one that neither forwards LoadConfig nor implements Wrapper.
+var ErrConfigNotResolved = errors.New("configuration was never resolved")
+
+// RequireConfig returns the *T the configure phase resolved, for a module's
+// Provide to read its configuration with:
+//
+//	cfg, err := app.RequireConfig[cache.Config](a, "cache")
+//	if err != nil {
+//	    return err
+//	}
+//
+// When nothing resolved a *T, the error wraps ErrConfigNotResolved and says
+// why that happens, so a provider hidden from the configure phase fails the
+// boot instead of running on defaults nobody chose.
+func RequireConfig[T any](a App, module string) (*T, error) {
+	if cfg, ok := Lookup[*T](a); ok && cfg != nil {
+		return cfg, nil
+	}
+	return nil, fmt.Errorf("%s: %w: nothing registered a %v. Its provider's LoadConfig did not run: "+
+		"list the provider in the application's providers, and a provider that wraps it must forward "+
+		"LoadConfig to it or implement Unwrap() app.Provider returning it",
+		module, ErrConfigNotResolved, reflect.TypeFor[*T]())
 }
 
 // ConfigContext is what the configure phase hands a ConfigLoader, a Configure

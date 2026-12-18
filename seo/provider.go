@@ -78,6 +78,9 @@ func (d Defaults) merge(code Defaults) Defaults {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	if _, err := app.RequireConfig[Defaults](a, "seo"); err != nil {
+		return err
+	}
 	if p.Sitemap != nil && p.Sources != nil {
 		p.Sitemap.Sources = append(p.Sitemap.Sources, p.Sources(a)...)
 	}

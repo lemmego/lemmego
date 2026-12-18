@@ -1,6 +1,7 @@
 package seo
 
 import (
+	"errors"
 	"testing"
 
 	"lemmego.org/app"
@@ -49,5 +50,20 @@ func TestCodeAndHooksWinOverTheApplication(t *testing.T) {
 	}
 	if d.NoIndex || d.TwitterSite != "@override" || d.SiteName != "Shore" {
 		t.Errorf("resolved = %+v", d)
+	}
+}
+
+type hidingWrapper struct{ inner *Provider }
+
+func (w *hidingWrapper) Provide(a *app.ProviderContext) error { return w.inner.Provide(a) }
+
+// A provider the configure phase never saw used to boot with no *Defaults
+// registered, and every page then rendered without the application's URL or
+// name. It fails the boot.
+func TestAProviderHiddenFromTheConfigurePhaseFailsTheBoot(t *testing.T) {
+	a := app.Configure()
+	a.WithProviders([]app.Provider{&hidingWrapper{inner: &Provider{}}})
+	if err := a.Boot(); !errors.Is(err, app.ErrConfigNotResolved) {
+		t.Fatalf("Boot() = %v, want ErrConfigNotResolved", err)
 	}
 }

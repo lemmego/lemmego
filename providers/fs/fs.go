@@ -89,9 +89,9 @@ func (fss *Provider) LoadConfig(c *app.ConfigContext) {
 
 func (fss *Provider) Provide(a *app.ProviderContext) error {
 	slog.Debug("Registering FS")
-	cfg, ok := app.Lookup[*fs.Config](a)
-	if !ok {
-		return fmt.Errorf("fs: no *fs.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	cfg, err := app.RequireConfig[fs.Config](a, "fs")
+	if err != nil {
+		return err
 	}
 	fm := fs.NewFileSystem(cfg)
 	fss.fm = fm

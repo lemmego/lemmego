@@ -30,3 +30,29 @@ func TestASessionDomainIsAConfigurationProblem(t *testing.T) {
 	}
 	t.Fatalf("problems = %v, want SESSION_DOMAIN refused for tenancy", problems)
 }
+
+// tenantWrapper is how an application usually registers tenancy: a provider
+// of its own that fills the tenancy provider's fields in Provide.
+type tenantWrapper struct{ inner *provider.Provider }
+
+func (w *tenantWrapper) Provide(a *app.ProviderContext) error { return w.inner.Provide(a) }
+func (w *tenantWrapper) Unwrap() app.Provider                 { return w.inner }
+
+// Behind a wrapper that implements Unwrap, the session domain is still
+// refused in the configure phase.
+func TestASessionDomainIsAProblemBehindAWrapper(t *testing.T) {
+	a := app.Configure(
+		app.WithEnv(map[string]string{"SESSION_DRIVER": "memory", "SESSION_DOMAIN": ".example.test"}),
+		app.WithProviders([]app.Provider{&sessionprovider.Provider{}, &tenantWrapper{inner: &provider.Provider{}}}),
+	)
+	var problems config.Problems
+	if err := a.Boot(); !errors.As(err, &problems) {
+		t.Fatalf("Boot() = %v, want configuration problems", err)
+	}
+	for _, p := range problems {
+		if p.Key == "SESSION_DOMAIN" && p.Scope == "tenancy" {
+			return
+		}
+	}
+	t.Fatalf("problems = %v, want SESSION_DOMAIN refused for tenancy", problems)
+}
