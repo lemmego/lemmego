@@ -29,6 +29,10 @@ type Server struct {
 	clock func() time.Time
 
 	limiter Limiter
+
+	// issuerResolver makes the issuer per request; nil serves every request
+	// as cfg.Issuer.
+	issuerResolver IssuerResolver
 }
 
 // ServerOption configures a Server.

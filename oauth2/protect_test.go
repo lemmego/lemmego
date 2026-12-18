@@ -56,7 +56,7 @@ func TestProtectRecordsTheSubjectForAuth(t *testing.T) {
 	if err := h.store.CreateAccessToken(ctxOf(t), access); err != nil {
 		t.Fatal(err)
 	}
-	signed, err := h.server.signAccessToken(access)
+	signed, err := h.server.signAccessToken(ctxOf(t), access)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestProtectMarksClientCredentialsAuthenticatedWithoutAUser(t *testing.T) {
 	if err := h.store.CreateAccessToken(ctxOf(t), access); err != nil {
 		t.Fatal(err)
 	}
-	signed, err := h.server.signAccessToken(access)
+	signed, err := h.server.signAccessToken(ctxOf(t), access)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func (s *Server) AuthorizeDevice(ctx Context, client *Client, params url.Values)
 		}
 	}
 
-	verification := s.cfg.URL("/device")
+	verification := s.endpointURL(ctx, "/device")
 	return &DeviceAuthorizationResponse{
 		DeviceCode:      deviceCode,
 		UserCode:        FormatUserCode(userCode),
@@ -264,7 +264,7 @@ func (s *Server) ExchangeDeviceCode(ctx Context, client *Client, params url.Valu
 		return nil, errorf(ErrCodeAuthorizationPending, "the user has not finished yet")
 	}
 
-	issued, response, err := s.issuePair(issueParams{
+	issued, response, err := s.issuePair(ctx, issueParams{
 		UserID:      device.UserID,
 		ClientID:    client.ID,
 		Scopes:      device.Scopes,

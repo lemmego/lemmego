@@ -20,6 +20,29 @@ environment variable rather than by editing Go.
 | `issuer` | `OAUTH_ISSUER` | `APP_URL` | The `iss` claim of every token. |
 | `login_route` | `OAUTH_LOGIN_ROUTE` | `/login` | Where a signed-out visitor to the consent screen is sent. |
 
+### One issuer per host
+
+An application serving several hosts as separate authorization servers sets
+`Provider.Issuer` rather than `issuer`. It names the issuer for each request,
+or refuses the host:
+
+```go
+&oauth2.Provider{
+    Issuer: func(r *http.Request) (string, bool) {
+        tenant, ok := tenants.ByHost(r.Host)
+        if !ok {
+            return "", false
+        }
+        return "https://" + tenant.Host, true
+    },
+}
+```
+
+Tokens issued on a host carry its issuer, `Protect` accepts only tokens whose
+issuer is the host's own, and the discovery document names that host's
+endpoints. On a host the resolver refuses, every OAuth2 endpoint — the consent
+screen included — answers 404.
+
 ## Keys
 
 | Key | Variable | Default |

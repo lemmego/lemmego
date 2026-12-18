@@ -40,6 +40,12 @@ type Provider struct {
 	// visitor to the login route.
 	ResourceOwner func(c app.Context) (string, bool)
 
+	// Issuer makes the issuer a property of each request rather than of the
+	// configuration — one authorization server per tenant host, say. Left
+	// nil, every request is served as the configured issuer. A request it
+	// returns false for gets 404 from every endpoint this package mounts.
+	Issuer IssuerResolver
+
 	mu       sync.RWMutex
 	resolved *Config
 	store    Store
@@ -63,7 +69,10 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// A wrong issuer breaks every consumer of a token and is invisible until
 	// somebody integrates against it, so say so at boot rather than leaving
 	// it to be discovered later.
-	if a.InProduction() {
+	//
+	// With an IssuerResolver the configured issuer is only a fallback, so an
+	// empty one is not a mistake.
+	if a.InProduction() && p.Issuer == nil {
 		if cfg.Issuer == "" {
 			slog.Error("oauth: no issuer is configured; every token will carry an empty iss claim. " +
 				"Set OAUTH_ISSUER or APP_URL to this application's public URL")
@@ -78,7 +87,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		return err
 	}
 
-	server, err := NewServer(cfg, store, a)
+	server, err := NewServer(cfg, store, a, p.serverOptions()...)
 	if err != nil {
 		return err
 	}
@@ -97,6 +106,16 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		return err
 	}
 	return nil
+}
+
+// serverOptions carries the provider's hooks into the server, which is where
+// the protocol code that consults them lives.
+func (p *Provider) serverOptions() []ServerOption {
+	var opts []ServerOption
+	if p.Issuer != nil {
+		opts = append(opts, WithIssuerResolver(p.Issuer))
+	}
+	return opts
 }
 
 func (p *Provider) resolveStore(a app.App, cfg *Config) (Store, error) {

@@ -158,7 +158,7 @@ func (s *Server) HandleMetadata(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
-	document, err := json.Marshal(s.Metadata())
+	document, err := json.Marshal(s.MetadataFor(r.Context()))
 	if err != nil {
 		writeError(w, errorf(ErrCodeServerError, "could not render the metadata").WithCause(err))
 		return

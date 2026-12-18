@@ -68,6 +68,11 @@ type Config struct {
 
 	// DeviceInterval is the minimum gap between device polls, in seconds.
 	DeviceInterval int
+
+	// audienceFromIssuer records that validate copied Audience from Issuer
+	// rather than it being configured, so the default audience can follow a
+	// per-request issuer instead of naming the configured one.
+	audienceFromIssuer bool
 }
 
 // DefaultConfig is what an application gets before it configures anything.
@@ -294,6 +299,7 @@ func (cfg *Config) validate() error {
 	}
 	if cfg.Audience == "" {
 		cfg.Audience = cfg.Issuer
+		cfg.audienceFromIssuer = true
 	}
 	return nil
 }

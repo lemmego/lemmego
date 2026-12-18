@@ -177,7 +177,7 @@ func (s *Server) ExchangeAuthorizationCode(ctx Context, client *Client, params u
 	// The code is consumed before the client, redirect and PKCE checks, so a
 	// failed check still burns it. An attacker holding a stolen code but not
 	// the verifier gets one attempt, not an unlimited number.
-	issued, response, err := s.issuePair(issueParams{
+	issued, response, err := s.issuePair(ctx, issueParams{
 		ClientID:    client.ID,
 		FamilyID:    family,
 		AccessTTL:   s.cfg.AccessTokenTTL,
@@ -230,7 +230,7 @@ func (s *Server) ExchangeAuthorizationCode(ctx Context, client *Client, params u
 	issued.Refresh.FamilyID = code.FamilyID
 	response.Scope = code.Scopes.String()
 
-	signed, err := s.signAccessToken(issued.Access)
+	signed, err := s.signAccessToken(ctx, issued.Access)
 	if err != nil {
 		return nil, errorf(ErrCodeServerError, "could not sign the token").WithCause(err)
 	}

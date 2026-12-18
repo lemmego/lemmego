@@ -101,6 +101,34 @@ for a token exchange. Those take milliseconds.
 The human-facing routes do want the pipeline, being first-party, cookie
 authenticated and browser driven.
 
+## One issuer per host
+
+By default every token carries the configured `issuer`. An application that
+is several authorization servers at once — one per tenant host, say — sets
+`Provider.Issuer` instead:
+
+```go
+&oauth2.Provider{
+    Issuer: func(r *http.Request) (string, bool) {
+        tenant, ok := tenants.ByHost(r.Host)
+        if !ok {
+            return "", false // not an authorization server: every endpoint 404s
+        }
+        return "https://" + tenant.Host, true
+    },
+}
+```
+
+The resolved issuer is the `iss` of every token issued on that host, the
+issuer `Verify` and `Protect` demand, and the base of every URL in the
+discovery document. One signing key serves every host, so the `iss` check is
+what stops a token minted on one tenant from opening another. A request the
+resolver refuses gets 404 from every endpoint this package mounts, including
+the consent screen.
+
+`WithIssuer` and `IssuerFrom` carry the issuer on a context, for code that
+calls the server directly rather than through its handlers.
+
 ## Protecting your API
 
 ```go

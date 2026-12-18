@@ -39,29 +39,36 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 		// A method-qualified pattern would let a wrong method fall through
 		// to the application's catch-all and answer 404, telling a client
 		// the endpoint does not exist.
+		// Every protocol endpoint runs under the request's issuer, and answers
+		// 404 on a host the IssuerResolver does not recognise.
+		bind := server.bindIssuer
 		router.Handle(cfg.RoutePrefix+"/token",
-			server.corsPublic(http.HandlerFunc(server.HandleToken)))
+			server.corsPublic(bind(http.HandlerFunc(server.HandleToken))))
 		router.Handle(cfg.RoutePrefix+"/device/code",
-			server.corsPublic(http.HandlerFunc(server.HandleDeviceCode)))
+			server.corsPublic(bind(http.HandlerFunc(server.HandleDeviceCode))))
 		router.Handle(cfg.RoutePrefix+"/revoke",
-			server.corsPublic(http.HandlerFunc(server.HandleRevoke)))
+			server.corsPublic(bind(http.HandlerFunc(server.HandleRevoke))))
 
 		// No CORS on introspection: RFC 7662 section 2.1 restricts it to
 		// confidential clients, and a browser is not one.
-		router.Handle(cfg.RoutePrefix+"/introspect", http.HandlerFunc(server.HandleIntrospect))
+		router.Handle(cfg.RoutePrefix+"/introspect", bind(http.HandlerFunc(server.HandleIntrospect)))
 
 		// Both discovery documents live at the site root, as RFC 8414
 		// requires, and are unaffected by the route prefix.
 		router.Handle("/.well-known/jwks.json",
-			server.corsAny(http.HandlerFunc(server.HandleJWKS)))
+			server.corsAny(bind(http.HandlerFunc(server.HandleJWKS))))
 		router.Handle("/.well-known/oauth-authorization-server",
-			server.corsAny(http.HandlerFunc(server.HandleMetadata)))
+			server.corsAny(bind(http.HandlerFunc(server.HandleMetadata))))
 
 		// Human-facing routes, in a group so they inherit CSRF and the
 		// session. Middleware is registered before the routes because a
 		// group snapshots its middleware into each route at registration:
 		// a UseBefore after a Get silently does nothing.
+		//
+		// The issuer is bound first, so a host that is not an authorization
+		// server answers 404 instead of sending the visitor to sign in.
 		group := router.Group(cfg.RoutePrefix)
+		group.UseBefore(server.bindIssuerTyped)
 		group.UseBefore(p.requireResourceOwner)
 		group.Get("/authorize", p.showConsent)
 		group.Post("/authorize", p.decideConsent)

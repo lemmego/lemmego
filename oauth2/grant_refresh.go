@@ -52,7 +52,7 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 		scopes = requested
 	}
 
-	issued, response, err := s.issuePair(issueParams{
+	issued, response, err := s.issuePair(ctx, issueParams{
 		UserID:      stored.UserID,
 		ClientID:    client.ID,
 		Scopes:      scopes,

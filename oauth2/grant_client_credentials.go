@@ -31,7 +31,7 @@ func (s *Server) ClientCredentialsGrant(ctx Context, client *Client, params url.
 		return nil, err
 	}
 
-	issued, response, err := s.issuePair(issueParams{
+	issued, response, err := s.issuePair(ctx, issueParams{
 		ClientID:  client.ID,
 		Scopes:    scopes,
 		FamilyID:  family,
@@ -73,7 +73,7 @@ func (s *Server) CreatePersonalAccessToken(ctx Context, userID, name string, sco
 		return nil, nil, err
 	}
 
-	issued, response, err := s.issuePair(issueParams{
+	issued, response, err := s.issuePair(ctx, issueParams{
 		UserID:    userID,
 		ClientID:  client.ID,
 		Name:      name,

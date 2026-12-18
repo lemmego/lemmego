@@ -80,8 +80,9 @@ func (p *Principal) HasAnyScope(scopes ...string) bool { return p.Scopes.HasAny(
 // which is ambiguous on its own — this reads the row instead.
 func (p *Principal) IsClientCredentials() bool { return p.UserID == "" }
 
-// signAccessToken renders and signs the JWT for an access token row.
-func (s *Server) signAccessToken(token *AccessToken) (string, error) {
+// signAccessToken renders and signs the JWT for an access token row, under
+// the issuer the request resolved to.
+func (s *Server) signAccessToken(ctx Context, token *AccessToken) (string, error) {
 	ring := s.keys.Load()
 	if ring == nil {
 		return "", fmt.Errorf("oauth2: no signing key is loaded")
@@ -97,9 +98,9 @@ func (s *Server) signAccessToken(token *AccessToken) (string, error) {
 
 	claims := accessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    s.cfg.Issuer,
+			Issuer:    s.issuer(ctx),
 			Subject:   subject,
-			Audience:  jwt.ClaimStrings{s.cfg.Audience},
+			Audience:  jwt.ClaimStrings{s.defaultAudience(ctx)},
 			ID:        token.ID,
 			IssuedAt:  jwt.NewNumericDate(token.CreatedAt),
 			NotBefore: jwt.NewNumericDate(token.CreatedAt),
@@ -141,8 +142,10 @@ func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
 		// algorithm the one actually intended, and the HMAC case is defence
 		// in depth from the library rather than from here.
 		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
-		jwt.WithIssuer(s.cfg.Issuer),
-		jwt.WithAudience(s.cfg.Audience),
+		// The issuer is the request's, so a token minted for one host is
+		// refused on another even though the same key signed both.
+		jwt.WithIssuer(s.issuer(ctx)),
+		jwt.WithAudience(s.defaultAudience(ctx)),
 		jwt.WithExpirationRequired(),
 		// Without this the library validates exp and nbf against the wall
 		// clock while everything else here uses the injected one, so the two

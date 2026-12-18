@@ -35,7 +35,13 @@ func (p *Provider) Protect(scopes ...string) app.Handler {
 			return unauthorized(c, "", "an access token is required")
 		}
 
-		principal, err := server.Verify(c.RequestContext(), token)
+		// The resource server answers on the same host as the issuer, so a
+		// token is checked against the issuer this request resolves to.
+		request, ok := server.resolveIssuer(c.Request())
+		if !ok {
+			return unauthorized(c, "invalid_token", "the access token is invalid or has expired")
+		}
+		principal, err := server.Verify(request.Context(), token)
 		if err != nil {
 			return unauthorized(c, "invalid_token", "the access token is invalid or has expired")
 		}

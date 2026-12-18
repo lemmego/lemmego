@@ -1,6 +1,7 @@
 package oauth2
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -156,8 +157,8 @@ func (s *Server) Introspect(ctx Context, authorization string, body url.Values) 
 		TokenType: "Bearer",
 		Exp:       principal.ExpiresAt.Unix(),
 		Sub:       principal.UserID,
-		Aud:       s.cfg.Audience,
-		Iss:       s.cfg.Issuer,
+		Aud:       s.defaultAudience(ctx),
+		Iss:       s.issuer(ctx),
 		JTI:       principal.TokenID,
 	}, nil
 }
@@ -179,12 +180,19 @@ type Metadata struct {
 	ServiceDocumentation              string   `json:"service_documentation,omitempty"`
 }
 
-// Metadata builds the discovery document.
+// Metadata builds the discovery document for the configured issuer.
+//
+// It cannot see a per-request issuer; MetadataFor can, and is what the
+// discovery endpoint serves.
+func (s *Server) Metadata() *Metadata { return s.MetadataFor(context.Background()) }
+
+// MetadataFor builds the discovery document for the issuer ctx resolved to,
+// so every endpoint it names is on the host that was asked.
 //
 // Advertising only S256 under code_challenge_methods_supported is how a
 // correct client learns not to attempt plain, rather than discovering it with
 // a rejected request.
-func (s *Server) Metadata() *Metadata {
+func (s *Server) MetadataFor(ctx Context) *Metadata {
 	scopes := make([]string, 0, len(s.cfg.Scopes))
 	for scope := range s.cfg.Scopes {
 		scopes = append(scopes, scope)
@@ -192,13 +200,13 @@ func (s *Server) Metadata() *Metadata {
 	sortStrings(scopes)
 
 	return &Metadata{
-		Issuer:                      strings.TrimRight(s.cfg.Issuer, "/"),
-		AuthorizationEndpoint:       s.cfg.URL("/authorize"),
-		TokenEndpoint:               s.cfg.URL("/token"),
-		JWKSURI:                     s.cfg.RootURL("/.well-known/jwks.json"),
-		DeviceAuthorizationEndpoint: s.cfg.URL("/device/code"),
-		RevocationEndpoint:          s.cfg.URL("/revoke"),
-		IntrospectionEndpoint:       s.cfg.URL("/introspect"),
+		Issuer:                      strings.TrimRight(s.issuer(ctx), "/"),
+		AuthorizationEndpoint:       s.endpointURL(ctx, "/authorize"),
+		TokenEndpoint:               s.endpointURL(ctx, "/token"),
+		JWKSURI:                     s.rootURL(ctx, "/.well-known/jwks.json"),
+		DeviceAuthorizationEndpoint: s.endpointURL(ctx, "/device/code"),
+		RevocationEndpoint:          s.endpointURL(ctx, "/revoke"),
+		IntrospectionEndpoint:       s.endpointURL(ctx, "/introspect"),
 		ScopesSupported:             scopes,
 		ResponseTypesSupported:      []string{"code"},
 		GrantTypesSupported: []string{

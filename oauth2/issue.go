@@ -8,7 +8,7 @@ import "time"
 // The rows are built here and written by the store's transition, so a grant
 // never writes a token outside the same statement that consumed whatever
 // authorised it.
-func (s *Server) issuePair(p issueParams) (Issued, *TokenResponse, error) {
+func (s *Server) issuePair(ctx Context, p issueParams) (Issued, *TokenResponse, error) {
 	now := s.now()
 
 	jti, err := randomToken(32)
@@ -53,7 +53,7 @@ func (s *Server) issuePair(p issueParams) (Issued, *TokenResponse, error) {
 		response.RefreshToken = refresh
 	}
 
-	signed, err := s.signAccessToken(access)
+	signed, err := s.signAccessToken(ctx, access)
 	if err != nil {
 		return Issued{}, nil, err
 	}
