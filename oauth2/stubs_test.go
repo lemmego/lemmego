@@ -169,7 +169,6 @@ func renderExpr(expr ast.Expr) string {
 func TestStubsParse(t *testing.T) {
 	for name, source := range map[string]string{
 		"MigrationStub": MigrationStub,
-		"ConfigStub":    ConfigStub,
 	} {
 		if _, err := parser.ParseFile(token.NewFileSet(), name+".go", source, parser.AllErrors); err != nil {
 			t.Errorf("%s does not parse: %v", name, err)

@@ -130,7 +130,9 @@ func TestAnUnknownHostIsNotAnAuthorizationServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &Provider{
-		Config: &Config{Issuer: "https://fallback.example.test", KeysPath: keysDir},
+		Configure: func(cfg *Config, _ *app.ConfigContext) {
+			cfg.Issuer, cfg.KeysPath = "https://fallback.example.test", keysDir
+		},
 		Store:  NewMemoryStore(),
 		Issuer: hostIssuers,
 	}

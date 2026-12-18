@@ -15,8 +15,15 @@ import (
 // Provider wires the OAuth2 authorization server into the application
 // lifecycle.
 type Provider struct {
-	// Config overrides what is read from the oauth configuration section.
-	Config *Config
+	// Configure changes the configuration after it is read from OAUTH_*
+	// (with the issuer falling back to APP_URL) and before it is validated.
+	// It sees every field, so setting one leaves the rest — PKCE and refresh
+	// rotation included — as the environment and the defaults had them:
+	//
+	//	&oauth2.Provider{Configure: func(cfg *oauth2.Config, c *app.ConfigContext) {
+	//	    cfg.Scopes = map[string]string{"read": "Read your notes"}
+	//	}}
+	Configure func(cfg *Config, c *app.ConfigContext)
 
 	// Store overrides where protocol state is kept. Left nil, the provider
 	// builds a SQL store over the application's database connection.
@@ -80,27 +87,43 @@ type Provider struct {
 	store    Store
 	server   *Server
 
-	// appConfig is the configuration of the application this provider was
-	// registered with, kept for AddPublishables, which runs after Provide
-	// and is handed nothing.
-	appConfig config.Configuration
+	// migrationPath is the application's MIGRATION_PATH, kept for
+	// AddPublishables, which runs after Provide and is handed nothing.
+	migrationPath string
 }
 
 var (
 	_ app.Provider            = (*Provider)(nil)
 	_ app.PublishableProvider = (*Provider)(nil)
+	_ app.ConfigLoader        = (*Provider)(nil)
 )
+
+// LoadConfig resolves the application's *oauth2.Config in the configure
+// phase: OAUTH_* over the defaults, the issuer falling back to the
+// application's URL, then the Configure hook.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	appURL := c.App().URL
+	app.ResolveConfig(c, "oauth2", func(env *config.Env) Config {
+		cfg := ConfigFromEnv(env)
+		if cfg.Issuer == "" {
+			// The iss claim of every token. A wrong issuer breaks every
+			// consumer and is invisible until somebody integrates, so it
+			// comes from the one setting that already has to be right.
+			cfg.Issuer = appURL
+		}
+		return cfg
+	}, p.Configure)
+}
 
 // Provide resolves configuration, opens the store and builds the server.
 func (p *Provider) Provide(a *app.ProviderContext) error {
 	p.mu.Lock()
-	p.appConfig = a.Config()
+	p.migrationPath = a.AppConfig().Paths.MigrationPath
 	p.mu.Unlock()
-	section, _ := a.Config().Get("oauth").(config.M)
 
-	cfg, err := resolveConfig(p.Config, section)
-	if err != nil {
-		return err
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return fmt.Errorf("oauth2: no *oauth2.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
 	}
 
 	// A wrong issuer breaks every consumer of a token and is invisible until
@@ -133,9 +156,6 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	p.resolved, p.store, p.server = cfg, store, server
 	p.mu.Unlock()
 
-	if err := a.Register(cfg); err != nil {
-		return err
-	}
 	if err := a.Register(store); err != nil {
 		return err
 	}

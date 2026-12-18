@@ -19,8 +19,8 @@ func TestProviderBootsWithProvidedStoreAndMountsRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := NewMemoryStore()
-	provider := &Provider{Config: &Config{
-		Issuer: "https://auth.example.test", KeysPath: keysDir, ManagementRoutes: true,
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.Issuer, cfg.KeysPath, cfg.ManagementRoutes = "https://auth.example.test", keysDir, true
 	}, Store: store}
 	engine := app.Configure(
 		app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
@@ -57,7 +57,7 @@ func TestProviderBootsWithProvidedStoreAndMountsRoutes(t *testing.T) {
 }
 
 func TestProviderStoreResolutionUsesOverridesThenAppRegistration(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := defaultConfig()
 	want := NewMemoryStore()
 	provider := &Provider{Store: want}
 	if got, err := provider.resolveStore(nil, cfg); err != nil || got != want {
@@ -84,7 +84,7 @@ func TestProviderStoreResolutionUsesOverridesThenAppRegistration(t *testing.T) {
 }
 
 func TestProviderReportsInvalidConfigAndMissingSigningKeys(t *testing.T) {
-	invalid := &Provider{Config: &Config{RoutePrefix: "oauth"}, Store: NewMemoryStore()}
+	invalid := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RoutePrefix = "oauth" }, Store: NewMemoryStore()}
 	engine := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}))
 	engine.WithProviders([]app.Provider{invalid})
 	if err := engine.Boot(); err == nil {
@@ -129,7 +129,9 @@ func TestABootedAppResolvesTheProvider(t *testing.T) {
 	if err := WriteKey(keysDir, key); err != nil {
 		t.Fatal(err)
 	}
-	provider := &Provider{Config: &Config{Issuer: "https://auth.example.test", KeysPath: keysDir}, Store: NewMemoryStore()}
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.Issuer, cfg.KeysPath = "https://auth.example.test", keysDir
+	}, Store: NewMemoryStore()}
 
 	var fromRoutes *Provider
 	engine := app.Configure(

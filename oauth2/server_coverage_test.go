@@ -69,7 +69,7 @@ func TestNewServerLoadsConfiguredKeyFilesAndReportsMissingKeys(t *testing.T) {
 	if err := WriteKey(dir, key); err != nil {
 		t.Fatal(err)
 	}
-	cfg := DefaultConfig()
+	cfg := defaultConfig()
 	cfg.KeysPath = dir
 	cfg.Scopes = map[string]string{}
 	server, err := NewServer(cfg, NewMemoryStore(), nil)

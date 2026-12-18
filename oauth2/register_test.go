@@ -355,11 +355,11 @@ func TestRegistrationIsMountedAndAdvertisedOnlyWhenEnabled(t *testing.T) {
 		if err := WriteKey(keysDir, sharedTestKey(t)); err != nil {
 			t.Fatal(err)
 		}
-		cfg := DefaultConfig()
+		cfg := defaultConfig()
 		cfg.Issuer = "https://auth.example.test"
 		cfg.KeysPath = keysDir
 		cfg.Registration.Enabled = enabled
-		provider := &Provider{Config: cfg, Store: NewMemoryStore()}
+		provider := &Provider{Configure: use(cfg), Store: NewMemoryStore()}
 		engine := app.Configure(
 			app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
 			app.WithProviders([]app.Provider{provider}),

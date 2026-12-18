@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 
 	"lemmego.org/app"
-	"lemmego.org/utils"
 )
 
 // Publish tags, namespaced by the module.
@@ -15,12 +14,12 @@ import (
 // makes `--tags=oauth2-migrations` say what it does, which is the convention
 // Passport uses too.
 const (
-	TagConfig     = "oauth2-config"
 	TagMigrations = "oauth2-migrations"
 )
 
-// AddPublishables offers this package's configuration and migration to the
-// project, so `lemmego publish` is the one familiar way to get them.
+// AddPublishables offers this package's migration to the project, so
+// `lemmego publish` is the one familiar way to get it. The configuration is
+// read from OAUTH_* and needs no file.
 //
 // The migration is published rather than run at boot because the schema is
 // something the application owns: published, it can be read, edited, rolled
@@ -34,19 +33,16 @@ const (
 // write to the wrong place in such a project.
 func (p *Provider) AddPublishables() []*app.Publishable {
 	p.mu.RLock()
-	cfg := p.appConfig
+	dir := p.migrationPath
 	p.mu.RUnlock()
+	if dir == "" {
+		dir = "./internal/migrations"
+	}
 	return []*app.Publishable{
 		{
-			FilePath: filepath.Join(utils.ConfigPath(cfg), "oauth.go"),
-			Content:  []byte(ConfigStub),
-			Tag:      TagConfig,
-		},
-		{
-			FilePath: filepath.Join(utils.MigrationPath(cfg),
-				MigrationVersion+"_create_oauth2_tables.go"),
-			Content: []byte(MigrationStub),
-			Tag:     TagMigrations,
+			FilePath: filepath.Join(dir, MigrationVersion+"_create_oauth2_tables.go"),
+			Content:  []byte(MigrationStub),
+			Tag:      TagMigrations,
 		},
 	}
 }

@@ -148,11 +148,11 @@ func TestDisablingTheDeviceFlowUnmountsIt(t *testing.T) {
 		if err := WriteKey(keysDir, sharedTestKey(t)); err != nil {
 			t.Fatal(err)
 		}
-		cfg := DefaultConfig()
+		cfg := defaultConfig()
 		cfg.Issuer = "https://auth.example.test"
 		cfg.KeysPath = keysDir
 		cfg.DisableDeviceFlow = disabled
-		provider := &Provider{Config: cfg, Store: NewMemoryStore()}
+		provider := &Provider{Configure: use(cfg), Store: NewMemoryStore()}
 		engine := app.Configure(
 			app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
 			app.WithProviders([]app.Provider{provider}),
@@ -186,19 +186,21 @@ func TestDisablingTheDeviceFlowUnmountsIt(t *testing.T) {
 }
 
 func TestConfigurationReadsTheMCPSettings(t *testing.T) {
-	cfg, err := resolveConfig(nil, config.M{
-		"issuer":             "https://auth.example.test",
-		"loopback_localhost": true,
-		"device_flow":        false,
-		"default_scopes":     "mcp:read, mcp:write",
-		"registration": config.M{
-			"enabled":           true,
-			"limit":             7,
-			"window":            "30m",
-			"unused_client_ttl": "48h",
-		},
+	env := config.MapEnv(map[string]string{
+		"OAUTH_ISSUER":                         "https://auth.example.test",
+		"OAUTH_LOOPBACK_LOCALHOST":             "true",
+		"OAUTH_DEVICE_FLOW":                    "false",
+		"OAUTH_DEFAULT_SCOPES":                 "mcp:read, mcp:write",
+		"OAUTH_REGISTRATION_ENABLED":           "true",
+		"OAUTH_REGISTRATION_LIMIT":             "7",
+		"OAUTH_REGISTRATION_WINDOW":            "30m",
+		"OAUTH_REGISTRATION_UNUSED_CLIENT_TTL": "48h",
 	})
-	if err != nil {
+	cfg := ConfigFromEnv(env)
+	if err := env.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.LoopbackLocalhost || !cfg.DisableDeviceFlow {
@@ -212,10 +214,7 @@ func TestConfigurationReadsTheMCPSettings(t *testing.T) {
 		t.Errorf("registration = %+v", r)
 	}
 
-	defaults, err := resolveConfig(nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	defaults := ConfigFromEnv(config.MapEnv(nil))
 	if defaults.LoopbackLocalhost || defaults.DisableDeviceFlow || defaults.Registration.Enabled || len(defaults.DefaultScopes) != 0 {
 		t.Errorf("defaults changed behaviour: %+v", defaults)
 	}

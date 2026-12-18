@@ -61,7 +61,7 @@ type harness struct {
 func newHarness(t *testing.T, configure ...func(*Config)) *harness {
 	t.Helper()
 
-	cfg := DefaultConfig()
+	cfg := defaultConfig()
 	cfg.Issuer = "https://auth.example.com"
 	cfg.Scopes = map[string]string{
 		"read":   "Read your things",
@@ -194,4 +194,17 @@ func (c *sessionContext) PopSession(key string) any {
 func (c *sessionContext) PutSession(key string, value any) app.SessionGetSetter {
 	c.session[key] = value
 	return nil
+}
+
+// defaultConfig is DefaultConfig as a pointer, for a test that builds a
+// server directly.
+func defaultConfig() *Config {
+	cfg := DefaultConfig()
+	return &cfg
+}
+
+// use is a Configure hook that replaces the resolved configuration with cfg,
+// for a test that states every field.
+func use(cfg *Config) func(*Config, *app.ConfigContext) {
+	return func(resolved *Config, _ *app.ConfigContext) { *resolved = *cfg }
 }

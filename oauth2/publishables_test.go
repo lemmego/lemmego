@@ -24,7 +24,7 @@ func TestPublishTagsAreNamespaced(t *testing.T) {
 		}
 		seen[publishable.Tag] = true
 	}
-	for _, want := range []string{TagConfig, TagMigrations} {
+	for _, want := range []string{TagMigrations} {
 		if !seen[want] {
 			t.Errorf("nothing is published under %q", want)
 		}
@@ -45,7 +45,7 @@ func TestInstallInstructionsNameTheRealTags(t *testing.T) {
 
 	// The instructions live in the RunE body, so assert against the source of
 	// truth instead: the tags a caller would have to pass.
-	for _, tag := range []string{TagConfig, TagMigrations} {
+	for _, tag := range []string{TagMigrations} {
 		if !strings.Contains(installInstructions, tag) {
 			t.Errorf("the install instructions do not mention %q", tag)
 		}

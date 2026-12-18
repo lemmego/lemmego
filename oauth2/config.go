@@ -141,8 +141,8 @@ type RegistrationConfig struct {
 }
 
 // DefaultConfig is what an application gets before it configures anything.
-func DefaultConfig() *Config {
-	return &Config{
+func DefaultConfig() Config {
+	return Config{
 		RoutePrefix:              "/oauth",
 		KeysPath:                 "./storage/oauth",
 		KeyLength:                2048,
@@ -162,228 +162,123 @@ func DefaultConfig() *Config {
 		PruneAfterHours:          168,
 		TablePrefix:              "oauth_",
 		DeviceInterval:           5,
+		Registration: RegistrationConfig{
+			Limit:           20,
+			Window:          time.Hour,
+			MaxRedirectURIs: 5,
+			UnusedClientTTL: 24 * time.Hour,
+		},
 	}
 }
 
-// resolveConfig layers the published configuration over the defaults.
-func resolveConfig(explicit *Config, section config.M) (*Config, error) {
+// ConfigFromEnv reads the authorization server's configuration from OAUTH_*,
+// starting from DefaultConfig:
+//
+//	OAUTH_ROUTE_PREFIX, OAUTH_ISSUER, OAUTH_AUDIENCE, OAUTH_KEYS_PATH,
+//	OAUTH_KEY_LENGTH, OAUTH_ACCESS_TOKEN_TTL, OAUTH_REFRESH_TOKEN_TTL,
+//	OAUTH_AUTH_CODE_TTL, OAUTH_DEVICE_CODE_TTL, OAUTH_PERSONAL_TOKEN_TTL,
+//	OAUTH_REQUIRE_PKCE, OAUTH_REFRESH_ROTATION, OAUTH_REUSE_GRACE_PERIOD,
+//	OAUTH_REVOCATION (always, cached or never),
+//	OAUTH_SKIP_FIRST_PARTY_CONSENT, OAUTH_LOGIN_ROUTE,
+//	OAUTH_MANAGEMENT_ROUTES, OAUTH_LOOPBACK_LOCALHOST, OAUTH_DEFAULT_SCOPES,
+//	OAUTH_DEVICE_FLOW, OAUTH_DEVICE_INTERVAL, OAUTH_CORS_ORIGINS,
+//	OAUTH_PRUNE_AFTER_HOURS, OAUTH_TABLE_PREFIX, OAUTH_REGISTRATION_ENABLED,
+//	OAUTH_REGISTRATION_LIMIT, OAUTH_REGISTRATION_WINDOW,
+//	OAUTH_REGISTRATION_MAX_REDIRECT_URIS,
+//	OAUTH_REGISTRATION_UNUSED_CLIENT_TTL and
+//	OAUTH_REGISTRATION_ALLOW_CONFIDENTIAL.
+//
+// The TTLs and windows are durations with a unit ("1h", "336h", "60s").
+// Scopes, the map of what the consent screen shows, is code: set it in the
+// provider's Configure hook. The provider falls back to APP_URL for an
+// issuer OAUTH_ISSUER does not name.
+func ConfigFromEnv(env *config.Env) Config {
 	cfg := DefaultConfig()
-	if explicit != nil {
-		merged := *explicit
-		applyDefaultsTo(&merged)
-		cfg = &merged
+	cfg.RoutePrefix = env.String("OAUTH_ROUTE_PREFIX", cfg.RoutePrefix)
+	cfg.Issuer = env.String("OAUTH_ISSUER", cfg.Issuer)
+	cfg.Audience = env.String("OAUTH_AUDIENCE", cfg.Audience)
+	cfg.KeysPath = env.String("OAUTH_KEYS_PATH", cfg.KeysPath)
+	cfg.KeyLength = env.Int("OAUTH_KEY_LENGTH", cfg.KeyLength)
+
+	cfg.AccessTokenTTL = env.Duration("OAUTH_ACCESS_TOKEN_TTL", cfg.AccessTokenTTL)
+	cfg.RefreshTokenTTL = env.Duration("OAUTH_REFRESH_TOKEN_TTL", cfg.RefreshTokenTTL)
+	cfg.AuthCodeTTL = env.Duration("OAUTH_AUTH_CODE_TTL", cfg.AuthCodeTTL)
+	cfg.DeviceCodeTTL = env.Duration("OAUTH_DEVICE_CODE_TTL", cfg.DeviceCodeTTL)
+	cfg.PersonalTokenTTL = env.Duration("OAUTH_PERSONAL_TOKEN_TTL", cfg.PersonalTokenTTL)
+
+	cfg.RequirePKCE = env.Bool("OAUTH_REQUIRE_PKCE", cfg.RequirePKCE)
+	cfg.RefreshRotation = env.Bool("OAUTH_REFRESH_ROTATION", cfg.RefreshRotation)
+	cfg.ReuseGracePeriod = env.Duration("OAUTH_REUSE_GRACE_PERIOD", cfg.ReuseGracePeriod)
+	cfg.Revocation = RevocationMode(env.OneOf("OAUTH_REVOCATION", string(cfg.Revocation),
+		string(RevocationAlways), string(RevocationCached), string(RevocationNever)))
+
+	cfg.SkipConsentForFirstParty = env.Bool("OAUTH_SKIP_FIRST_PARTY_CONSENT", cfg.SkipConsentForFirstParty)
+	cfg.LoginRoute = env.String("OAUTH_LOGIN_ROUTE", cfg.LoginRoute)
+	cfg.ManagementRoutes = env.Bool("OAUTH_MANAGEMENT_ROUTES", cfg.ManagementRoutes)
+	cfg.LoopbackLocalhost = env.Bool("OAUTH_LOOPBACK_LOCALHOST", cfg.LoopbackLocalhost)
+	if raw, ok := env.Lookup("OAUTH_DEFAULT_SCOPES"); ok {
+		// Comma or space separated, as a scope parameter is.
+		cfg.DefaultScopes = strings.Fields(strings.ReplaceAll(raw, ",", " "))
 	}
-	if section != nil {
-		if err := cfg.apply(section); err != nil {
-			return nil, err
-		}
-	}
-	if err := cfg.validate(); err != nil {
-		return nil, err
-	}
-	return cfg, nil
+	cfg.DisableDeviceFlow = !env.Bool("OAUTH_DEVICE_FLOW", !cfg.DisableDeviceFlow)
+	cfg.DeviceInterval = env.Int("OAUTH_DEVICE_INTERVAL", cfg.DeviceInterval)
+	cfg.CORSOrigins = env.List("OAUTH_CORS_ORIGINS", cfg.CORSOrigins)
+	cfg.PruneAfterHours = env.Int("OAUTH_PRUNE_AFTER_HOURS", cfg.PruneAfterHours)
+	cfg.TablePrefix = env.String("OAUTH_TABLE_PREFIX", cfg.TablePrefix)
+
+	r := &cfg.Registration
+	r.Enabled = env.Bool("OAUTH_REGISTRATION_ENABLED", r.Enabled)
+	r.Limit = env.Int("OAUTH_REGISTRATION_LIMIT", r.Limit)
+	r.Window = env.Duration("OAUTH_REGISTRATION_WINDOW", r.Window)
+	r.MaxRedirectURIs = env.Int("OAUTH_REGISTRATION_MAX_REDIRECT_URIS", r.MaxRedirectURIs)
+	r.UnusedClientTTL = env.Duration("OAUTH_REGISTRATION_UNUSED_CLIENT_TTL", r.UnusedClientTTL)
+	r.AllowConfidential = env.Bool("OAUTH_REGISTRATION_ALLOW_CONFIDENTIAL", r.AllowConfidential)
+	return cfg
 }
 
-// applyDefaultsTo fills the zero fields of a caller-supplied Config, so
-// setting one option does not silently blank every other.
-func applyDefaultsTo(cfg *Config) {
-	defaults := DefaultConfig()
-	if cfg.RoutePrefix == "" {
-		cfg.RoutePrefix = defaults.RoutePrefix
+// Validate reports a configuration the server cannot run with, every
+// problem rather than the first, and normalizes what it accepts: the route
+// prefix loses a trailing slash, a zero registration setting takes its
+// default, and an empty Audience follows the Issuer.
+func (cfg *Config) Validate() error {
+	var problems config.Problems
+	add := func(key, value, reason string) {
+		problems = append(problems, config.Problem{Key: key, Value: value, Reason: reason})
 	}
-	if cfg.KeysPath == "" {
-		cfg.KeysPath = defaults.KeysPath
+	switch {
+	case !strings.HasPrefix(cfg.RoutePrefix, "/"):
+		add("OAUTH_ROUTE_PREFIX", cfg.RoutePrefix, "must start with /")
+	case cfg.RoutePrefix == "/":
+		// A prefix of "/" would put /authorize at the application's root
+		// and collide with its own routes.
+		add("OAUTH_ROUTE_PREFIX", cfg.RoutePrefix, "must not be /; the endpoints need a prefix of their own")
 	}
-	if cfg.KeyLength == 0 {
-		cfg.KeyLength = defaults.KeyLength
-	}
-	if cfg.AccessTokenTTL == 0 {
-		cfg.AccessTokenTTL = defaults.AccessTokenTTL
-	}
-	if cfg.RefreshTokenTTL == 0 {
-		cfg.RefreshTokenTTL = defaults.RefreshTokenTTL
-	}
-	if cfg.AuthCodeTTL == 0 {
-		cfg.AuthCodeTTL = defaults.AuthCodeTTL
-	}
-	if cfg.DeviceCodeTTL == 0 {
-		cfg.DeviceCodeTTL = defaults.DeviceCodeTTL
-	}
-	if cfg.PersonalTokenTTL == 0 {
-		cfg.PersonalTokenTTL = defaults.PersonalTokenTTL
-	}
-	if cfg.Revocation == "" {
-		cfg.Revocation = defaults.Revocation
-	}
-	if cfg.LoginRoute == "" {
-		cfg.LoginRoute = defaults.LoginRoute
-	}
-	if cfg.Scopes == nil {
-		cfg.Scopes = map[string]string{}
-	}
-	if cfg.PruneAfterHours == 0 {
-		cfg.PruneAfterHours = defaults.PruneAfterHours
-	}
-	if cfg.TablePrefix == "" {
-		cfg.TablePrefix = defaults.TablePrefix
-	}
-	if cfg.DeviceInterval == 0 {
-		cfg.DeviceInterval = defaults.DeviceInterval
-	}
-}
-
-func (cfg *Config) apply(section config.M) error {
-	applyString(section, "route_prefix", &cfg.RoutePrefix)
-	applyString(section, "issuer", &cfg.Issuer)
-	applyString(section, "audience", &cfg.Audience)
-	applyString(section, "login_route", &cfg.LoginRoute)
-	applyString(section, "table_prefix", &cfg.TablePrefix)
-	applyBool(section, "require_pkce", &cfg.RequirePKCE)
-	applyBool(section, "refresh_rotation", &cfg.RefreshRotation)
-	applyBool(section, "skip_consent_for_first_party", &cfg.SkipConsentForFirstParty)
-	applyBool(section, "management_routes", &cfg.ManagementRoutes)
-	applyBool(section, "loopback_localhost", &cfg.LoopbackLocalhost)
-	if enabled, ok := section["device_flow"].(bool); ok {
-		cfg.DisableDeviceFlow = !enabled
-	}
-	switch defaults := section["default_scopes"].(type) {
-	case string:
-		cfg.DefaultScopes = strings.Fields(strings.ReplaceAll(defaults, ",", " "))
-	case []string:
-		cfg.DefaultScopes = append([]string(nil), defaults...)
-	}
-	applyInt(section, "prune_after_hours", &cfg.PruneAfterHours)
-
-	if keys, ok := section["keys"].(config.M); ok {
-		applyString(keys, "path", &cfg.KeysPath)
-		applyInt(keys, "length", &cfg.KeyLength)
-	}
-
-	if ttl, ok := section["ttl"].(config.M); ok {
-		for key, into := range map[string]*time.Duration{
-			"access_token":   &cfg.AccessTokenTTL,
-			"refresh_token":  &cfg.RefreshTokenTTL,
-			"auth_code":      &cfg.AuthCodeTTL,
-			"device_code":    &cfg.DeviceCodeTTL,
-			"personal_token": &cfg.PersonalTokenTTL,
-		} {
-			if err := applyDuration(ttl, key, into); err != nil {
-				return fmt.Errorf("oauth: ttl.%s: %w", key, err)
-			}
-		}
-	}
-
-	if err := applyDuration(section, "reuse_grace_period", &cfg.ReuseGracePeriod); err != nil {
-		return fmt.Errorf("oauth: reuse_grace_period: %w", err)
-	}
-
-	if registration, ok := section["registration"].(config.M); ok {
-		applyBool(registration, "enabled", &cfg.Registration.Enabled)
-		applyInt(registration, "limit", &cfg.Registration.Limit)
-		applyInt(registration, "max_redirect_uris", &cfg.Registration.MaxRedirectURIs)
-		applyBool(registration, "allow_confidential", &cfg.Registration.AllowConfidential)
-		if err := applyDuration(registration, "window", &cfg.Registration.Window); err != nil {
-			return fmt.Errorf("oauth: registration.window: %w", err)
-		}
-		if err := applyDuration(registration, "unused_client_ttl", &cfg.Registration.UnusedClientTTL); err != nil {
-			return fmt.Errorf("oauth: registration.unused_client_ttl: %w", err)
-		}
-	}
-
-	if raw, ok := section["revocation"].(string); ok && raw != "" {
-		mode := RevocationMode(strings.ToLower(strings.TrimSpace(raw)))
-		switch mode {
-		case RevocationAlways, RevocationCached, RevocationNever:
-			cfg.Revocation = mode
-		default:
-			return fmt.Errorf("oauth: revocation is %q, want always, cached or never", raw)
-		}
-	}
-
-	if scopes, ok := section["scopes"].(config.M); ok {
-		if cfg.Scopes == nil {
-			cfg.Scopes = map[string]string{}
-		}
-		for scope, description := range scopes {
-			text, _ := description.(string)
-			cfg.Scopes[scope] = text
-		}
-	}
-
-	if raw, ok := section["cors_origins"].(string); ok {
-		for _, origin := range strings.Split(raw, ",") {
-			if origin = strings.TrimSpace(origin); origin != "" {
-				cfg.CORSOrigins = append(cfg.CORSOrigins, origin)
-			}
-		}
-	}
-	return nil
-}
-
-func applyString(section config.M, key string, into *string) {
-	if value, ok := section[key].(string); ok && value != "" {
-		*into = value
-	}
-}
-
-func applyBool(section config.M, key string, into *bool) {
-	if value, ok := section[key].(bool); ok {
-		*into = value
-	}
-}
-
-func applyInt(section config.M, key string, into *int) {
-	if value, ok := section[key].(int); ok && value != 0 {
-		*into = value
-	}
-}
-
-// applyDuration accepts both a time.Duration and the string form a config
-// stub writes, since MustEnv hands back whatever the fallback's type was.
-func applyDuration(section config.M, key string, into *time.Duration) error {
-	switch value := section[key].(type) {
-	case time.Duration:
-		*into = value
-	case string:
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return nil
-		}
-		parsed, err := time.ParseDuration(value)
-		if err != nil {
-			return fmt.Errorf("%q is not a duration; use a unit, for example \"30m\" or \"24h\"", value)
-		}
-		*into = parsed
-	case int:
-		// A bare number is ambiguous and the mistake is easy to make, so say
-		// so rather than guessing at seconds.
-		return fmt.Errorf("%d has no unit; write it as a duration, for example \"%ds\"", value, value)
-	}
-	return nil
-}
-
-func (cfg *Config) validate() error {
-	if !strings.HasPrefix(cfg.RoutePrefix, "/") {
-		return fmt.Errorf("oauth: route_prefix %q must start with /", cfg.RoutePrefix)
-	}
-	// A prefix of "/" would put /authorize at the application's root and
-	// collide with its own routes.
-	if cfg.RoutePrefix == "/" {
-		return fmt.Errorf("oauth: route_prefix must not be /; the endpoints need a prefix of their own")
-	}
-	cfg.RoutePrefix = strings.TrimRight(cfg.RoutePrefix, "/")
-
 	if cfg.KeyLength < 2048 {
-		return fmt.Errorf("oauth: keys.length is %d; RSA keys below 2048 bits are not accepted", cfg.KeyLength)
+		add("OAUTH_KEY_LENGTH", fmt.Sprint(cfg.KeyLength), "RSA keys below 2048 bits are not accepted")
 	}
 	if !validTablePrefix(cfg.TablePrefix) {
-		return fmt.Errorf("oauth: table_prefix %q must be letters, digits and underscores", cfg.TablePrefix)
+		add("OAUTH_TABLE_PREFIX", cfg.TablePrefix, "must be letters, digits and underscores")
 	}
 	if cfg.AccessTokenTTL <= 0 {
-		return fmt.Errorf("oauth: ttl.access_token must be positive")
+		add("OAUTH_ACCESS_TOKEN_TTL", cfg.AccessTokenTTL.String(), "must be positive")
 	}
 	if cfg.AuthCodeTTL <= 0 {
-		return fmt.Errorf("oauth: ttl.auth_code must be positive")
+		add("OAUTH_AUTH_CODE_TTL", cfg.AuthCodeTTL.String(), "must be positive")
+	}
+	switch cfg.Revocation {
+	case RevocationAlways, RevocationCached, RevocationNever:
+	case "":
+		cfg.Revocation = RevocationAlways
+	default:
+		add("OAUTH_REVOCATION", string(cfg.Revocation), "not one of always, cached, never")
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+
+	cfg.RoutePrefix = strings.TrimRight(cfg.RoutePrefix, "/")
+	if cfg.Scopes == nil {
+		cfg.Scopes = map[string]string{}
 	}
 	if cfg.Registration.Limit == 0 {
 		cfg.Registration.Limit = 20
@@ -403,6 +298,9 @@ func (cfg *Config) validate() error {
 	}
 	return nil
 }
+
+// validate is Validate for a Config built in code, as a test harness does.
+func (cfg *Config) validate() error { return cfg.Validate() }
 
 // URL builds an absolute URL for a path under the route prefix, which is what
 // the discovery document advertises.

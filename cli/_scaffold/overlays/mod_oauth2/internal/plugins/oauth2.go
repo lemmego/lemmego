@@ -3,7 +3,6 @@ package plugins
 import (
 	"github.com/lemmego/lemmego/internal/models"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/auth"
 	"lemmego.org/oauth2"
 )
@@ -18,16 +17,11 @@ import (
 // connection — the same pool everything else uses, rather than a second one
 // with its own idea of the schema.
 func OAuth2() app.Provider {
-	cfg := oauth2.DefaultConfig()
-
-	// The iss claim of every token. A wrong issuer breaks every consumer and
-	// is invisible until somebody integrates, so it comes from the one
-	// setting that already has to be right.
-	cfg.Issuer = config.MustEnv("OAUTH_ISSUER", config.MustEnv("APP_URL", "http://localhost:1490"))
-
+	// Settings come from OAUTH_* in .env. The iss claim of every token is
+	// OAUTH_ISSUER, falling back to APP_URL: a wrong issuer breaks every
+	// consumer and is invisible until somebody integrates, so it comes from
+	// the one setting that already has to be right.
 	return &oauth2.Provider{
-		Config: cfg,
-
 		// Who the consent screen is asking. Returning false sends the visitor
 		// to the login route instead, which is what should happen when an
 		// authorization request arrives from somebody not signed in.
