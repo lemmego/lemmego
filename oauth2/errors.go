@@ -21,6 +21,10 @@ const (
 	ErrCodeAuthorizationPending = "authorization_pending"
 	ErrCodeSlowDown             = "slow_down"
 	ErrCodeExpiredToken         = "expired_token"
+
+	// Resource indicators, RFC 8707 section 2: the resource named is not one
+	// this server issues tokens for, or is not the one the grant was for.
+	ErrCodeInvalidTarget = "invalid_target"
 )
 
 // Error is a protocol error, shaped the way RFC 6749 section 5.2 requires.

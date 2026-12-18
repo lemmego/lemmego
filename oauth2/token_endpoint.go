@@ -96,7 +96,9 @@ func (s *Server) Revoke(ctx Context, authorization string, body url.Values) erro
 			continue
 		}
 
-		if principal, err := s.Verify(ctx, presented); err == nil {
+		// Any audience: a client revokes its own tokens whichever resource
+		// they were issued for.
+		if principal, err := s.verifyAnyAudience(ctx, presented); err == nil {
 			if !constantTimeEqual(principal.ClientID, client.ID) {
 				// Another client's token. Report success without doing
 				// anything, per the same reasoning as above.
@@ -145,7 +147,7 @@ func (s *Server) Introspect(ctx Context, authorization string, body url.Values) 
 		return nil, errorf(ErrCodeInvalidRequest, "token is required")
 	}
 
-	principal, err := s.Verify(ctx, presented)
+	principal, err := s.verifyAnyAudience(ctx, presented)
 	if err != nil {
 		return &IntrospectionResponse{Active: false}, nil
 	}
@@ -157,7 +159,7 @@ func (s *Server) Introspect(ctx Context, authorization string, body url.Values) 
 		TokenType: "Bearer",
 		Exp:       principal.ExpiresAt.Unix(),
 		Sub:       principal.UserID,
-		Aud:       s.defaultAudience(ctx),
+		Aud:       principal.Audience,
 		Iss:       s.issuer(ctx),
 		JTI:       principal.TokenID,
 	}, nil

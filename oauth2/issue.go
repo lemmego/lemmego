@@ -10,6 +10,9 @@ import "time"
 // authorised it.
 func (s *Server) issuePair(ctx Context, p issueParams) (Issued, *TokenResponse, error) {
 	now := s.now()
+	if p.Audience == "" {
+		p.Audience = s.defaultAudience(ctx)
+	}
 
 	jti, err := randomToken(32)
 	if err != nil {
@@ -23,6 +26,7 @@ func (s *Server) issuePair(ctx Context, p issueParams) (Issued, *TokenResponse, 
 		Name:      p.Name,
 		Scopes:    p.Scopes,
 		FamilyID:  p.FamilyID,
+		Audience:  p.Audience,
 		ExpiresAt: now.Add(p.AccessTTL),
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -47,6 +51,7 @@ func (s *Server) issuePair(ctx Context, p issueParams) (Issued, *TokenResponse, 
 			UserID:        p.UserID,
 			Scopes:        p.Scopes,
 			FamilyID:      p.FamilyID,
+			Audience:      p.Audience,
 			ExpiresAt:     now.Add(p.RefreshTTL),
 			CreatedAt:     now,
 		}
@@ -69,6 +74,9 @@ type issueParams struct {
 	FamilyID   string
 	AccessTTL  time.Duration
 	RefreshTTL time.Duration
+
+	// Audience is the token's aud; empty means the default audience.
+	Audience string
 
 	// WithRefresh is false for client_credentials, where RFC 6749 section
 	// 4.4.3 says a refresh token should not be issued, and for personal

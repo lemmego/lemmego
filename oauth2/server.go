@@ -33,6 +33,10 @@ type Server struct {
 	// issuerResolver makes the issuer per request; nil serves every request
 	// as cfg.Issuer.
 	issuerResolver IssuerResolver
+
+	// resourceResolver turns an RFC 8707 resource into an audience; nil
+	// uses DefaultResource.
+	resourceResolver ResourceResolver
 }
 
 // ServerOption configures a Server.

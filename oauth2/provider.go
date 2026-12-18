@@ -46,6 +46,12 @@ type Provider struct {
 	// returns false for gets 404 from every endpoint this package mounts.
 	Issuer IssuerResolver
 
+	// Resource turns the RFC 8707 resource a client names into the audience
+	// of the token it receives, or refuses it. Left nil, a client may name
+	// any URL on the issuer's own origin, and naming none gets the
+	// configured audience as before. See ResourceResolver.
+	Resource ResourceResolver
+
 	mu       sync.RWMutex
 	resolved *Config
 	store    Store
@@ -114,6 +120,9 @@ func (p *Provider) serverOptions() []ServerOption {
 	var opts []ServerOption
 	if p.Issuer != nil {
 		opts = append(opts, WithIssuerResolver(p.Issuer))
+	}
+	if p.Resource != nil {
+		opts = append(opts, WithResourceResolver(p.Resource))
 	}
 	return opts
 }

@@ -22,12 +22,13 @@ func scanRefresh(row *sql.Row) (*RefreshToken, error) {
 		accessID  sql.NullString
 		userID    sql.NullString
 		rotatedTo sql.NullString
+		audience  sql.NullString
 		scopes    string
 		expiresAt time.Time
 		createdAt time.Time
 	)
 	err := row.Scan(&t.ID, &accessID, &t.ClientID, &userID, &scopes, &t.FamilyID,
-		&rotatedTo, &t.Revoked, timeValue{into: &expiresAt}, timeValue{into: &createdAt})
+		&rotatedTo, &t.Revoked, timeValue{into: &expiresAt}, timeValue{into: &createdAt}, &audience)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -37,6 +38,7 @@ func scanRefresh(row *sql.Row) (*RefreshToken, error) {
 	t.AccessTokenID = stringFrom(accessID)
 	t.UserID = stringFrom(userID)
 	t.RotatedTo = stringFrom(rotatedTo)
+	t.Audience = stringFrom(audience)
 	t.Scopes = decodeScopes(scopes)
 	t.ExpiresAt, t.CreatedAt = expiresAt, createdAt
 	return &t, nil
@@ -91,7 +93,8 @@ func (s *SQLStore) RotateRefresh(ctx context.Context, oldID string, issued Issue
 func (s *SQLStore) CreateAccessToken(ctx context.Context, t *AccessToken) error {
 	_, err := s.db.ExecContext(ctx, s.q.insertAccess,
 		t.ID, nullString(t.UserID), t.ClientID, nullString(t.Name), encodeScopes(t.Scopes),
-		t.FamilyID, t.Revoked, utc(t.ExpiresAt), utc(t.CreatedAt), utc(t.UpdatedAt))
+		t.FamilyID, t.Revoked, utc(t.ExpiresAt), utc(t.CreatedAt), utc(t.UpdatedAt),
+		nullString(t.Audience))
 	return s.translateInsertErr(err)
 }
 
@@ -107,13 +110,14 @@ func scanAccess(row *sql.Row) (*AccessToken, error) {
 		t         AccessToken
 		userID    sql.NullString
 		name      sql.NullString
+		audience  sql.NullString
 		scopes    string
 		expiresAt time.Time
 		createdAt time.Time
 		updatedAt time.Time
 	)
 	err := row.Scan(&t.ID, &userID, &t.ClientID, &name, &scopes, &t.FamilyID, &t.Revoked,
-		timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt})
+		timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &audience)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -122,6 +126,7 @@ func scanAccess(row *sql.Row) (*AccessToken, error) {
 	}
 	t.UserID = stringFrom(userID)
 	t.Name = stringFrom(name)
+	t.Audience = stringFrom(audience)
 	t.Scopes = decodeScopes(scopes)
 	t.ExpiresAt, t.CreatedAt, t.UpdatedAt = expiresAt, createdAt, updatedAt
 	return &t, nil
@@ -140,17 +145,19 @@ func (s *SQLStore) AccessTokensForUser(ctx context.Context, userID string) ([]*A
 			t         AccessToken
 			owner     sql.NullString
 			name      sql.NullString
+			audience  sql.NullString
 			scopes    string
 			expiresAt time.Time
 			createdAt time.Time
 			updatedAt time.Time
 		)
 		if err := rows.Scan(&t.ID, &owner, &t.ClientID, &name, &scopes, &t.FamilyID, &t.Revoked,
-			timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}); err != nil {
+			timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &audience); err != nil {
 			return nil, err
 		}
 		t.UserID = stringFrom(owner)
 		t.Name = stringFrom(name)
+		t.Audience = stringFrom(audience)
 		t.Scopes = decodeScopes(scopes)
 		t.ExpiresAt, t.CreatedAt, t.UpdatedAt = expiresAt, createdAt, updatedAt
 		out = append(out, &t)
@@ -221,6 +228,6 @@ func (s *SQLStore) CreateRefreshToken(ctx Context, token *RefreshToken) error {
 	_, err := s.db.ExecContext(ctx, s.q.insertRefresh,
 		token.ID, nullString(token.AccessTokenID), token.ClientID, nullString(token.UserID),
 		encodeScopes(token.Scopes), token.FamilyID, nullString(token.RotatedTo),
-		token.Revoked, utc(token.ExpiresAt), utc(token.CreatedAt))
+		token.Revoked, utc(token.ExpiresAt), utc(token.CreatedAt), nullString(token.Audience))
 	return s.translateInsertErr(err)
 }

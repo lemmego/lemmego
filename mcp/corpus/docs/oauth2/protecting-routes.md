@@ -108,6 +108,19 @@ api.UseBefore(provider.Protect(), auth.Protected)
 `auth.Protected` then loads it, or falls back to the session. Either way the
 handler sees one type.
 
+## Tokens issued for a resource
+
+`Protect` accepts tokens for the default audience. An API that clients reach
+with an RFC 8707 `resource` indicator — see
+[Tokens and keys](/docs/oauth2/tokens-and-keys#audience-and-resource-indicators)
+— verifies against its own identifier instead:
+
+```go
+principal, err := server.VerifyFor(ctx, token, "https://auth.example.com/mcp")
+```
+
+`principal.Audience` holds the token's `aud`.
+
 ## Checking a token from elsewhere
 
 Another service can verify a token without calling this one, using the

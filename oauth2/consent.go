@@ -129,6 +129,9 @@ func consentQuery(request *AuthorizeRequest) url.Values {
 		values.Set("code_challenge", request.CodeChallenge)
 		values.Set("code_challenge_method", request.CodeChallengeMethod)
 	}
+	if request.Resource != "" {
+		values.Set("resource", request.Resource)
+	}
 	return values
 }
 
@@ -147,6 +150,7 @@ type PendingConsent struct {
 	State               string    `json:"state"`
 	CodeChallenge       string    `json:"code_challenge"`
 	CodeChallengeMethod string    `json:"code_challenge_method"`
+	Resource            string    `json:"resource,omitempty"`
 	ExpiresAt           time.Time `json:"expires_at"`
 }
 
@@ -167,6 +171,7 @@ func (s *Server) NewPendingConsent(request *AuthorizeRequest, sessionID string) 
 		State:               request.State,
 		CodeChallenge:       request.CodeChallenge,
 		CodeChallengeMethod: request.CodeChallengeMethod,
+		Resource:            request.Resource,
 		ExpiresAt:           s.now().Add(15 * time.Minute),
 	}, nil
 }
@@ -187,6 +192,9 @@ func (s *Server) consentNonce(request *AuthorizeRequest, sessionID string) (stri
 	// rotation invalidates outstanding forms.
 	mac := hmac.New(sha256.New, append([]byte(kid), key.N.Bytes()...))
 	fmt.Fprintf(mac, "%s|%s|%s|%s", sessionID, request.Client.ID, request.RedirectURI, request.Scopes.String())
+	if request.Resource != "" {
+		fmt.Fprintf(mac, "|%s", request.Resource)
+	}
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
@@ -210,6 +218,7 @@ func (p *PendingConsent) Request(client *Client) *AuthorizeRequest {
 		Scopes:              newScopes(p.Scopes),
 		CodeChallenge:       p.CodeChallenge,
 		CodeChallengeMethod: p.CodeChallengeMethod,
+		Resource:            p.Resource,
 	}
 }
 

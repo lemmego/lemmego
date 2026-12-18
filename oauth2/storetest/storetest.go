@@ -46,6 +46,7 @@ func Run(t *testing.T, newStore Factory) {
 		{"PruneRemovesOnlyExpired", pruneRemovesOnlyExpired},
 		{"MissingRowsReportNotFound", missingRowsReportNotFound},
 		{"IssuingADuplicateIDFails", issuingADuplicateIDFails},
+		{"ResourceAndAudienceRoundTrip", resourceAndAudienceRoundTrip},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore) })
 	}
@@ -699,5 +700,79 @@ func issuingADuplicateIDFails(t *testing.T, newStore Factory) {
 	// collision would burn a code that was never exchanged.
 	if _, err := s.ExchangeAuthCode(ctx(), "code-1", issue("jti-2", "rt-2", "fam-1"), base); err != nil {
 		t.Fatalf("the code was consumed by a failed exchange: %v", err)
+	}
+}
+
+// resourceAndAudienceRoundTrip pins the RFC 8707 columns. A store that
+// dropped the audience would hand every refreshed token the default one,
+// silently moving a grant from the resource it was consented for.
+func resourceAndAudienceRoundTrip(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	mustCreateClient(t, s)
+
+	const resource = "https://app.example.com/mcp"
+	code := authCode("code-1", "fam-1")
+	code.Resource = resource
+	if err := s.CreateAuthCode(ctx(), code); err != nil {
+		t.Fatal(err)
+	}
+
+	issued := issue("jti-1", "rt-1", "fam-1")
+	issued.Access.Audience = resource
+	issued.Refresh.Audience = resource
+	exchanged, err := s.ExchangeAuthCode(ctx(), "code-1", issued, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exchanged.Resource != resource {
+		t.Errorf("auth code resource = %q, want %q", exchanged.Resource, resource)
+	}
+
+	access, err := s.AccessToken(ctx(), "jti-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.Audience != resource {
+		t.Errorf("access token audience = %q, want %q", access.Audience, resource)
+	}
+	refresh, err := s.RefreshToken(ctx(), "rt-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refresh.Audience != resource {
+		t.Errorf("refresh token audience = %q, want %q", refresh.Audience, resource)
+	}
+
+	rotated := issue("jti-2", "rt-2", "fam-1")
+	rotated.Access.Audience = resource
+	rotated.Refresh.Audience = resource
+	if _, err := s.RotateRefresh(ctx(), "rt-1", rotated, base); err != nil {
+		t.Fatal(err)
+	}
+	successor, err := s.RefreshToken(ctx(), "rt-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if successor.Audience != resource {
+		t.Errorf("rotated refresh token audience = %q, want %q", successor.Audience, resource)
+	}
+
+	// No audience reads back as none, which the server treats as the
+	// default — the state of every row written before the column existed.
+	plain := accessToken("jti-3", "fam-2")
+	if err := s.CreateAccessToken(ctx(), plain); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.AccessToken(ctx(), "jti-3"); err != nil || got.Audience != "" {
+		t.Errorf("an access token with no audience = %+v, %v", got, err)
+	}
+	owned, err := s.AccessTokensForUser(ctx(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range owned {
+		if token.ID == "jti-2" && token.Audience != resource {
+			t.Errorf("AccessTokensForUser lost the audience: %q", token.Audience)
+		}
 	}
 }

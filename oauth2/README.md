@@ -129,6 +129,36 @@ the consent screen.
 `WithIssuer` and `IssuerFrom` carry the issuer on a context, for code that
 calls the server directly rather than through its handlers.
 
+## Resource indicators
+
+A client may name the API it wants a token for with an RFC 8707 `resource`
+parameter. The token's `aud` is then that resource rather than the default
+audience, and only `VerifyFor(ctx, token, resource)` accepts it — so a token
+for one API on the host is refused by another. Without a `resource`, `aud`
+is the configured audience exactly as before, and `Verify` checks it.
+
+`Provider.Resource` decides which resources exist and what audience each maps
+to. Without it, any absolute URL on the issuer's own origin is accepted as
+itself. A refused resource is `invalid_target`. The audience is fixed at
+consent: the code exchange and every refresh may repeat the resource but not
+change it, and a refreshed token keeps the audience of the one it replaced.
+Revocation and introspection answer for tokens of every audience.
+
+### Upgrading an existing database
+
+The audience is persisted, so three nullable columns were added. A project
+whose migration predates them adds them itself — the published migration is
+the project's own, and nothing re-runs it:
+
+```sql
+ALTER TABLE oauth_auth_codes     ADD COLUMN resource TEXT NULL;
+ALTER TABLE oauth_access_tokens  ADD COLUMN audience TEXT NULL;
+ALTER TABLE oauth_refresh_tokens ADD COLUMN audience TEXT NULL;
+```
+
+Rows written before then read as the default audience, which is what their
+tokens carry.
+
 ## Protecting your API
 
 ```go

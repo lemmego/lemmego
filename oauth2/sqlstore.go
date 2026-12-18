@@ -252,7 +252,8 @@ func (s *SQLStore) CreateAuthCode(ctx context.Context, code *AuthCode) error {
 	_, err := s.db.ExecContext(ctx, s.q.insertAuthCode,
 		code.ID, code.UserID, code.ClientID, encodeScopes(code.Scopes), code.RedirectURI,
 		nullString(code.CodeChallenge), nullString(code.CodeChallengeMethod),
-		code.FamilyID, utc(code.ExpiresAt), utcPtr(code.ConsumedAt), code.Revoked, utc(code.CreatedAt))
+		code.FamilyID, utc(code.ExpiresAt), utcPtr(code.ConsumedAt), code.Revoked, utc(code.CreatedAt),
+		nullString(code.Resource))
 	return s.translateInsertErr(err)
 }
 
@@ -303,6 +304,7 @@ func scanAuthCode(row *sql.Row) (*AuthCode, error) {
 		scopes     string
 		challenge  sql.NullString
 		method     sql.NullString
+		resource   sql.NullString
 		expiresAt  time.Time
 		createdAt  time.Time
 		consumedAt *time.Time
@@ -310,7 +312,7 @@ func scanAuthCode(row *sql.Row) (*AuthCode, error) {
 	err := row.Scan(&c.ID, &c.UserID, &c.ClientID, &scopes, &c.RedirectURI,
 		&challenge, &method, &c.FamilyID,
 		timeValue{into: &expiresAt}, nullTimeValue{into: &consumedAt},
-		&c.Revoked, timeValue{into: &createdAt})
+		&c.Revoked, timeValue{into: &createdAt}, &resource)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -320,6 +322,7 @@ func scanAuthCode(row *sql.Row) (*AuthCode, error) {
 	c.Scopes = decodeScopes(scopes)
 	c.CodeChallenge = stringFrom(challenge)
 	c.CodeChallengeMethod = stringFrom(method)
+	c.Resource = stringFrom(resource)
 	c.ExpiresAt, c.CreatedAt, c.ConsumedAt = expiresAt, createdAt, consumedAt
 	return &c, nil
 }
@@ -331,6 +334,7 @@ func (s *SQLStore) writeIssued(ctx context.Context, tx *sql.Tx, issued Issued) e
 			nullString(issued.Access.Name), encodeScopes(issued.Access.Scopes),
 			issued.Access.FamilyID, issued.Access.Revoked,
 			utc(issued.Access.ExpiresAt), utc(issued.Access.CreatedAt), utc(issued.Access.UpdatedAt),
+			nullString(issued.Access.Audience),
 		); err != nil {
 			return s.translateInsertErr(err)
 		}
@@ -341,6 +345,7 @@ func (s *SQLStore) writeIssued(ctx context.Context, tx *sql.Tx, issued Issued) e
 			nullString(issued.Refresh.UserID), encodeScopes(issued.Refresh.Scopes),
 			issued.Refresh.FamilyID, nullString(issued.Refresh.RotatedTo), issued.Refresh.Revoked,
 			utc(issued.Refresh.ExpiresAt), utc(issued.Refresh.CreatedAt),
+			nullString(issued.Refresh.Audience),
 		); err != nil {
 			return s.translateInsertErr(err)
 		}

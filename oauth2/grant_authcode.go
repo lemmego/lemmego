@@ -13,6 +13,10 @@ type AuthorizeRequest struct {
 	Scopes              Scopes
 	CodeChallenge       string
 	CodeChallengeMethod string
+
+	// Resource is the RFC 8707 resource indicator, as the client sent it.
+	// Empty means the token will carry the default audience.
+	Resource string
 }
 
 // ParseAuthorizeRequest validates an authorization request.
@@ -79,6 +83,17 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 		return nil, redirect(errorf(ErrCodeInvalidScope, err.Error()))
 	}
 
+	// RFC 8707: checked here, where the user has not yet been asked, so a
+	// request for a resource this server does not serve never reaches the
+	// consent screen.
+	resource, err := requestedResource(params)
+	if err == nil {
+		_, err = s.resolveAudience(ctx, resource)
+	}
+	if err != nil {
+		return nil, redirect(asProtocolError(err))
+	}
+
 	challenge := params.Get("code_challenge")
 	method := params.Get("code_challenge_method")
 	if challenge == "" {
@@ -101,6 +116,7 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 		Scopes:              scopes,
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: method,
+		Resource:            resource,
 	}, nil
 }
 
@@ -139,6 +155,7 @@ func (s *Server) GrantAuthorization(ctx Context, request *AuthorizeRequest, user
 		RedirectURI:         request.RedirectURI,
 		CodeChallenge:       request.CodeChallenge,
 		CodeChallengeMethod: request.CodeChallengeMethod,
+		Resource:            request.Resource,
 		FamilyID:            family,
 		ExpiresAt:           now.Add(s.cfg.AuthCodeTTL),
 		CreatedAt:           now,
@@ -220,9 +237,21 @@ func (s *Server) ExchangeAuthorizationCode(ctx Context, client *Client, params u
 		return nil, err
 	}
 
+	// The audience is resolved from the resource the user consented to. A
+	// resource named here may only repeat it.
+	audience, err := s.resolveAudience(ctx, code.Resource)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.confirmResource(ctx, params, audience); err != nil {
+		return nil, err
+	}
+
 	// The code carried the granted scopes, so the token cannot widen them
 	// however the request was shaped.
 	issued.Access.Scopes = code.Scopes
+	issued.Access.Audience = audience
+	issued.Refresh.Audience = audience
 	issued.Access.UserID = code.UserID
 	issued.Access.FamilyID = code.FamilyID
 	issued.Refresh.Scopes = code.Scopes

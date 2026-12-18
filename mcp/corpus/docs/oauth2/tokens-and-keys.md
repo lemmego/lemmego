@@ -41,6 +41,40 @@ as an access token.
 For a client-credentials token `sub` is the client id, since there is no
 resource owner.
 
+## Audience and resource indicators
+
+`aud` is the configured `audience` — the issuer, unless you set one — for a
+client that names no resource. A client may instead name the API it wants a
+token for with an RFC 8707 `resource` parameter on the authorization request:
+
+```text
+GET /oauth/authorize?client_id=…&resource=https%3A%2F%2Fauth.example.com%2Fmcp&…
+```
+
+The token it receives then carries that resource as its `aud`, and is accepted
+only by an API that checks for it with `VerifyFor`. A token for one API on
+your host is refused by another.
+
+By default a client may name any absolute URL on the issuer's own origin.
+`Provider.Resource` decides instead — mapping several spellings to one
+audience, or refusing all but the resources you actually serve:
+
+```go
+&oauth2.Provider{
+    Resource: func(ctx context.Context, issuer, requested string) (string, error) {
+        switch requested {
+        case "", issuer, issuer + "/mcp":
+            return issuer + "/mcp", nil
+        }
+        return "", errors.New("unknown resource")
+    },
+}
+```
+
+A refused resource is answered with `invalid_target`. The audience is fixed
+when the user consents: the token endpoint and every later refresh may repeat
+the resource, and naming a different one is `invalid_target` too.
+
 ## How revocation works
 
 The `jti` is a row in `oauth_access_tokens`. The signature proves the token

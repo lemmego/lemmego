@@ -51,9 +51,9 @@ type queries struct {
 
 const (
 	clientColumns   = `id, user_id, name, secret, redirect_uris, grant_types, scopes, confidential, first_party, revoked, created_at, updated_at`
-	authCodeColumns = `id, user_id, client_id, scopes, redirect_uri, code_challenge, code_challenge_method, family_id, expires_at, consumed_at, revoked, created_at`
-	accessColumns   = `id, user_id, client_id, name, scopes, family_id, revoked, expires_at, created_at, updated_at`
-	refreshColumns  = `id, access_token_id, client_id, user_id, scopes, family_id, rotated_to, revoked, expires_at, created_at`
+	authCodeColumns = `id, user_id, client_id, scopes, redirect_uri, code_challenge, code_challenge_method, family_id, expires_at, consumed_at, revoked, created_at, resource`
+	accessColumns   = `id, user_id, client_id, name, scopes, family_id, revoked, expires_at, created_at, updated_at, audience`
+	refreshColumns  = `id, access_token_id, client_id, user_id, scopes, family_id, rotated_to, revoked, expires_at, created_at, audience`
 	deviceColumns   = `id, user_code_hash, client_id, user_id, scopes, family_id, interval_seconds, poll_count, last_polled_at, approved_at, denied_at, consumed_at, expires_at, created_at`
 )
 
@@ -76,7 +76,7 @@ func buildQueries(dialect, prefix string) queries {
 		revokeClient: `UPDATE ` + clients + ` SET revoked = 1, updated_at = ? WHERE id = ?`,
 
 		insertAuthCode: `INSERT INTO ` + codes + ` (` + authCodeColumns + `)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		authCodeByID: `SELECT ` + authCodeColumns + ` FROM ` + codes + ` WHERE id = ?`,
 		// The single-use latch. Zero rows affected on a row that exists means
 		// it was already consumed, revoked, or has expired.
@@ -84,7 +84,7 @@ func buildQueries(dialect, prefix string) queries {
 			WHERE id = ? AND consumed_at IS NULL AND revoked = 0 AND expires_at > ?`,
 
 		insertAccess: `INSERT INTO ` + access + ` (` + accessColumns + `)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		accessByID:               `SELECT ` + accessColumns + ` FROM ` + access + ` WHERE id = ?`,
 		accessByUser:             `SELECT ` + accessColumns + ` FROM ` + access + ` WHERE user_id = ? ORDER BY created_at, id`,
 		revokeAccess:             `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE id = ?`,
@@ -93,7 +93,7 @@ func buildQueries(dialect, prefix string) queries {
 		revokeAccessByUserClient: `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE user_id = ? AND client_id = ? AND revoked = 0`,
 
 		insertRefresh: `INSERT INTO ` + refresh + ` (` + refreshColumns + `)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		refreshByID: `SELECT ` + refreshColumns + ` FROM ` + refresh + ` WHERE id = ?`,
 		// Rotation and the reuse check are the same statement: a token that
 		// is already revoked or already rotated matches nothing.

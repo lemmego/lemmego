@@ -64,6 +64,10 @@ type Principal struct {
 	ClientID  string
 	Scopes    Scopes
 	ExpiresAt time.Time
+
+	// Audience is the token's aud: the resource it was issued for, or the
+	// default audience when the client named none.
+	Audience string
 }
 
 // HasScope reports whether the token grants a scope.
@@ -96,11 +100,18 @@ func (s *Server) signAccessToken(ctx Context, token *AccessToken) (string, error
 		subject = token.ClientID
 	}
 
+	// RFC 8707: the audience is the resource the grant was made for, so a
+	// token for one API on this host is refused by another.
+	audience := token.Audience
+	if audience == "" {
+		audience = s.defaultAudience(ctx)
+	}
+
 	claims := accessClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.issuer(ctx),
 			Subject:   subject,
-			Audience:  jwt.ClaimStrings{s.defaultAudience(ctx)},
+			Audience:  jwt.ClaimStrings{audience},
 			ID:        token.ID,
 			IssuedAt:  jwt.NewNumericDate(token.CreatedAt),
 			NotBefore: jwt.NewNumericDate(token.CreatedAt),
@@ -116,12 +127,47 @@ func (s *Server) signAccessToken(ctx Context, token *AccessToken) (string, error
 	return signed.SignedString(key)
 }
 
-// Verify checks an access token and resolves it to a principal.
+// Verify checks an access token issued for the default audience and
+// resolves it to a principal. A token issued for a resource indicator is
+// checked with VerifyFor instead.
 func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
+	return s.verify(ctx, raw, jwt.WithAudience(s.defaultAudience(ctx)))
+}
+
+// verifyAnyAudience checks everything but the audience. Revocation and
+// introspection answer for every token this server issued, whichever
+// resource it was for; an API must never use it.
+func (s *Server) verifyAnyAudience(ctx Context, raw string) (*Principal, error) {
+	return s.verify(ctx, raw)
+}
+
+// verify checks an access token; audience is the parser option that pins
+// its aud, or none for verifyAnyAudience.
+func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (*Principal, error) {
 	ring := s.keys.Load()
 	if ring == nil {
 		return nil, fmt.Errorf("oauth2: no signing key is loaded")
 	}
+
+	options := append([]jwt.ParserOption{
+		// Pin the algorithm. Removing this line was measured: alg:none and
+		// HS256 confusion still fail, because the key function returns an
+		// *rsa.PublicKey and the library will not hand that to an HMAC
+		// verifier. What it does let through is substitution within the RSA
+		// family — RS384, RS512, PS256 — so this is what keeps the accepted
+		// algorithm the one actually intended, and the HMAC case is defence
+		// in depth from the library rather than from here.
+		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
+		// The issuer is the request's, so a token minted for one host is
+		// refused on another even though the same key signed both.
+		jwt.WithIssuer(s.issuer(ctx)),
+		jwt.WithExpirationRequired(),
+		// Without this the library validates exp and nbf against the wall
+		// clock while everything else here uses the injected one, so the two
+		// halves of verification could disagree — and an expiry test could
+		// only be written by sleeping.
+		jwt.WithTimeFunc(s.now),
+	}, audience...)
 
 	parsed, err := jwt.ParseWithClaims(strings.TrimSpace(raw), &accessClaims{},
 		func(token *jwt.Token) (any, error) {
@@ -134,24 +180,7 @@ func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
 			}
 			return key, nil
 		},
-		// Pin the algorithm. Removing this line was measured: alg:none and
-		// HS256 confusion still fail, because the key function returns an
-		// *rsa.PublicKey and the library will not hand that to an HMAC
-		// verifier. What it does let through is substitution within the RSA
-		// family — RS384, RS512, PS256 — so this is what keeps the accepted
-		// algorithm the one actually intended, and the HMAC case is defence
-		// in depth from the library rather than from here.
-		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
-		// The issuer is the request's, so a token minted for one host is
-		// refused on another even though the same key signed both.
-		jwt.WithIssuer(s.issuer(ctx)),
-		jwt.WithAudience(s.defaultAudience(ctx)),
-		jwt.WithExpirationRequired(),
-		// Without this the library validates exp and nbf against the wall
-		// clock while everything else here uses the injected one, so the two
-		// halves of verification could disagree — and an expiry test could
-		// only be written by sleeping.
-		jwt.WithTimeFunc(s.now),
+		options...,
 	)
 	if err != nil {
 		return nil, ErrInvalidToken
@@ -176,6 +205,7 @@ func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
 			ClientID:  claims.ClientID,
 			Scopes:    ParseScopes(claims.Scope),
 			ExpiresAt: claims.ExpiresAt.Time,
+			Audience:  firstAudience(claims),
 		}, nil
 	}
 
@@ -197,7 +227,17 @@ func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
 		ClientID:  row.ClientID,
 		Scopes:    row.Scopes,
 		ExpiresAt: row.ExpiresAt,
+		Audience:  firstAudience(claims),
 	}, nil
+}
+
+// firstAudience is the token's audience. This server issues each token for
+// exactly one.
+func firstAudience(claims *accessClaims) string {
+	if len(claims.Audience) == 0 {
+		return ""
+	}
+	return claims.Audience[0]
 }
 
 // subjectUser reads the user from the claims when the revocation row is not

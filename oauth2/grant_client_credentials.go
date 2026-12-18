@@ -26,6 +26,17 @@ func (s *Server) ClientCredentialsGrant(ctx Context, client *Client, params url.
 		return nil, err
 	}
 
+	// RFC 8707 applies here too: a machine may ask for a token for one
+	// resource, and gets one only that resource accepts.
+	requested, err := requestedResource(params)
+	if err != nil {
+		return nil, err
+	}
+	audience, err := s.resolveAudience(ctx, requested)
+	if err != nil {
+		return nil, err
+	}
+
 	family, err := newFamilyID()
 	if err != nil {
 		return nil, err
@@ -35,6 +46,7 @@ func (s *Server) ClientCredentialsGrant(ctx Context, client *Client, params url.
 		ClientID:  client.ID,
 		Scopes:    scopes,
 		FamilyID:  family,
+		Audience:  audience,
 		AccessTTL: s.cfg.AccessTokenTTL,
 	})
 	if err != nil {

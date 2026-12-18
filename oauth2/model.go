@@ -77,11 +77,17 @@ type AuthCode struct {
 	RedirectURI         string
 	CodeChallenge       string
 	CodeChallengeMethod string
-	FamilyID            string
-	ExpiresAt           time.Time
-	ConsumedAt          *time.Time
-	Revoked             bool
-	CreatedAt           time.Time
+
+	// Resource is the RFC 8707 resource indicator the authorization asked
+	// for, as the client sent it, and empty when it named none. The audience
+	// is resolved from it when the code is exchanged.
+	Resource string
+
+	FamilyID   string
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
+	Revoked    bool
+	CreatedAt  time.Time
 }
 
 // AccessToken is the row that makes revocation real. ID is the JWT's jti
@@ -95,6 +101,10 @@ type AccessToken struct {
 	Scopes   Scopes
 	FamilyID string
 	Revoked  bool
+
+	// Audience is the token's aud claim. Empty on a row written before the
+	// column existed, which reads as the default audience.
+	Audience string
 
 	ExpiresAt time.Time
 	CreatedAt time.Time
@@ -113,6 +123,10 @@ type RefreshToken struct {
 	UserID        string
 	Scopes        Scopes
 	FamilyID      string
+
+	// Audience is carried from token to token, so a refresh can never move
+	// a grant to a different resource. Empty reads as the default audience.
+	Audience string
 
 	// RotatedTo names the token issued in exchange for this one. A non-empty
 	// value on a token being presented is the reuse signal: this credential

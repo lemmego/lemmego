@@ -41,6 +41,17 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 		return nil, errInvalidRefresh
 	}
 
+	// The audience stays the one the grant was made for. A row written
+	// before the column existed reads as the default audience, which is
+	// what its tokens always carried.
+	audience := stored.Audience
+	if audience == "" {
+		audience = s.defaultAudience(ctx)
+	}
+	if err := s.confirmResource(ctx, params, audience); err != nil {
+		return nil, err
+	}
+
 	scopes := stored.Scopes
 	if requested := ParseScopes(params.Get("scope")); len(requested) > 0 {
 		// RFC 6749 section 6: the scope of a refreshed token may be narrowed
@@ -57,6 +68,7 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 		ClientID:    client.ID,
 		Scopes:      scopes,
 		FamilyID:    stored.FamilyID,
+		Audience:    audience,
 		AccessTTL:   s.cfg.AccessTokenTTL,
 		RefreshTTL:  s.cfg.RefreshTokenTTL,
 		WithRefresh: s.cfg.RefreshRotation,
