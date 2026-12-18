@@ -81,9 +81,10 @@ var removedConfigAPI = regexp.MustCompile(
 	`(^|[^.\w])(config\.(Configuration|M|New|NewContext|FromContext|MustEnv)\b|(app|apptest)\.WithConfig\(|configs\.All\(\))|\.AppConfig\(\)`)
 
 // The compiler guards the module's own packages against the removed
-// configuration API, but not what it does not compile: code kept in strings
-// and comments, which a person copies into a project. Those are checked by
-// text.
+// configuration API, but not what it does not compile: the scaffold's Go
+// files and templates under cli/_scaffold, which a project is generated
+// from, and code kept in strings and comments, which a person copies into
+// one. Those are checked by text.
 //
 // Documentation is not checked here: the README files, skills and the mcp
 // corpus describe the removed API until they are rewritten for v0.4.0.
@@ -126,10 +127,14 @@ func TestNothingInTheModuleUsesTheRemovedConfigurationAPI(t *testing.T) {
 	}
 }
 
-// scannedAsCode reports whether the file at rel is Go source a project
-// compiles. The CLI and its scaffold move to the typed configuration in a
-// change of their own, and are not scanned yet.
+// scannedAsCode reports whether the file at rel is Go source: the module's
+// own, or the scaffold's Go files and templates a project is generated from.
 func scannedAsCode(rel string) bool {
-	return filepath.Ext(rel) == ".go" &&
-		!strings.HasPrefix(rel, "cli"+string(filepath.Separator))
+	switch filepath.Ext(rel) {
+	case ".go":
+		return true
+	case ".tpl":
+		return strings.HasPrefix(rel, filepath.Join("cli", "_scaffold")+string(filepath.Separator))
+	}
+	return false
 }

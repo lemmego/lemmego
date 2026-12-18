@@ -171,7 +171,7 @@ func TestGeneratedProjectsCompileCleanly(t *testing.T) {
 }
 
 // A subsystem left out must leave nothing behind: not the provider, not the
-// dependency, not the configuration file, not the environment variables.
+// dependency, not the environment variables.
 func TestOmittedSubsystemsLeaveNothingBehind(t *testing.T) {
 	dir := t.TempDir()
 	cfg := ProjectConfig{
@@ -183,17 +183,6 @@ func TestOmittedSubsystemsLeaveNothingBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, absent := range []string{
-		"internal/configs/database.go",
-		"internal/configs/cache.go",
-		"internal/configs/tasker.go",
-		"internal/configs/keyvalue.go",
-	} {
-		if _, err := os.Stat(filepath.Join(dir, absent)); err == nil {
-			t.Errorf("%s was written for a project that asked for none of it", absent)
-		}
-	}
-
 	assertFileLacks(t, dir, "bootstrap/providers.go",
 		"cache.Provider", "queue.Provider", "ormconnector", "gormconnector", "bunconnector")
 	assertFileLacks(t, dir, "go.mod",
@@ -201,9 +190,9 @@ func TestOmittedSubsystemsLeaveNothingBehind(t *testing.T) {
 	assertFileLacks(t, dir, ".env.example", "DB_", "CACHE_", "TASKER_", "REDIS_")
 }
 
-// The shared Redis connection is written exactly when something reads it. The
-// helper it defines and the callers of that helper are gated on the same
-// predicate, and this is what keeps the two from drifting apart.
+// The shared Redis connection is documented exactly when something reads it:
+// the session store, the cache or the queue on Redis each fall back to
+// REDIS_*, and a project with none of them has no Redis to describe.
 func TestTheRedisBlockIsWrittenExactlyWhenItIsRead(t *testing.T) {
 	tests := []struct {
 		name string
@@ -222,19 +211,15 @@ func TestTheRedisBlockIsWrittenExactlyWhenItIsRead(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, statErr := os.Stat(filepath.Join(dir, "internal/configs/keyvalue.go"))
-			defined := statErr == nil
-			referenced := treeContains(t, dir, "redisAddr()")
-
-			// keyvalue.go both defines the helper and is the only file that
-			// can, so a reference without it would not compile.
-			if referenced && !defined {
-				t.Error("redisAddr() is referenced but the file defining it was not written")
+			env, err := os.ReadFile(filepath.Join(dir, ".env.example"))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if defined && !tt.cfg.UsesRedis() {
+			documented := strings.Contains(string(env), "REDIS_HOST=")
+			if documented && !tt.cfg.UsesRedis() {
 				t.Error("the Redis block was written for a project that uses no Redis")
 			}
-			if !defined && tt.cfg.UsesRedis() {
+			if !documented && tt.cfg.UsesRedis() {
 				t.Error("the Redis block was not written for a project that uses Redis")
 			}
 		})

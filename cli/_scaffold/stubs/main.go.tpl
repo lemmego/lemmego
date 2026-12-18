@@ -26,10 +26,13 @@ func main() {
 		}
 	}
 
-	// The configuration belongs to this application: configs.All reads the
-	// environment and returns a map the application keeps a copy of. Nothing
-	// is set globally, so a test builds its own with the same call.
-	webApp := app.Configure(app.WithConfig(configs.All()))
+	// Every module reads its own configuration from the environment, and
+	// this application's own settings are configs.Settings. All of it is read
+	// once, before any provider starts, and a setting that is missing or
+	// cannot be read stops the boot with the whole list — see
+	// `go run ./cmd/app config:check`. Nothing is set globally, so a test
+	// builds its own with apptest.WithSettings(configs.New).
+	webApp := app.Configure(app.WithSettings(configs.New))
 
 	webApp.WithRoutes(bootstrap.LoadRoutes()).
 		WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).

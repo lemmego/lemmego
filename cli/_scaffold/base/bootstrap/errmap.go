@@ -20,7 +20,7 @@ func errorHandler(c app.Context, status int, page, title, defaultMsg string) err
 	c.SetStatus(status)
 
 	msg := defaultMsg
-	if debug, _ := c.App().Config().Get("app.debug").(bool); debug {
+	if c.Config().Debug {
 		if e := c.Get("error"); e != nil {
 			if he, ok := e.(app.HttpError); ok {
 				msg = he.GetHttpMessage().Message

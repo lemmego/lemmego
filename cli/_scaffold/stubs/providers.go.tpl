@@ -3,7 +3,6 @@ package bootstrap
 import (
 	{{- if and .HasQueue .EnableAuth}}
 	"slices"
-	"strings"
 
 	{{- end}}
 	"lemmego.org/app"
@@ -31,12 +30,10 @@ import (
 	// s3 disk itself is read from AWS_* in fs.Provider's Configure hook below.
 	"lemmego.org/fsys/s3"
 	{{- end}}
-	{{- if or .UseMCP (and .HasQueue .EnableAuth)}}
-	"lemmego.org/config"
-	{{- end}}
 	{{- if .EnableAuth}}
 	"lemmego.org/auth"
 	{{- if .HasQueue}}
+	"github.com/lemmego/lemmego/internal/configs"
 	"github.com/lemmego/lemmego/internal/models"
 	{{- end}}
 	"github.com/lemmego/lemmego/internal/repos"
@@ -50,6 +47,10 @@ import (
 	{{- end}}
 	{{- if .HasQueue}}
 	"lemmego.org/tasker/queue"
+	{{- end}}
+	{{- if .HasModule "mail"}}
+	"lemmego.org/mail"
+	_ "lemmego.org/mail/transports"
 	{{- end}}
 	{{- if .HasModule "oauth2"}}
 	_ "lemmego.org/oauth2"
@@ -155,7 +156,7 @@ func LoadProviders() []app.Provider {
 			{{- if .EnableAuth}}
 			// The queue dashboard can retry, cancel and delete jobs, so it
 			// stays shut until this says otherwise. Add yourself to
-			// TASKER_ADMINS to get in.
+			// TASKER_ADMINS to get in — see configs.Settings.
 			DashboardAuth: func(c app.Context) bool {
 				// Check first. The dashboard is mounted as a raw handler, so
 				// none of the route middleware ran for this request and
@@ -165,7 +166,7 @@ func LoadProviders() []app.Provider {
 					return false
 				}
 				user, ok := auth.UserAs[*models.User](c)
-				return ok && slices.Contains(taskerAdmins(), user.Email)
+				return ok && slices.Contains(configs.From(c.RequestContext()).TaskerAdmins, user.Email)
 			},
 			{{- else}}
 			// This project has no authentication, so there is nobody to
@@ -182,11 +183,9 @@ func LoadProviders() []app.Provider {
 		plugins.I18n(),
 		{{- end}}
 		{{- if .InertiaProvider}}
-		&inertia.Provider{
-			Options: []inertia.Option{
-				inertia.WithSSR(),
-			},
-		},
+		// Server-side rendering is on unless INERTIA_SSR=false — see
+		// .env.example.
+		&inertia.Provider{},
 		{{- end}}
 		{{- if .EnableAuth}}
 		&auth.Provider{
@@ -266,7 +265,23 @@ func LoadProviders() []app.Provider {
 		plugins.Pay(),
 		{{- end}}
 		{{- if .HasModule "mail"}}
-		plugins.Mail(),
+		// The mailer. What it sends through, and from whom, is read from
+		// MAIL_* — see .env.example. The blank import of
+		// lemmego.org/mail/transports registers every built-in transport, so
+		// MAIL_MAILER can name smtp, mailgun, postmark, resend or brevo;
+		// import only the one you send through to link nothing else.
+		//
+		// With no MAIL_MAILER and no MAIL_HOST the log transport stays in
+		// place, and that is the right default rather than a placeholder:
+		// outside production it writes the rendered body as well as the
+		// envelope, so a verification link is readable in the log during
+		// development without a relay to send it through.
+		//
+		// An unknown MAIL_MAILER, or a transport missing its credentials,
+		// stops the boot. Falling back to the log would be quieter and
+		// worse: a typo in production would write every password reset to a
+		// log and send none of them.
+		&mail.Provider{},
 		{{- end}}
 		{{- if .HasModule "broadcast"}}
 		// Realtime, after auth: a private channel is authorised against the
@@ -281,24 +296,23 @@ func LoadProviders() []app.Provider {
 		// delivers through would deliver nothing and say nothing about it.
 		&plugins.NotificationsProvider{},
 		{{- end}}
+		{{- if .UseMCP}}
+		// The MCP server, last and only outside production.
+		//
+		// Last, because it reports on everything the providers above
+		// register — the database connection, the session store, the health
+		// checks — and a provider listed before them would resolve nothing.
+		//
+		// Not in production, because it serves this application's
+		// configuration and database to whatever starts it. It is
+		// stdio-only, so it is not reachable over the network and this is
+		// not a hole being closed; it is a development tool, and a
+		// production binary should not carry a command that reads the
+		// database. app.When decides once APP_ENV is read; pass the provider
+		// alone if you want it everywhere.
+		app.When(func(c *app.ConfigContext) bool { return !c.App().InProduction() }, &lemmegomcp.Provider{}),
+		{{- end}}
 	}
-	{{- if .UseMCP}}
-
-	// The MCP server, last and only outside production.
-	//
-	// Last, because it reports on everything the providers above register —
-	// the database connection, the session store, the health checks — and a
-	// provider listed before them would resolve nothing.
-	//
-	// Not in production, because it serves this application's configuration
-	// and database to whatever starts it. It is stdio-only, so it is not
-	// reachable over the network and this is not a hole being closed; it is a
-	// development tool, and a production binary should not carry a command
-	// that reads the database. Remove the guard if you want it everywhere.
-	if config.MustEnv("APP_ENV", "development") != "production" {
-		providers = append(providers, &lemmegomcp.Provider{})
-	}
-	{{- end}}
 
 	// Linked plugin providers run after the framework and application
 	// providers above, so they can resolve the services those providers own.
@@ -306,24 +320,3 @@ func LoadProviders() []app.Provider {
 
 	return providers
 }
-
-{{- if and .HasQueue .EnableAuth}}
-
-// taskerAdmins lists who may use the queue dashboard, read from
-// TASKER_ADMINS as a comma-separated list of email addresses.
-//
-// It is empty by default, which closes the dashboard rather than opening it
-// to every signed-in user: the dashboard retries, cancels and deletes jobs,
-// and a queue is not something an ordinary account should be able to clear.
-func taskerAdmins() []string {
-	raw := config.MustEnv("TASKER_ADMINS", "")
-	if raw == "" {
-		return nil
-	}
-	admins := strings.Split(raw, ",")
-	for i := range admins {
-		admins[i] = strings.TrimSpace(admins[i])
-	}
-	return admins
-}
-{{- end}}

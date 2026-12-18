@@ -1,3 +1,11 @@
+# Every variable in this file is read once, before anything starts: by a
+# framework module, or by internal/configs for this application's own
+# settings. One that is missing or cannot be read stops the boot with the
+# whole list, and `go run ./cmd/app config:check` prints that list without
+# starting anything. An empty value is the same as an absent one, so a line
+# left as FOO= keeps FOO's default; a commented line shows the default.
+
+# The application: its name, where it is served, and which environment it is.
 APP_NAME=Lemmego
 APP_URL=http://localhost:1490
 APP_ENV=development
@@ -6,17 +14,27 @@ APP_HOST=
 APP_PORT=1490
 
 # Filled in by `make appkey`, which signs sessions and cookies. Empty is not a
-# working value — MustEnv treats a present-but-empty variable as a decision, so
-# an application left like this cannot authenticate anybody. The line exists
-# empty rather than absent so that appkey has something to replace: it used to
-# match any line mentioning APP_KEY and would overwrite the comment explaining
-# it.
+# working value: an application left like this cannot authenticate anybody.
+# The line exists empty rather than absent so that appkey has something to
+# replace: it used to match any line mentioning APP_KEY and would overwrite the
+# comment explaining it.
 APP_KEY=
+{{- if .EnableAuth}}
 
-# Left commented out on purpose. MustEnv falls back only when a variable is
-# absent, so setting this to an empty value would defeat the APP_KEY fallback
-# rather than leaving it in place.
+# Authentication. The JWT secret falls back to APP_KEY, which is usually what
+# you want; set it to sign tokens with a key of their own.
 #JWT_SECRET=
+# How long a token lasts, as a duration.
+#JWT_EXPIRATION=24h
+# Where a request that must sign in is sent, and where signing in lands.
+#AUTH_LOGIN_ROUTE=
+#AUTH_HOME_ROUTE=/home
+{{- if eq .Preset "mvc"}}
+# Authenticate by JWT alone, with no session cookie: for an API with no
+# cookie jar to renew. A bearer token cannot be revoked before it expires.
+#AUTH_DISABLE_SESSION=false
+{{- end}}
+{{- end}}
 
 # The bcrypt cost passwords are hashed at: 10 when unset, clamped to 4..31.
 # Each step doubles the time a hash takes, for you and for whoever steals the
@@ -26,8 +44,9 @@ APP_KEY=
 #BCRYPT_ROUNDS=10
 {{- if .HasDatabase}}
 
-# The application reads DB_CONNECTION; `lemmego run migrate` reads DB_DRIVER.
-# Both are needed.
+# DB_CONNECTION names the connection and DB_DRIVER its driver. The application
+# can tell the driver from a conventional name, but `lemmego run migrate` reads
+# DB_DRIVER alone, so keep both.
 DB_CONNECTION={{.SQLDriver.ConnectionName}}
 DB_DRIVER={{.SQLDriver.DriverName}}
 {{- if eq .SQLDriver "sqlite"}}
@@ -74,15 +93,27 @@ DB_PASSWORD=
 DB_SSLMODE=disable
 {{- end}}
 
-# `lemmego run migrate` builds its own DSN and reads this, where the
-# application reads the options map in internal/configs/database.go. They are
-# separate paths, so a parameter needed by both goes in both places.
+# Driver parameters as a query string, read by the application and by
+# `lemmego run migrate` alike: "connect_timeout=5&application_name=app".
 DB_PARAMS={{if eq .SQLDriver "postgres"}}sslmode=disable{{end}}
 {{- end}}
+
+# The connection pool. These are the defaults for {{.SQLDriver.DriverName}}; a
+# zero means no limit.
+{{- if or (eq .SQLDriver "mysql") (eq .SQLDriver "postgres")}}
+#DB_MAX_OPEN_CONNS=100
+#DB_MAX_IDLE_CONNS=10
+#DB_CONN_MAX_LIFETIME=2h
+{{- else}}
+#DB_MAX_OPEN_CONNS=0
+#DB_MAX_IDLE_CONNS=0
+#DB_CONN_MAX_LIFETIME=0
+{{- end}}
+#DB_CONN_MAX_IDLE_TIME=0
 {{- end}}
 
 # Logging. Every one of these has a working default, so the whole block can be
-# deleted — and an empty value is treated as absent rather than as a choice.
+# deleted.
 #
 # LOG_CHANNEL: console (readable lines, split across stdout and stderr), file
 # (JSON in a rotating file), json (JSON on stderr, for a platform that collects
@@ -107,6 +138,7 @@ LOG_DAILY=true
 LOG_MAX_SIZE=33554432
 LOG_MAX_FILES=7
 
+# Storage: the disk a file goes to when none is named.
 FILESYSTEM_DISK={{.FilesystemDisk}}
 
 # Where uploads live. Absolute in a real deployment: a relative path resolves
@@ -122,38 +154,71 @@ AWS_ACCESS_KEY_ID=
 AWS_SECRET_ACCESS_KEY=
 AWS_DEFAULT_REGION=us-east-1
 AWS_BUCKET=
+# For an S3-compatible service other than AWS, such as R2 or MinIO.
+AWS_ENDPOINT=
 {{- end}}
 
+# Sessions: memory, file, redis or database.
 SESSION_DRIVER={{.SessionDriver}}
+# Minutes, or a duration with a unit such as 2h.
+SESSION_LIFETIME=120
+# The cookie is <SESSION_COOKIE>_session, Secure in production unless
+# SESSION_SECURE_COOKIE says otherwise, and SameSite lax.
+#SESSION_COOKIE=lemmego
+#SESSION_SECURE_COOKIE=
+#SESSION_SAME_SITE=lax
+#SESSION_DOMAIN=
+{{- if eq .SessionDriver "file"}}
+#SESSION_FILES=./storage/session
+{{- end}}
 {{- if .HasCache}}
 
+# The cache: memory, file or redis, and how long an entry lives by default,
+# in seconds.
 CACHE_DRIVER={{.CacheDriver}}
 CACHE_TTL=3600
+#CACHE_PREFIX=lemmego_cache:
+{{- if eq .CacheDriver "file"}}
+#CACHE_FILE_PATH=storage/framework/cache
+{{- end}}
+{{- if eq .CacheDriver "redis"}}
+# The cache's own Redis database on the shared connection below; set
+# CACHE_REDIS_ADDR to put it on another server.
+#CACHE_REDIS_DB=1
+{{- end}}
 {{- end}}
 {{- if .HasQueue}}
 
+# The queue: sql keeps jobs in this application's database, redis in Redis.
 TASKER_DRIVER={{.QueueDriver}}
+# Workers per queue: a count for the default queue, or queue=count pairs.
+#TASKER_WORKERS=3
+#TASKER_MAX_ATTEMPTS=3
+# Where the queue dashboard is mounted.
+#TASKER_ROUTE_PREFIX=/tasker
 {{- if .EnableAuth}}
 # Who may open the queue dashboard: a comma-separated list of email
-# addresses. Empty means nobody, which is the safe default — the dashboard can
-# retry, cancel and delete jobs.
+# addresses, read by internal/configs. Empty means nobody, which is the safe
+# default — the dashboard can retry, cancel and delete jobs.
 TASKER_ADMINS=
 {{- end}}
 {{- end}}
 {{- if .UsesRedis}}
 
-# One connection, shared by everything that uses Redis.
+# One connection, shared by everything that uses Redis. REDIS_URL, when set,
+# names all of it at once: redis://:password@host:6379/0.
 REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=
+#REDIS_URL=
 {{- end}}
 {{- if .InertiaProvider}}
 
-# Server-side rendering, overriding what bootstrap/providers.go configured.
-#
-# Leave it unset and the application decides. Set it to false to work on a
-# page without a renderer in the way; set it to true to check that a page
-# really does render on the server before shipping it.
+# Server-side rendering is on unless INERTIA_SSR says otherwise. Set it to
+# false to work on a page without a renderer in the way. A render that fails
+# is an error outside production and falls back to the client in it, so check
+# a production page's body for data-server-rendered="true" rather than
+# trusting a 200.
 #
 # In development, `lemmego dev` uses this port for the standalone renderer
 # when `bootstrap/ssr/ssr.js` exists. Projects can use different ports to run
@@ -164,6 +229,9 @@ INERTIA_SSR_PORT=13714
 # Set false to skip server-side rendering in the application. The dev command
 # will also skip starting the standalone renderer.
 INERTIA_SSR=
+# Where the application finds the renderer, when it is not on
+# INERTIA_SSR_PORT on this machine.
+#INERTIA_SSR_URL=
 
 # Inertia DevTools recording, for the browser extension's panel. Empty means
 # on in development and off in production; true or false forces it. Outside
@@ -175,39 +243,57 @@ INERTIA_DEVTOOLS_ENABLED=
 # Mail. With no MAIL_MAILER and no MAIL_HOST the log transport stays in
 # place, which writes the envelope and — outside production — the rendered
 # body, so a verification link is readable during development without a relay.
-# MAIL_MAILER is log, smtp, mailgun, postmark or resend; empty means smtp when
-# MAIL_HOST is set. The HTTP APIs are for a host that blocks outbound SMTP.
+# MAIL_MAILER is log, smtp, mailgun, postmark, resend or brevo; empty means
+# smtp when MAIL_HOST is set. The HTTP APIs are for a host that blocks
+# outbound SMTP.
 MAIL_MAILER=
 MAIL_HOST=
 MAIL_PORT=587
 MAIL_USERNAME=
 MAIL_PASSWORD=
+# tls, starttls or none.
 MAIL_ENCRYPTION=
 MAIL_EHLO_DOMAIN=
+# How long a send may take, in seconds.
+MAIL_TIMEOUT=10
 MAIL_FROM_ADDRESS=hello@example.com
 MAIL_FROM_NAME={{.Name}}
+# Where the mail templates live.
+#MAIL_TEMPLATES=resources/mail
+# Write rendered bodies to the log: on by default outside production, off in
+# it, where the links in a body are working credentials.
+#MAIL_LOG_BODIES=
 MAILGUN_DOMAIN=
 MAILGUN_SECRET=
 MAILGUN_ENDPOINT=
 POSTMARK_TOKEN=
 POSTMARK_MESSAGE_STREAM=
 RESEND_KEY=
+BREVO_API_KEY=
 {{- end}}
 {{- if .HasModule "media"}}
 
 # The disk renditions are written to. public is served at /storage/, which is
 # what an <img> needs; put originals somewhere unserved if you keep them.
 MEDIA_DISK=public
+# The largest image accepted, in pixels and in bytes, and the JPEG quality
+# renditions are written at.
+#MEDIA_MAX_PIXELS=40000000
+#MEDIA_MAX_BYTES=20971520
+#MEDIA_QUALITY=82
 {{- end}}
 {{- if .HasModule "search"}}
 
 # postgres searches the tsvector columns this application already has and
 # needs nothing else running. meilisearch keeps its own index and must be
-# reachable at boot. See internal/configs/search.go.
+# reachable at boot, as does typesense.
 SEARCH_ENGINE=postgres
 SEARCH_PREFIX={{.Name}}_
 SEARCH_MEILISEARCH_URL=http://127.0.0.1:7700
 SEARCH_MEILISEARCH_KEY=
+#SEARCH_TYPESENSE_URL=http://127.0.0.1:8108
+#SEARCH_TYPESENSE_SEARCH_KEY=
+#SEARCH_TYPESENSE_WRITE_KEY=
 {{- end}}
 {{- if .HasModule "pay"}}
 
@@ -229,6 +315,17 @@ STRIPE_WEBHOOK_SECRET_PREVIOUS=
 # there is one replica and every subscriber is local — and then delivers half
 # the events in production.
 BROADCAST_BUS=memory
+# The origins a page may open a connection from, comma separated. A
+# WebSocket is not subject to CORS, so this is the only thing standing between
+# any page on the internet and a connection with the viewer's cookies. Empty
+# means APP_URL alone.
+BROADCAST_ALLOWED_ORIGINS=
+# With BROADCAST_BUS=redis: the shared connection below, its own database, and
+# a prefix, required because pub/sub ignores the database and two applications
+# on one Redis would deliver each other's events.
+#BROADCAST_REDIS_ADDR=
+#BROADCAST_REDIS_DB=2
+#BROADCAST_REDIS_PREFIX={{.Name}}
 {{- end}}
 {{- if .HasModule "tenancy"}}
 
@@ -257,14 +354,25 @@ OAUTH_ROUTE_PREFIX=/oauth
 # The RSA keypair tokens are signed with. Generate it with
 # `lemmego run oauth:keys`; storage/ is already gitignored.
 OAUTH_KEYS_PATH=./storage/oauth
+# Token lifetimes, as durations.
+#OAUTH_ACCESS_TOKEN_TTL=1h
+#OAUTH_REFRESH_TOKEN_TTL=336h
+# PKCE and refresh-token rotation are on unless these say otherwise, and
+# turning either off is a decision to write down rather than a default.
+#OAUTH_REQUIRE_PKCE=true
+#OAUTH_REFRESH_ROTATION=true
+# Dynamic client registration (RFC 7591), off unless this says otherwise.
+#OAUTH_REGISTRATION_ENABLED=false
 {{- end}}
 {{- if .HasModule "observe"}}
 
 # Off unless this says otherwise, because an entry holds request headers,
 # bound parameters and SQL.
 OBSERVE_ENABLED=false
-# The dashboard is at /observe and an empty token means nobody gets in,
-# which is deliberate: it serves every statement this application has run.
+# Where the dashboard is mounted, and the token it asks for in
+# X-Observe-Token, read by internal/configs. An empty token means nobody gets
+# in, which is deliberate: it serves every statement this application has run.
+OBSERVE_ROUTE_PREFIX=/observe
 OBSERVE_TOKEN=
 # The fraction of requests recorded, 0 to 1. Leave it at 1 in development.
 OBSERVE_SAMPLE=1
@@ -275,10 +383,23 @@ OBSERVE_IGNORE_PATHS=/readyz,/build/*
 # request answered: true, false, or failed for a failed request's only.
 # Empty means true in development and failed in production.
 OBSERVE_RECORD_BODIES=
+# The largest request or response body kept, in bytes, and how long an entry
+# is kept, in hours.
+OBSERVE_MAX_BODY_BYTES=65536
+OBSERVE_RETENTION=168
 {{- end}}
 {{- if .HasModule "i18n"}}
 
 # Where the catalogue lives. The provider searches upward from the working
 # directory, so `go test ./internal/...` finds it too.
 I18N_PATH=resources/lang
+# The locales served, the first being the default.
+#I18N_LOCALES=en
+# The cookie a visitor's choice is remembered in, and the header a CDN names
+# the visitor's country in.
+#I18N_COOKIE=locale
+#I18N_COUNTRY_HEADER=CF-IPCountry
+# A query parameter that picks the locale, ?lang=fr with "lang". Off unless
+# this names one.
+#I18N_QUERY_KEY=
 {{- end}}

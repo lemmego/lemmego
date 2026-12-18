@@ -2,7 +2,6 @@ package routes
 
 import (
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/seo"
 )
 
@@ -45,7 +44,7 @@ func seoPreview(c app.Context) error {
 		// Written out here because this example renders the Meta directly.
 		// Through Share it may be a bare path: the site defaults prepend
 		// BaseURL, which is the usual way to write it.
-		Canonical: config.MustEnv("APP_URL", "http://localhost:1490") + c.Request().URL.Path,
+		Canonical: c.Config().URL + c.Request().URL.Path,
 
 		Type: "article",
 

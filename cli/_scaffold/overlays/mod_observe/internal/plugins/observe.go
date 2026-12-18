@@ -3,9 +3,8 @@ package plugins
 import (
 	"crypto/subtle"
 
+	"github.com/lemmego/lemmego/internal/configs"
 	"lemmego.org/app"
-	"lemmego.org/config"
-	"lemmego.org/observe"
 	observeprovider "lemmego.org/observe/provider"
 )
 
@@ -44,20 +43,16 @@ import (
 // name selects. Both can be instrumented by handing them a *sql.DB opened
 // on ObservedDriver — and until that is done, observe records requests,
 // logs, cache operations and jobs for them, but no SQL.
+//
+// What it records, and how much, is read from OBSERVE_* — see .env.example.
+// OBSERVE_SAMPLE is the fraction of requests kept, decided once where the
+// correlation id is minted rather than per entry, so a request that will be
+// discarded does not first pay for redacting and rendering every bound
+// parameter. Exceptions and errors bypass it: a sampled-out request that
+// panics is the one you most need.
 func Observe() app.Provider {
 	return &observeprovider.Provider{
 		DashboardAuth: dashboardToken,
-
-		// The fraction of requests kept, decided once where the correlation
-		// id is minted rather than per entry — so a request that will be
-		// discarded does not first pay for redacting and rendering every
-		// bound parameter. That ordering is the difference between sampling
-		// saving a third of the work and saving almost all of it.
-		//
-		// Exceptions and errors bypass it. A sampled-out request that panics
-		// is the one you most need, and a tool that drops nine out of ten
-		// crashes is not a telemetry tool.
-		Sampler: observe.SampleRequests(config.MustEnv("OBSERVE_SAMPLE", 1.0)),
 	}
 }
 
@@ -74,7 +69,7 @@ func Observe() app.Provider {
 // serves every statement this application has run to anyone who finds the
 // URL.
 func dashboardToken(c app.Context) bool {
-	want := config.MustEnv("OBSERVE_TOKEN", "")
+	want := configs.From(c.RequestContext()).ObserveToken
 	if want == "" {
 		return false
 	}

@@ -4,7 +4,6 @@ import (
 	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/lemmego/internal/mailables"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/mail"
 )
 
@@ -40,7 +39,7 @@ func sendWelcome(c app.Context) error {
 		// application's own base URL. A Mailable that read it from the
 		// environment itself could not be asserted on in a test without
 		// setting one.
-		URL: config.MustEnv("APP_URL", "http://localhost:1490"),
+		URL: c.Config().URL,
 	}
 
 	if err := mail.Send(c.RequestContext(), msg); err != nil {

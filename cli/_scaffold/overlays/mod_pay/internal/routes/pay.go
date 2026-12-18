@@ -7,7 +7,6 @@ import (
 	"github.com/lemmego/lemmego/internal/billing"
 	"github.com/lemmego/lemmego/internal/inputs"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/pay"
 )
@@ -43,7 +42,7 @@ func startCheckout(c app.Context) error {
 		return err
 	}
 
-	base := config.MustEnv("APP_URL", "http://localhost:1490")
+	base := c.Config().URL
 
 	checkout, err := billingSvc.Checkout(c.RequestContext(), pay.CheckoutRequest{
 		PriceID: body.PriceID,

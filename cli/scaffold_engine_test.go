@@ -236,10 +236,7 @@ func TestScaffoldProjectCreatesFiles(t *testing.T) {
 		"bootstrap/providers.go",
 		"bootstrap/commands.go",
 		"bootstrap/routes.go",
-		"internal/configs/app.go",
-		"internal/configs/database.go",
-		"internal/configs/session.go",
-		"internal/configs/cache.go",
+		"internal/configs/configs.go",
 		"internal/commands/appkey.go",
 		"internal/commands/inspire.go",
 	}

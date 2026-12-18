@@ -340,17 +340,17 @@ func applyOverlay(overlayPath string, destDir string, src scaffoldSource) error 
 }
 
 func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) error {
-	// A subsystem the project left out contributes no configuration file. The
-	// file is omitted by not naming it here, which is how the frontend and
-	// node stubs already work.
+	// A subsystem the project left out contributes no file. The file is
+	// omitted by not naming it here, which is how the frontend and node stubs
+	// already work. There is one configuration file, internal/configs, for
+	// the application's own settings: every module reads its own from the
+	// environment, and .env.example lists them.
 	stubs := map[string]string{
 		"bootstrap/providers.go":             "providers.go.tpl",
 		"bootstrap/routes.go":                "routes_bootstrap.go.tpl",
 		"bootstrap/middleware.go":            "middleware.go.tpl",
 		"internal/plugins/linked_plugins.go": "linked_plugins.go.tpl",
 		"internal/configs/configs.go":        "configs.go.tpl",
-		"internal/configs/session.go":        "session.go.tpl",
-		"internal/configs/filesystems.go":    "filesystems.go.tpl",
 		"internal/routes/api.go":             "api.go.tpl",
 		"cmd/app/main.go":                    "main.go.tpl",
 		"go.mod":                             "go.mod.tpl",
@@ -367,9 +367,6 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// registers no routes, so without this a deployed project has no path to
 	// point a container platform's health check at.
 	stubs["internal/routes/health.go"] = "health.go.tpl"
-	if td.HasDatabase() {
-		stubs["internal/configs/database.go"] = "database.go.tpl"
-	}
 	// The sessions table, only when the sessions live in it. Its column types
 	// differ per dialect because scs ships a store per dialect, so the
 	// template branches on the driver.
@@ -401,23 +398,10 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 		stubs["internal/migrations/20261113000000_create_rbac_tables.go"] = "rbac_migration.go.tpl"
 	}
 	if td.HasModule("search") {
-		stubs["internal/configs/search.go"] = "search.go.tpl"
 		stubs["internal/migrations/20261112000000_create_notes_table.go"] = "notes_migration.go.tpl"
 	}
 	if td.HasModule("pay") {
 		stubs["internal/migrations/20261111000000_create_subscriptions_table.go"] = "subscriptions_migration.go.tpl"
-	}
-	if td.HasCache() {
-		stubs["internal/configs/cache.go"] = "cache.go.tpl"
-	}
-	if td.HasQueue() {
-		stubs["internal/configs/tasker.go"] = "tasker.go.tpl"
-	}
-	// One shared Redis connection, written when anything needs one. It lives
-	// in its own file rather than inside the database config, which a project
-	// without a database does not have.
-	if td.UsesRedis() {
-		stubs["internal/configs/keyvalue.go"] = "keyvalue.go.tpl"
 	}
 
 	if td.Frontend.HasNodeDeps() {

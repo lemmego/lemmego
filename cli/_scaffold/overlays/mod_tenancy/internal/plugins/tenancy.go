@@ -7,9 +7,8 @@ import (
 	"log/slog"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
-	apidb "lemmego.org/db"
 	"lemmego.org/auth"
+	apidb "lemmego.org/db"
 	"lemmego.org/orm"
 	"lemmego.org/tenancy"
 	"lemmego.org/tenancy/hostname"
@@ -54,7 +53,16 @@ type TenancyProvider struct {
 //
 // After the database connector and after auth: the registry reads the tenants
 // table, and the principal is whoever the auth provider resolved.
+//
+// app.Lazy, because the domain is TENANCY_APP_DOMAIN in this application's
+// environment, which is read only once the application is configured.
 func Tenancy() app.Provider {
+	return app.Lazy(func(c *app.ConfigContext) app.Provider {
+		return newTenancyProvider(c.Env().String("TENANCY_APP_DOMAIN", "example.test"))
+	})
+}
+
+func newTenancyProvider(appDomain string) *TenancyProvider {
 	return &TenancyProvider{
 		Provider: &tenancyprovider.Provider{
 			Config: tenancy.Config{
@@ -63,7 +71,7 @@ func Tenancy() app.Provider {
 					// label. A zero value is refused at boot rather than
 					// defaulted: resolving every host to one surface because
 					// nobody configured a domain is not a sensible default.
-					AppDomain: config.MustEnv("TENANCY_APP_DOMAIN", "example.test"),
+					AppDomain: appDomain,
 				},
 			},
 

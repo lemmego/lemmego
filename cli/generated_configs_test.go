@@ -4,117 +4,217 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// A generated project's configuration is a set of functions composed by
-// configs.All, handed to the application in main and to apptest in a test.
-// There is no package-level configuration to fill from init any more, so a
-// file that still did would not compile — and a function All forgot to call
-// would compile and configure nothing, which is the failure worth catching
-// here, offline, for every combination that writes a different set of files.
-func TestGeneratedConfigsAreFunctionsComposedByAll(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		cfg  ProjectConfig
-	}{
-		{name: "defaults", cfg: ProjectConfig{ModuleName: "example.com/cfgdefaults"}},
-		{name: "everything off", cfg: ProjectConfig{
-			ModuleName: "example.com/cfgminimal", Preset: PresetRESTAPI,
+// configCombinations are the projects whose configuration differs: what each
+// writes into internal/configs and .env.example depends on the database, the
+// drivers, the disk, authentication and the modules.
+func configCombinations() []ProjectConfig {
+	configs := []ProjectConfig{
+		{Name: "cfgdefaults", ModuleName: "example.com/cfgdefaults"},
+		{Name: "cfgminimal", ModuleName: "example.com/cfgminimal", Preset: PresetRESTAPI,
 			SQLDriver: SQLNone, CacheDriver: CacheNone, QueueDriver: QueueNone,
-			SessionDriver: SessionMemory,
-		}},
-		{name: "all redis", cfg: ProjectConfig{
-			ModuleName: "example.com/cfgredis", Preset: PresetRESTAPI,
+			SessionDriver: SessionMemory},
+		{Name: "cfgredis", ModuleName: "example.com/cfgredis", Preset: PresetRESTAPI,
 			SQLDriver: SQLPostgres, ORM: OrmGORM, CacheDriver: CacheRedis,
 			QueueDriver: QueueRedis, SessionDriver: SessionRedis, FilesystemDisk: DiskS3,
-		}},
-		{name: "postgres with search and a sql queue", cfg: ProjectConfig{
-			ModuleName: "example.com/cfgsearch", Preset: PresetRESTAPI,
-			SQLDriver: SQLPostgres, ORM: OrmLemmego, QueueDriver: QueueSQL,
-			CacheDriver: CacheFile, Modules: []Module{ModuleSearch},
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			root := scaffoldContractProject(t, tt.cfg)
+			EnableAuth: true},
+		{Name: "cfgmysql", ModuleName: "example.com/cfgmysql", Preset: PresetMVC,
+			SQLDriver: SQLMySQL, ORM: OrmBun, CacheDriver: CacheFile, QueueDriver: QueueSQL,
+			SessionDriver: SessionFile, EnableAuth: true},
+	}
+	return append(configs, authCombinations()...)
+}
+
+// A generated project's own configuration is one file, internal/configs, and
+// one typed struct: Settings, read by New and found again with From. Every
+// module reads its own configuration from the environment, so a per-module
+// file here would be dead code that looks like it does something.
+func TestGeneratedConfigsAreOneTypedSettings(t *testing.T) {
+	for _, cfg := range configCombinations() {
+		t.Run(cfg.Name, func(t *testing.T) {
+			root := scaffoldContractProject(t, cfg)
 			dir := filepath.Join(root, "internal", "configs")
 
-			defined, composed := map[string]bool{}, map[string]bool{}
-			fset := token.NewFileSet()
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
+			var names []string
 			for _, entry := range entries {
-				if !strings.HasSuffix(entry.Name(), ".go") {
-					continue
-				}
-				path := filepath.Join(dir, entry.Name())
-				file, err := parser.ParseFile(fset, path, nil, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, decl := range file.Decls {
-					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Recv != nil {
-						continue
+				names = append(names, entry.Name())
+			}
+			if strings.Join(names, ",") != "configs.go" {
+				t.Fatalf("internal/configs holds %v, want configs.go alone", names)
+			}
+
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "configs.go"), nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			declared := map[string]string{}
+			for _, decl := range file.Decls {
+				switch decl := decl.(type) {
+				case *ast.FuncDecl:
+					if decl.Recv == nil {
+						declared["func "+decl.Name.Name] = signature(decl.Type)
 					}
-					if fn.Name.Name == "init" {
-						t.Errorf("%s has an init function; configuration is a function All calls", entry.Name())
-					}
-					if fn.Name.Name == "All" {
-						ast.Inspect(fn.Body, func(n ast.Node) bool {
-							if call, ok := n.(*ast.CallExpr); ok {
-								if ident, ok := call.Fun.(*ast.Ident); ok {
-									composed[ident.Name] = true
-								}
+				case *ast.GenDecl:
+					for _, spec := range decl.Specs {
+						if ts, ok := spec.(*ast.TypeSpec); ok {
+							if _, ok := ts.Type.(*ast.StructType); ok {
+								declared["type "+ts.Name.Name] = "struct"
 							}
-							return true
-						})
-						continue
-					}
-					if fn.Name.IsExported() && returnsConfigM(fn) {
-						defined[fn.Name.Name] = true
+						}
 					}
 				}
 			}
-
-			if len(composed) == 0 {
-				t.Fatal("internal/configs has no All, or All calls nothing")
+			for key, want := range map[string]string{
+				"type Settings": "struct",
+				"func New":      "(*config.Env) Settings",
+				"func From":     "(context.Context) *Settings",
+			} {
+				if got := declared[key]; got != want {
+					t.Errorf("internal/configs: %s is %q, want %q", key, got, want)
+				}
 			}
-			if got, want := sortedKeys(composed), sortedKeys(defined); strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("All calls %v, but internal/configs defines %v", got, want)
-			}
 
-			test := readGenerated(t, root, "internal/routes/routes_test.go")
-			if !strings.Contains(test, "apptest.WithConfig(configs.All())") {
-				t.Error("the example test does not build its configuration with configs.All()")
+			if main := readGenerated(t, root, "cmd/app/main.go"); !strings.Contains(main, "app.WithSettings(configs.New)") {
+				t.Error("main does not register the settings with app.WithSettings(configs.New)")
+			}
+			if test := readGenerated(t, root, "internal/routes/routes_test.go"); !strings.Contains(test, "apptest.WithSettings(configs.New)") {
+				t.Error("the example test does not read the settings with apptest.WithSettings(configs.New)")
 			}
 		})
 	}
 }
 
-func returnsConfigM(fn *ast.FuncDecl) bool {
-	if fn.Type.Params.NumFields() != 0 || fn.Type.Results.NumFields() != 1 {
-		return false
+// signature renders a function type as "(params) results", each type as it
+// is written.
+func signature(fn *ast.FuncType) string {
+	list := func(fields *ast.FieldList) []string {
+		var out []string
+		if fields == nil {
+			return out
+		}
+		for _, field := range fields.List {
+			for range max(len(field.Names), 1) {
+				out = append(out, exprString(field.Type))
+			}
+		}
+		return out
 	}
-	sel, ok := fn.Type.Results.List[0].Type.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "config" && sel.Sel.Name == "M"
+	return "(" + strings.Join(list(fn.Params), ", ") + ") " + strings.Join(list(fn.Results), ", ")
 }
 
-func sortedKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
+func exprString(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.StarExpr:
+		return "*" + exprString(e.X)
+	case *ast.SelectorExpr:
+		return exprString(e.X) + "." + e.Sel.Name
 	}
-	sort.Strings(keys)
-	return keys
+	return "?"
+}
+
+// envLine matches a variable .env.example sets or, commented out, documents.
+var envLine = regexp.MustCompile(`(?m)^#?([A-Z][A-Z0-9_]*)=`)
+
+// .env.example is the catalogue of what a project can set, and a catalogue
+// that lists a variable nothing reads is worse than one that leaves it out:
+// somebody sets it, sees no effect, and has no way to tell that it never
+// could have had one. So every variable it lists, set or commented, has to be
+// read — by the framework, by the CLI's dev command, or by the generated
+// project's own code.
+func TestEveryVariableInTheEnvExampleIsRead(t *testing.T) {
+	framework := frameworkSource(t)
+
+	for _, cfg := range configCombinations() {
+		t.Run(cfg.Name, func(t *testing.T) {
+			root := scaffoldContractProject(t, cfg)
+			source := framework + goSource(t, root)
+
+			var unread []string
+			for _, match := range envLine.FindAllStringSubmatch(readGenerated(t, root, ".env.example"), -1) {
+				if name := match[1]; !readsVariable(source, name) {
+					unread = append(unread, name)
+				}
+			}
+			slices.Sort(unread)
+			if unread = slices.Compact(unread); len(unread) > 0 {
+				t.Errorf(".env.example lists variables nothing reads: %s", strings.Join(unread, ", "))
+			}
+		})
+	}
+}
+
+// readsVariable reports whether source names the variable: as a string
+// literal, or — for a connection or a disk read under a prefix, DB_HOST from
+// "DB" and key("HOST") — as the prefix and the suffix its reader asks for.
+func readsVariable(source, name string) bool {
+	if strings.Contains(source, `"`+name+`"`) {
+		return true
+	}
+	for i, r := range name {
+		if r == '_' && i > 0 &&
+			strings.Contains(source, `key("`+name[i+1:]+`")`) &&
+			strings.Contains(source, `"`+name[:i]+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// frameworkSource is every non-test Go file of the module this CLI belongs
+// to, outside the scaffold and the documentation snapshot, joined.
+func frameworkSource(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatalf("expected the module root above cli/: %v", err)
+	}
+	return goSource(t, root)
+}
+
+func goSource(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "testdata", "_scaffold", "corpus":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		b.Write(data)
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }

@@ -587,7 +587,7 @@ func TestNewCommandOrchestratesProjectCreation(t *testing.T) {
 		"generated-app/go.mod",
 		"generated-app/.env",
 		"generated-app/storage/database.sqlite",
-		"generated-app/internal/configs/app.go",
+		"generated-app/internal/configs/configs.go",
 	} {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("generated project missing %s: %v", path, err)

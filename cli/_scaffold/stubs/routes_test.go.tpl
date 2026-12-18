@@ -40,7 +40,15 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 		AssertJSONPath("message", "pong")
 }
 
-// The whole stack, against a real scratch database that is created, migrated
+{{if eq (printf "%s" .SQLDriver) "sqlite"}}// The whole stack, against a scratch SQLite database that is created in the
+// test's temporary directory, migrated, and removed when the test ends.
+{{- else if eq (printf "%s" .SQLDriver) "libsql"}}// The whole stack, against the libSQL server .env.test points at, emptied
+// and migrated before the test. It fails rather than skipping when that
+// server is unreachable: a suite that skips and a suite that passes are the
+// same exit code. `make libsql` starts one.
+{{- else if eq (printf "%s" .SQLDriver) "none"}}// The whole stack: every provider, the middleware and the error pages that
+// ship.
+{{- else}}// The whole stack, against a real scratch database that is created, migrated
 // and dropped around the test.
 //
 // The server comes from this application's own configuration, which under a
@@ -53,13 +61,20 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 // the same exit code, so the only way to tell them apart is the clock. A test
 // that needs a database and has none has not passed.
 //
-// So make sure .env.test points at a Postgres you are running. The scratch
+// So make sure .env.test points at a server you are running. The scratch
 // databases are created on it and dropped when each test ends.
+{{- end}}
 func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 	a := apptest.New(t,
-		// A configuration of this test's own, built the way cmd/app builds
-		// one. Each test gets a fresh map, so tests can run in parallel.
-		apptest.WithConfig(configs.All()),
+		// This application's settings, read the way cmd/app reads them.
+		// Every App reads its own configuration, so tests can run in
+		// parallel.
+		apptest.WithSettings(configs.New),
+		// A variable for this App alone, as if it were exported before the
+		// test started — the process environment is neither read for it nor
+		// written. A typed configuration can be patched the same way with
+		// apptest.Override(func(cfg *session.Config) { ... }).
+		apptest.WithEnv(map[string]string{"APP_NAME": "routes-test"}),
 		apptest.WithProviders(bootstrap.LoadProviders()...),
 		apptest.WithRoutes(bootstrap.LoadRoutes()...),
 		// What cmd/app wires besides: without these CSRF, the request
@@ -67,7 +82,13 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
 		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
 		apptest.WithErrMap(bootstrap.LoadErrMap()),
+		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
+		apptest.WithScratchSQLite(),
+		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
+		apptest.WithScratchLibSQL(),
+		{{- else if ne (printf "%s" .SQLDriver) "none"}}
 		apptest.WithScratchDB(),
+		{{- end}}
 	)
 
 	// Through the real middleware chain this time — the session wrapper, the
@@ -75,4 +96,9 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 	a.Get("/api/ping").Send().
 		AssertStatus(200).
 		AssertJSONPath("message", "pong")
+
+	// The application read the variable the test gave it.
+	if got := a.App().Config().Name; got != "routes-test" {
+		t.Errorf("APP_NAME = %q, want the test's own", got)
+	}
 }

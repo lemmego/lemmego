@@ -240,8 +240,8 @@ func assertGeneratedModule(t *testing.T, root, moduleName string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(mainData, []byte("app.WithConfig(configs.All())")) {
-		t.Fatal("generated app must pass its own configuration, configs.All(), to app.Configure")
+	if !bytes.Contains(mainData, []byte("app.WithSettings(configs.New)")) {
+		t.Fatal("generated app must register its own settings, configs.New, with app.Configure")
 	}
 	if err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -371,9 +371,10 @@ func TestScaffoldEnvOmitsDatabaseSettingsWithoutADatabase(t *testing.T) {
 	}
 }
 
-// MustEnv falls back only when a variable is absent, so a present-but-empty
-// JWT_SECRET defeats the APP_KEY fallback and leaves auth unable to verify
-// anything.
+// JWT_SECRET falls back to APP_KEY, and the catalogue shows that by leaving
+// the line commented out rather than set to nothing: an empty value is unset
+// today, but a line that reads as "the secret is empty" invites somebody to
+// fill in a weak one.
 func TestScaffoldEnvDoesNotBlankJWTSecret(t *testing.T) {
 	dir := scaffoldForContract(t, ProjectConfig{
 		ModuleName: "example.com/jwt", Preset: PresetRESTAPI, SQLDriver: SQLSQLite, EnableAuth: true,
