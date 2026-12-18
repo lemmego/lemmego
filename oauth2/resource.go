@@ -127,10 +127,15 @@ func (s *Server) confirmResource(ctx Context, params url.Values, audience string
 // Verify accepts only tokens for the default audience. A resource server
 // that receives tokens issued with an RFC 8707 resource indicator uses this
 // instead, naming itself, so a token issued for a different resource on the
-// same host is refused.
+// same host is refused. Like Verify, it records the token's LastUsedAt.
 func (s *Server) VerifyFor(ctx Context, raw, audience string) (*Principal, error) {
 	if audience == "" {
 		return nil, ErrInvalidToken
 	}
-	return s.verify(ctx, raw, jwt.WithAudience(audience))
+	principal, row, err := s.verify(ctx, raw, jwt.WithAudience(audience))
+	if err != nil {
+		return nil, err
+	}
+	s.recordUse(ctx, row)
+	return principal, nil
 }

@@ -312,6 +312,16 @@ rejected before anything touches a filesystem.
 Rotation moves the active key aside; its public half stays in the ring and in
 the JWKS, so tokens it signed keep verifying until they expire.
 
+Each access token records when it was last used. `Verify`, `VerifyFor` — and
+so `Protect` — set `AccessToken.LastUsedAt` on the row they have just read,
+but only when it is unset or older than `LastUsedInterval` (five minutes), and
+the `UPDATE` repeats that condition, so a client calling all day costs one
+write per token per interval rather than one per request. The write is best
+effort: a failure is logged and the request still authenticates. Revocation
+and introspection do not count as use, and under `revocation: never` no row
+is read, so nothing is recorded. A `Store` of your own opts in by
+implementing `AccessTokenToucher`, which `storetest.Run` checks when present.
+
 ## Personal access tokens and connected applications
 
 `IssuePersonalAccessToken(ctx, PersonalAccessTokenRequest{UserID, Name,
@@ -328,6 +338,12 @@ Scopes, TTL, Resource})` issues a token against the client
 that still hold a live access or refresh token, one per client, without
 personal access tokens; `RevokeAuthorization(ctx, userID, clientID)` revokes
 that user's access and refresh tokens for the client.
+
+Both say when they were last used: a personal access token's
+`AccessToken.LastUsedAt`, and an `Authorization`'s `LastUsedAt` — the latest
+across every access token of the live grant, including ones since refreshed
+away, but not a grant the user disconnected before connecting again. Either is
+nil for one never used, and accurate to `LastUsedInterval`.
 
 ## Persistence
 
@@ -400,6 +416,21 @@ CREATE INDEX oauth_refresh_tokens_user_id_index ON oauth_refresh_tokens (user_id
 
 A `Store` of your own gains one method, `RefreshTokensForUser`, which
 `storetest.Run` checks.
+
+Recording when an access token was last used added a nullable column. Every
+query of the access token table reads it, so add it **before** deploying the
+version that does — until then every token fails to verify:
+
+```sql
+-- MySQL
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at DATETIME(6) NULL;
+-- PostgreSQL
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at TIMESTAMP(6) NULL;
+-- SQLite
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at DATETIME(6) NULL;
+```
+
+Existing tokens read as never used until their next request.
 
 ## Testing
 

@@ -44,3 +44,18 @@ func (m *MemoryStore) CreateRefreshToken(_ Context, token *RefreshToken) error {
 	m.refresh[token.ID] = cloneRefresh(token)
 	return nil
 }
+
+// TouchAccessToken satisfies AccessTokenToucher.
+func (m *MemoryStore) TouchAccessToken(_ context.Context, jti string, now, staleBefore time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	token, ok := m.access[jti]
+	if !ok {
+		return nil
+	}
+	if token.LastUsedAt == nil || token.LastUsedAt.Before(staleBefore) {
+		used := now.UTC()
+		token.LastUsedAt = &used
+	}
+	return nil
+}

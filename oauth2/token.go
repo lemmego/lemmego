@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -130,23 +131,61 @@ func (s *Server) signAccessToken(ctx Context, token *AccessToken) (string, error
 // Verify checks an access token issued for the default audience and
 // resolves it to a principal. A token issued for a resource indicator is
 // checked with VerifyFor instead.
+//
+// A token that verifies has its LastUsedAt recorded, at most once per
+// LastUsedInterval.
 func (s *Server) Verify(ctx Context, raw string) (*Principal, error) {
-	return s.verify(ctx, raw, jwt.WithAudience(s.defaultAudience(ctx)))
+	principal, row, err := s.verify(ctx, raw, jwt.WithAudience(s.defaultAudience(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	s.recordUse(ctx, row)
+	return principal, nil
 }
 
 // verifyAnyAudience checks everything but the audience. Revocation and
 // introspection answer for every token this server issued, whichever
-// resource it was for; an API must never use it.
+// resource it was for; an API must never use it. Neither is the token being
+// used, so neither records LastUsedAt.
 func (s *Server) verifyAnyAudience(ctx Context, raw string) (*Principal, error) {
-	return s.verify(ctx, raw)
+	principal, _, err := s.verify(ctx, raw)
+	return principal, err
+}
+
+// LastUsedInterval is how precisely an access token's LastUsedAt is kept. A
+// verified token's row is written only when its LastUsedAt is unset or older
+// than this, so a client calling the API all day costs one write per token
+// every five minutes rather than one per request.
+const LastUsedInterval = 5 * time.Minute
+
+// recordUse stamps a verified token's LastUsedAt, when the store can and the
+// stored value is stale. It is best effort: the request has already been
+// authenticated, and failing it because a bookkeeping write did not land
+// would turn a database hiccup into an outage. Under RevocationNever there is
+// no row and nothing is recorded.
+func (s *Server) recordUse(ctx Context, row *AccessToken) {
+	if row == nil {
+		return
+	}
+	toucher, ok := s.store.(AccessTokenToucher)
+	if !ok {
+		return
+	}
+	now := s.now()
+	if row.LastUsedAt != nil && now.Sub(*row.LastUsedAt) < LastUsedInterval {
+		return
+	}
+	if err := toucher.TouchAccessToken(ctx, row.ID, now, now.Add(-LastUsedInterval)); err != nil {
+		slog.Warn("oauth2: could not record when an access token was last used", "jti", row.ID, "error", err)
+	}
 }
 
 // verify checks an access token; audience is the parser option that pins
 // its aud, or none for verifyAnyAudience.
-func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (*Principal, error) {
+func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (*Principal, *AccessToken, error) {
 	ring := s.keys.Load()
 	if ring == nil {
-		return nil, fmt.Errorf("oauth2: no signing key is loaded")
+		return nil, nil, fmt.Errorf("oauth2: no signing key is loaded")
 	}
 
 	options := append([]jwt.ParserOption{
@@ -183,19 +222,19 @@ func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (
 		options...,
 	)
 	if err != nil {
-		return nil, ErrInvalidToken
+		return nil, nil, ErrInvalidToken
 	}
 
 	// Without the typ check, any RS256 token this key ever signed — an id
 	// token, something an unrelated part of the application minted — would
 	// be accepted here as an access token.
 	if typ, _ := parsed.Header["typ"].(string); !strings.EqualFold(typ, accessTokenType) {
-		return nil, ErrInvalidToken
+		return nil, nil, ErrInvalidToken
 	}
 
 	claims, ok := parsed.Claims.(*accessClaims)
 	if !ok || claims.ID == "" {
-		return nil, ErrInvalidToken
+		return nil, nil, ErrInvalidToken
 	}
 
 	if s.cfg.Revocation == RevocationNever {
@@ -206,7 +245,7 @@ func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (
 			Scopes:    ParseScopes(claims.Scope),
 			ExpiresAt: claims.ExpiresAt.Time,
 			Audience:  firstAudience(claims),
-		}, nil
+		}, nil, nil
 	}
 
 	// One indexed primary-key read. The signature proves the token was
@@ -215,10 +254,10 @@ func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (
 	if err != nil {
 		// A missing row fails closed. It means the token was pruned or the
 		// jti was forged, and neither is a reason to admit the request.
-		return nil, ErrInvalidToken
+		return nil, nil, ErrInvalidToken
 	}
 	if row.Revoked || !row.ExpiresAt.After(s.now()) {
-		return nil, ErrInvalidToken
+		return nil, nil, ErrInvalidToken
 	}
 
 	return &Principal{
@@ -228,7 +267,7 @@ func (s *Server) verify(ctx Context, raw string, audience ...jwt.ParserOption) (
 		Scopes:    row.Scopes,
 		ExpiresAt: row.ExpiresAt,
 		Audience:  firstAudience(claims),
-	}, nil
+	}, row, nil
 }
 
 // firstAudience is the token's audience. This server issues each token for

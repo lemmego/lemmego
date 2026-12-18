@@ -103,6 +103,8 @@ func SchemaStatements(dialect, prefix string) []string {
 		// itself is not stored: the signature already proves it was issued,
 		// and this row is only ever asked whether it still counts. user_id is
 		// NULL for client_credentials, where there is no resource owner.
+		// last_used_at is written at most once per LastUsedInterval, by a
+		// conditional UPDATE, so recording use is not a write per request.
 		migration.CreateFor(dialect, prefix+"access_tokens", func(t *migration.Table) {
 			t.String("id", 80).Primary()
 			t.String("user_id", 64).Nullable()
@@ -113,6 +115,7 @@ func SchemaStatements(dialect, prefix string) []string {
 			t.Text("audience").Nullable()
 			t.Boolean("revoked").Default(false)
 			t.DateTime("expires_at", 6)
+			t.DateTime("last_used_at", 6).Nullable()
 			t.DateTime("created_at", 6).Default(migration.CurrentTimestamp)
 			t.DateTime("updated_at", 6).Default(migration.CurrentTimestamp)
 			t.Index("user_id")

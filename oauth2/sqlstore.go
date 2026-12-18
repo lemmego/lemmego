@@ -340,7 +340,7 @@ func (s *SQLStore) writeIssued(ctx context.Context, tx *sql.Tx, issued Issued) e
 			nullString(issued.Access.Name), encodeScopes(issued.Access.Scopes),
 			issued.Access.FamilyID, issued.Access.Revoked,
 			utc(issued.Access.ExpiresAt), utc(issued.Access.CreatedAt), utc(issued.Access.UpdatedAt),
-			nullString(issued.Access.Audience),
+			nullString(issued.Access.Audience), utcPtr(issued.Access.LastUsedAt),
 		); err != nil {
 			return s.translateInsertErr(err)
 		}

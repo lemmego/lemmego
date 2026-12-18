@@ -28,6 +28,7 @@ type queries struct {
 	revokeAccessByFamily     string
 	revokeAccessByClient     string
 	revokeAccessByUserClient string
+	touchAccess              string
 
 	insertRefresh             string
 	refreshByID               string
@@ -55,7 +56,7 @@ type queries struct {
 const (
 	clientColumns   = `id, user_id, name, secret, redirect_uris, grant_types, scopes, confidential, first_party, revoked, created_at, updated_at, dynamic, issuer`
 	authCodeColumns = `id, user_id, client_id, scopes, redirect_uri, code_challenge, code_challenge_method, family_id, expires_at, consumed_at, revoked, created_at, resource`
-	accessColumns   = `id, user_id, client_id, name, scopes, family_id, revoked, expires_at, created_at, updated_at, audience`
+	accessColumns   = `id, user_id, client_id, name, scopes, family_id, revoked, expires_at, created_at, updated_at, audience, last_used_at`
 	refreshColumns  = `id, access_token_id, client_id, user_id, scopes, family_id, rotated_to, revoked, expires_at, created_at, audience`
 	deviceColumns   = `id, user_code_hash, client_id, user_id, scopes, family_id, interval_seconds, poll_count, last_polled_at, approved_at, denied_at, consumed_at, expires_at, created_at`
 )
@@ -95,13 +96,17 @@ func buildQueries(dialect, prefix string) queries {
 			WHERE id = ? AND consumed_at IS NULL AND revoked = 0 AND expires_at > ?`,
 
 		insertAccess: `INSERT INTO ` + access + ` (` + accessColumns + `)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		accessByID:               `SELECT ` + accessColumns + ` FROM ` + access + ` WHERE id = ?`,
 		accessByUser:             `SELECT ` + accessColumns + ` FROM ` + access + ` WHERE user_id = ? ORDER BY created_at, id`,
 		revokeAccess:             `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE id = ?`,
 		revokeAccessByFamily:     `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE family_id = ? AND revoked = 0`,
 		revokeAccessByClient:     `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE client_id = ? AND revoked = 0`,
 		revokeAccessByUserClient: `UPDATE ` + access + ` SET revoked = 1, updated_at = ? WHERE user_id = ? AND client_id = ? AND revoked = 0`,
+		// The throttle is in the WHERE, so concurrent requests on one token
+		// write once per interval however many of them race past the read.
+		touchAccess: `UPDATE ` + access + ` SET last_used_at = ?
+			WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)`,
 
 		insertRefresh: `INSERT INTO ` + refresh + ` (` + refreshColumns + `)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -185,7 +190,7 @@ func (q *queries) fields() []*string {
 		&q.pruneDynamicClients,
 		&q.insertAuthCode, &q.authCodeByID, &q.consumeAuthCode,
 		&q.insertAccess, &q.accessByID, &q.accessByUser, &q.revokeAccess,
-		&q.revokeAccessByFamily, &q.revokeAccessByClient, &q.revokeAccessByUserClient,
+		&q.revokeAccessByFamily, &q.revokeAccessByClient, &q.revokeAccessByUserClient, &q.touchAccess,
 		&q.insertRefresh, &q.refreshByID, &q.refreshByUser, &q.rotateRefresh,
 		&q.revokeRefreshByFamily, &q.revokeRefreshByClient, &q.revokeRefreshByUserClient,
 		&q.insertDevice, &q.deviceByID, &q.deviceByUserCode,

@@ -123,6 +123,20 @@ type ClientPruner interface {
 	PruneDynamicClients(ctx context.Context, createdBefore time.Time) (int64, error)
 }
 
+// AccessTokenToucher is implemented by a store that records when an access
+// token was last used.
+//
+// It is separate from Store so a store written before last-used tracking
+// existed still satisfies the interface; verification calls it when it is
+// there.
+type AccessTokenToucher interface {
+	// TouchAccessToken sets the token's LastUsedAt to now, but only when it
+	// is unset or earlier than staleBefore, so concurrent requests on one
+	// token write it once per interval rather than once each. A token that
+	// does not exist, or was used recently, is not an error.
+	TouchAccessToken(ctx context.Context, jti string, now, staleBefore time.Time) error
+}
+
 // RefreshWriter is implemented by a store that can write a refresh token on
 // its own, outside a rotation.
 //

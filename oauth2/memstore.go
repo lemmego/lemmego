@@ -64,6 +64,10 @@ func cloneAuthCode(c *AuthCode) *AuthCode {
 func cloneAccess(t *AccessToken) *AccessToken {
 	out := *t
 	out.Scopes = append(Scopes(nil), t.Scopes...)
+	if t.LastUsedAt != nil {
+		used := *t.LastUsedAt
+		out.LastUsedAt = &used
+	}
 	return &out
 }
 

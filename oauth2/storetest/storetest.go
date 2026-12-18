@@ -51,6 +51,7 @@ func Run(t *testing.T, newStore Factory) {
 		{"PruneRemovesOnlyUnusedDynamicClients", pruneRemovesOnlyUnusedDynamicClients},
 		{"RefreshTokensForUser", refreshTokensForUser},
 		{"RevokeForUserClientRevokesRefreshTokens", revokeForUserClientRevokesRefreshTokens},
+		{"AccessTokenLastUsed", accessTokenLastUsed},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore) })
 	}
@@ -950,5 +951,82 @@ func revokeForUserClientRevokesRefreshTokens(t *testing.T, newStore Factory) {
 	}
 	if token, err := s.RefreshToken(ctx(), "rt-theirs"); err != nil || token.Revoked {
 		t.Errorf("another user's refresh token was revoked: %#v %v", token, err)
+	}
+}
+
+// accessTokenLastUsed records when a token was used, at most once per
+// interval: a touch is a conditional write that only lands on a token never
+// used or last used before staleBefore.
+func accessTokenLastUsed(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	toucher, ok := s.(oauth2.AccessTokenToucher)
+	if !ok {
+		t.Skip("this store does not record when a token was last used")
+	}
+	mustCreateClient(t, s)
+	if err := s.CreateAccessToken(ctx(), accessToken("jti-1", "fam-1")); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *time.Time {
+		t.Helper()
+		row, err := s.AccessToken(ctx(), "jti-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.LastUsedAt
+	}
+	if got := read(); got != nil {
+		t.Fatalf("a new token has LastUsedAt %v", got)
+	}
+
+	first := base.Add(time.Minute)
+	if err := toucher.TouchAccessToken(ctx(), "jti-1", first, first.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got == nil || !got.Equal(first) || got.Location() != time.UTC {
+		t.Fatalf("LastUsedAt = %v, want %v in UTC", got, first)
+	}
+
+	// Within the interval: the stored value is not before staleBefore.
+	soon := base.Add(2 * time.Minute)
+	if err := toucher.TouchAccessToken(ctx(), "jti-1", soon, soon.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got == nil || !got.Equal(first) {
+		t.Errorf("LastUsedAt = %v after a touch within the interval, want %v", got, first)
+	}
+
+	later := base.Add(10 * time.Minute)
+	if err := toucher.TouchAccessToken(ctx(), "jti-1", later, later.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got == nil || !got.Equal(later) {
+		t.Errorf("LastUsedAt = %v after the interval, want %v", got, later)
+	}
+
+	listed, err := s.AccessTokensForUser(ctx(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].LastUsedAt == nil || !listed[0].LastUsedAt.Equal(later) {
+		t.Errorf("AccessTokensForUser does not carry LastUsedAt: %#v", listed)
+	}
+
+	if err := toucher.TouchAccessToken(ctx(), "no-such-token", later, later); err != nil {
+		t.Errorf("touching a missing token = %v, want nil", err)
+	}
+
+	// A row written with a value keeps it.
+	seeded := accessToken("jti-2", "fam-2")
+	seeded.LastUsedAt = &first
+	if err := s.CreateAccessToken(ctx(), seeded); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.AccessToken(ctx(), "jti-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.LastUsedAt == nil || !row.LastUsedAt.Equal(first) {
+		t.Errorf("LastUsedAt written on insert = %v, want %v", row.LastUsedAt, first)
 	}
 }

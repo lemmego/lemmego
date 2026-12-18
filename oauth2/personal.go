@@ -182,6 +182,11 @@ type Authorization struct {
 	// token's expiry.
 	CreatedAt time.Time
 	ExpiresAt time.Time
+
+	// LastUsedAt is when the application last used any access token of
+	// this grant — the live grant, not one the user disconnected before —
+	// to within LastUsedInterval; nil if it never has.
+	LastUsedAt *time.Time
 }
 
 // Authorizations returns the applications a user has granted access that
@@ -207,20 +212,22 @@ func (s *Server) Authorizations(ctx Context, userID string) ([]Authorization, er
 
 	type grant struct {
 		Authorization
-		latest time.Time
-		scopes []string
+		latest   time.Time
+		scopes   []string
+		families map[string]bool
 	}
 	now := s.now()
 	byClient := map[string]*grant{}
-	add := func(clientID string, revoked bool, scopes Scopes, audience string, created, expires time.Time) {
+	add := func(clientID, familyID string, revoked bool, scopes Scopes, audience string, created, expires time.Time) {
 		if clientID == PersonalAccessClientID || !live(revoked, expires, now) {
 			return
 		}
 		g, ok := byClient[clientID]
 		if !ok {
-			g = &grant{Authorization: Authorization{CreatedAt: created, ExpiresAt: expires}}
+			g = &grant{Authorization: Authorization{CreatedAt: created, ExpiresAt: expires}, families: map[string]bool{}}
 			byClient[clientID] = g
 		}
+		g.families[familyID] = true
 		g.scopes = append(g.scopes, scopes...)
 		if created.Before(g.CreatedAt) {
 			g.CreatedAt = created
@@ -234,10 +241,24 @@ func (s *Server) Authorizations(ctx Context, userID string) ([]Authorization, er
 		}
 	}
 	for _, token := range access {
-		add(token.ClientID, token.Revoked, token.Scopes, token.Audience, token.CreatedAt, token.ExpiresAt)
+		add(token.ClientID, token.FamilyID, token.Revoked, token.Scopes, token.Audience, token.CreatedAt, token.ExpiresAt)
 	}
 	for _, token := range refresh {
-		add(token.ClientID, token.Revoked, token.Scopes, token.Audience, token.CreatedAt, token.ExpiresAt)
+		add(token.ClientID, token.FamilyID, token.Revoked, token.Scopes, token.Audience, token.CreatedAt, token.ExpiresAt)
+	}
+	// Last use is read across every access token of a live grant, expired
+	// and rotated ones included: an application that refreshed an hour ago
+	// last used the token it refreshed away. A family the user disconnected
+	// is not live, so reconnecting starts from never.
+	for _, token := range access {
+		g, ok := byClient[token.ClientID]
+		if !ok || !g.families[token.FamilyID] || token.LastUsedAt == nil {
+			continue
+		}
+		if g.LastUsedAt == nil || token.LastUsedAt.After(*g.LastUsedAt) {
+			used := *token.LastUsedAt
+			g.LastUsedAt = &used
+		}
 	}
 
 	out := make([]Authorization, 0, len(byClient))

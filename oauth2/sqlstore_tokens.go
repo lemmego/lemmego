@@ -119,7 +119,7 @@ func (s *SQLStore) CreateAccessToken(ctx context.Context, t *AccessToken) error 
 	_, err := s.db.ExecContext(ctx, s.q.insertAccess,
 		t.ID, nullString(t.UserID), t.ClientID, nullString(t.Name), encodeScopes(t.Scopes),
 		t.FamilyID, t.Revoked, utc(t.ExpiresAt), utc(t.CreatedAt), utc(t.UpdatedAt),
-		nullString(t.Audience))
+		nullString(t.Audience), utcPtr(t.LastUsedAt))
 	return s.translateInsertErr(err)
 }
 
@@ -127,10 +127,15 @@ func (s *SQLStore) CreateAccessToken(ctx context.Context, t *AccessToken) error 
 // request. It is what makes a self-contained token revocable, and the honest
 // price of that.
 func (s *SQLStore) AccessToken(ctx context.Context, jti string) (*AccessToken, error) {
-	return scanAccess(s.db.QueryRowContext(ctx, s.q.accessByID, jti))
+	t, err := scanAccess(s.db.QueryRowContext(ctx, s.q.accessByID, jti))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return t, err
 }
 
-func scanAccess(row *sql.Row) (*AccessToken, error) {
+// scanAccess reads one row of accessColumns, from a *sql.Row or *sql.Rows.
+func scanAccess(row interface{ Scan(...any) error }) (*AccessToken, error) {
 	var (
 		t         AccessToken
 		userID    sql.NullString
@@ -140,12 +145,11 @@ func scanAccess(row *sql.Row) (*AccessToken, error) {
 		expiresAt time.Time
 		createdAt time.Time
 		updatedAt time.Time
+		lastUsed  *time.Time
 	)
 	err := row.Scan(&t.ID, &userID, &t.ClientID, &name, &scopes, &t.FamilyID, &t.Revoked,
-		timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &audience)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+		timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &audience,
+		nullTimeValue{into: &lastUsed})
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +158,7 @@ func scanAccess(row *sql.Row) (*AccessToken, error) {
 	t.Audience = stringFrom(audience)
 	t.Scopes = decodeScopes(scopes)
 	t.ExpiresAt, t.CreatedAt, t.UpdatedAt = expiresAt, createdAt, updatedAt
+	t.LastUsedAt = lastUsed
 	return &t, nil
 }
 
@@ -166,28 +171,21 @@ func (s *SQLStore) AccessTokensForUser(ctx context.Context, userID string) ([]*A
 
 	var out []*AccessToken
 	for rows.Next() {
-		var (
-			t         AccessToken
-			owner     sql.NullString
-			name      sql.NullString
-			audience  sql.NullString
-			scopes    string
-			expiresAt time.Time
-			createdAt time.Time
-			updatedAt time.Time
-		)
-		if err := rows.Scan(&t.ID, &owner, &t.ClientID, &name, &scopes, &t.FamilyID, &t.Revoked,
-			timeValue{into: &expiresAt}, timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &audience); err != nil {
+		t, err := scanAccess(rows)
+		if err != nil {
 			return nil, err
 		}
-		t.UserID = stringFrom(owner)
-		t.Name = stringFrom(name)
-		t.Audience = stringFrom(audience)
-		t.Scopes = decodeScopes(scopes)
-		t.ExpiresAt, t.CreatedAt, t.UpdatedAt = expiresAt, createdAt, updatedAt
-		out = append(out, &t)
+		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// TouchAccessToken satisfies AccessTokenToucher, in one conditional UPDATE:
+// a token used within the interval matches nothing, so racing requests write
+// once.
+func (s *SQLStore) TouchAccessToken(ctx context.Context, jti string, now, staleBefore time.Time) error {
+	_, err := s.db.ExecContext(ctx, s.q.touchAccess, utc(now), jti, utc(staleBefore))
+	return err
 }
 
 func (s *SQLStore) RevokeAccessToken(ctx context.Context, jti string, now time.Time) error {

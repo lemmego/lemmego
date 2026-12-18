@@ -192,6 +192,7 @@ func mig_20260101000000_create_oauth2_tables_up(tx *sql.Tx) error {
 		t.Text("audience").Nullable()
 		t.Boolean("revoked").Default(false)
 		t.DateTime("expires_at", 6)
+		t.DateTime("last_used_at", 6).Nullable()
 		t.DateTime("created_at", 6).Default(migration.CurrentTimestamp)
 		t.DateTime("updated_at", 6).Default(migration.CurrentTimestamp)
 		t.Index("user_id")

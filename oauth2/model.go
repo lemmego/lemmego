@@ -116,6 +116,11 @@ type AccessToken struct {
 	// column existed, which reads as the default audience.
 	Audience string
 
+	// LastUsedAt is when the token last authenticated a request through
+	// Verify, VerifyFor or Protect, to within LastUsedInterval; nil if it
+	// never has. Only a store implementing AccessTokenToucher records it.
+	LastUsedAt *time.Time
+
 	ExpiresAt time.Time
 	CreatedAt time.Time
 	UpdatedAt time.Time
