@@ -92,6 +92,24 @@ Revoking a client cascades to its tokens at revoke time rather than on each
 later request, so the cost is paid once by an administrator instead of forever
 by every request.
 
+## When a token was last used
+
+The same read records use. When `Verify` or `VerifyFor` — and so `Protect` —
+accepts a token, its row's `last_used_at` is set, but only if it is empty or
+older than `oauth2.LastUsedInterval` (five minutes), and the `UPDATE` itself
+repeats that condition. A client calling your API all day costs one write per
+token every five minutes, not one per request, however many requests race.
+
+The write is best effort: if it fails, the failure is logged and the request
+is still authenticated. Revocation and introspection are not use and record
+nothing, and under `revocation: never` there is no row to stamp.
+
+It surfaces as `AccessToken.LastUsedAt` on a personal access token and
+`Authorization.LastUsedAt` on a connected application — see
+[Grants](/docs/oauth2/grants#personal-access-tokens). Both are `nil` for a
+token never used. A `Store` of your own records it by implementing
+`oauth2.AccessTokenToucher`.
+
 ## Key identifiers
 
 The `kid` is the RFC 7638 JWK thumbprint — a SHA-256 over the key's own public
@@ -168,7 +186,8 @@ dump of the table cannot be exchanged for anything.
 
 Each refresh spends the presented token and issues a new one. Presenting a
 spent token revokes the whole chain — see
-[Grants](/docs/oauth2/grants#refresh-token).
+[Grants](/docs/oauth2/grants#refresh-token). A token that was revoked rather
+than spent says so instead.
 
 ## Authorization and device codes
 

@@ -117,6 +117,11 @@ Pass your own CIDRs for anything else.
 `ratelimit.TrustProxy(true)`, the older switch, believes the left-most
 `X-Forwarded-For` entry, which a client can write: prefer `TrustProxies`.
 
+Code handed an `*http.Request` rather than an `app.Context` — a plain
+`http.Handler`, or a hook such as the OAuth2 provider's — reads the address
+with `ratelimit.ClientIPFromRequest(r)`. It applies the same rules, and
+`ClientIP` is built on it, so the two always agree.
+
 ## What a refused request looks like
 
 ```http

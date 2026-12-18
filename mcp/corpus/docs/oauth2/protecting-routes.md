@@ -20,6 +20,25 @@ api.UseBefore(provider.Protect())
 }
 ```
 
+The provider registers itself in the application's container as it boots, so
+a route file reaches the one listed in `LoadProviders` rather than keeping a
+reference of its own:
+
+```go
+func APIRoutes(a app.App) {
+    provider, ok := oauth2.Get(a) // the same as app.Lookup[*oauth2.Provider](a)
+    if !ok {
+        return // the OAuth2 provider is not registered
+    }
+    api := a.Router().Group("/api")
+    api.UseBefore(provider.Protect())
+    // ...
+}
+```
+
+Its `*oauth2.Server`, `*oauth2.Config` and `oauth2.Store` are registered too,
+for `app.Lookup` wherever a service needs one.
+
 ## Requiring scopes
 
 ```go

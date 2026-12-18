@@ -156,8 +156,12 @@ The endpoint is unauthenticated, so what it accepts is narrow:
   `software_statement` are ignored and never stored: anything shown to a user
   as a link or an image is a phishing kit when anyone can set it.
 
-Registrations are rate limited per client IP. Behind a proxy that address is
-the proxy's, so set `Provider.ClientIP` to read the forwarded one you trust.
+Registrations are rate limited per client IP, read with
+`ratelimit.ClientIPFromRequest`. Once your application has named its proxies
+with [`ratelimit.TrustProxies`](/docs/ratelimit#trusting-a-proxy), the limit
+counts the forwarded client exactly as your own rate limits do, with nothing
+to set here. `Provider.ClientIP` replaces that, for an address read some
+other way.
 
 A registered client is marked `Dynamic` and bound to the issuer it registered
 under, so with [one issuer per host](/docs/oauth2/configuration#one-issuer-per-host)

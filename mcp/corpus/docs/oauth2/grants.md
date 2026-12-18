@@ -122,6 +122,22 @@ including the successor the honest client holds. One of the two holders is an
 attacker and the server cannot tell which, so both must authenticate again
 (RFC 6819 §5.2.2.3).
 
+Both refusals are `invalid_grant`, and the description tells them apart:
+
+| The refresh token was | `error_description` |
+|---|---|
+| spent, and presented again | `this refresh token has already been used; every token from the same authorization has been revoked` |
+| revoked without being spent — `RevokeAuthorization`, `RevokeClient`, or the family revocation after a reuse | `this refresh token has been revoked` |
+
+A user disconnecting an application is the second, so it isn't reported as a
+theft.
+
+A client that refreshes from two workers at once presents the same token
+twice. With [`reuse_grace_period`](/docs/oauth2/configuration#reuse_grace_period--default-0s)
+set, the second presentation within that window gets a new pair instead of
+revoking the grant, and the grant is left with one usable refresh token: the
+one returned last.
+
 Scopes may be narrowed on refresh and never widened:
 
 ```bash
@@ -238,6 +254,10 @@ tokens, err := server.PersonalAccessTokens(ctx, userID)     // live ones, newest
 err = server.RevokePersonalAccessToken(ctx, userID, tokenID) // ErrNotFound if not theirs
 ```
 
+Each token's `LastUsedAt` is when it last authenticated a request, to within
+five minutes, or `nil` if it never has — see
+[When a token was last used](/docs/oauth2/tokens-and-keys#when-a-token-was-last-used).
+
 ## Connected applications
 
 `Authorizations` lists the applications a user has granted access that still
@@ -248,7 +268,7 @@ access tokens are not included.
 ```go
 grants, err := server.Authorizations(ctx, userID)
 for _, g := range grants {
-    fmt.Println(g.Client.Name, g.Scopes, g.Audience, g.ExpiresAt)
+    fmt.Println(g.Client.Name, g.Scopes, g.Audience, g.ExpiresAt, g.LastUsedAt)
 }
 
 err = server.RevokeAuthorization(ctx, userID, clientID)
@@ -258,6 +278,12 @@ err = server.RevokeAuthorization(ctx, userID, clientID)
 granted that client, so it cannot refresh its way back in; other users'
 grants to it are untouched. Under an `IssuerResolver`, grants from every host
 are listed; filter on `Audience` or `Client.Issuer` to show one host's.
+
+`LastUsedAt` is the latest use of any access token from the grant, including
+ones the application has since refreshed away, so it stays put while the
+current access token is expired and the refresh token keeps the grant alive.
+Use from an earlier grant the user disconnected doesn't count: an application
+connected again starts at `nil`.
 
 ## Next steps
 

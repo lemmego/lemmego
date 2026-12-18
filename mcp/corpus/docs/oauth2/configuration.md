@@ -91,10 +91,25 @@ token.
 
 ### `reuse_grace_period` — default `0s`
 
-How long a rotated refresh token still works, for a client that crashes
-between receiving a new token and saving it. Any non-zero value measurably
-weakens reuse detection, because a stolen token is usable for that long
-without triggering it. Passport has no such window either.
+How long after its rotation a spent refresh token, presented again, is
+answered rather than taken for theft — for a client that refreshes from two
+workers at once, or crashes between receiving a new token and saving it
+(RFC 9700 §4.14.2). At `0s` every second presentation is reuse and revokes
+the family.
+
+Within the period, a spent token gets a new access token and a new refresh
+token only if it is the **immediate predecessor** of the family's live one:
+the token it was rotated to must be unrevoked, unrotated and unexpired. Only
+hashes are stored, so that successor can't be handed back; it is rotated to
+the new refresh token instead, atomically, so the family still has exactly
+one live refresh token. The scopes are the successor's.
+
+Anything else is reuse, as at `0s`: a token presented after the period, one
+two rotations back, or one whose family was revoked. A refresh token that was
+revoked rather than spent is refused as revoked, whatever the period.
+
+Any non-zero value measurably weakens reuse detection, because a stolen token
+is usable for that long without triggering it. Keep it to seconds.
 
 ### `revocation` — default `always`
 
@@ -109,6 +124,11 @@ been revoked.
 
 `always` is the cost of revocation meaning what it says. Choose
 another only if you have decided that trade knowingly.
+
+{{< callout type="info" >}}
+`cached` is accepted but not implemented yet: it currently behaves exactly
+like `always`, reading the row on every request.
+{{< /callout >}}
 
 ### `management_routes` — default `true`
 

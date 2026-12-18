@@ -16,10 +16,50 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.35`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.36`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.36 — when a token was last used, and the provider in the container
+
+- **`ratelimit.ClientIPFromRequest(r)`** is `ClientIP` for code holding an
+  `*http.Request`, with the same trusted-proxy rules. The OAuth2 registration
+  limit now reads the client IP through it, so behind proxies named with
+  `ratelimit.TrustProxies` a `Provider.ClientIP` hook is no longer needed.
+- **The OAuth2 provider registers itself in the container.** `oauth2.Get(a)`
+  (or `app.Lookup[*oauth2.Provider](a)`) resolves it in a route file. An
+  application that registered it itself, by wrapping `Provide`, must stop:
+  registering `*oauth2.Provider` twice fails the boot with a duplicate
+  service error.
+- **Access tokens record when they were last used**, at most once per token
+  every five minutes (`oauth2.LastUsedInterval`), through `Verify`,
+  `VerifyFor` and `Protect`. It shows as `AccessToken.LastUsedAt` on personal
+  access tokens and `Authorization.LastUsedAt` on connected applications. A
+  custom `Store` records it by implementing `oauth2.AccessTokenToucher`.
+- **A revoked refresh token says it was revoked.** Refreshing after
+  `RevokeAuthorization` answers `invalid_grant` with `this refresh token has
+  been revoked`; only a spent token presented again keeps the reuse message.
+- **`reuse_grace_period` works.** It was read but never consulted, so every
+  second presentation of a refresh token revoked its family whatever it was
+  set to. Now a spent token presented again within the period, if it is the
+  immediate predecessor of the live one, gets a new pair and the family keeps
+  one live refresh token. At the default `0s` nothing changes.
+- **`revocation: cached` behaves like `always`.** That was already true; the
+  documentation now says so.
+
+**Action for an existing oauth2 database:** add the column **before**
+deploying, because every read of the access token table now selects it and a
+missing column fails every token's verification.
+
+```sql
+-- MySQL
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at DATETIME(6) NULL;
+-- PostgreSQL
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at TIMESTAMP(6) NULL;
+-- SQLite
+ALTER TABLE oauth_access_tokens ADD COLUMN last_used_at DATETIME(6) NULL;
+```
 
 ### Framework v0.3.35 — an authorization server a remote MCP client can use
 
