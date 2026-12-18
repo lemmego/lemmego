@@ -82,3 +82,36 @@ func TestATestBootIsLenientAboutSSRUnlessAsked(t *testing.T) {
 		t.Errorf("WithStrictSSR left the boot lenient (config %v, instance %v)", cfg.StrictSSR, inertia.Get(strict.App()).StrictSSR())
 	}
 }
+
+// A test App boots with APP_ENV=production while public/hot exists, which a
+// deployed application refuses: the developer's Vite dev server writes the
+// file while it runs, and the environment describes the behaviour under
+// test rather than a deploy.
+func TestAProductionTestAppBootsWhileTheViteDevServerRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":                     "module example.com/app\n",
+		"resources/views/root.html":  `<!doctype html><html><body>{{ .inertia }}</body></html>`,
+		"public/build/manifest.json": "{}",
+		"public/hot":                 "http://localhost:5173",
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a := New(t,
+		WithProjectRoot(dir),
+		WithEnv(map[string]string{"APP_ENV": "production", "INERTIA_SSR": "false", "INERTIA_SSR_URL": ""}),
+		WithProviders(&inertia.Provider{}),
+	)
+	if !a.App().InProduction() {
+		t.Fatal("the App is not in production, so this test proves nothing")
+	}
+}

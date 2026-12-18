@@ -33,6 +33,17 @@ type Config struct {
 	// RootTemplate is the root HTML template, default
 	// resources/views/root.html.
 	RootTemplate string
+
+	// AllowHotFile lets a production application boot while a Vite hot file
+	// (public/hot) exists. Off, which is what a deployed application wants:
+	// a stale hot file points every asset and the renderer at a dev server
+	// that is not running, so it is refused at boot with
+	// ErrHotFileInProduction. Not read from the environment.
+	//
+	// apptest turns it on for every App, because a test's APP_ENV=production
+	// describes the behaviour under test rather than a deploy, and the
+	// developer's own `npm run dev` writes public/hot while it runs.
+	AllowHotFile bool
 }
 
 // DefaultConfig is the configuration of an application in development.

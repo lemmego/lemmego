@@ -239,11 +239,17 @@ func New(t *testing.T, opts ...Option) *App {
 		o.appOpts = append(o.appOpts, a.cacheOverride())
 	}
 	// A test boot is lenient about a failed server-side render unless the
-	// test asks otherwise — see WithStrictSSR. An override on this App's own
-	// *inertia.Config, so one lenient test cannot relax another, and optional,
-	// so an application without Inertia has nothing to consume it.
+	// test asks otherwise — see WithStrictSSR — and boots with APP_ENV=
+	// production while the developer's Vite dev server has written
+	// public/hot, which a deployed application refuses. An override on this
+	// App's own *inertia.Config, so one lenient test cannot relax another,
+	// and optional, so an application without Inertia has nothing to
+	// consume it.
 	strictSSR := o.strictSSR
-	o.appOpts = append(o.appOpts, app.WithOptionalOverride(func(cfg *inertia.Config) { cfg.StrictSSR = strictSSR }))
+	o.appOpts = append(o.appOpts, app.WithOptionalOverride(func(cfg *inertia.Config) {
+		cfg.StrictSSR = strictSSR
+		cfg.AllowHotFile = true
+	}))
 
 	// Mutually exclusive rather than last-one-wins: an application has one
 	// configured connection, so asking for both scratch kinds is a mistake in

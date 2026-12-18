@@ -1,6 +1,7 @@
 package inertia
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -152,5 +153,43 @@ func TestTheProviderFindsItsFilesUnderTheApplicationsRoot(t *testing.T) {
 	}
 	if got := Get(a).cfg.Root; got != root {
 		t.Errorf("Setup.Root = %q, want %q", got, root)
+	}
+}
+
+// A production application refuses to boot with a Vite hot file in its
+// project, and AllowHotFile — set by apptest for a test App, never by the
+// environment — lets it.
+func TestAProductionBootRefusesAHotFileUnlessAllowed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, dir := range []string{filepath.Join("resources", "views"), filepath.Join("public", "build")} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join("public", "build", "manifest.json"): "{}",
+		InertiaRootTemplatePath:                           "<html><body>{{ .inertia }}</body></html>",
+		ViteHotPath:                                       "http://localhost:5173",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot := func(opts ...app.OptFunc) error {
+		a := app.Configure(append([]app.OptFunc{
+			app.WithEnv(map[string]string{"APP_ENV": "production", EnvSSR: "false", EnvSSRURL: "", EnvDevTools: "false", "ALLOW_HOT_FILE": "true"}),
+			app.WithAppConfig(func(cfg *app.Config, _ *app.ConfigContext) { cfg.Root = root }),
+		}, opts...)...)
+		a.WithProviders([]app.Provider{&Provider{}})
+		return a.Boot()
+	}
+
+	if err := boot(); !errors.Is(err, ErrHotFileInProduction) {
+		t.Fatalf("boot = %v, want ErrHotFileInProduction for a production application with public/hot", err)
+	}
+	if err := boot(app.WithOverride(func(cfg *Config) { cfg.AllowHotFile = true })); err != nil {
+		t.Fatalf("boot with AllowHotFile: %v", err)
 	}
 }

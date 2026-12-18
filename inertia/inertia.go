@@ -347,9 +347,10 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 
 	// Before anything reads the hot file. A production process that finds one
 	// points both its assets and its renderer at a dev server that is not
-	// running, and says nothing about it.
+	// running, and says nothing about it. AllowHotFile is a test App's: see
+	// Config.AllowHotFile.
 	appCfg := a.Config()
-	if err := guardHotFile(a.InProduction(), appCfg.Path(ViteHotPath)); err != nil {
+	if err := guardHotFile(a.InProduction() && !cfg.AllowHotFile, appCfg.Path(ViteHotPath)); err != nil {
 		return err
 	}
 
