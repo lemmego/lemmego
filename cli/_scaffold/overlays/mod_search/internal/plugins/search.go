@@ -22,8 +22,8 @@ import (
 // A wrapper rather than a literal, because Importables hold a connection and
 // the provider list is written before the container exists. Embedding the
 // module's provider rather than reimplementing it means its commands —
-// search:import and search:flush — and its publishable config are promoted
-// and keep working.
+// search:import and search:flush — and its LoadConfig, which reads SEARCH_*,
+// are promoted and keep working.
 type SearchProvider struct {
 	*searchprovider.Provider
 }
@@ -39,9 +39,9 @@ type SearchProvider struct {
 func Search() app.Provider {
 	return &SearchProvider{
 		Provider: &searchprovider.Provider{
-			// Which engine to use comes from internal/configs/search.go, so
-			// a deployment changes engine with an environment variable
-			// rather than by editing Go. The pool cannot: no configuration
+			// Which engine to use comes from SEARCH_ENGINE, so a deployment
+			// changes engine with an environment variable rather than by
+			// editing Go. The pool cannot: no configuration
 			// string can name a *sql.DB, which is why this one is a
 			// function.
 			DB: func(a app.App) (search.Querier, error) {

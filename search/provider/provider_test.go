@@ -5,79 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/format"
-	"go/parser"
-	"go/token"
 	"strings"
 	"testing"
 
 	"lemmego.org/search"
 	"lemmego.org/search/engine/memory"
 )
-
-// TestTheConfigStubIsValidGoAndFormatted.
-//
-// It is published into somebody's project and compiled there, so "it parses"
-// is the floor and gofmt-clean is what stops the first `go fmt ./...` after
-// an install showing up as a diff the developer did not write.
-func TestTheConfigStubIsValidGoAndFormatted(t *testing.T) {
-	if _, err := parser.ParseFile(token.NewFileSet(), "search.go", ConfigStub, parser.AllErrors); err != nil {
-		t.Fatalf("the published config does not parse: %v", err)
-	}
-	formatted, err := format.Source([]byte(ConfigStub))
-	if err != nil {
-		t.Fatalf("formatting: %v", err)
-	}
-	if string(formatted) != ConfigStub {
-		t.Error("the published config is not gofmt-clean, so installing it " +
-			"leaves a diff nobody wrote")
-	}
-}
-
-// TestTheConfigStubSetsEveryKeyTheProviderReads.
-//
-// The stub and resolveConfig are two halves of one contract written in
-// different places, so a key renamed on one side is silently ignored on the
-// other — and the symptom is a configured engine that is not the one running.
-func TestTheConfigStubSetsEveryKeyTheProviderReads(t *testing.T) {
-	for _, key := range []string{`"engine"`, `"prefix"`, `"meilisearch"`, `"host"`, `"key"`} {
-		if !strings.Contains(ConfigStub, key) {
-			t.Errorf("the published config never sets %s, which resolveConfig reads", key)
-		}
-	}
-	if !strings.Contains(ConfigStub, `func Search() config.M`) || !strings.Contains(ConfigStub, `"search": Search(),`) {
-		t.Error(`the published config does not register under "search"`)
-	}
-	// Nothing in it may name the Postgres handle: it cannot come from a
-	// configuration file, which is this module's reason for taking the engine
-	// by injection rather than purely by name.
-	if strings.Contains(ConfigStub, "postgres") && !strings.Contains(ConfigStub, `"postgres"`) {
-		t.Error("the published config appears to configure the postgres engine, " +
-			"which takes the application's own pool and cannot be described in text")
-	}
-}
-
-// TestThePublishTagIsNamespaced, because --tags is a hard selector and a bare
-// "config" would sweep in every other module that publishes one.
-func TestThePublishTagIsNamespaced(t *testing.T) {
-	if !strings.HasPrefix(TagConfig, "search-") {
-		t.Errorf("TagConfig is %q, want it prefixed with the module name", TagConfig)
-	}
-	p := &Provider{}
-	published := p.AddPublishables()
-	if len(published) != 1 {
-		t.Fatalf("got %d publishables, want 1", len(published))
-	}
-	if published[0].Tag != TagConfig {
-		t.Errorf("published under %q, want %q", published[0].Tag, TagConfig)
-	}
-	if !strings.HasSuffix(published[0].FilePath, "search.go") {
-		t.Errorf("published to %q", published[0].FilePath)
-	}
-	if !strings.Contains(InstallInstructions, TagConfig) {
-		t.Error("the install instructions name a tag other than the one that works")
-	}
-}
 
 // indexless is an engine with no index of its own — the postgres engine's
 // position, without needing a database to assert it.

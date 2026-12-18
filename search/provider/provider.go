@@ -13,10 +13,10 @@
 //	    Importables: []search.Importable{repos.Posts(db), repos.People(db)},
 //	}
 //
-// With no Engine and no EngineFor, the configuration published as
-// internal/configs/search.go selects and configures one — and the Postgres
-// handle comes from the container, because the engine searches the
-// application's own tables and so must use the application's own pool.
+// With no Engine and no EngineFor, *search.Config — read from SEARCH_* —
+// selects and configures one, and the Postgres handle comes from the
+// container, because the engine searches the application's own tables and so
+// must use the application's own pool.
 package provider
 
 import (
@@ -25,8 +25,6 @@ import (
 	"fmt"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
-
 	"lemmego.org/search"
 )
 
@@ -38,8 +36,8 @@ type Provider struct {
 	// Injection rather than a name in a configuration file, because the
 	// Postgres engine needs a *sql.DB that no configuration string can
 	// express — which is why this module does not follow cache's registry
-	// shape all the way. The registry is still there, under Config, for the
-	// engines that can be described in text.
+	// shape all the way. The registry is still there, under SEARCH_ENGINE,
+	// for the engines that can be described in text.
 	Engine search.Engine
 
 	// EngineFor resolves the engine from the container.
@@ -53,13 +51,17 @@ type Provider struct {
 	// Takes precedence over Engine when both are set.
 	EngineFor func(a app.App) (search.Engine, error)
 
-	// Config configures the engine when neither Engine nor EngineFor is set.
+	// Configure changes the search configuration after it is read from
+	// SEARCH_* and before it is checked, for what is a code decision rather
+	// than a deployment's:
 	//
-	// Layered under the application's own `search` configuration block, which
-	// is where the published stub writes the engine name, the prefix and the
-	// Meilisearch address — so a deployment changes engine by changing an
-	// environment variable and not by editing Go.
-	Config *search.Config
+	//	&searchprovider.Provider{Configure: func(cfg *search.Config, c *app.ConfigContext) {
+	//	    cfg.Typesense.Collections = schemas
+	//	}}
+	//
+	// The result is published as *search.Config and builds the engine when
+	// neither Engine nor EngineFor is set.
+	Configure func(cfg *search.Config, c *app.ConfigContext)
 
 	// DB supplies the pool for the postgres engine.
 	//
@@ -78,18 +80,13 @@ type Provider struct {
 
 	engine search.Engine
 	finder *search.Finder
-
-	// appConfig is the configuration of the application this provider was
-	// registered with, kept for AddPublishables, which runs after Provide
-	// and is handed nothing.
-	appConfig config.Configuration
 }
 
 var (
 	_ app.Provider            = (*Provider)(nil)
 	_ app.CommandProvider     = (*Provider)(nil)
-	_ app.PublishableProvider = (*Provider)(nil)
 	_ app.ShutdownProvider    = (*Provider)(nil)
+	_ app.ConfigLoader        = (*Provider)(nil)
 )
 
 // Provide builds the engine and registers it.
@@ -99,9 +96,6 @@ var (
 // nothing is slow but correct, whereas a search that finds nothing looks like
 // an empty database and is the kind of outage somebody notices a week later.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	if a != nil && a.App != nil {
-		p.appConfig = a.Config()
-	}
 	engine, err := p.resolve(a)
 	if err != nil {
 		return err
@@ -162,7 +156,13 @@ func (p *Provider) resolve(a app.App) (search.Engine, error) {
 		return p.Engine, nil
 	}
 
-	cfg := p.resolveConfig(a)
+	resolved, ok := app.Lookup[*search.Config](a)
+	if !ok || resolved == nil {
+		return nil, fmt.Errorf("search: no *search.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
+	// A copy: the handle is filled in below, and the resolved configuration
+	// is read-only once the configure phase is over.
+	cfg := *resolved
 
 	// The handle is fetched for the postgres engine and only for it, so an
 	// application running Meilisearch is not required to have a SQL pool in
@@ -177,57 +177,7 @@ func (p *Provider) resolve(a app.App) (search.Engine, error) {
 		}
 	}
 
-	return search.Build(context.Background(), cfg)
-}
-
-// resolveConfig layers the provider's own Config over the application's
-// `search` block, in that order of increasing priority.
-func (p *Provider) resolveConfig(a app.App) *search.Config {
-	cfg := &search.Config{}
-	if p.Config != nil {
-		copied := *p.Config
-		cfg = &copied
-	}
-
-	m := a.Config().Get("search")
-	block, ok := m.(config.M)
-	if !ok {
-		return cfg
-	}
-
-	// Each key read only when present, so a provider field is not overwritten
-	// by a configuration file that does not mention it — and read directly
-	// rather than through config.MustEnv, which treats a present-and-empty
-	// variable as a decision and panics on a value it cannot parse. Both of
-	// those have bitten this framework: logger and mail each worked
-	// around them, and `SEARCH_ENGINE=` choosing nothing would be a boot
-	// failure explained by nothing.
-	if v, ok := block["engine"].(string); ok && v != "" {
-		cfg.Engine = v
-	}
-	if v, ok := block["prefix"].(string); ok && v != "" {
-		cfg.Prefix = v
-	}
-	if meili, ok := block["meilisearch"].(config.M); ok {
-		if v, ok := meili["host"].(string); ok && v != "" {
-			cfg.Meili.Host = v
-		}
-		if v, ok := meili["key"].(string); ok && v != "" {
-			cfg.Meili.APIKey = v
-		}
-	}
-	if typesense, ok := block["typesense"].(config.M); ok {
-		if v, ok := typesense["host"].(string); ok && v != "" {
-			cfg.Typesense.Host = v
-		}
-		if v, ok := typesense["search_key"].(string); ok && v != "" {
-			cfg.Typesense.SearchAPIKey = v
-		}
-		if v, ok := typesense["write_key"].(string); ok && v != "" {
-			cfg.Typesense.WriteAPIKey = v
-		}
-	}
-	return cfg
+	return search.Build(context.Background(), &cfg)
 }
 
 // querier finds the application's database handle.

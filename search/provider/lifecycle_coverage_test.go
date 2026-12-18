@@ -7,7 +7,6 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/apptest"
-	"lemmego.org/config"
 	"lemmego.org/search"
 	"lemmego.org/search/engine/memory"
 )
@@ -36,33 +35,22 @@ func TestProviderLifecycleAndConfigurationResolution(t *testing.T) {
 		t.Fatalf("explicit engine resolution = %v, %v", got, err)
 	}
 
-	cfgProvider := &Provider{Config: &search.Config{Engine: "memory", Prefix: "provider_"}}
-	cfgApp := apptest.New(t, apptest.WithConfig(config.M{
-		"search": config.M{
-			"engine": "memory", "prefix": "app_",
-			"meilisearch": config.M{"host": "http://search.test", "key": "api-key"},
-		},
-	}))
-	cfg := cfgProvider.resolveConfig(cfgApp.App())
-	if cfg.Engine != "memory" || cfg.Prefix != "app_" || cfg.Meili.Host != "http://search.test" || cfg.Meili.APIKey != "api-key" {
-		t.Fatalf("configuration layering = %#v", cfg)
-	}
-
+	cfgApp := configured(t, map[string]string{"SEARCH_ENGINE": "memory"}, &Provider{})
 	engineFor := &Provider{EngineFor: func(app.App) (search.Engine, error) { return engine, nil }}
-	if got, err := engineFor.resolve(cfgApp.App()); err != nil || got != engine {
+	if got, err := engineFor.resolve(cfgApp); err != nil || got != engine {
 		t.Fatalf("EngineFor resolution = %v, %v", got, err)
 	}
 	engineFor.EngineFor = func(app.App) (search.Engine, error) { return nil, errors.New("injected failure") }
-	if _, err := engineFor.resolve(cfgApp.App()); err == nil {
+	if _, err := engineFor.resolve(cfgApp); err == nil {
 		t.Fatal("EngineFor error was ignored")
 	}
 	engineFor.EngineFor = func(app.App) (search.Engine, error) { return nil, nil }
-	if _, err := engineFor.resolve(cfgApp.App()); err == nil {
+	if _, err := engineFor.resolve(cfgApp); err == nil {
 		t.Fatal("nil EngineFor result was accepted")
 	}
 
-	postgres := &Provider{Config: &search.Config{Engine: search.EnginePostgres}}
-	emptyApp := apptest.New(t).App()
+	postgres := &Provider{}
+	emptyApp := configured(t, map[string]string{"SEARCH_ENGINE": "postgres"}, postgres)
 	if _, err := postgres.resolve(emptyApp); err == nil {
 		t.Fatal("Postgres engine without an application pool was accepted")
 	}
@@ -74,6 +62,16 @@ func TestProviderLifecycleAndConfigurationResolution(t *testing.T) {
 	if _, err := postgres.resolve(emptyApp); err == nil {
 		t.Fatal("nil DB resolver result was accepted")
 	}
+}
+
+// configured runs a's configure phase — each provider's LoadConfig — without
+// booting it, so resolve can be called against the resolved *search.Config.
+func configured(t *testing.T, env map[string]string, p *Provider) app.App {
+	t.Helper()
+	a := app.Configure(app.WithEnv(env))
+	a.WithProviders([]app.Provider{p})
+	app.Configs(a)
+	return a
 }
 
 func TestProviderRefusesConfiguredUnreachableEngine(t *testing.T) {
