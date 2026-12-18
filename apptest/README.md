@@ -194,6 +194,16 @@ end. It is also the only thing that tells you the truth about a migration, a
 trigger, a generated column or a deferred constraint, which is most of what is
 worth testing at this layer.
 
+## Password hashing is cheap in tests
+
+A test binary that imports apptest sets `BCRYPT_ROUNDS=4` before any test
+runs, so `utils.Bcrypt` hashes at bcrypt's minimum cost — a millisecond rather
+than the tens a production cost of 10 takes, which in a route suite that signs
+somebody up per test was most of the run. Only when the variable is absent:
+the shell, `.env.test`, or `.env` when there is no `.env.test` win, so leave
+`BCRYPT_ROUNDS` out of `.env` or put `BCRYPT_ROUNDS=4` in `.env.test`. Hashes
+carry their own cost, so verifying is unaffected.
+
 `Ctx()` is the test's own context for seeding a fixture or asserting against a
 row afterwards. It is cancelled when the test ends, so a query left running by
 a failed assertion does not outlive it.

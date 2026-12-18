@@ -350,6 +350,27 @@ the request builder authenticates a stream opened afterwards.
 `Client` does not follow redirects: a stream endpoint answering 302 is a
 failure the test should see.
 
+## Password hashing is cheap in tests
+
+A test binary that imports `apptest` hashes passwords at bcrypt's minimum cost,
+4: before any test runs, apptest sets `BCRYPT_ROUNDS=4` if nothing else has.
+At the production cost of 10 a hash takes tens of milliseconds, and a route
+suite that signs somebody up in every test spent most of its time there — the
+same reason Laravel's `phpunit.xml` sets `BCRYPT_ROUNDS` to 4.
+
+The shell, `.env.test`, and `.env` when there is no `.env.test` all win over
+it, so a `BCRYPT_ROUNDS` line in `.env` puts the slow cost back into your
+tests. Leave it out of `.env`, or set it in `.env.test`:
+
+```ini
+# .env.test
+BCRYPT_ROUNDS=4
+```
+
+Verifying a password is unaffected: a bcrypt hash records the cost it was made
+at, so a fixture hashed at 4 and a production hash at 12 both verify. See
+[Hashing passwords](/docs/security/authentication#hashing-passwords).
+
 ## Escape hatches
 
 ```go

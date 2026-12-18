@@ -222,7 +222,8 @@ revoked before it expires.
 
 **Hashing** — turning a password into a value it cannot be recovered from, so
 a stolen database does not hand over passwords. Verifying means hashing the
-attempt and comparing.
+attempt and comparing. Lemmego uses bcrypt, whose cost — how slow each hash
+is — comes from `BCRYPT_ROUNDS`.
 
 **OAuth2** — the protocol behind "sign in with GitHub": one application gets
 limited access to another on a user's behalf, without learning their

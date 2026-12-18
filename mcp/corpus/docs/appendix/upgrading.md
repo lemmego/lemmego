@@ -201,6 +201,13 @@ a package-level variable initialised from configuration, say — has to be
 handed its value, from a provider or from the caller, because there is no
 longer a configuration that exists outside an application.
 
+**Also new in v0.4.0: `BCRYPT_ROUNDS`.** `utils.Bcrypt` called without a cost
+now reads it from `BCRYPT_ROUNDS` — 10 when unset, so nothing changes unless you
+set it, and clamped to 4..31 — and a test binary importing `apptest` sets it to
+4 when nothing else has, which makes password hashing in tests about 60 times
+cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
+your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
+
 ## Additive changes
 
 ### Framework v0.3.36 — when a token was last used, and the provider in the container

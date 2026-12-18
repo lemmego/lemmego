@@ -86,6 +86,31 @@ func (u *User) GetUsername() string { return u.Email }
 func (u *User) GetPassword() string { return u.Password }
 ```
 
+## Hashing passwords
+
+Hash a password with `utils.Bcrypt` before you store it — usually in the
+model's `BeforeCreate` hook, as the scaffolded `User` does — and never store
+or log the password itself. `auth.Login` checks an attempt against the hash.
+
+```go
+hashed, err := utils.Bcrypt(input.Password)
+```
+
+The cost is `BCRYPT_ROUNDS`, as in Laravel: 10 when it is not set, and a value
+outside bcrypt's range of 4 to 31 is clamped into it. Each step doubles the
+time a hash takes — for you, and for whoever steals the database. A value that
+is not a whole number is an error from `Bcrypt`, not a silent fallback.
+`utils.Bcrypt(password, 12)` names a cost explicitly and ignores the variable.
+
+```bash
+# .env — production can raise it
+BCRYPT_ROUNDS=12
+```
+
+Changing `BCRYPT_ROUNDS` never locks anybody out: a bcrypt hash carries its own
+cost, so existing hashes keep verifying and only new ones use the new cost.
+Tests hash at 4; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
+
 ## The loader
 
 ```go

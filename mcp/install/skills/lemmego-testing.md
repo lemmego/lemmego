@@ -18,6 +18,11 @@ to name a database is two things that can disagree, and they did: the old
 so a managed URL's `sslmode=require` survived into a local server and every
 test panicked.
 
+A test binary importing apptest hashes passwords at bcrypt cost 4: apptest
+sets `BCRYPT_ROUNDS=4` when nothing has. A `BCRYPT_ROUNDS` line in `.env` is
+read by tests when there is no `.env.test`, and puts the slow cost back. If
+`utils.Bcrypt` dominates a profile, check that variable first.
+
 ## Verify the probe, not just the test
 
 A new test is not trusted until it has been seen to fail:

@@ -112,6 +112,9 @@ func (u *User) BeforeCreate(ctx context.Context) error {
 }
 ```
 
+`utils.Bcrypt` hashes at the cost `BCRYPT_ROUNDS` sets, 10 by default; see
+[Hashing passwords](/docs/security/authentication#hashing-passwords).
+
 A hook receives the context the query was made with. Make the query with a
 request's context (`c.RequestContext()`), a job's or a command's, and the hook
 can read the application's configuration from it:
