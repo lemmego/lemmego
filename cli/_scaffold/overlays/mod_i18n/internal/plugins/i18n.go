@@ -20,19 +20,22 @@ import (
 // do nothing.
 func I18n() app.Provider {
 	return &i18nprovider.Provider{
-		// The first is the default and the fallback.
-		Supported: []string{"en", "fr"},
+		Configure: func(cfg *i18nprovider.Config, _ *app.ConfigContext) {
+			// The first is the default and the fallback.
+			cfg.Supported = []string{"en", "fr"}
 
-		// Enabled here although the module leaves it off by default, because
-		// a query parameter is a switch anybody can flip on anybody else's
-		// link — fine for a language picker, wrong as a framework default.
-		//
-		// The middleware persists it to the cookie when it resolves, which
-		// it has to: validation errors are rendered in the locale of the
-		// failing POST and read back after a redirect, so without that a
-		// reader who arrived on ?lang=fr would see French everywhere except
-		// their own error messages.
-		QueryKey: "lang",
+			// ?lang= is on here although the module leaves it off by default,
+			// because a query parameter is a switch anybody can flip on
+			// anybody else's link — fine for a language picker, wrong as a
+			// framework default.
+			//
+			// The middleware persists it to the cookie when it resolves,
+			// which it has to: validation errors are rendered in the locale
+			// of the failing POST and read back after a redirect, so without
+			// that a reader who arrived on ?lang=fr would see French
+			// everywhere except their own error messages.
+			cfg.QueryKey = "lang"
+		},
 
 		// A module ships its own messages under a namespace, and mounting is
 		// what makes them resolvable. authz, for one, keys five strings a

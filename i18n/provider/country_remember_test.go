@@ -55,7 +55,7 @@ func TestAnUnusableCountryFallsThroughToAcceptLanguage(t *testing.T) {
 }
 
 func TestTheCountryHeaderCanBeRenamed(t *testing.T) {
-	p := &provider.Provider{Catalog: testCatalog(t), CountryLocales: countries, CountryHeader: "X-Country"}
+	p := configured(t, &provider.Provider{Catalog: testCatalog(t), CountryLocales: countries}, map[string]string{"I18N_COUNTRY_HEADER": "X-Country"})
 	got, _ := drive(t, p, func(r *http.Request) {
 		r.Header.Set("CF-IPCountry", "FR")
 		r.Header.Set("X-Country", "DE")

@@ -31,6 +31,16 @@ func testCatalog(t *testing.T) *i18n.Catalog {
 	return cat
 }
 
+// configured runs an application's configure phase over p with env, so p
+// carries the *provider.Config it resolves, without booting anything.
+func configured(t *testing.T, p *provider.Provider, env map[string]string) *provider.Provider {
+	t.Helper()
+	a := app.Configure(app.WithEnv(env))
+	a.WithProviders([]app.Provider{p})
+	a.AppConfig()
+	return p
+}
+
 // drive runs one request through the middleware and returns what the handler
 // translated, plus the response so a cookie can be inspected.
 func drive(t *testing.T, p *provider.Provider, build func(*http.Request)) (string, *http.Response) {
@@ -89,7 +99,7 @@ func TestTheQueryParameterIsOffByDefault(t *testing.T) {
 }
 
 func TestTheQueryParameterWinsAndIsRemembered(t *testing.T) {
-	p := &provider.Provider{Catalog: testCatalog(t), QueryKey: "lang"}
+	p := configured(t, &provider.Provider{Catalog: testCatalog(t)}, map[string]string{"I18N_QUERY_KEY": "lang"})
 	got, response := drive(t, p, func(r *http.Request) {
 		r.Header.Set("Accept-Language", "de")
 		r.URL.RawQuery = "lang=fr"
@@ -116,7 +126,7 @@ func TestTheQueryParameterWinsAndIsRemembered(t *testing.T) {
 }
 
 func TestAnUnsupportedValueFallsThroughRatherThanSticking(t *testing.T) {
-	p := &provider.Provider{Catalog: testCatalog(t), QueryKey: "lang"}
+	p := configured(t, &provider.Provider{Catalog: testCatalog(t)}, map[string]string{"I18N_QUERY_KEY": "lang"})
 	got, _ := drive(t, p, func(r *http.Request) {
 		r.URL.RawQuery = "lang=ja"
 		r.Header.Set("Accept-Language", "de")
@@ -330,7 +340,7 @@ func TestTheCatalogueIsFoundFromASubdirectory(t *testing.T) {
 	}
 	t.Chdir(deep)
 
-	p := &provider.Provider{Supported: []string{"en"}}
+	p := &provider.Provider{}
 	cat, err := p.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +376,7 @@ func TestTheSearchStopsAtTheModule(t *testing.T) {
 	}
 	t.Chdir(inner)
 
-	p := &provider.Provider{Supported: []string{"en"}}
+	p := &provider.Provider{}
 	cat, err := p.Load()
 	if err != nil {
 		t.Fatal(err)

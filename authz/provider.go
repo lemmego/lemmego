@@ -1,6 +1,9 @@
 package authz
 
-import "lemmego.org/app"
+import (
+	"lemmego.org/app"
+	i18nprovider "lemmego.org/i18n/provider"
+)
 
 // Provider registers the application's rules.
 //
@@ -16,9 +19,18 @@ var (
 
 type Provider struct {
 	Policies func(r *Registry)
+
+	// langPath is the application's catalogue directory, for
+	// AddPublishables, which runs after Provide and is handed nothing.
+	langPath string
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	// The catalogue the i18n provider reads, I18N_PATH: an override
+	// published anywhere else is a file nothing reads.
+	if cfg, ok := app.Lookup[*i18nprovider.Config](a); ok && cfg.Path != "" {
+		p.langPath = cfg.Path
+	}
 	registry := NewRegistry()
 	if p.Policies != nil {
 		p.Policies(registry)

@@ -44,14 +44,18 @@ const DefaultCookie = "locale"
 const DefaultCountryHeader = "CF-IPCountry"
 
 // Provider registers a translator and resolves each request's locale.
+//
+// Which locales it speaks and how a request's locale is chosen is
+// *provider.Config, read from I18N_*; the fields here are what only code can
+// say.
 type Provider struct {
-	// Supported lists the locales, the first being the default and the
-	// fallback. Empty reads I18N_LOCALES, then falls back to English only.
-	Supported []string
-
-	// Path is the catalogue directory. Empty reads I18N_PATH, then
-	// DefaultPath.
-	Path string
+	// Configure changes the configuration after it is read from I18N_* and
+	// before it is validated:
+	//
+	//	&i18nprovider.Provider{Configure: func(cfg *i18nprovider.Config, c *app.ConfigContext) {
+	//	    cfg.QueryKey = "lang"
+	//	}}
+	Configure func(cfg *Config, c *app.ConfigContext)
 
 	// FS is a catalogue to read instead of the filesystem, for a deployment
 	// that ships one binary and no resources directory:
@@ -85,15 +89,6 @@ type Provider struct {
 	// observe a half-mounted catalogue.
 	Mount map[string]fs.FS
 
-	// CookieName is where a chosen locale is remembered. Empty means
-	// DefaultCookie; "-" disables the cookie entirely.
-	CookieName string
-
-	// QueryKey enables ?lang=fr when set. Off by default: it is a switch
-	// anybody can flip on anybody else's link, which is fine for development
-	// and for a language picker and wrong as an always-on default.
-	QueryKey string
-
 	// UserLocale returns a signed-in reader's stored preference.
 	//
 	// Called lazily, on the request's first translation — not from the
@@ -109,17 +104,30 @@ type Provider struct {
 	// preference) and before Accept-Language, so a visitor who never picked
 	// a language sees the country's rather than their browser's. A country
 	// not in the map, or a mapped locale that is not supported, falls
-	// through to Accept-Language. Nil turns the step off.
+	// through to Accept-Language. Nil turns the step off. The header is
+	// Config.CountryHeader.
 	CountryLocales map[string]string
 
-	// CountryHeader is the request header holding the country code. Empty
-	// means DefaultCountryHeader, Cloudflare's. Trust it only behind a proxy
-	// that sets it and strips a client's own: anybody can send the header,
-	// and the worst it does here is choose a language.
-	CountryHeader string
-
+	cfg     *Config
 	catalog *i18n.Catalog
 	app     app.App
+}
+
+// LoadConfig resolves the application's *provider.Config in the configure
+// phase.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	p.cfg = app.ResolveConfig(c, "i18n", ConfigFromEnv, p.Configure)
+}
+
+// config is the resolved configuration, or the defaults for a provider used
+// without an application — to Load a catalogue or drive Negotiate from a
+// test.
+func (p *Provider) config() *Config {
+	if p.cfg != nil {
+		return p.cfg
+	}
+	defaults := DefaultConfig()
+	return &defaults
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
@@ -169,10 +177,8 @@ func (p *Provider) Load() (*i18n.Catalog, error) {
 		return p.mount(p.Catalog, nil)
 	}
 
-	supported := p.Supported
-	if len(supported) == 0 {
-		supported = splitLocales(env("I18N_LOCALES"))
-	}
+	cfg := p.config()
+	supported := cfg.Supported
 	if len(supported) == 0 {
 		supported = []string{"en"}
 	}
@@ -185,10 +191,7 @@ func (p *Provider) Load() (*i18n.Catalog, error) {
 		return p.mount(i18n.LoadFS(p.FS, root, supported...))
 	}
 
-	path := p.Path
-	if path == "" {
-		path = env("I18N_PATH")
-	}
+	path := cfg.Path
 	if path == "" {
 		path = DefaultPath
 	}
@@ -209,16 +212,18 @@ func (p *Provider) Catalogue() *i18n.Catalog {
 
 // Negotiate returns the middleware that settles each request's locale.
 func (p *Provider) Negotiate() app.HTTPMiddleware {
-	cookieName := p.CookieName
+	cfg := p.config()
+	cookieName := cfg.CookieName
 	if cookieName == "" {
 		cookieName = DefaultCookie
 	}
+	queryKey, countryHeader := cfg.QueryKey, cfg.CountryHeader
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			catalog := p.Catalogue()
 			neg := catalog.Negotiator()
-			resolved, source := p.resolve(r, neg, cookieName)
+			resolved, source := p.resolve(r, neg, cookieName, queryKey, countryHeader)
 
 			// Remembered now, while the locale is known and before the
 			// handler writes anything.
@@ -264,9 +269,9 @@ func (p *Provider) Negotiate() app.HTTPMiddleware {
 }
 
 // resolve runs the cheap sources, in order of precedence.
-func (p *Provider) resolve(r *http.Request, neg *i18n.Negotiator, cookieName string) (i18n.Resolution, i18n.Source) {
-	if p.QueryKey != "" {
-		if value := r.URL.Query().Get(p.QueryKey); value != "" {
+func (p *Provider) resolve(r *http.Request, neg *i18n.Negotiator, cookieName, queryKey, countryHeader string) (i18n.Resolution, i18n.Source) {
+	if queryKey != "" {
+		if value := r.URL.Query().Get(queryKey); value != "" {
 			if res, ok := neg.Lookup(value); ok {
 				return res, i18n.SourceQuery
 			}
@@ -279,7 +284,7 @@ func (p *Provider) resolve(r *http.Request, neg *i18n.Negotiator, cookieName str
 			}
 		}
 	}
-	if res, ok := p.fromCountry(r, neg); ok {
+	if res, ok := p.fromCountry(r, neg, countryHeader); ok {
 		return res, i18n.SourceCountry
 	}
 	if res, ok := neg.FromHeader(r.Header.Get("Accept-Language")); ok {
@@ -289,11 +294,10 @@ func (p *Provider) resolve(r *http.Request, neg *i18n.Negotiator, cookieName str
 }
 
 // fromCountry maps the country header through CountryLocales.
-func (p *Provider) fromCountry(r *http.Request, neg *i18n.Negotiator) (i18n.Resolution, bool) {
+func (p *Provider) fromCountry(r *http.Request, neg *i18n.Negotiator, header string) (i18n.Resolution, bool) {
 	if len(p.CountryLocales) == 0 {
 		return i18n.Resolution{}, false
 	}
-	header := p.CountryHeader
 	if header == "" {
 		header = DefaultCountryHeader
 	}
@@ -388,7 +392,7 @@ func (p *Provider) Remember(c app.Context, locale string) error {
 	if err := Prefer(c, locale); err != nil && !errors.Is(err, i18n.ErrLocaleAlreadyUsed) {
 		return err
 	}
-	cookieName := p.CookieName
+	cookieName := p.config().CookieName
 	if cookieName == "" {
 		cookieName = DefaultCookie
 	}
@@ -424,10 +428,7 @@ func (l localizer) For(locale string) app.Translator { return l.Translator.For(l
 // somebody has edited, so `lemmego run publish --tags=i18n` is the whole
 // feature.
 func (p *Provider) AddPublishables() []*app.Publishable {
-	path := p.Path
-	if path == "" {
-		path = env("I18N_PATH")
-	}
+	path := p.config().Path
 	if path == "" {
 		path = DefaultPath
 	}
@@ -461,35 +462,6 @@ func (p *Provider) AddPublishables() []*app.Publishable {
 // tag, so two providers sharing a generic name like "config" would be
 // indistinguishable.
 const TagCatalog = "i18n"
-
-// env reads a variable, treating present-and-empty as absent.
-//
-// Deliberately not config.MustEnv. That helper branches on whether the
-// variable exists, so a stray "I18N_PATH=" line in a production .env is a
-// decision rather than a default — and it panics on a value it cannot parse,
-// which would take the process down before anything could log why. Both have
-// been closed in this repository twice already, in logger and in mail,
-// which is a sign about the helper's shape rather than about its callers.
-func env(key string) string {
-	value, ok := os.LookupEnv(key)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(value)
-}
-
-func splitLocales(value string) []string {
-	if value == "" {
-		return nil
-	}
-	var out []string
-	for _, part := range strings.Split(value, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
-}
 
 // locate resolves a relative catalogue path by searching upward.
 //

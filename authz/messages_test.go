@@ -4,6 +4,9 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"lemmego.org/app"
+	i18nprovider "lemmego.org/i18n/provider"
 )
 
 // TestTheFloorHoldsEveryKeyTheRulesDenyWith.
@@ -102,5 +105,21 @@ func TestADeveloperErrorIsNotTranslated(t *testing.T) {
 					"English", key, text)
 			}
 		}
+	}
+}
+
+// The catalogue directory is the i18n provider's I18N_PATH, read from the
+// *i18nprovider.Config the application resolved rather than from the process
+// environment.
+func TestThePublishableFollowsTheApplicationsCataloguePath(t *testing.T) {
+	p := &Provider{}
+	a := app.Configure(app.WithEnv(map[string]string{"I18N_PATH": "lang/"}))
+	a.WithProviders([]app.Provider{&i18nprovider.Provider{}, p})
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	published := p.AddPublishables()
+	if len(published) != 1 || published[0].FilePath != "lang/vendor/authz/en/errors.json" {
+		t.Fatalf("published %+v, want lang/vendor/authz/en/errors.json", published)
 	}
 }

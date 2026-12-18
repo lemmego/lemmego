@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"io/fs"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 
 	"lemmego.org/app"
+	i18nprovider "lemmego.org/i18n/provider"
 )
 
 // The keys the built-in rules deny with.
@@ -120,26 +120,20 @@ func (p *Provider) AddPublishables() []*app.Publishable {
 		return nil
 	}
 	return []*app.Publishable{{
-		FilePath: langPath() + "/vendor/authz/en/errors.json",
+		FilePath: p.catalogPath() + "/vendor/authz/en/errors.json",
 		Content:  data,
 		Tag:      TagCatalogue,
 	}}
 }
 
-// langPath is where the application keeps its catalogue.
-//
-// Read directly rather than through config.MustEnv, which treats a variable
-// that is present and empty as a decision — so a stray "I18N_PATH=" line in a
-// production .env would publish to "/vendor/authz/...", at the filesystem
-// root. That helper's shape has invited this in logger and in mail
-// already.
-func langPath() string {
-	if value, ok := os.LookupEnv("I18N_PATH"); ok {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return strings.TrimRight(trimmed, "/")
-		}
+// catalogPath is where the application keeps its catalogue: the i18n
+// provider's *Config.Path when the application has one, and
+// resources/lang, i18n's default, when it does not.
+func (p *Provider) catalogPath() string {
+	if p.langPath != "" {
+		return strings.TrimRight(p.langPath, "/")
 	}
-	return "resources/lang"
+	return i18nprovider.DefaultPath
 }
 
 // A note on the English in catalog/en/errors.json: it is byte-identical to
