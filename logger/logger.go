@@ -14,7 +14,8 @@
 //	    }
 //	}
 //
-// After that, slog is the API. There is no logger.Info, so a package that
+// LOG_* resolve as *logger.Config in the configure phase. After that, slog
+// is the API. There is no logger.Info, so a package that
 // logs can import log/slog and nothing else — which keeps it usable outside
 // an application too.
 package logger
@@ -22,12 +23,12 @@ package logger
 import (
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
-	"os"
 	"strconv"
-	"strings"
 
 	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/log"
 )
 
@@ -44,6 +45,129 @@ const (
 	EnvSplit    = "LOG_SPLIT_STREAMS"
 )
 
+// Config is the part of log.Options the environment decides. The provider
+// resolves it in the configure phase from LOG_* and publishes it as
+// *logger.Config.
+type Config struct {
+	// Channel is LOG_CHANNEL: console, file, json, stack or null. Default
+	// console, and stack in production. A test binary discards (null)
+	// whatever LOG_CHANNEL says; a Configure hook can still choose.
+	Channel string
+	// Level is LOG_LEVEL: debug, info, warn or error. Default info, or
+	// debug when APP_DEBUG is on.
+	Level string
+	// Path is the file for the file and stack channels: LOG_FILE, default
+	// log.DefaultPath.
+	Path string
+	// MaxSize (bytes), MaxFiles and Daily configure rotation: LOG_MAX_SIZE
+	// and LOG_MAX_FILES (0, lemmego/log's defaults) and LOG_DAILY (true).
+	MaxSize  int64
+	MaxFiles int
+	Daily    bool
+	// Source adds file:line to each record: LOG_SOURCE, default on outside
+	// production.
+	Source bool
+	// Quiet raises the console to warn and leaves the file alone: LOG_QUIET,
+	// default on for a CLI command. A worker or a scheduler is a
+	// long-running server spelled as a subcommand, and LOG_QUIET=false is how
+	// it asks for its voice back.
+	Quiet bool
+	// SplitStreams sends warn and above to stderr and the rest to stdout:
+	// LOG_SPLIT_STREAMS, default on for a server and off for a command.
+	SplitStreams bool
+}
+
+// Defaults is the configuration an application gets with no LOG_* set.
+// Whether it runs in production decides the channel and source positions,
+// APP_DEBUG the level, and whether it runs a command rather than serving
+// HTTP decides quiet mode and the split of the console between stdout and
+// stderr.
+//
+// Not file in production: a container platform collects stdio, and a
+// deployment whose only log is a file inside an ephemeral filesystem has a
+// log nobody will read. Stack, both, is the answer that works in both places.
+func Defaults(production, debug, console bool) Config {
+	cfg := Config{
+		Channel:      log.ChannelConsole,
+		Level:        "info",
+		Path:         log.DefaultPath,
+		Daily:        true,
+		Source:       !production,
+		Quiet:        console,
+		SplitStreams: !console,
+	}
+	if production {
+		cfg.Channel = log.ChannelStack
+	}
+	if debug {
+		cfg.Level = "debug"
+	}
+	return cfg
+}
+
+// DefaultConfig is Defaults for a web process outside production.
+func DefaultConfig() Config { return Defaults(false, false, false) }
+
+// ConfigFromEnv reads LOG_CHANNEL, LOG_LEVEL, LOG_FILE, LOG_MAX_SIZE,
+// LOG_MAX_FILES, LOG_DAILY, LOG_SOURCE, LOG_QUIET and LOG_SPLIT_STREAMS over
+// the Defaults for APP_ENV and APP_DEBUG, as a web process. The provider
+// reads the same variables over the defaults for the application's own
+// configuration and the way it was started.
+func ConfigFromEnv(env *config.Env) Config {
+	return readEnv(env, Defaults(env.String("APP_ENV", "") == "production", env.Bool("APP_DEBUG", false), false))
+}
+
+// readEnv reads LOG_* over defaults. An empty variable is unset, so a stray
+// `LOG_CHANNEL=` in a production .env keeps the stack channel and its file
+// rather than choosing the console; a value that cannot be read is a boot
+// problem rather than a warning nobody sees.
+func readEnv(env *config.Env, cfg Config) Config {
+	cfg.Channel = env.OneOf(EnvChannel, cfg.Channel, log.ChannelConsole, log.ChannelFile, log.ChannelJSON, log.ChannelStack, log.ChannelNull)
+	cfg.Level = env.Value(EnvLevel, cfg.Level, func(s string) (string, error) {
+		if _, ok := log.Level(s); !ok {
+			return "", errors.New("not a level; use debug, info, warn or error")
+		}
+		return s, nil
+	})
+	cfg.Path = env.String(EnvPath, cfg.Path)
+	cfg.MaxSize = env.Int64(EnvMaxSize, cfg.MaxSize)
+	cfg.MaxFiles = env.Int(EnvMaxFiles, cfg.MaxFiles)
+	cfg.Daily = env.Bool(EnvDaily, cfg.Daily)
+	cfg.Source = env.Bool(EnvSource, cfg.Source)
+	cfg.Quiet = env.Bool(EnvQuiet, cfg.Quiet)
+	cfg.SplitStreams = env.Bool(EnvSplit, cfg.SplitStreams)
+	return cfg
+}
+
+// Validate reports a configuration lemmego/log would have to guess at.
+func (c *Config) Validate() error {
+	var problems config.Problems
+	add := func(key, value, reason string) {
+		problems = append(problems, config.Problem{Key: key, Value: value, Reason: reason})
+	}
+	switch c.Channel {
+	case log.ChannelConsole, log.ChannelFile, log.ChannelJSON, log.ChannelStack, log.ChannelNull:
+	default:
+		add(EnvChannel, c.Channel, "not one of console, file, json, stack, null")
+	}
+	if _, ok := log.Level(c.Level); !ok {
+		add(EnvLevel, c.Level, "not a level; use debug, info, warn or error")
+	}
+	if c.Path == "" && (c.Channel == log.ChannelFile || c.Channel == log.ChannelStack) {
+		add(EnvPath, "", "the "+c.Channel+" channel needs a file")
+	}
+	if c.MaxSize < 0 {
+		add(EnvMaxSize, strconv.FormatInt(c.MaxSize, 10), "must not be negative")
+	}
+	if c.MaxFiles < 0 {
+		add(EnvMaxFiles, strconv.Itoa(c.MaxFiles), "must not be negative")
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return problems
+}
+
 // Provider configures slog from the environment and installs it as the
 // process default.
 //
@@ -55,19 +179,55 @@ const (
 // in exactly the situation you are reading logs to understand.
 //
 // It is the single owner of slog.SetDefault, so there is one answer to which
-// logger is installed. To quieten the console for a CLI command, set the
-// field on log.Options rather than installing a second logger — see resolve.
+// logger is installed.
 type Provider struct {
-	// Options overrides the environment. A zero field falls back to the
-	// environment, then to the documented default, so a project that wants
-	// one thing fixed in code and the rest configurable sets one field.
-	Options log.Options
+	// Configure changes the logging configuration after it is read from
+	// LOG_* and before it is validated — to fix something in code:
+	//
+	//	&logger.Provider{Configure: func(cfg *logger.Config, c *app.ConfigContext) {
+	//	    cfg.Channel = log.ChannelJSON
+	//	}}
+	//
+	// The result is published as *logger.Config.
+	Configure func(cfg *Config, c *app.ConfigContext)
+
+	// What the environment cannot say, passed to log.New as they are: where
+	// the console writes (default os.Stderr), whether it is coloured (nil
+	// detects a terminal), and handlers that receive every record beside the
+	// channel's own — observeslog.Handler(), say.
+	Console io.Writer
+	Colour  *bool
+	Extra   []slog.Handler
+}
+
+// LoadConfig resolves the application's *logger.Config in the configure
+// phase, over the defaults for its APP_ENV, its APP_DEBUG and whether it is
+// running a command.
+//
+// A test boot writes nowhere: apptest boots the real provider list from the
+// project root, so without this every test appends to the application's own
+// log file. The discard overrides LOG_CHANNEL rather than defaulting under it,
+// and a Configure hook — a test that asserts on logging — still chooses.
+// Detected from the test binary's own flags rather than from APP_ENV, which
+// under a test is whatever .env says.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	appCfg := c.App()
+	app.ResolveConfig(c, "logger", func(env *config.Env) Config {
+		cfg := readEnv(env, Defaults(appCfg.InProduction(), appCfg.Debug, c.Console()))
+		if runningUnderTest() {
+			cfg.Channel = log.ChannelNull
+		}
+		return cfg
+	}, p.Configure)
 }
 
 // Provide builds the logger and installs it.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	env := &environment{}
-	opts := p.resolve(a, env)
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return errors.New("logger: no *logger.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
+	opts := p.options(cfg)
 
 	logger, err := log.New(opts)
 	if err != nil {
@@ -83,12 +243,6 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 	log.SetDefault(logger)
 
-	// After the logger is installed, so a complaint about the configuration
-	// appears in the channel the application configured rather than on
-	// whatever slog's default happened to be. lemmego/log reports an unknown
-	// channel or level the same way, for the same reason.
-	env.report()
-
 	// Said once, because "where is the log file" is the first question
 	// anybody has and the answer is otherwise in configuration they have to
 	// go and find.
@@ -97,6 +251,24 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 
 	return nil
+}
+
+// options is cfg and the provider's own fields as log.Options.
+func (p *Provider) options(cfg *Config) log.Options {
+	return log.Options{
+		Channel:      cfg.Channel,
+		Level:        cfg.Level,
+		Path:         cfg.Path,
+		MaxSize:      cfg.MaxSize,
+		MaxFiles:     cfg.MaxFiles,
+		Daily:        cfg.Daily,
+		Source:       cfg.Source,
+		Quiet:        cfg.Quiet,
+		SplitStreams: cfg.SplitStreams,
+		Console:      p.Console,
+		Colour:       p.Colour,
+		Extra:        p.Extra,
+	}
 }
 
 // Not a ShutdownProvider, for two reasons.
@@ -109,193 +281,6 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 // logger registered first would close first and every remaining shutdown
 // record would fall back to stderr with a warning attached. The process is
 // exiting; the kernel closes the descriptor.
-
-// environment reads the provider's variables.
-//
-// It is here rather than config.MustEnv for two reasons, both of which bit in
-// practice. MustEnv treats a variable that is *present and empty* as a
-// decision, so a stray `LOG_CHANNEL=` line in a production .env would have
-// chosen the console and written no file at all — the one failure the file
-// channel exists to prevent, arrived at through a blank value nobody would
-// read as a choice. And MustEnv panics on a value it cannot parse, so
-// `LOG_MAX_SIZE=` would take the process down before anything could log why.
-//
-// So: absent and empty both mean "use the default", and an unreadable value
-// means the same plus a complaint, reported once the logger is up. Nothing
-// about logging configuration is worth refusing to boot over except a file
-// that cannot be opened, which log.New reports as an error.
-//
-// Reading os.Getenv directly is safe here because .env is loaded by
-// config's init, and this package imports app, which imports
-// config — so the file is in the environment long before a provider runs.
-type environment struct {
-	complaints []complaint
-}
-
-type complaint struct {
-	variable string
-	value    string
-	want     string
-}
-
-func (e *environment) str(key, fallback string) string {
-	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-		return value
-	}
-	return fallback
-}
-
-func (e *environment) boolean(key string, fallback bool) bool {
-	raw := e.str(key, "")
-	if raw == "" {
-		return fallback
-	}
-	parsed, err := strconv.ParseBool(raw)
-	if err != nil {
-		e.complaints = append(e.complaints, complaint{key, raw, "true or false"})
-		return fallback
-	}
-	return parsed
-}
-
-func (e *environment) integer(key string, fallback int64) int64 {
-	raw := e.str(key, "")
-	if raw == "" {
-		return fallback
-	}
-	parsed, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		e.complaints = append(e.complaints, complaint{key, raw, "a whole number"})
-		return fallback
-	}
-	return parsed
-}
-
-// report names every variable that was ignored, and what would have been
-// accepted. Silence here is the thing to avoid: a typo in a logging variable
-// is otherwise invisible until somebody goes looking for a log that was never
-// written.
-func (e *environment) report() {
-	for _, c := range e.complaints {
-		slog.Warn("log: ignoring an unreadable setting, using the default",
-			"variable", c.variable, "value", c.value, "want", c.want)
-	}
-}
-
-func (p *Provider) resolve(a app.App, env *environment) log.Options {
-	opts := p.Options
-
-	// A test boot writes nowhere, and this overrides LOG_CHANNEL rather than
-	// defaulting under it.
-	//
-	// apptest boots the real provider list from the project root, so without
-	// this every test appends to the application's own log file — shared
-	// mutable state between the suite and whatever else is running, plus a
-	// few megabytes of boot records that are not about any one test. A test
-	// that wants to assert on logging sets Options.Channel explicitly, which
-	// still wins because that branch is checked first.
-	//
-	// Detected from the test binary's own flags rather than from app.env: the
-	// harness is handed the real configuration, so app.env is whatever .env
-	// says — "development", usually — and a check against it never fires.
-	if opts.Channel == "" && runningUnderTest() {
-		opts.Channel = log.ChannelNull
-	}
-
-	if opts.Channel == "" {
-		opts.Channel = env.str(EnvChannel, defaultChannel(a))
-	}
-	if opts.Level == "" {
-		// APP_DEBUG as the fallback, because it is already set in every
-		// scaffolded project and is what somebody reaches for before
-		// discovering LOG_LEVEL.
-		fallback := "info"
-		if env.boolean("APP_DEBUG", false) {
-			fallback = "debug"
-		}
-		opts.Level = env.str(EnvLevel, fallback)
-	}
-	if opts.Path == "" {
-		opts.Path = env.str(EnvPath, log.DefaultPath)
-	}
-	if opts.MaxSize == 0 {
-		opts.MaxSize = env.integer(EnvMaxSize, 0)
-	}
-	if opts.MaxFiles == 0 {
-		opts.MaxFiles = int(env.integer(EnvMaxFiles, 0))
-	}
-	if !opts.Daily {
-		opts.Daily = env.boolean(EnvDaily, true)
-	}
-	if !opts.Source {
-		opts.Source = env.boolean(EnvSource, !inProduction(a))
-	}
-
-	// A CLI command's own output is the reason somebody ran it, and
-	// info-level boot chatter buries it. Quiet raises the console to warn and
-	// leaves the file alone, so a command that fails overnight still leaves a
-	// record — which is the improvement on app.Run's old approach of
-	// replacing the default logger with a warn-level text handler and losing
-	// the file along with the chatter.
-	//
-	// LOG_QUIET overrides it, because the console/command split is not the
-	// one that matters on a container platform. A worker or a scheduler is a
-	// long-running server that happens to be spelled as a subcommand: it has
-	// no operator reading its output, its whole job is to say what it did,
-	// and the file quiet mode preserves instead lives in an ephemeral
-	// container nobody will ever read. `LOG_QUIET=false` is how such a
-	// process asks for its own voice back.
-	if !opts.Quiet {
-		opts.Quiet = env.boolean(EnvQuiet, a.RunningInConsole())
-	}
-
-	// Divide the console between the two streams for a server, and leave a
-	// CLI command's logs wholly on stderr.
-	//
-	// The reason is the platform rather than the logger: Railway, Cloud Run
-	// and Heroku all classify a line by the stream it arrived on, so a server
-	// that writes info to stderr has every routine line recorded as an error
-	// and severity filtering stops meaning anything — precisely when somebody
-	// is hunting a real error. A CLI command has the opposite need, since
-	// stdout is the output somebody ran it for.
-	//
-	// LOG_SPLIT_STREAMS overrides it, for the case LOG_QUIET above already
-	// describes: a worker or a scheduler is a long-running server that
-	// happens to be spelled as a subcommand, so RunningInConsole answers the
-	// wrong question for it.
-	if !opts.SplitStreams {
-		opts.SplitStreams = env.boolean(EnvSplit, !a.RunningInConsole())
-	}
-
-	return opts
-}
-
-// defaultChannel is console in development and stack in production.
-//
-// Not file in production: a container platform collects stdio, and a
-// deployment whose only log is a file inside an ephemeral filesystem has a
-// log nobody will read. Both is the answer that works in both places.
-func defaultChannel(a app.App) string {
-	if inProduction(a) {
-		return log.ChannelStack
-	}
-	return log.ChannelConsole
-}
-
-func inProduction(a app.App) bool { return env(a) == "production" }
-
-// env is app.env, lowercased, or empty.
-//
-// Read from the configuration rather than through app.InProduction, which
-// panics on an application whose app configuration is absent — and a provider
-// is exactly where that is survivable.
-func env(a app.App) string {
-	if a == nil || a.Config() == nil {
-		return ""
-	}
-	name, _ := a.Config().Get("app.env").(string)
-	return strings.ToLower(strings.TrimSpace(name))
-}
 
 // runningUnderTest reports whether this is a `go test` binary.
 //

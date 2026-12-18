@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/config"
+	"lemmego.org/logger"
 )
 
 func logToolServer(t *testing.T, dir string) *Server {
@@ -17,6 +19,28 @@ func logToolServer(t *testing.T, dir string) *Server {
 	return New(app.Configure(app.WithConfig(config.M{
 		"log": config.M{"dir": dir},
 	})))
+}
+
+// The directory comes from the *logger.Config the logger provider resolved:
+// wherever LOG_FILE puts the log is where the tools read it.
+func TestTheLogDirectoryIsLogFilesDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	if err := os.WriteFile(path, []byte("ERROR from LOG_FILE's directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	a := app.Configure(app.WithEnv(map[string]string{"LOG_FILE": filepath.Join(dir, "other.log")}))
+	a.WithProviders([]app.Provider{&logger.Provider{}})
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := New(a).resolveLogFile("")
+	if err != nil || got != path {
+		t.Fatalf("resolveLogFile() = %q, %v; want %q", got, err, path)
+	}
 }
 
 func TestTailLinesKeepsNewestMatchingLinesAndBoundsTheRing(t *testing.T) {

@@ -10,6 +10,9 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"lemmego.org/app"
+	"lemmego.org/logger"
 )
 
 // defaultLogDir is where lemmego/log writes, and where a scaffolded project's
@@ -125,7 +128,14 @@ func (s *Server) lastError(_ context.Context, _ *sdk.CallToolRequest, _ emptyInp
 // lemmego/log rotates on size and on date, so the current file's name contains
 // a date and is not predictable from configuration alone.
 func (s *Server) resolveLogFile(requested string) (string, error) {
-	dir := asString(s.app.Config().Get("log.dir"))
+	// Where LOG_FILE puts the log, when the logger provider resolved it.
+	dir := ""
+	if cfg, ok := app.Lookup[*logger.Config](s.app); ok && cfg.Path != "" {
+		dir = filepath.Dir(cfg.Path)
+	}
+	if dir == "" {
+		dir = asString(s.app.Config().Get("log.dir"))
+	}
 	if dir == "" {
 		dir = defaultLogDir
 	}

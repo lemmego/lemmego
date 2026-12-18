@@ -95,7 +95,7 @@ func LoadProviders() []app.Provider {
 		// one logs while it boots, and a record emitted before this runs goes
 		// to slog's bare default instead of the file, format and level this
 		// application configured. Set LOG_CHANNEL and the rest in .env, or
-		// fix something in code with &logger.Provider{Options: ...}.
+		// fix something in code with &logger.Provider{Configure: ...}.
 		&logger.Provider{},
 		// The public disk is served in full at /storage/, and the default
 		// disk is not served at all — see fs.DefaultConfig for the layout

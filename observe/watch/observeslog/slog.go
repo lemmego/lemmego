@@ -5,12 +5,10 @@
 // what happened: the warning your handler logged sits between the two
 // statements it sits between in the code.
 //
-// Install it through lemmego/log's Extra, which folds it in alongside the
-// console and the file rather than replacing either:
+// Install it through the logger provider's Extra, which folds it in
+// alongside the console and the file rather than replacing either:
 //
-//	&logger.Provider{Options: log.Options{
-//	    Extra: []slog.Handler{observeslog.Handler()},
-//	}},
+//	&logger.Provider{Extra: []slog.Handler{observeslog.Handler()}},
 //	&observeprovider.Provider{ … },
 //
 // The ordering between those two does not matter. The handler resolves the
