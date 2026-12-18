@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func TestProviderBootsWithProvidedStoreAndMountsRoutes(t *testing.T) {
@@ -23,7 +22,7 @@ func TestProviderBootsWithProvidedStoreAndMountsRoutes(t *testing.T) {
 		cfg.Issuer, cfg.KeysPath, cfg.ManagementRoutes = "https://auth.example.test", keysDir, true
 	}, Store: store}
 	engine := app.Configure(
-		app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+		app.WithEnv(map[string]string{"APP_NAME": "oauth-test", "APP_ENV": "test"}),
 		app.WithProviders([]app.Provider{provider}),
 	)
 	if err := engine.Boot(); err != nil {
@@ -85,7 +84,7 @@ func TestProviderStoreResolutionUsesOverridesThenAppRegistration(t *testing.T) {
 
 func TestProviderReportsInvalidConfigAndMissingSigningKeys(t *testing.T) {
 	invalid := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RoutePrefix = "oauth" }, Store: NewMemoryStore()}
-	engine := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}))
+	engine := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test"}))
 	engine.WithProviders([]app.Provider{invalid})
 	if err := engine.Boot(); err == nil {
 		t.Fatal("Provider.Provide() accepted an invalid route prefix")
@@ -135,7 +134,7 @@ func TestABootedAppResolvesTheProvider(t *testing.T) {
 
 	var fromRoutes *Provider
 	engine := app.Configure(
-		app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+		app.WithEnv(map[string]string{"APP_NAME": "oauth-test", "APP_ENV": "test"}),
 		app.WithProviders([]app.Provider{provider}),
 		app.WithRoutes([]app.RouteCallback{func(a app.App) {
 			fromRoutes, _ = Get(a)

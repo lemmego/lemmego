@@ -2,11 +2,12 @@ package oauth2
 
 import (
 	"crypto/rsa"
-	"lemmego.org/app"
 	"net/url"
 	"sync"
 	"testing"
 	"time"
+
+	"lemmego.org/app"
 )
 
 // One key for the whole package's tests. Generating a 2048-bit RSA key costs

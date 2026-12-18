@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/auth"
 
 	"lemmego.org/broadcast"
@@ -52,11 +51,6 @@ func boot(t *testing.T, subject string) (*httptest.Server, *broadcast.Hub) {
 	p := &bprovider.Provider{Configure: origins("https://productshore.com")}
 
 	engine := app.Configure()
-	// Handler panics without an "app" section, which is the framework
-	// asserting that a configuration was loaded rather than defaulted.
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 	engine.WithMiddlewares([]app.Handler{
 		func(c app.Context) error {
 			if subject != "" {
@@ -284,9 +278,6 @@ func nextFrame(t *testing.T, reader *bufio.Reader) broadcast.Frame {
 // where there are two.
 func TestAnUnreachableBusFailsTheBoot(t *testing.T) {
 	engine := app.Configure()
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 
 	p := &bprovider.Provider{
 		Configure: origins("https://productshore.test"),
@@ -310,9 +301,6 @@ func TestAnUnreachableBusFailsTheBoot(t *testing.T) {
 // silent downgrade.
 func TestABusThatCannotBeBuiltFailsTheBoot(t *testing.T) {
 	engine := app.Configure()
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 
 	p := &bprovider.Provider{
 		Configure: origins("https://productshore.test"),
@@ -330,9 +318,6 @@ func TestABusThatCannotBeBuiltFailsTheBoot(t *testing.T) {
 // And no bus at all is the supported single-binary mode rather than an error.
 func TestNoBusIsTheInProcessMode(t *testing.T) {
 	engine := app.Configure()
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 
 	p := &bprovider.Provider{Configure: origins("https://productshore.test")}
 	engine.WithProviders([]app.Provider{p})

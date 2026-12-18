@@ -83,10 +83,10 @@ type Provider struct {
 }
 
 var (
-	_ app.Provider            = (*Provider)(nil)
-	_ app.CommandProvider     = (*Provider)(nil)
-	_ app.ShutdownProvider    = (*Provider)(nil)
-	_ app.ConfigLoader        = (*Provider)(nil)
+	_ app.Provider         = (*Provider)(nil)
+	_ app.CommandProvider  = (*Provider)(nil)
+	_ app.ShutdownProvider = (*Provider)(nil)
+	_ app.ConfigLoader     = (*Provider)(nil)
 )
 
 // Provide builds the engine and registers it.

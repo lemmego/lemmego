@@ -89,7 +89,7 @@ type Provider struct {
 	rules   []rule
 	hub     *broadcast.Hub
 	origins []string
-	once  sync.Once
+	once    sync.Once
 }
 
 var (

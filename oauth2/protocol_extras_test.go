@@ -154,7 +154,7 @@ func TestDisablingTheDeviceFlowUnmountsIt(t *testing.T) {
 		cfg.DisableDeviceFlow = disabled
 		provider := &Provider{Configure: use(cfg), Store: NewMemoryStore()}
 		engine := app.Configure(
-			app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+			app.WithEnv(map[string]string{"APP_NAME": "oauth-test", "APP_ENV": "test"}),
 			app.WithProviders([]app.Provider{provider}),
 		)
 		if err := engine.Boot(); err != nil {

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 // hostIssuers serves a.example.test and b.example.test as two authorization
@@ -137,7 +136,7 @@ func TestAnUnknownHostIsNotAnAuthorizationServer(t *testing.T) {
 		Issuer: hostIssuers,
 	}
 	engine := app.Configure(
-		app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+		app.WithEnv(map[string]string{"APP_NAME": "oauth-test", "APP_ENV": "test"}),
 		app.WithProviders([]app.Provider{provider}),
 	)
 	if err := engine.Boot(); err != nil {

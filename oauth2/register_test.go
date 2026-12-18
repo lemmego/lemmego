@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/ratelimit"
 )
 
@@ -361,7 +360,7 @@ func TestRegistrationIsMountedAndAdvertisedOnlyWhenEnabled(t *testing.T) {
 		cfg.Registration.Enabled = enabled
 		provider := &Provider{Configure: use(cfg), Store: NewMemoryStore()}
 		engine := app.Configure(
-			app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+			app.WithEnv(map[string]string{"APP_NAME": "oauth-test", "APP_ENV": "test"}),
 			app.WithProviders([]app.Provider{provider}),
 		)
 		if err := engine.Boot(); err != nil {

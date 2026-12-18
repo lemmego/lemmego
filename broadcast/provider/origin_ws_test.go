@@ -9,7 +9,6 @@ import (
 
 	"github.com/coder/websocket"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/auth"
 
 	bprovider "lemmego.org/broadcast/provider"
@@ -36,9 +35,6 @@ func TestAnAllowedCrossOriginWebSocketIsAccepted(t *testing.T) {
 	}
 
 	engine := app.Configure()
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 	engine.WithMiddlewares([]app.Handler{
 		func(c app.Context) error {
 			auth.SetSubject(c, "42")
@@ -80,9 +76,6 @@ func TestAForeignCrossOriginWebSocketIsStillRefused(t *testing.T) {
 	p := &bprovider.Provider{Configure: origins("http://trusted.example")}
 
 	engine := app.Configure()
-	engine.WithConfig(config.M{
-		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
-	})
 	engine.WithMiddlewares([]app.Handler{
 		func(c app.Context) error {
 			auth.SetSubject(c, "42")
