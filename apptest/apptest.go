@@ -96,8 +96,8 @@ type Option func(*options)
 // app.WithConfig(configs.All()). Without it the application gets only the
 // minimum needed to boot, which is enough for routing tests and nothing else.
 //
-// The App takes a deep copy, and everything it changes — the cache prefix, a
-// scratch database's name — it changes in that copy, which only this App's
+// The App takes a deep copy, and everything it changes — the cache prefix —
+// it changes in that copy, which only this App's
 // application reads. So the map passed here is never modified, and two Apps
 // in one test binary, parallel or not, each see only their own settings.
 func WithConfig(c config.M) Option { return func(o *options) { o.config = c } }
@@ -272,14 +272,12 @@ func New(t *testing.T, opts ...Option) *App {
 	if more := countTrue(o.serverScratch, o.sqlite, o.libsql); more > 1 {
 		t.Fatalf("apptest: WithScratchDB, WithScratchSQLite and WithScratchLibSQL are mutually exclusive; an application has one connection")
 	}
-	if o.serverScratch {
-		a.setUpServerScratch(o)
-	}
-	if o.sqlite {
-		a.setUpSQLite(o)
-	}
-	if o.libsql {
-		a.setUpLibSQL(o)
+	// The scratch database is made in the configure phase, from the
+	// connection the application resolves — see scratch_config.go.
+	providers := o.providers
+	if o.serverScratch || o.sqlite || o.libsql {
+		o.appOpts = append(o.appOpts, a.scratchOverride(o))
+		providers = append(append([]app.Provider(nil), providers...), scratchConfigLoader{})
 	}
 
 	// The With* methods mutate the engine and return it as a Bootstrapper, so
@@ -291,8 +289,8 @@ func New(t *testing.T, opts ...Option) *App {
 	}
 	engine := app.Configure(appOpts...)
 	engine.WithConfig(cfg)
-	if len(o.providers) > 0 {
-		engine.WithProviders(o.providers)
+	if len(providers) > 0 {
+		engine.WithProviders(providers)
 	}
 	if len(o.routes) > 0 {
 		engine.WithRoutes(o.routes)

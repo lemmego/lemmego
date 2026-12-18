@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"lemmego.org/config"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/migration"
 )
 
@@ -102,17 +104,18 @@ func GetDSN(cmd *cobra.Command, driver string) (string, error) {
 		dsnStr = os.Getenv("DATABASE_URL")
 	}
 
+	// Otherwise the connection the application itself opens: DB_HOST, DB_PORT,
+	// DB_DATABASE, DB_USERNAME, DB_PASSWORD, DB_PARAMS and DB_SSLMODE read by
+	// the same code and turned into a DSN by the same builder as the
+	// connectors use, so the two cannot name different databases. The driver
+	// is the one this command was given.
 	if dsnStr == "" {
-		ds := migration.DataSource{
-			Driver:   driver,
-			Host:     os.Getenv("DB_HOST"),
-			Port:     os.Getenv("DB_PORT"),
-			Username: os.Getenv("DB_USERNAME"),
-			Password: os.Getenv("DB_PASSWORD"),
-			Name:     os.Getenv("DB_DATABASE"),
-			Params:   os.Getenv("DB_PARAMS"),
+		env := config.ProcessEnv().With(map[string]string{"DB_DRIVER": driver})
+		conn := dbconfig.ConnectionFromEnv(env, "DB")
+		if err := env.Err(); err != nil {
+			return "", err
 		}
-		dsnStr, err = ds.String()
+		dsnStr, err = conn.DSN()
 		if err != nil {
 			return "", err
 		}

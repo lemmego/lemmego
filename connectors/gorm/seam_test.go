@@ -2,14 +2,13 @@ package gormconnector
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/db/dbtest"
-	"lemmego.org/gpa"
 )
 
 // Provide must publish the connection under the seam in both modes. Whether
@@ -27,17 +26,11 @@ func TestProvideRegistersConnection(t *testing.T) {
 			name = "with GPA"
 		}
 		t.Run(name, func(t *testing.T) {
-			appConfig := config.M{"sql": config.M{
-				"default": "sqlite",
-				"connections": config.M{
-					"sqlite": config.M{
-						"driver":   "sqlite",
-						"database": filepath.Join(t.TempDir(), "seam.sqlite"),
-					},
-				},
-			}}
-
-			a := app.Configure(app.WithConfig(appConfig))
+			a := app.Configure(app.WithEnv(map[string]string{
+				"DB_CONNECTION": "sqlite",
+				"DB_DRIVER":     "sqlite",
+				"DB_DATABASE":   filepath.Join(t.TempDir(), "seam.sqlite"),
+			}))
 			p := &Provider{UseGPA: useGPA}
 			a.WithProviders([]app.Provider{p})
 			if err := a.Boot(); err != nil {
@@ -67,13 +60,16 @@ func TestProvideRegistersConnection(t *testing.T) {
 	}
 }
 
-func TestProvideUsesExplicitGPAConfig(t *testing.T) {
-	appConfig := config.M{"sql": config.M{
-		"default":     "sqlite",
-		"connections": config.M{"sqlite": config.M{"driver": "sqlite", "database": ":memory:"}},
+// A Configure hook is the code path a GPA config used to be: it decides the
+// connection after the environment has been read.
+func TestProvideUsesTheConfigureHook(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "override.sqlite")
+	a := app.Configure(app.WithEnv(map[string]string{"DB_DRIVER": "sqlite", "DB_DATABASE": ":memory:"}))
+	p := &Provider{Configure: func(cfg *db.Config, c *app.ConfigContext) {
+		conn := cfg.Connections[cfg.Default]
+		conn.Database = path
+		cfg.Connections[cfg.Default] = conn
 	}}
-	a := app.Configure(app.WithConfig(appConfig))
-	p := &Provider{config: gpa.Config{Driver: "sqlite", Database: filepath.Join(t.TempDir(), "override.sqlite"), Host: "override"}}
 	a.WithProviders([]app.Provider{p})
 	if err := a.Boot(); err != nil {
 		t.Fatal(err)
@@ -81,6 +77,12 @@ func TestProvideUsesExplicitGPAConfig(t *testing.T) {
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 	connection, ok := db.Resolve(a)
 	if !ok || connection.SQLDB() != p.SQLDB() {
-		t.Fatal("the explicit GPA configuration did not build and register the connection")
+		t.Fatal("the hook's configuration did not build and register the connection")
+	}
+	if _, err := connection.SQLDB().Exec(`CREATE TABLE probe (id INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the connection did not open the hook's database file: %v", err)
 	}
 }

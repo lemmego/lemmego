@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
@@ -103,7 +104,7 @@ func openBackend(t *testing.T, b backend) *orm.DB {
 		t.Skipf("set %s to run the %s integration tests", b.envVar, b.name)
 	}
 
-	db, err := Connect(gpa.Config{Driver: b.name, ConnectionURL: dsn, MaxOpenConns: 4})
+	db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +489,7 @@ func TestIntegrationMigrationSchemaBuilder(t *testing.T) {
 			if dsn == "" {
 				t.Skipf("set %s to run the %s integration tests", b.envVar, b.name)
 			}
-			db, err := Connect(gpa.Config{Driver: b.name, ConnectionURL: dsn, MaxOpenConns: 2})
+			db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 2})
 			if err != nil {
 				t.Fatal(err)
 			}

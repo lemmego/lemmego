@@ -13,7 +13,6 @@ import (
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 	"github.com/uptrace/bun/driver/pgdriver"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/bun"
@@ -22,16 +21,19 @@ import (
 type Provider struct {
 	gpaProvider gpa.Provider
 	UseGPA      bool
-	config      gpa.Config
-	appConfig   config.Configuration
-	sqlDB       *sql.DB
-	connName    string
-	dialect     db.Dialect
-}
 
-func (b *Provider) WithGPAConfig(config gpa.Config) *Provider {
-	b.config = config
-	return b
+	// Connection selects a connection from db.Config.Connections by name.
+	// Empty means db.Config.Default, which is DB_CONNECTION.
+	Connection string
+
+	// Configure changes the database configuration after it is read from
+	// DB_* and before it is validated. The result is published as
+	// *db.Config, which the queue, apptest and every other connector read.
+	Configure func(cfg *db.Config, c *app.ConfigContext)
+
+	sqlDB    *sql.DB
+	connName string
+	dialect  db.Dialect
 }
 
 func (b *Provider) AddCommands() []app.Command {
@@ -50,15 +52,26 @@ func (b *Provider) SQLDB() *sql.DB {
 // Dialect reports the SQL flavour of the open connection.
 func (b *Provider) Dialect() db.Dialect { return b.dialect }
 
-// Name reports which sql.connections key this connection was built from.
+// Name reports which db.Config connection this connection was built from.
 func (b *Provider) Name() string { return b.connName }
 
-func (b *Provider) Provide(a *app.ProviderContext) error {
-	b.appConfig = a.Config()
-	dbConfig, connName := sqlConfig(a.Config())
-	if b.config.Host != "" {
-		dbConfig = b.config
+// LoadConfig resolves the application's *db.Config from DB_* and the
+// Configure hook, in the configure phase.
+func (b *Provider) LoadConfig(c *app.ConfigContext) {
+	cfg := app.ResolveConfig(c, "db", db.ConfigFromEnv, b.Configure)
+	if b.Connection != "" {
+		if _, ok := cfg.Connections[b.Connection]; !ok {
+			c.Problem("db", fmt.Errorf("bunconnector: Provider.Connection names %q, which is not a configured connection", b.Connection))
+		}
 	}
+}
+
+func (b *Provider) Provide(a *app.ProviderContext) error {
+	conn, connName, err := db.ConnectionFor(a, b.Connection)
+	if err != nil {
+		return err
+	}
+	dbConfig := conn.GPA()
 
 	if b.UseGPA {
 		provider, err := gpabun.NewProvider(dbConfig)
@@ -89,7 +102,7 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 	// exclusive products — a *gpabun.Provider or a *bun.DB — so before the
 	// seam existed there was no type a framework package could ask for that
 	// was present in both modes.
-	_, err := db.Register(a, b)
+	_, err = db.Register(a, b)
 	return err
 }
 
@@ -168,55 +181,6 @@ func openSQLite(config gpa.Config) (*sql.DB, error) {
 		return sql.Open("sqlite", config.ConnectionURL)
 	}
 	return sql.Open("sqlite", config.Database)
-}
-
-// sqlConfig reads the sql block of cfg, the application's configuration.
-// It also returns the connection name it resolved, which the seam
-// reports so a package reading connection-scoped configuration knows which
-// block to read.
-func sqlConfig(cfg config.Configuration, connName ...string) (gpa.Config, string) {
-	name := "default"
-	if len(connName) > 0 && connName[0] != "" {
-		name = connName[0]
-	}
-
-	defaultConnection, _ := cfg.Get(fmt.Sprintf("sql.%s", name)).(string)
-	if defaultConnection == "" {
-		panic(fmt.Sprintf("%s: sql.%s is not configured", "bunconnector", name))
-	}
-
-	connection, ok := cfg.Get(fmt.Sprintf("sql.connections.%s", defaultConnection)).(config.M)
-	if !ok {
-		panic(fmt.Sprintf("%s: sql.connections.%s is not configured", "bunconnector", defaultConnection))
-	}
-
-	driver := connection.String("driver")
-	database := connection.String("database")
-
-	if database == "" || driver == "" {
-		panic(fmt.Sprintf("%s: sql.connections.%s needs a driver and a database", "bunconnector", defaultConnection))
-	}
-
-	dbConfig := gpa.Config{
-		Driver:   driver,
-		Database: database,
-	}
-
-	if driver != "sqlite" && driver != "sqlite3" {
-		// Read through the connection map rather than asserting each key.
-		// options in particular is optional and is not written by the
-		// scaffold at all, so asserting it made every mysql or postgres
-		// project panic at boot.
-		dbConfig.Host = connection.String("host")
-		dbConfig.Port = connection.Int("port")
-		dbConfig.Username = connection.String("user")
-		dbConfig.Password = connection.String("password")
-		if options, ok := connection["options"].(config.M); ok {
-			dbConfig.Options = options
-		}
-	}
-
-	return dbConfig, defaultConnection
 }
 
 // =====================================

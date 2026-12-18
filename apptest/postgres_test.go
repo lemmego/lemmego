@@ -3,15 +3,15 @@ package apptest
 import (
 	"database/sql"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
 	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 )
 
-// postgresConfig is the configuration an application under test would have.
+// postgresEnv is the environment an application under test would have.
 //
 // It reads libpq's own variables rather than one of apptest's, because this
 // package no longer has one — the application's configuration is the single
@@ -19,30 +19,26 @@ import (
 // application. PGHOST and friends are what psql, pg_dump and every other
 // client already read, so a developer with a server running usually needs to
 // set nothing.
-func postgresConfig() config.M {
-	port := 5432
-	if text := os.Getenv("PGPORT"); text != "" {
-		if n, err := strconv.Atoi(text); err == nil {
-			port = n
-		}
+func postgresEnv() map[string]string {
+	return map[string]string{
+		"DB_CONNECTION": "postgres",
+		"DB_DRIVER":     "postgres",
+		"DB_URL":        "",
+		"DB_PARAMS":     "",
+		"DB_HOST":       envOr("PGHOST", "localhost"),
+		"DB_PORT":       envOr("PGPORT", "5432"),
+		"DB_DATABASE":   envOr("PGDATABASE", "postgres"),
+		"DB_USERNAME":   envOr("PGUSER", os.Getenv("USER")),
+		"DB_PASSWORD":   os.Getenv("PGPASSWORD"),
+		"DB_SSLMODE":    envOr("PGSSLMODE", "disable"),
 	}
-	return config.M{
-		"app": config.M{"name": "apptest", "env": "test", "port": 0},
-		"sql": config.M{
-			"default": "postgres",
-			"connections": config.M{
-				"postgres": config.M{
-					"driver":   "postgres",
-					"host":     envOr("PGHOST", "localhost"),
-					"port":     port,
-					"database": envOr("PGDATABASE", "postgres"),
-					"user":     envOr("PGUSER", os.Getenv("USER")),
-					"password": os.Getenv("PGPASSWORD"),
-					"options":  config.M{"sslmode": envOr("PGSSLMODE", "disable")},
-				},
-			},
-		},
-	}
+}
+
+// postgresDBConfig is the *db.Config an application resolves from
+// postgresEnv.
+func postgresDBConfig() *db.Config {
+	cfg := db.ConfigFromEnv(config.MapEnv(postgresEnv()))
+	return &cfg
 }
 
 func envOr(name, fallback string) string {
@@ -92,14 +88,13 @@ func TestWithScratchDBCreatesAndMigratesAScratchDatabase(t *testing.T) {
 		},
 	})
 
-	cfg := postgresConfig()
-	a := New(t, WithConfig(cfg), WithScratchDB())
+	a := New(t, WithEnv(postgresEnv()), WithScratchDB())
 
 	// The configuration the application booted with now names the scratch
 	// database, and it is not the placeholder.
 	name := bootedDatabase(a, "postgres")
 	if !strings.HasPrefix(name, "apptest_") {
-		t.Fatalf("sql.connections.postgres.database = %q, want a scratch name", name)
+		t.Fatalf("the postgres connection's Database = %q, want a scratch name", name)
 	}
 	if a.scratch == nil || a.scratch.name != name {
 		t.Fatalf("scratch database = %+v, config says %q", a.scratch, name)
@@ -127,48 +122,44 @@ func TestWithScratchDBCreatesAndMigratesAScratchDatabase(t *testing.T) {
 // each other's rows and start depending on order.
 func TestWithScratchDBIsolatesEachApp(t *testing.T) {
 	skipWithoutPostgres(t)
-	// One configuration passed to both, as a harness that builds its
-	// configs.All() once and reuses it does. Two fresh maps would not
-	// reproduce the hazard, because then the second app never sees what the
-	// first wrote — and that is exactly why apptest's own suite was once
-	// green while the consuming one failed on every test but the first.
-	cfg := postgresConfig()
-	first := New(t, WithConfig(cfg), WithScratchDBNoMigrate())
-	second := New(t, WithConfig(cfg), WithScratchDBNoMigrate())
+	// One environment passed to both, as a harness that builds it once and
+	// reuses it does.
+	env := postgresEnv()
+	first := New(t, WithEnv(env), WithScratchDBNoMigrate())
+	second := New(t, WithEnv(env), WithScratchDBNoMigrate())
 
 	if first.scratch.name == second.scratch.name {
 		t.Fatalf("both apps got %q", first.scratch.name)
 	}
+
+	// And the second made its database beside the configured one, not
+	// beside the first's scratch database. When the rewrite went into a
+	// configuration both shared, the second test in a package derived its
+	// server from the first's scratch database — dropped when that test
+	// ended — and every test after the first failed with `database
+	// "apptest_…" does not exist`.
+	original := "dbname=" + env["DB_DATABASE"]
+	if !strings.Contains(second.scratch.adminDSN, original) {
+		t.Errorf("the second app's server DSN %q does not name %s", second.scratch.adminDSN, original)
+	}
 }
 
-// pointConfigAt is the part most likely to be given a configuration it cannot
-// use, and the failure has to name the problem rather than panic on a type
-// assertion.
-func TestPointConfigAtRejectsUnusableConfigurations(t *testing.T) {
+// The connection WithScratchDB is handed may be one it cannot use, and the
+// failure has to name the problem rather than open something.
+func TestServerConnectionRejectsUnusableConfigurations(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		cfg  config.M
+		cfg  *db.Config
 		want string
 	}{
-		{"no sql block", config.M{}, "pass WithConfig"},
-		{"no connections", config.M{"sql": config.M{"default": "postgres"}}, "sql.connections is missing"},
-		{"no default", config.M{"sql": config.M{"connections": config.M{}}}, "sql.default is not set"},
-		{
-			"default names a missing connection",
-			config.M{"sql": config.M{"default": "pg", "connections": config.M{}}},
-			"sql.connections.pg is missing",
-		},
-		{
-			"default is neither postgres nor mysql",
-			config.M{"sql": config.M{"default": "mssql", "connections": config.M{
-				"mssql": config.M{"driver": "sqlserver"},
-			}}},
-			"implemented for postgres and mysql",
-		},
+		{"default names a missing connection", &db.Config{Default: "pg", Connections: map[string]db.ConnectionConfig{}}, `DB_CONNECTION="pg" names no configured connection`},
+		{"sqlite", &db.Config{Default: "s", Connections: map[string]db.ConnectionConfig{"s": {Driver: "sqlite", Database: "x"}}}, "implemented for postgres and mysql"},
+		{"libsql", &db.Config{Default: "l", Connections: map[string]db.ConnectionConfig{"l": {Driver: "libsql", URL: "http://x"}}}, "implemented for postgres and mysql"},
+		{"sqlserver", &db.Config{Default: "m", Connections: map[string]db.ConnectionConfig{"m": {Driver: "sqlserver"}}}, "implemented for postgres and mysql"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := &fatalRecorder{}
-			pointConfigAt(probe, tc.cfg, "host=h user=u dbname=d", "apptest_x")
+			serverConnection(probe, tc.cfg)
 			if probe.message == "" {
 				t.Fatal("accepted a configuration it cannot use")
 			}
@@ -217,7 +208,7 @@ func (f *fatalRecorder) Fatalf(format string, args ...any) {
 // harmless.
 func TestTearDownDropsTheDatabaseAndIsIdempotent(t *testing.T) {
 	skipWithoutPostgres(t)
-	a := New(t, WithConfig(postgresConfig()), WithScratchDBNoMigrate())
+	a := New(t, WithEnv(postgresEnv()), WithScratchDBNoMigrate())
 
 	name := a.scratch.name
 	adminDSN := a.scratch.adminDSN
@@ -260,25 +251,24 @@ func databaseExists(t *testing.T, adminDSN, name string) bool {
 // which is the exact error this whole change exists to stop producing.
 func testAdminDSN(t *testing.T) string {
 	t.Helper()
-	// buildAdminDSN, not adminDSNFromConfig: the latter resolves once per
-	// process on purpose, and these tests feed it different configurations.
-	return buildAdminDSN(t, postgresConfig())
+	cfg := postgresDBConfig()
+	return serverDSN(t, cfg.Default, "postgres", cfg.Connections[cfg.Default])
 }
 
-// The connection block's options reach the scratch database.
+// The connection's parameters reach the scratch database.
 //
-// This is the regression the whole change is for. The old code took host,
-// user, password and port from an environment DSN and left options alone, so
-// a configuration saying sslmode=disable could be opened against a server
-// reached with sslmode=require — and every test in the package died with
-// "pq: SSL is not enabled on the server". Reading one source makes that
-// unrepresentable, and this asserts the one source is the configuration.
-func TestTheConnectionsOptionsSurviveIntoTheScratchDSN(t *testing.T) {
-	cfg := postgresConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)
-	conn["options"] = config.M{"sslmode": "disable", "connect_timeout": "7"}
+// This is the regression the whole design is for. An old version took host,
+// user, password and port from an environment DSN and left the parameters
+// alone, so a configuration saying sslmode=disable could be opened against a
+// server reached with sslmode=require — and every test in the package died
+// with "pq: SSL is not enabled on the server". Building from the connection
+// the application opens makes that unrepresentable.
+func TestTheConnectionsParamsSurviveIntoTheScratchDSN(t *testing.T) {
+	cfg := postgresDBConfig()
+	conn := cfg.Connections[cfg.Default]
+	conn.Params = map[string]string{"sslmode": "disable", "connect_timeout": "7"}
 
-	dsn := buildAdminDSN(t, cfg)
+	dsn := serverDSN(t, cfg.Default, "postgres", conn)
 	for _, want := range []string{"sslmode=disable", "connect_timeout=7"} {
 		if !strings.Contains(dsn, want) {
 			t.Errorf("dsn %q is missing %q", dsn, want)
@@ -292,11 +282,11 @@ func TestTheConnectionsOptionsSurviveIntoTheScratchDSN(t *testing.T) {
 // what comes after it, so the options behind it never arrive. This cost an
 // hour the first time, from a test helper that formatted its own DSN.
 func TestAnEmptyPasswordIsLeftOutOfTheDSN(t *testing.T) {
-	cfg := postgresConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)
-	conn["password"] = ""
+	cfg := postgresDBConfig()
+	conn := cfg.Connections[cfg.Default]
+	conn.Password = ""
 
-	dsn := buildAdminDSN(t, cfg)
+	dsn := serverDSN(t, cfg.Default, "postgres", conn)
 	if strings.Contains(dsn, "password=") {
 		t.Errorf("dsn %q writes an empty password", dsn)
 	}
@@ -305,51 +295,16 @@ func TestAnEmptyPasswordIsLeftOutOfTheDSN(t *testing.T) {
 	}
 }
 
-// An application on an engine with no scratch support is told what is wrong,
-// not handed a confusing connection error.
-func TestAnUnsupportedConnectionIsRefusedClearly(t *testing.T) {
-	cfg := postgresConfig()
-	cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)["driver"] = "sqlserver"
-
-	probe := &fatalRecorder{}
-	buildAdminDSN(probe, cfg)
-	if !strings.Contains(probe.message, "implemented for postgres and mysql") {
-		t.Errorf("message = %q, want it to name the limitation", probe.message)
-	}
-}
-
-// The administrative connection does not follow the harness's own rewrite.
-//
-// This is the bug the first release shipped with. pointConfigAt writes the
-// scratch database's name into the configuration adminDSNFromConfig reads —
-// and it used to write it into a process-wide configuration too, which the
-// next test's harness then handed back. So the second test in a package derived its
-// administrative connection from the first test's scratch database, which had
-// been dropped when that test ended, and every test after the first failed
-// with `database "apptest_…" does not exist`. A single test run alone passed,
-// because nothing had been rewritten yet.
-//
-// The server does not change within a process; only the database name does.
-// So the resolver answers once and keeps answering the same thing.
-func TestTheAdminDSNDoesNotFollowALaterRewrite(t *testing.T) {
-	// Deterministic regardless of which tests ran first, since the resolution
-	// is deliberately process-wide.
-	resetAdminDSNs()
-	t.Cleanup(resetAdminDSNs)
-
-	cfg := postgresConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["postgres"].(config.M)
-	original, _ := conn["database"].(string)
-
-	first := adminDSNFromConfig(t, cfg)
-	if !strings.Contains(first, "dbname="+original) {
-		t.Fatalf("first resolution %q does not name %q", first, original)
-	}
-
-	// Exactly what pointConfigAt does once a scratch database exists.
-	conn["database"] = "apptest_0123456789ab"
-
-	if second := adminDSNFromConfig(t, cfg); second != first {
-		t.Errorf("the admin DSN followed the rewrite:\n  first  %q\n  second %q", first, second)
+// A Postgres connection that names its server with a URL is pointed at the
+// scratch database in the same form, or the connector — which prefers the
+// URL — would open the configured database and the test would write to it.
+func TestPointAtRewritesAPostgresURL(t *testing.T) {
+	cfg := &db.Config{Default: "pg", Connections: map[string]db.ConnectionConfig{"pg": {
+		Driver: "postgres", Database: "app", URL: "postgres://ada@db.internal:5432/app?sslmode=disable",
+	}}}
+	pointAt(t, cfg, "postgres", "apptest_x")
+	conn := cfg.Connections["pg"]
+	if conn.Database != "apptest_x" || conn.URL != "postgres://ada@db.internal:5432/apptest_x?sslmode=disable" {
+		t.Fatalf("pointed connection = %+v", conn)
 	}
 }

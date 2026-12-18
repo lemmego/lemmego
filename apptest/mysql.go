@@ -7,63 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"lemmego.org/config"
-
 	// The MySQL driver, registered here for the reason the Postgres one is:
 	// this package opens "mysql" by name as the implementation of
 	// WithScratchDB, and a caller cannot be expected to blank-import a driver
 	// to make a harness's internals work.
 	"github.com/go-sql-driver/mysql"
 )
-
-// mysqlAdminDSN builds a go-sql-driver DSN for the MySQL server a connection
-// block names. Like the ORM connector it asks for parseTime unless the block
-// says otherwise; the driver's default location is already UTC.
-func mysqlAdminDSN(t testingT, selected string, conn config.M) string {
-	t.Helper()
-
-	host, _ := conn["host"].(string)
-	database, _ := conn["database"].(string)
-	if raw, _ := conn["url"].(string); raw != "" && (host == "" || database == "") {
-		dsn, err := mysqlDSN(raw, "")
-		if err != nil {
-			t.Fatalf("apptest: sql.connections.%s url: %v", selected, err)
-			return ""
-		}
-		return dsn
-	}
-	if host == "" || database == "" {
-		t.Fatalf("apptest: sql.connections.%s needs host and database (or a url); under a test binary these come from %s",
-			selected, config.DotEnvTestFile)
-		return ""
-	}
-
-	query := url.Values{}
-	if options, _ := conn["options"].(config.M); options != nil {
-		for key, value := range options {
-			query.Set(key, fmt.Sprint(value))
-		}
-	}
-	if params, _ := conn["params"].(string); params != "" {
-		values, err := url.ParseQuery(strings.TrimPrefix(params, "?"))
-		if err != nil {
-			t.Fatalf("apptest: sql.connections.%s params: %v", selected, err)
-			return ""
-		}
-		for key := range values {
-			query.Set(key, values.Get(key))
-		}
-	}
-
-	cfg, err := parseMySQL("tcp", net.JoinHostPort(host, mysqlPort(conn["port"])), database, query)
-	if err != nil {
-		t.Fatalf("apptest: sql.connections.%s: %v", selected, err)
-		return ""
-	}
-	cfg.User = firstString(conn, "user", "username")
-	cfg.Passwd, _ = conn["password"].(string)
-	return cfg.FormatDSN()
-}
 
 // mysqlDSN reads a MySQL DSN in either form the framework accepts — the
 // driver's user:pass@tcp(host:port)/db?params or a mysql:// URL — and
@@ -132,13 +81,4 @@ func mysqlPort(value any) string {
 		}
 	}
 	return "3306"
-}
-
-func firstString(conn config.M, keys ...string) string {
-	for _, key := range keys {
-		if value, _ := conn[key].(string); value != "" {
-			return value
-		}
-	}
-	return ""
 }

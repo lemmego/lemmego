@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"path/filepath"
 	"slices"
+	"strings"
 
-	"lemmego.org/config"
+	"lemmego.org/db"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/migration"
 )
 
@@ -66,8 +68,14 @@ func WithScratchSQLiteNoMigrate() Option {
 	}
 }
 
-func (a *App) setUpSQLite(o *options) {
+// setUpSQLite points the connection cfg selects at a migrated scratch file,
+// returning the rewrite.
+func (a *App) setUpSQLite(o *options, cfg *db.Config) func(*db.Config) {
 	a.t.Helper()
+
+	if !sqliteConnection(a.t, cfg) {
+		return nil
+	}
 
 	// Refuse before touching anything, with the fix in the message. Opening
 	// an unregistered driver fails later with database/sql's own "unknown
@@ -80,7 +88,7 @@ func (a *App) setUpSQLite(o *options) {
 			"in the test package. This harness deliberately imports neither, "+
 			"because both register that same name and sql.Register panics on "+
 			"the second one.", migration.DriverSQLite)
-		return
+		return nil
 	}
 
 	// A directory rather than a bare file, so the -wal and -shm siblings go
@@ -88,12 +96,35 @@ func (a *App) setUpSQLite(o *options) {
 	// test.
 	path := filepath.Join(a.t.TempDir(), "apptest.db")
 
-	restore := pointConfigAtSQLite(a.t, o.config, path)
-	a.t.Cleanup(restore)
+	// Only the path changes, and a URL is dropped because it would win over
+	// the path. Every other setting is the application's own.
+	rewrite := func(cfg *db.Config) {
+		conn := cfg.Connections[cfg.Default]
+		conn.Database, conn.URL = path, ""
+		cfg.Connections[cfg.Default] = conn
+	}
+	rewrite(cfg)
 
 	if o.migrate {
 		a.runSQLiteMigrations(path)
 	}
+	return rewrite
+}
+
+// sqliteConnection reports whether the connection cfg selects is one
+// WithScratchSQLite can replace with a file, failing t when it is not.
+func sqliteConnection(t testingT, cfg *db.Config) bool {
+	t.Helper()
+	connName, conn, ok := selectedConnection(t, cfg, "WithScratchSQLite")
+	if !ok {
+		return false
+	}
+	if dbconfig.Canonical(conn.Driver) != migration.DriverSQLite || strings.EqualFold(conn.Driver, DriverLibSQL) {
+		t.Fatalf("apptest: connection %q has driver %q; WithScratchSQLite is for %q — use WithScratchDB for postgres",
+			connName, conn.Driver, migration.DriverSQLite)
+		return false
+	}
+	return true
 }
 
 func (a *App) runSQLiteMigrations(path string) {
@@ -120,54 +151,5 @@ func (a *App) runSQLiteMigrations(path string) {
 	// -1 runs everything pending, which is what a fresh database needs.
 	if err := m.Up(-1); err != nil {
 		a.t.Fatalf("apptest: running migrations: %v", err)
-	}
-}
-
-// pointConfigAtSQLite rewrites the sql block so the application's connector
-// opens the scratch database file.
-//
-// It writes to this App's own copy of the configuration map, which is what
-// the application boots from and so what its connector reads.
-func pointConfigAtSQLite(t testingT, cfg config.M, path string) (restore func()) {
-	t.Helper()
-
-	block, ok := cfg["sql"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: WithScratchSQLite needs the application's sql config; pass WithConfig(configs.All())")
-		return func() {}
-	}
-	connections, ok := block["connections"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections is missing from the configuration")
-		return func() {}
-	}
-	selected, _ := block["default"].(string)
-	if selected == "" {
-		t.Fatalf("apptest: sql.default is not set, so there is no connection to point at the scratch database")
-		return func() {}
-	}
-	conn, ok := connections[selected].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections.%s is missing; WithScratchSQLite needs a connection block", selected)
-		return func() {}
-	}
-	if driver, _ := conn["driver"].(string); driver != migration.DriverSQLite {
-		t.Fatalf("apptest: sql.connections.%s has driver %q; WithScratchSQLite is for %q — use WithScratchDB for postgres",
-			selected, driver, migration.DriverSQLite)
-		return func() {}
-	}
-
-	// Only the path changes. Every other key in the block is the
-	// application's own, which is the same argument pointConfigAt makes: two
-	// sources for one setting is one thing that can disagree.
-	previous := conn["database"]
-	previousDefault, _ := block["default"]
-
-	conn["database"] = path
-	block["default"] = selected
-
-	return func() {
-		conn["database"] = previous
-		block["default"] = previousDefault
 	}
 }

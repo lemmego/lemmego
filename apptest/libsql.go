@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 )
 
@@ -63,7 +63,9 @@ func WithScratchLibSQLNoMigrate() Option {
 	}
 }
 
-func (a *App) setUpLibSQL(o *options) {
+// setUpLibSQL migrates and empties the libSQL server the connection cfg
+// selects. It rewrites nothing: the application keeps its own server.
+func (a *App) setUpLibSQL(o *options, cfg *db.Config) func(*db.Config) {
 	a.t.Helper()
 
 	if !slices.Contains(sql.Drivers(), DriverLibSQL) {
@@ -71,10 +73,13 @@ func (a *App) setUpLibSQL(o *options) {
 			`blank-import _ "github.com/tursodatabase/libsql-client-go/libsql" `+
 			"in the test package. This harness imports no driver, for the reason "+
 			"sqlite.go records.", DriverLibSQL)
-		return
+		return nil
 	}
 
-	url := libsqlURLFromConfig(a.t, o.config)
+	url := libsqlURL(a.t, cfg)
+	if url == "" {
+		return nil
+	}
 
 	sqlDB, err := sql.Open(DriverLibSQL, url)
 	if err != nil {
@@ -92,6 +97,7 @@ func (a *App) setUpLibSQL(o *options) {
 		a.runLibSQLMigrations(sqlDB)
 	}
 	a.emptyLibSQLTables(sqlDB)
+	return func(*db.Config) {}
 }
 
 func (a *App) runLibSQLMigrations(sqlDB *sql.DB) {
@@ -165,44 +171,26 @@ func (a *App) emptyLibSQLTables(sqlDB *sql.DB) {
 	}
 }
 
-// libsqlURLFromConfig reads the server's address out of the application's own
-// configuration, which is where WithScratchDB reads its server from too. There
-// is deliberately no environment variable: two ways to say which server to use
-// is two things that can disagree, and postgres.go records what that cost last
-// time.
-func libsqlURLFromConfig(t testingT, cfg config.M) string {
+// libsqlURL reads the server's address from the connection the application
+// opens, which is where WithScratchDB reads its server from too. There is
+// deliberately no environment variable of the harness's own: two ways to say
+// which server to use is two things that can disagree, and postgres.go
+// records what that cost last time.
+func libsqlURL(t testingT, cfg *db.Config) string {
 	t.Helper()
-
-	block, ok := cfg["sql"].(config.M)
+	connName, conn, ok := selectedConnection(t, cfg, "WithScratchLibSQL")
 	if !ok {
-		t.Fatalf("apptest: WithScratchLibSQL needs the application's sql config; pass WithConfig(configs.All())")
 		return ""
 	}
-	connections, ok := block["connections"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections is missing from the configuration")
+	if !strings.EqualFold(conn.Driver, DriverLibSQL) {
+		t.Fatalf("apptest: connection %q has driver %q; WithScratchLibSQL is for %q",
+			connName, conn.Driver, DriverLibSQL)
 		return ""
 	}
-	selected, _ := block["default"].(string)
-	if selected == "" {
-		t.Fatalf("apptest: sql.default is not set, so there is no connection to use")
+	if conn.URL == "" {
+		t.Fatalf("apptest: connection %q needs a url (DB_URL); a libSQL server's address is "+
+			"a URL such as http://127.0.0.1:8080, which host and port cannot express", connName)
 		return ""
 	}
-	conn, ok := connections[selected].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections.%s is missing", selected)
-		return ""
-	}
-	if driver, _ := conn["driver"].(string); !strings.EqualFold(driver, DriverLibSQL) {
-		t.Fatalf("apptest: sql.connections.%s has driver %q; WithScratchLibSQL is for %q",
-			selected, driver, DriverLibSQL)
-		return ""
-	}
-	url, _ := conn["url"].(string)
-	if url == "" {
-		t.Fatalf("apptest: sql.connections.%s needs a url; a libSQL server's address is "+
-			"a URL such as http://127.0.0.1:8080, which host and port cannot express", selected)
-		return ""
-	}
-	return url
+	return conn.URL
 }

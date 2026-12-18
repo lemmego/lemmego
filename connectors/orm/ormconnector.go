@@ -9,11 +9,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/orm"
@@ -28,12 +26,21 @@ type Provider struct {
 	// resolved through gpa.MustGet keep working while code migrates over.
 	UseGPA bool
 
-	// Connection selects a named connection from the sql config tree.
-	// Empty means the configured default.
+	// Connection selects a connection from db.Config.Connections by name.
+	// Empty means db.Config.Default, which is DB_CONNECTION.
 	Connection string
 
-	// Config overrides the configuration read from the app when set.
-	Config gpa.Config
+	// Configure changes the database configuration after it is read from
+	// DB_* and before it is validated — to add a second connection, say, or
+	// to size the pool in code:
+	//
+	//	&ormconnector.Provider{Configure: func(cfg *db.Config, c *app.ConfigContext) {
+	//	    cfg.Connections[cfg.Default] = withPool(cfg.Connections[cfg.Default])
+	//	}}
+	//
+	// The result is published as *db.Config, which the queue, apptest and
+	// every other connector read too.
+	Configure func(cfg *db.Config, c *app.ConfigContext)
 
 	// Options are passed to orm.Open, so an application can configure the
 	// handle this provider builds.
@@ -59,16 +66,22 @@ type Provider struct {
 	dialect  db.Dialect
 }
 
+// LoadConfig resolves the application's *db.Config from DB_* and the
+// Configure hook, in the configure phase.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	cfg := app.ResolveConfig(c, "db", db.ConfigFromEnv, p.Configure)
+	if p.Connection != "" {
+		if _, ok := cfg.Connections[p.Connection]; !ok {
+			c.Problem("db", fmt.Errorf("ormconnector: Provider.Connection names %q, which is not a configured connection", p.Connection))
+		}
+	}
+}
+
 // Provide opens the connection and registers it with the application.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	settings := p.Config
-	connName := p.Connection
-	if settings.Driver == "" {
-		resolved, selected, err := sqlConfig(a.Config(), p.Connection)
-		if err != nil {
-			return err
-		}
-		settings, connName = resolved, selected
+	settings, connName, err := db.ConnectionFor(a, p.Connection)
+	if err != nil {
+		return err
 	}
 
 	ormDB, err := ConnectWith(settings, p.Driver, p.Options...)
@@ -86,7 +99,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 
 	if p.UseGPA {
 		provider := gpaorm.New(ormDB)
-		if err := provider.Configure(settings); err != nil {
+		if err := provider.Configure(settings.GPA()); err != nil {
 			return err
 		}
 		if err := a.Register(provider); err != nil {
@@ -134,14 +147,15 @@ func (p *Provider) SQLDB() *sql.DB { return p.sqlDB }
 // db.Connection along with Name.
 func (p *Provider) Dialect() db.Dialect { return p.dialect }
 
-// Name reports which sql.connections key this connection was built from.
+// Name reports which db.Config connection this connection was built from.
 func (p *Provider) Name() string { return p.connName }
 
 // Connect opens a connection and wraps it in an ORM handle.
 //
-// The DSN is built by the migration module so that the ORM and `lemmego
-// migrate` always resolve the same database from the same settings.
-func Connect(settings gpa.Config, options ...orm.Option) (*orm.DB, error) {
+// The DSN is settings.DSN(), the builder `lemmego migrate` uses too, so the
+// ORM and the migrator always resolve the same database from the same
+// settings. The pool settings are applied to the *sql.DB.
+func Connect(settings db.ConnectionConfig, options ...orm.Option) (*orm.DB, error) {
 	return ConnectWith(settings, "", options...)
 }
 
@@ -158,7 +172,7 @@ func Connect(settings gpa.Config, options ...orm.Option) (*orm.DB, error) {
 //	&ormconnector.Provider{Driver: "postgres-observed"}
 //
 // An empty name means the canonical one, so this is Connect.
-func ConnectWith(settings gpa.Config, open string, options ...orm.Option) (*orm.DB, error) {
+func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Option) (*orm.DB, error) {
 	driver, err := driverName(settings.Driver)
 	if err != nil {
 		return nil, err
@@ -177,25 +191,9 @@ func ConnectWith(settings gpa.Config, open string, options ...orm.Option) (*orm.
 		open = registeredDriverFor(settings.Driver, driver)
 	}
 
-	dsn := settings.ConnectionURL
-	if dsn == "" {
-		source := &migration.DataSource{
-			Driver:   driver,
-			Host:     settings.Host,
-			Username: settings.Username,
-			Password: settings.Password,
-			Name:     settings.Database,
-		}
-		if settings.Port > 0 {
-			source.Port = strconv.Itoa(settings.Port)
-		}
-		source.Params = optionsToParams(settings.Options)
-
-		built, dsnErr := source.String()
-		if dsnErr != nil {
-			return nil, fmt.Errorf("ormconnector: %w", dsnErr)
-		}
-		dsn = built
+	dsn, err := settings.DSN()
+	if err != nil {
+		return nil, fmt.Errorf("ormconnector: %w", err)
 	}
 
 	if driver == migration.DriverMySQL {
@@ -336,68 +334,6 @@ func ensureMySQLParams(dsn string) string {
 		parts = append(parts, "loc=UTC")
 	}
 	return base + "?" + strings.Join(parts, "&")
-}
-
-func optionsToParams(options map[string]any) string {
-	if len(options) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(options))
-	for key, value := range options {
-		parts = append(parts, fmt.Sprintf("%s=%v", key, value))
-	}
-	return strings.Join(parts, "&")
-}
-
-// sqlConfig reads the sql block of cfg, the application's configuration —
-// the same tree gormconnector reads, so swapping
-// connectors needs no config changes.
-// It also returns the connection name it resolved, which the seam reports so
-// a package reading connection-scoped configuration knows which block to read.
-func sqlConfig(cfg config.Configuration, connName string) (gpa.Config, string, error) {
-	name := connName
-	if name == "" {
-		name = "default"
-	}
-
-	selected, ok := cfg.Get(fmt.Sprintf("sql.%s", name)).(string)
-	if !ok || selected == "" {
-		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.%s is not configured", name)
-	}
-	connection, ok := cfg.Get(fmt.Sprintf("sql.connections.%s", selected)).(config.M)
-	if !ok {
-		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.connections.%s is not configured", selected)
-	}
-
-	settings := gpa.Config{
-		Driver:   connection.String("driver"),
-		Database: connection.String("database"),
-		// A whole DSN, for a backend whose address is a URL rather than a
-		// host and a port — a libSQL server is "http://host:8080", which
-		// migration.DataSource cannot express: it builds a sqlite file path,
-		// a MySQL user:pass@tcp(...), or Postgres keywords and nothing else.
-		// queue/config.go has read this key all along; this is the standard
-		// connection block catching up.
-		ConnectionURL: connection.String("url"),
-	}
-	if settings.Driver == "" {
-		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.connections.%s needs a driver", selected)
-	}
-	// A url is an alternative to a database, not an addition to it.
-	if settings.Database == "" && settings.ConnectionURL == "" {
-		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.connections.%s needs a database or a url", selected)
-	}
-
-	if normalised, err := driverName(settings.Driver); err == nil && normalised != migration.DriverSQLite {
-		settings.Host, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.host", selected)).(string)
-		settings.Port, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.port", selected)).(int)
-		settings.Username, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.user", selected)).(string)
-		settings.Password, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.password", selected)).(string)
-		if options, ok := cfg.Get(fmt.Sprintf("sql.connections.%s.options", selected)).(config.M); ok {
-			settings.Options = options
-		}
-	}
-	return settings, selected, nil
 }
 
 // Get returns the ORM handle from the service container.

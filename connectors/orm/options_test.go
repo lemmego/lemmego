@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"lemmego.org/gpa"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/orm"
 )
 
@@ -14,7 +14,7 @@ import (
 // is for, and it can only be installed at Open.
 func TestConnectForwardsOrmOptions(t *testing.T) {
 	called := false
-	settings := gpa.Config{Driver: "sqlite", Database: ":memory:"}
+	settings := dbconfig.Connection{Driver: "sqlite", Database: ":memory:"}
 
 	db, err := Connect(settings, orm.WithTenantEnter(
 		func(ctx context.Context, tx *orm.Tx, value any) error {

@@ -22,10 +22,14 @@ package db
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/db/dbconfig"
 )
 
 // Dialect names a SQL flavour, normalised away from the many spellings that
@@ -58,9 +62,9 @@ type Connection interface {
 	// opened something this package does not name.
 	Dialect() Dialect
 
-	// Name is the key under sql.connections that this connection was built
-	// from ("sqlite", "pgsql", ...). It is for diagnostics and for reading
-	// connection-scoped configuration, not for routing: there is one
+	// Name is the name in Config.Connections that this connection was
+	// built from ("sqlite", "pgsql", ...). It is for diagnostics and for
+	// reading connection-scoped configuration, not for routing: there is one
 	// connection, and this reports which one it is.
 	Name() string
 }
@@ -126,4 +130,54 @@ func Placeholder(d Dialect, n int) string {
 		return "$" + strconv.Itoa(n)
 	}
 	return "?"
+}
+
+// Config is the application's SQL connections, resolved in the configure
+// phase from DB_* by whichever connector is registered and published as
+// *db.Config:
+//
+//	cfg := app.Get[*db.Config](a)
+//	conn := cfg.Connections[cfg.Default]
+//
+// See dbconfig.Config, which this is.
+type Config = dbconfig.Config
+
+// ConnectionConfig is one configured SQL connection: driver, address,
+// credentials, parameters and pool. It is the configuration a Connection is
+// opened from, and dbconfig.Connection is what it is.
+type ConnectionConfig = dbconfig.Connection
+
+// DefaultConfig is one SQLite connection, named sqlite, at
+// ./storage/database.sqlite.
+func DefaultConfig() Config { return dbconfig.DefaultConfig() }
+
+// ConfigFromEnv reads one connection, named DB_CONNECTION, from DB_DRIVER,
+// DB_URL, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD, DB_PARAMS,
+// DB_SSLMODE, DB_MAX_OPEN_CONNS, DB_MAX_IDLE_CONNS, DB_CONN_MAX_LIFETIME and
+// DB_CONN_MAX_IDLE_TIME. See dbconfig.ConfigFromEnv for the defaults.
+func ConfigFromEnv(env *config.Env) Config { return dbconfig.ConfigFromEnv(env) }
+
+// ConnectionFromEnv reads a connection from prefix_DRIVER, prefix_HOST and
+// the rest — "ANALYTICS_DB" reads ANALYTICS_DB_HOST — for a second
+// connection added in a connector's Configure hook.
+func ConnectionFromEnv(env *config.Env, prefix string) ConnectionConfig {
+	return dbconfig.ConnectionFromEnv(env, prefix)
+}
+
+// ConnectionFor returns the configured connection named name — the default,
+// DB_CONNECTION, when name is empty — from the *db.Config a's configure phase
+// resolved, along with the name it resolved. It is what a connector opens.
+func ConnectionFor(a app.App, name string) (ConnectionConfig, string, error) {
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return ConnectionConfig{}, "", errors.New("db: no *db.Config was resolved; register the connector with the application's providers so its LoadConfig runs")
+	}
+	if name == "" {
+		name = cfg.Default
+	}
+	conn, ok := cfg.Connections[name]
+	if !ok {
+		return ConnectionConfig{}, "", fmt.Errorf("db: connection %q is not configured", name)
+	}
+	return conn, name, nil
 }

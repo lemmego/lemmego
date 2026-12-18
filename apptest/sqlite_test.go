@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"lemmego.org/config"
+	"lemmego.org/app"
+	ormconnector "lemmego.org/connectors/orm"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 
 	// Imported HERE, in a test file, and deliberately not in sqlite.go.
@@ -21,22 +23,15 @@ import (
 	_ "github.com/glebarez/go-sqlite"
 )
 
-// sqliteConfig is the configuration an application configured for SQLite
-// would have. The placeholder path must never be written to, which is half of
-// what these tests check.
-func sqliteConfig() config.M {
-	return config.M{
-		"app": config.M{"name": "apptest", "env": "test", "port": 0},
-		"sql": config.M{
-			"default": "sqlite",
-			"connections": config.M{
-				"sqlite": config.M{
-					"driver":   "sqlite",
-					"database": "./storage/must-not-be-touched.sqlite",
-					"prefix":   "",
-				},
-			},
-		},
+// sqliteEnv is the environment an application configured for SQLite would
+// have. The placeholder path must never be written to, which is half of what
+// these tests check.
+func sqliteEnv() map[string]string {
+	return map[string]string{
+		"DB_CONNECTION": "sqlite",
+		"DB_DRIVER":     "sqlite",
+		"DB_URL":        "",
+		"DB_DATABASE":   "./storage/must-not-be-touched.sqlite",
 	}
 }
 
@@ -78,17 +73,10 @@ func probeMigration() *migration.Migration {
 	}
 }
 
-func selectedSQLiteDatabase(t *testing.T, cfg config.M) string {
-	t.Helper()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["sqlite"].(config.M)
-	path, _ := conn["database"].(string)
-	return path
-}
-
 // bootedDatabase is the database a booted App's own configuration names for
 // connection — what its connector opened.
 func bootedDatabase(a *App, connection string) string {
-	return a.App().Config().String("sql.connections." + connection + ".database")
+	return app.Get[*db.Config](a.App()).Connections[connection].Database
 }
 
 // The application must end up pointed at the scratch file, not at the path
@@ -99,23 +87,17 @@ func bootedDatabase(a *App, connection string) string {
 func TestWithScratchSQLiteCreatesAndMigratesAScratchDatabase(t *testing.T) {
 	onlyThisMigration(t, probeMigration())
 
-	cfg := sqliteConfig()
-	a := New(t, WithConfig(cfg), WithScratchSQLite())
+	a := New(t, WithEnv(sqliteEnv()), WithScratchSQLite())
 
 	path := bootedDatabase(a, "sqlite")
 	if strings.Contains(path, "must-not-be-touched") {
 		t.Fatalf("the configuration still names the placeholder: %q", path)
 	}
 	if filepath.Base(path) != "apptest.db" {
-		t.Fatalf("sql.connections.sqlite.database = %q, want a scratch file", path)
+		t.Fatalf("the sqlite connection's Database = %q, want a scratch file", path)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("the scratch database does not exist: %v", err)
-	}
-
-	// And the map the test passed is left alone: the App rewrote its copy.
-	if got := selectedSQLiteDatabase(t, cfg); got == path {
-		t.Errorf("the caller's configuration was rewritten to %q", got)
 	}
 
 	// And the migration ran, in that file.
@@ -137,13 +119,13 @@ func TestWithScratchSQLiteCreatesAndMigratesAScratchDatabase(t *testing.T) {
 }
 
 // Two applications in one package must not share a file, or tests see each
-// other's rows and start depending on order. One configuration map is passed
-// to both, as a harness that builds its configs.All() once and reuses it does.
+// other's rows and start depending on order. One environment is passed to
+// both, as a harness that builds it once and reuses it does.
 func TestWithScratchSQLiteIsolatesEachApp(t *testing.T) {
-	cfg := sqliteConfig()
+	env := sqliteEnv()
 
-	first := bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
-	second := bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
+	first := bootedDatabase(New(t, WithEnv(env), WithScratchSQLiteNoMigrate()), "sqlite")
+	second := bootedDatabase(New(t, WithEnv(env), WithScratchSQLiteNoMigrate()), "sqlite")
 
 	if first == "" || first == second {
 		t.Fatalf("both apps got %q", first)
@@ -161,8 +143,7 @@ func TestTheScratchFileAndItsSiblingsAreGoneAfterTheTest(t *testing.T) {
 	var path string
 
 	t.Run("inner", func(t *testing.T) {
-		cfg := sqliteConfig()
-		path = bootedDatabase(New(t, WithConfig(cfg), WithScratchSQLiteNoMigrate()), "sqlite")
+		path = bootedDatabase(New(t, WithEnv(sqliteEnv()), WithScratchSQLiteNoMigrate()), "sqlite")
 
 		// Force SQLite to create the -wal sibling, so the assertion below is
 		// about something that existed.
@@ -189,42 +170,25 @@ func TestTheScratchFileAndItsSiblingsAreGoneAfterTheTest(t *testing.T) {
 	}
 }
 
-// pointConfigAtSQLite is the part most likely to be handed a configuration it
-// cannot use, and each refusal has to name the problem rather than panic on a
-// type assertion. The driver case matters most: it is what stops somebody
-// calling the SQLite option on a Postgres application and getting a database
-// file instead of an error.
-func TestPointConfigAtSQLiteRejectsUnusableConfigurations(t *testing.T) {
+// WithScratchSQLite may be handed a connection it cannot use, and each
+// refusal has to name the problem. The driver case matters most: it is what
+// stops somebody calling the SQLite option on a Postgres application and
+// getting a database file instead of an error.
+func TestWithScratchSQLiteRejectsUnusableConfigurations(t *testing.T) {
 	cases := []struct {
 		name string
-		cfg  config.M
+		cfg  *db.Config
 		want string
 	}{
-		{"no sql block", config.M{}, "needs the application's sql config"},
-		{"no connections", config.M{"sql": config.M{}}, "sql.connections is missing"},
-		{
-			"no default",
-			config.M{"sql": config.M{"connections": config.M{}}},
-			"sql.default is not set",
-		},
-		{
-			"default names a missing connection",
-			config.M{"sql": config.M{"default": "nope", "connections": config.M{}}},
-			"sql.connections.nope is missing",
-		},
-		{
-			"a postgres connection",
-			config.M{"sql": config.M{"default": "pgsql", "connections": config.M{
-				"pgsql": config.M{"driver": "postgres"},
-			}}},
-			`has driver "postgres"`,
-		},
+		{"default names a missing connection", &db.Config{Default: "nope", Connections: map[string]db.ConnectionConfig{}}, `DB_CONNECTION="nope" names no configured connection`},
+		{"a postgres connection", &db.Config{Default: "pgsql", Connections: map[string]db.ConnectionConfig{"pgsql": {Driver: "postgres"}}}, `has driver "postgres"`},
+		{"a libsql connection", &db.Config{Default: "libsql", Connections: map[string]db.ConnectionConfig{"libsql": {Driver: "libsql", URL: "http://x"}}}, `has driver "libsql"`},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			recorder := &fatalRecorder{}
-			pointConfigAtSQLite(recorder, c.cfg, "/tmp/ignored.db")
+			sqliteConnection(recorder, c.cfg)
 			if !strings.Contains(recorder.message, c.want) {
 				t.Errorf("message = %q, want it to contain %q", recorder.message, c.want)
 			}
@@ -232,20 +196,26 @@ func TestPointConfigAtSQLiteRejectsUnusableConfigurations(t *testing.T) {
 	}
 }
 
-// The restore has to put the map back, or anything still holding it boots
-// against a scratch file that has already been deleted — a test that passes
-// alone and fails in the package, which is the hardest kind to attribute.
-func TestPointConfigAtSQLiteRestoresTheMap(t *testing.T) {
-	cfg := sqliteConfig()
-	original := selectedSQLiteDatabase(t, cfg)
+// The connector opens the scratch file, not merely the configuration naming
+// it: the override acts on the *db.Config the connector itself resolved.
+func TestTheConnectorOpensTheScratchSQLiteDatabase(t *testing.T) {
+	onlyThisMigration(t, probeMigration())
 
-	restore := pointConfigAtSQLite(t, cfg, "/tmp/scratch.db")
-	if got := selectedSQLiteDatabase(t, cfg); got != "/tmp/scratch.db" {
-		t.Fatalf("map was not pointed at the scratch file, got %q", got)
+	a := New(t, WithEnv(sqliteEnv()), WithScratchSQLite(), WithProviders(&ormconnector.Provider{}))
+	conn, ok := db.Resolve(a.App())
+	if !ok {
+		t.Fatal("the connector registered no connection")
 	}
-
-	restore()
-	if got := selectedSQLiteDatabase(t, cfg); got != original {
-		t.Errorf("map = %q after restore, want %q", got, original)
+	var n int
+	if err := conn.SQLDB().QueryRow(
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'apptest_probe'`,
+	).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Error("the connector's database is not the migrated scratch file")
+	}
+	if _, err := os.Stat("./storage/must-not-be-touched.sqlite"); err == nil {
+		t.Error("the placeholder database was created")
 	}
 }

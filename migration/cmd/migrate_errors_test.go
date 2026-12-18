@@ -66,7 +66,7 @@ func setFlags(t *testing.T, cmd *cobra.Command, values map[string]string) {
 
 func clearDatabaseEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"DB_DRIVER", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD", "DB_DATABASE", "DB_PARAMS"} {
+	for _, name := range []string{"DB_DRIVER", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "DB_URL", "DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD", "DB_DATABASE", "DB_PARAMS", "DB_SSLMODE"} {
 		t.Setenv(name, "")
 	}
 }
@@ -93,7 +93,9 @@ func TestLifecycleCommandsReportConfigurationErrorsBeforeConnecting(t *testing.T
 		want  string
 	}{
 		{name: "no driver", flags: map[string]string{"driver": ""}, want: "driver is required"},
-		{name: "no connection details", flags: map[string]string{"driver": "postgres", "dsn": ""}, want: "DB Host is required"},
+		// The host defaults to localhost, as it does for the application;
+		// nothing defaults a Postgres role.
+		{name: "no connection details", flags: map[string]string{"driver": "postgres", "dsn": ""}, want: "DB Username is required"},
 	} {
 		for _, cmd := range []*cobra.Command{migrateUpCmd, migrateDownCmd, migrateStatusCmd, migrateFreshCmd} {
 			t.Run(test.name+"/"+cmd.Use, func(t *testing.T) {

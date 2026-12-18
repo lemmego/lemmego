@@ -90,6 +90,14 @@ type Provider struct {
 func (p *Provider) Provide(a *app.ProviderContext) error {
 	taskerCfg, _ := a.Config().Get("tasker").(config.M)
 	appCfg, _ := a.Config().Get("sql").(config.M)
+	// The application's connections now resolve as *db.Config, which is what
+	// the connector opened — and what apptest points at a scratch database.
+	// TODO(typed config, queue commit): read *db.Config directly and derive
+	// the DSN with ConnectionConfig.DSN; this rebuilds the old sql block so
+	// the derivation below is unchanged until then.
+	if dbCfg, ok := app.Lookup[*db.Config](a); ok && dbCfg != nil {
+		appCfg = sqlBlockFrom(dbCfg)
+	}
 
 	// An application usually has one Redis. Reading the shared connection
 	// block means a project that configured Redis once does not have to
@@ -420,3 +428,34 @@ func redactDSN(dsn string) string {
 // TagConfig is what `lemmego publish --tags` selects this module's
 // configuration on.
 const TagConfig = "queue-config"
+
+// sqlBlockFrom renders cfg as the sql configuration block the queue's DSN
+// derivation reads. Transitional: see Provide.
+func sqlBlockFrom(cfg *db.Config) config.M {
+	connections := config.M{}
+	for name, conn := range cfg.Connections {
+		block := config.M{
+			"driver":   conn.Driver,
+			"url":      conn.URL,
+			"host":     conn.Host,
+			"port":     conn.Port,
+			"database": conn.Database,
+			"user":     conn.Username,
+			"password": conn.Password,
+		}
+		if mode := conn.Params["sslmode"]; mode != "" {
+			block["sslmode"] = mode
+		}
+		if conn.MaxOpenConns > 0 {
+			block["max_open_conns"] = conn.MaxOpenConns
+		}
+		if conn.MaxIdleConns > 0 {
+			block["max_idle_conns"] = conn.MaxIdleConns
+		}
+		if conn.ConnMaxLifetime > 0 {
+			block["conn_max_lifetime"] = conn.ConnMaxLifetime
+		}
+		connections[name] = block
+	}
+	return config.M{"default": cfg.Default, "connections": connections}
+}

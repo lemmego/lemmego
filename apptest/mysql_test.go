@@ -7,33 +7,34 @@ import (
 	"testing"
 
 	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 )
 
-func mysqlConfig() config.M {
-	return config.M{
-		"app": config.M{"name": "apptest", "env": "test", "port": 0},
-		"sql": config.M{
-			"default": "mysql",
-			"connections": config.M{
-				"mysql": config.M{
-					"driver":   "mysql",
-					"host":     envOr("MYSQL_HOST", "127.0.0.1"),
-					"port":     3306,
-					"database": envOr("MYSQL_DATABASE", "mysql"),
-					"user":     envOr("MYSQL_USER", "root"),
-					"password": os.Getenv("MYSQL_PASSWORD"),
-				},
-			},
-		},
+func mysqlEnv() map[string]string {
+	return map[string]string{
+		"DB_CONNECTION": "mysql",
+		"DB_DRIVER":     "mysql",
+		"DB_URL":        "",
+		"DB_PARAMS":     "",
+		"DB_HOST":       envOr("MYSQL_HOST", "127.0.0.1"),
+		"DB_PORT":       "3306",
+		"DB_DATABASE":   envOr("MYSQL_DATABASE", "mysql"),
+		"DB_USERNAME":   envOr("MYSQL_USER", "root"),
+		"DB_PASSWORD":   os.Getenv("MYSQL_PASSWORD"),
 	}
+}
+
+// mysqlServer is the DSN of the server mysqlEnv names, as WithScratchDB
+// builds it.
+func mysqlServer(t testingT) string {
+	cfg := db.ConfigFromEnv(config.MapEnv(mysqlEnv()))
+	return serverDSN(t, cfg.Default, "mysql", cfg.Connections[cfg.Default])
 }
 
 func skipWithoutMySQL(t *testing.T) {
 	t.Helper()
-	cfg := mysqlConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["mysql"].(config.M)
-	db, err := sql.Open("mysql", mysqlAdminDSN(t, "mysql", conn))
+	db, err := sql.Open("mysql", mysqlServer(t))
 	if err == nil {
 		defer db.Close()
 		err = db.Ping()
@@ -73,13 +74,12 @@ func TestWithScratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T) {
 		},
 	})
 
-	cfg := mysqlConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["mysql"].(config.M)
-	server := mysqlAdminDSN(t, "mysql", conn)
+	env := mysqlEnv()
+	server := mysqlServer(t)
 
 	var name string
 	t.Run("scratch", func(t *testing.T) {
-		a := New(t, WithConfig(cfg), WithScratchDB())
+		a := New(t, WithEnv(env), WithScratchDB())
 		name = bootedDatabase(a, "mysql")
 		if !strings.HasPrefix(name, "apptest_") || a.scratch == nil || a.scratch.name != name || a.scratch.driver != "mysql" {
 			t.Fatalf("config database %q, scratch %+v: want one mysql scratch database", name, a.scratch)
@@ -99,9 +99,6 @@ func TestWithScratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T) {
 		}
 	})
 
-	if got, _ := conn["database"].(string); got != "mysql" {
-		t.Fatalf("config database after the test = %q, want it restored to mysql", got)
-	}
 	db, err := sql.Open("mysql", server)
 	if err != nil {
 		t.Fatal(err)
@@ -137,18 +134,14 @@ func TestMySQLDSNForms(t *testing.T) {
 }
 
 // A MySQL connection that names its server with a url has the url pointed at
-// the scratch database too, and both are restored afterwards.
-func TestPointConfigAtRewritesAMySQLURL(t *testing.T) {
-	cfg := config.M{"sql": config.M{"default": "mysql", "connections": config.M{"mysql": config.M{
-		"driver": "mysql", "database": "app", "url": "mysql://ada@db.internal/app",
-	}}}}
-	restore := pointConfigAt(t, cfg, "", "apptest_x")
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["mysql"].(config.M)
-	if conn["database"] != "apptest_x" || conn["url"] != "mysql://ada@db.internal/apptest_x" {
-		t.Fatalf("pointed config = %v", conn)
-	}
-	restore()
-	if conn["database"] != "app" || conn["url"] != "mysql://ada@db.internal/app" {
-		t.Fatalf("restored config = %v", conn)
+// the scratch database too.
+func TestPointAtRewritesAMySQLURL(t *testing.T) {
+	cfg := &db.Config{Default: "mysql", Connections: map[string]db.ConnectionConfig{"mysql": {
+		Driver: "mysql", Database: "app", URL: "mysql://ada@db.internal/app",
+	}}}
+	pointAt(t, cfg, "mysql", "apptest_x")
+	conn := cfg.Connections["mysql"]
+	if conn.Database != "apptest_x" || conn.URL != "mysql://ada@db.internal/apptest_x" {
+		t.Fatalf("pointed connection = %+v", conn)
 	}
 }

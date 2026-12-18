@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
-	"sync"
 
-	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 
 	// The Postgres driver, registered by this package rather than by the
@@ -36,13 +34,15 @@ import (
 // WithScratchDB gives the test its own database, migrated and then dropped.
 //
 // It creates a uniquely named database on the server the application is
-// already configured to use, points the configuration at it, runs every
-// migration registered with migration.GetMigrator, and drops it when the test
-// ends. Tests therefore do not see each other's rows and can run in any
-// order.
+// already configured to use, points the application's resolved *db.Config at
+// it, runs every migration registered with migration.GetMigrator, and drops
+// it when the test ends. Tests therefore do not see each other's rows and can
+// run in any order.
 //
-// **The server comes from the application's own configuration**, which under
-// a test binary means .env.test — see config. There is no separate
+// **The server comes from the application's own configuration** — the exact
+// connection its connector resolves from DB_*, its Configure hook and any
+// Override — which under a test binary means .env.test, or what WithEnv
+// overlays. See scratch_config.go. There is no separate
 // environment variable naming a database, and that is the point: two ways to
 // say which server to use is two things that can disagree. The previous
 // APPTEST_POSTGRES_DSN did disagree, in a way worth recording, because it
@@ -117,24 +117,38 @@ type scratchDB struct {
 	driver string
 }
 
-func (a *App) setUpServerScratch(o *options) {
+// setUpServerScratch creates the scratch database beside the connection cfg
+// selects, migrates it, and returns the rewrite that points the connection at
+// it.
+func (a *App) setUpServerScratch(o *options, cfg *db.Config) func(*db.Config) {
 	a.t.Helper()
 
-	driver := scratchDriver(a.t, o.config)
+	connName, conn, driver, ok := serverConnection(a.t, cfg)
+	if !ok {
+		return nil
+	}
 	if o.adminDSN != "" && driver != migration.DriverPostgres {
 		// Handing a restricted role the database and its schema is how
 		// Postgres row-level security stays honest; MySQL has neither the
 		// policies nor the schema ownership, so there is nothing to hand over.
 		a.t.Fatalf("apptest: WithScratchDBAdmin is implemented for postgres only; use WithScratchDB for %s", driver)
+		return nil
 	}
 
-	// The connection that creates and drops. It is the application's own
-	// unless a test supplied a separate one, in which case the application's
-	// role is presumed unable to create a database — which is the normal
-	// state for a role that does not bypass row-level security.
+	// The connection that creates and drops. It is the application's own —
+	// the exact connection its connector is about to open, so the two cannot
+	// disagree about the server, the role or sslmode — unless a test supplied
+	// a separate one, in which case the application's role is presumed unable
+	// to create a database, which is the normal state for a role that does
+	// not bypass row-level security.
+	appDSN := serverDSN(a.t, connName, driver, conn)
 	adminDSN := o.adminDSN
 	if adminDSN == "" {
-		adminDSN = adminDSNFromConfig(a.t, o.config)
+		adminDSN = appDSN
+	}
+	point := func(cfg *db.Config, name string) func(*db.Config) {
+		pointAt(a.t, cfg, driver, name)
+		return func(cfg *db.Config) { pointAt(a.t, cfg, driver, name) }
 	}
 
 	// Under Main, a migrated database is shared rather than built for every
@@ -143,60 +157,48 @@ func (a *App) setUpServerScratch(o *options) {
 	if o.migrate && o.adminDSN == "" && scratchPool.on() {
 		scratch := a.sharedScratch(driver, adminDSN)
 		a.t.Setenv("DB_DRIVER", driver)
-		a.t.Cleanup(pointConfigAt(a.t, o.config, adminDSN, scratch.name))
-		return
+		return point(cfg, scratch.name)
 	}
 
 	scratch, err := createScratchFor(driver, adminDSN)
 	if err != nil {
 		a.t.Fatalf("apptest: %v", err)
+		return nil
 	}
 	a.scratch = scratch
 
-	if o.adminDSN != "" {
-		if err := handOver(adminDSN, scratch.name, appRole(a.t, o.config)); err != nil {
-			a.t.Fatalf("apptest: %v", err)
-		}
-	}
-
 	// Register the drop the instant the database exists, before anything that
-	// can fail. Everything below — pointing the config at it, running
-	// migrations — calls t.Fatalf on failure, and Fatalf calls runtime.Goexit,
-	// so a cleanup registered after this point would never be reached. A
-	// failing migration would then leave a database behind on every run, and
-	// the developer fixing the migration accumulates one per attempt.
+	// can fail. Everything below — handing it over, running migrations —
+	// calls t.Fatalf on failure, and Fatalf calls runtime.Goexit, so a cleanup
+	// registered after this point would never be reached. A failing migration
+	// would then leave a database behind on every run, and the developer
+	// fixing the migration accumulates one per attempt.
 	//
 	// createScratch has already registered it for the interrupt handler,
 	// which is the half t.Cleanup cannot do.
 	a.t.Cleanup(a.tearDownScratch)
 
-	// And put it back when the test ends.
-	//
-	// pointConfigAt writes into the process-wide configuration, so without
-	// this the next test in the package boots against a scratch database
-	// that has already been dropped — or, worse, against a surviving one,
-	// where it reads an empty schema and reports a missing row rather than a
-	// configuration that was never restored. That symptom is a test which
-	// passes alone and fails in the package, which is the hardest kind to
-	// attribute.
-	restore := pointConfigAt(a.t, o.config, adminDSN, scratch.name)
-	a.t.Cleanup(restore)
-
-	if o.migrate {
-		migrateAs := scratchDSN(driver, adminDSN, scratch.name)
-		if o.adminDSN != "" {
-			// As the application, not as the administrator. The role that
-			// runs a migration owns the table it creates, and FORCE ROW
-			// LEVEL SECURITY subjects a table's owner — so migrating as the
-			// administrator would leave every table owned by a role the
-			// policies do not constrain, and the suite would prove nothing.
-			// adminDSNFromConfig builds from the application's OWN config,
-			// so despite its name it is the application's credentials —
-			// which is exactly what is wanted here.
-			migrateAs = dsnForDatabase(adminDSNFromConfig(a.t, o.config), scratch.name)
+	if o.adminDSN != "" {
+		if conn.Username == "" {
+			a.t.Fatalf("apptest: connection %q names no role (DB_USERNAME), so there is nobody to hand the scratch database to", connName)
+			return nil
 		}
-		a.runMigrations(driver, migrateAs)
+		if err := handOver(adminDSN, scratch.name, conn.Username); err != nil {
+			a.t.Fatalf("apptest: %v", err)
+			return nil
+		}
 	}
+
+	rewrite := point(cfg, scratch.name)
+	if o.migrate {
+		// As the application, not as the administrator. The role that runs
+		// a migration owns the table it creates, and FORCE ROW LEVEL
+		// SECURITY subjects a table's owner — so migrating as the
+		// administrator would leave every table owned by a role the
+		// policies do not constrain, and the suite would prove nothing.
+		a.runMigrations(driver, scratchDSN(driver, appDSN, scratch.name))
+	}
+	return rewrite
 }
 
 // createScratch creates a uniquely named database and records it, so that an
@@ -285,104 +287,6 @@ func (a *App) tearDownScratch() {
 		a.t.Logf("apptest: dropping %s: %v — drop it by hand", a.scratch.name, err)
 	}
 	a.scratch = nil
-}
-
-// pointConfigAt rewrites the sql block so the application's connector opens
-// the scratch database.
-//
-// It writes to this App's own copy of the configuration map, because that is
-// what the application boots with and what its connector reads — and it edits
-// that map rather than the environment because the project's configs.All has
-// already read the environment by the time a test calls New. Nothing else is
-// touched, so two Apps in one process, each on its own scratch database, never
-// see each other's.
-func pointConfigAt(t testingT, cfg config.M, adminDSN, name string) (restore func()) {
-	t.Helper()
-
-	block, ok := cfg["sql"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
-		return func() {}
-	}
-	connections, ok := block["connections"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections is missing from the configuration")
-		return func() {}
-	}
-
-	selected, _ := block["default"].(string)
-	if selected == "" {
-		t.Fatalf("apptest: sql.default is not set, so there is no connection to point at the scratch database")
-		return func() {}
-	}
-	conn, ok := connections[selected].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections.%s is missing; WithScratchDB needs a connection block", selected)
-		return func() {}
-	}
-	driver, _ := conn["driver"].(string)
-	if driver != migration.DriverPostgres && driver != migration.DriverMySQL {
-		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql", selected, driver)
-		return func() {}
-	}
-
-	// Only the database name changes. Host, user, password, port and every
-	// option are already the application's own, because that is where the
-	// scratch database was created — so there is nothing to copy across and
-	// nothing that can disagree. The old version rewrote four of those from
-	// an environment DSN and left options alone, which is how a managed URL's
-	// sslmode=require reached a local server.
-	settings := map[string]any{"database": name}
-	// A MySQL block may name its server with a url instead; that url is
-	// pointed at the scratch database too, or the connector would open the
-	// configured one and the test would write to it.
-	if raw, _ := conn["url"].(string); raw != "" && driver == migration.DriverMySQL {
-		rewritten, err := mysqlURL(raw, name)
-		if err != nil {
-			t.Fatalf("apptest: sql.connections.%s url: %v", selected, err)
-			return func() {}
-		}
-		settings["url"] = rewritten
-	}
-
-	previous := make(map[string]any, len(settings))
-	for key := range settings {
-		previous[key] = conn[key]
-	}
-	previousDefault, _ := cfg["sql"].(config.M)["default"]
-
-	for key, value := range settings {
-		conn[key] = value
-	}
-	block["default"] = selected
-
-	return func() {
-		for key, value := range previous {
-			conn[key] = value
-		}
-		block["default"] = previousDefault
-	}
-}
-
-// scratchDriver is the driver of the connection the application uses, which
-// decides how the scratch database is created, migrated and dropped.
-func scratchDriver(t testingT, cfg config.M) string {
-	t.Helper()
-	block, _ := cfg["sql"].(config.M)
-	selected, _ := block["default"].(string)
-	connections, _ := block["connections"].(config.M)
-	conn, _ := connections[selected].(config.M)
-	driver, _ := conn["driver"].(string)
-	switch driver {
-	case migration.DriverPostgres, migration.DriverMySQL:
-		return driver
-	}
-	if block == nil {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
-		return ""
-	}
-	t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql", selected, driver)
-	return ""
 }
 
 // scratchDSN points an administrative DSN at the scratch database, in the
@@ -500,178 +404,6 @@ func sprintf(format string, args ...any) string { return fmt.Sprintf(format, arg
 type testingT interface {
 	Helper()
 	Fatalf(format string, args ...any)
-}
-
-// adminDSNFromConfig builds a DSN for the server the application is
-// configured to use.
-//
-// "Administrative" only in the sense that it must be able to CREATE DATABASE;
-// it is the application's own connection, pointed at the database its config
-// names. The scratch databases are created beside that one.
-//
-// This replaces an environment variable, and the reason is that the
-// application already knows the answer. Asking twice invites the two answers
-// to differ, which is exactly what happened before: the variable carried
-// host, user, password and port, the config carried options, and a managed
-// URL's sslmode=require reached a server that had no TLS.
-func adminDSNFromConfig(t testingT, cfg config.M) string {
-	t.Helper()
-
-	// Resolved once per process, and that is load-bearing rather than a
-	// cache. pointConfigAt writes the scratch database's name into this same
-	// configuration, so the second test in a package would otherwise derive
-	// its administrative connection from the first test's scratch database —
-	// which was dropped when that test ended. The symptom is every test after
-	// the first failing with `database "apptest_…" does not exist`.
-	//
-	// The server does not change within a process; only the database name
-	// does. So the first resolution is the pristine one and the right one.
-	//
-	// Once per driver, not once per process: a package that tests against
-	// both Postgres and MySQL would otherwise open the first engine's DSN with
-	// the second engine's driver.
-	driver := configuredDriverName(cfg)
-	adminDSNs.Lock()
-	defer adminDSNs.Unlock()
-	dsn, resolved := adminDSNs.byDriver[driver]
-	if !resolved {
-		dsn = buildAdminDSN(t, cfg)
-		if adminDSNs.byDriver == nil {
-			adminDSNs.byDriver = map[string]string{}
-		}
-		adminDSNs.byDriver[driver] = dsn
-	}
-	if dsn == "" {
-		// The first resolution failed and called Fatalf, which stops that
-		// test. A later one gets the same answer rather than a confusing
-		// empty DSN.
-		t.Fatalf("apptest: the database server could not be resolved from the configuration")
-	}
-	return dsn
-}
-
-var adminDSNs struct {
-	sync.Mutex
-	byDriver map[string]string
-}
-
-// resetAdminDSNs forgets every resolved server, for tests of the resolution.
-func resetAdminDSNs() {
-	adminDSNs.Lock()
-	adminDSNs.byDriver = nil
-	adminDSNs.Unlock()
-}
-
-// configuredDriverName reads the selected connection's driver without
-// judging it; buildAdminDSN reports an unsupported one.
-func configuredDriverName(cfg config.M) string {
-	block, _ := cfg["sql"].(config.M)
-	selected, _ := block["default"].(string)
-	connections, _ := block["connections"].(config.M)
-	conn, _ := connections[selected].(config.M)
-	driver, _ := conn["driver"].(string)
-	return driver
-}
-
-func buildAdminDSN(t testingT, cfg config.M) string {
-	t.Helper()
-
-	block, ok := cfg["sql"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: WithScratchDB needs the application's sql config; pass WithConfig(configs.All())")
-		return ""
-	}
-	selected, _ := block["default"].(string)
-	if selected == "" {
-		t.Fatalf("apptest: sql.default is not set, so there is no server to create a scratch database on")
-		return ""
-	}
-	connections, ok := block["connections"].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections is missing from the configuration")
-		return ""
-	}
-	conn, ok := connections[selected].(config.M)
-	if !ok {
-		t.Fatalf("apptest: sql.connections.%s is missing", selected)
-		return ""
-	}
-	switch driver, _ := conn["driver"].(string); driver {
-	case migration.DriverPostgres:
-	case migration.DriverMySQL:
-		return mysqlAdminDSN(t, selected, conn)
-	default:
-		t.Fatalf("apptest: sql.connections.%s has driver %q; scratch databases are implemented for postgres and mysql",
-			selected, driver)
-		return ""
-	}
-
-	host, _ := conn["host"].(string)
-	database, _ := conn["database"].(string)
-	if host == "" || database == "" {
-		// Named explicitly rather than left to fail at connect time, because
-		// "dial tcp :5432" tells somebody nothing about which file is wrong.
-		t.Fatalf("apptest: sql.connections.%s needs host and database; under a test binary these come from %s",
-			selected, config.DotEnvTestFile)
-		return ""
-	}
-
-	parts := []string{"host=" + host, "dbname=" + database}
-	if user, _ := conn["user"].(string); user != "" {
-		parts = append(parts, "user="+user)
-	}
-	if password, _ := conn["password"].(string); password != "" {
-		parts = append(parts, "password="+password)
-	}
-	switch port := conn["port"].(type) {
-	case int:
-		if port > 0 {
-			parts = append(parts, "port="+strconv.Itoa(port))
-		}
-	case string:
-		if port != "" {
-			parts = append(parts, "port="+port)
-		}
-	}
-	// Options last, so a connection block that sets sslmode keeps it. This is
-	// the field the environment variable never carried.
-	if options, _ := conn["options"].(config.M); options != nil {
-		for key, value := range options {
-			if text, ok := value.(string); ok && text != "" {
-				parts = append(parts, key+"="+text)
-			}
-		}
-	}
-	if params, _ := conn["params"].(string); params != "" {
-		for _, pair := range strings.Split(params, "&") {
-			if pair != "" {
-				parts = append(parts, strings.ReplaceAll(pair, "=", "="))
-			}
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-// appRole reads the role the application connects as.
-//
-// Both spellings are accepted because the configuration tree uses "username"
-// and the DSN builder above reads "user"; a project that sets only one of
-// them would otherwise work for connecting and fail here.
-func appRole(t testingT, cfg config.M) string {
-	t.Helper()
-
-	block, _ := cfg["sql"].(config.M)
-	connections, _ := block["connections"].(config.M)
-	selected, _ := block["default"].(string)
-	conn, _ := connections[selected].(config.M)
-
-	for _, key := range []string{"username", "user"} {
-		if role, _ := conn[key].(string); role != "" {
-			return role
-		}
-	}
-	t.Fatalf("apptest: sql.connections.%s names no role, so there is nobody to hand the scratch database to", selected)
-	return ""
 }
 
 // handOver gives the application's role ownership of the scratch database.

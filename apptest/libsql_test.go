@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/config"
+	"lemmego.org/db"
 	"lemmego.org/migration"
 
 	// In a test file, never in libsql.go, for the reason sqlite.go records at
@@ -18,18 +18,11 @@ import (
 
 const testLibSQLURL = "http://127.0.0.1:8080"
 
-func libsqlConfig() config.M {
-	return config.M{
-		"app": config.M{"name": "apptest", "env": "test", "port": 0},
-		"sql": config.M{
-			"default": "libsql",
-			"connections": config.M{
-				"libsql": config.M{
-					"driver": "libsql",
-					"url":    testLibSQLURL,
-				},
-			},
-		},
+func libsqlEnv() map[string]string {
+	return map[string]string{
+		"DB_CONNECTION": "libsql",
+		"DB_DRIVER":     "libsql",
+		"DB_URL":        testLibSQLURL,
 	}
 }
 
@@ -81,14 +74,14 @@ func TestWithScratchLibSQLMigratesAndEmpties(t *testing.T) {
 	db := openTestLibSQL(t)
 
 	// A row left behind by a previous test, which the harness must remove.
-	New(t, WithConfig(libsqlConfig()), WithScratchLibSQL())
+	New(t, WithEnv(libsqlEnv()), WithScratchLibSQL())
 	if _, err := db.Exec(`INSERT INTO apptest_libsql_probe (note) VALUES ('left behind')`); err != nil {
 		t.Fatal(err)
 	}
 
 	// A second application in the same package: the schema is still there and
 	// the row is gone.
-	New(t, WithConfig(libsqlConfig()), WithScratchLibSQL())
+	New(t, WithEnv(libsqlEnv()), WithScratchLibSQL())
 
 	var tables int
 	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master
@@ -114,7 +107,7 @@ func TestEmptyingLeavesSchemaMigrationsAlone(t *testing.T) {
 	skipWithoutLibSQL(t)
 	onlyThisMigration(t, libsqlProbeMigration())
 
-	New(t, WithConfig(libsqlConfig()), WithScratchLibSQL())
+	New(t, WithEnv(libsqlEnv()), WithScratchLibSQL())
 
 	db := openTestLibSQL(t)
 	var applied int
@@ -131,28 +124,16 @@ func TestEmptyingLeavesSchemaMigrationsAlone(t *testing.T) {
 func TestLibSQLRefusesUnusableConfigurations(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		cfg  config.M
+		cfg  *db.Config
 		want string
 	}{
-		{"no sql block", config.M{}, "needs the application's sql config"},
-		{
-			"a sqlite connection",
-			config.M{"sql": config.M{"default": "sqlite", "connections": config.M{
-				"sqlite": config.M{"driver": "sqlite", "database": "x.db"},
-			}}},
-			`has driver "sqlite"`,
-		},
-		{
-			"libsql with no url",
-			config.M{"sql": config.M{"default": "libsql", "connections": config.M{
-				"libsql": config.M{"driver": "libsql"},
-			}}},
-			"needs a url",
-		},
+		{"default names a missing connection", &db.Config{Default: "x", Connections: map[string]db.ConnectionConfig{}}, "names no configured connection"},
+		{"a sqlite connection", &db.Config{Default: "sqlite", Connections: map[string]db.ConnectionConfig{"sqlite": {Driver: "sqlite", Database: "x.db"}}}, `has driver "sqlite"`},
+		{"libsql with no url", &db.Config{Default: "libsql", Connections: map[string]db.ConnectionConfig{"libsql": {Driver: "libsql"}}}, "needs a url"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			recorder := &fatalRecorder{}
-			libsqlURLFromConfig(recorder, c.cfg)
+			libsqlURL(recorder, c.cfg)
 			if !containsString(recorder.message, c.want) {
 				t.Errorf("message = %q, want it to contain %q", recorder.message, c.want)
 			}

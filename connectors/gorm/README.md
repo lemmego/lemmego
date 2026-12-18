@@ -59,8 +59,12 @@ Supported drivers: `postgres`, `postgresql`, `mysql`, `sqlite`, `sqlite3`,
 To reach past the connector when you need something GORM-specific:
 
 ```go
-conn := &gormconnector.Provider{UseGPA: true}
-conn.WithGORMConfig(&gorm.Config{PrepareStmt: true}).WithGPAConfig(cfg)
+conn := &gormconnector.Provider{
+    UseGPA: true,
+    // The connection is read from DB_*; a hook changes it in code.
+    Configure: func(cfg *db.Config, c *app.ConfigContext) { /* … */ },
+}
+conn.WithGORMConfig(&gorm.Config{PrepareStmt: true})
 
 return []app.Provider{conn, …}
 ```

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"testing"
 
-	"lemmego.org/config"
 	"lemmego.org/migration"
 )
 
@@ -79,15 +78,14 @@ func TestMainSharesAMigratedMySQLDatabase(t *testing.T) {
 		},
 		Down: func(tx *sql.Tx) error { return nil },
 	})
-	cfg := mysqlConfig()
-	conn := cfg["sql"].(config.M)["connections"].(config.M)["mysql"].(config.M)
-	server := mysqlAdminDSN(t, "mysql", conn)
+	env := mysqlEnv()
+	server := mysqlServer(t)
 	sharing(t, migration.DriverMySQL, server)
 
 	var first string
 	for i := range 3 {
 		t.Run("test", func(t *testing.T) {
-			a := New(t, WithConfig(cfg), WithScratchDB())
+			a := New(t, WithEnv(env), WithScratchDB())
 			name := bootedDatabase(a, "mysql")
 			if i == 0 {
 				first = name
@@ -122,9 +120,6 @@ func TestMainSharesAMigratedMySQLDatabase(t *testing.T) {
 	if migrations != 1 {
 		t.Fatalf("migrated %d times for three tests, want once", migrations)
 	}
-	if got, _ := conn["database"].(string); got != "mysql" {
-		t.Fatalf("config database after the tests = %q, want it restored", got)
-	}
 }
 
 // On Postgres each test gets its own copy of a template migrated once.
@@ -143,14 +138,14 @@ func TestMainCopiesAMigratedPostgresTemplate(t *testing.T) {
 		},
 		Down: func(tx *sql.Tx) error { return nil },
 	})
-	cfg := postgresConfig()
+	env := postgresEnv()
 	server := testAdminDSN(t)
 	sharing(t, migration.DriverPostgres, server)
 
 	seen := map[string]bool{}
 	for i := range 3 {
 		t.Run("test", func(t *testing.T) {
-			name := bootedDatabase(New(t, WithConfig(cfg), WithScratchDB()), "postgres")
+			name := bootedDatabase(New(t, WithEnv(env), WithScratchDB()), "postgres")
 			if seen[name] {
 				t.Fatalf("test %d reused database %s, want a copy of its own", i, name)
 			}

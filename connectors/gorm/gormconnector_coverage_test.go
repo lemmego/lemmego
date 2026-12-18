@@ -109,9 +109,6 @@ func TestGormProviderShutdownWithoutConnection(t *testing.T) {
 
 func TestGormProviderOptionsAndModelGeneration(t *testing.T) {
 	provider := &Provider{}
-	if provider.WithGPAConfig(gpa.Config{Driver: "sqlite"}) != provider {
-		t.Fatal("WithGPAConfig should support chaining")
-	}
 	ormConfig := &gorm.Config{}
 	if provider.WithGORMConfig(ormConfig) != provider || provider.gormConfig != ormConfig {
 		t.Fatal("WithGORMConfig did not retain the config")

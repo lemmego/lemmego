@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/db/dbtest"
 )
@@ -26,17 +25,11 @@ func TestProvideRegistersConnection(t *testing.T) {
 			name = "with GPA"
 		}
 		t.Run(name, func(t *testing.T) {
-			appConfig := config.M{"sql": config.M{
-				"default": "sqlite",
-				"connections": config.M{
-					"sqlite": config.M{
-						"driver":   "sqlite",
-						"database": filepath.Join(t.TempDir(), "seam.sqlite"),
-					},
-				},
-			}}
-
-			a := app.Configure(app.WithConfig(appConfig))
+			a := app.Configure(app.WithEnv(map[string]string{
+				"DB_CONNECTION": "sqlite",
+				"DB_DRIVER":     "sqlite",
+				"DB_DATABASE":   filepath.Join(t.TempDir(), "seam.sqlite"),
+			}))
 			p := &Provider{UseGPA: useGPA}
 			a.WithProviders([]app.Provider{p})
 			if err := a.Boot(); err != nil {

@@ -9,6 +9,8 @@ import (
 
 	_ "github.com/glebarez/go-sqlite"
 	"github.com/spf13/cobra"
+	"lemmego.org/config"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/migration"
 )
 
@@ -288,4 +290,48 @@ func TestMigrationCommandsUseSelectedPath(t *testing.T) {
 	assertTable("cli_tenant_table", false)
 	assertTable("cli_platform_table", false)
 
+}
+
+// The migrator and the application open the same database: GetDSN builds from
+// the connection db.ConfigFromEnv resolves for the connectors, with the same
+// builder — DB_SSLMODE and DB_PARAMS included, which the migrator's own copy
+// used to read differently (DB_SSLMODE not at all).
+func TestGetDSNIsTheApplicationsConnection(t *testing.T) {
+	for key, value := range map[string]string{
+		"DATABASE_URL": "", "DATABASE_URL_UNPOOLED": "", "DB_URL": "",
+		"DB_CONNECTION": "pgsql", "DB_DRIVER": "postgres",
+		"DB_HOST": "db.internal", "DB_PORT": "5433", "DB_DATABASE": "shop",
+		"DB_USERNAME": "ada", "DB_PASSWORD": "",
+		"DB_PARAMS": "connect_timeout=5", "DB_SSLMODE": "require",
+	} {
+		t.Setenv(key, value)
+	}
+
+	got, err := GetDSN(dsnCommand(""), "postgres")
+	if err != nil {
+		t.Fatalf("GetDSN() error = %v", err)
+	}
+	const want = "host=db.internal port=5433 user=ada dbname=shop connect_timeout=5 sslmode=require"
+	if got != want {
+		t.Errorf("GetDSN() = %q, want %q", got, want)
+	}
+
+	cfg := dbconfig.ConfigFromEnv(config.ProcessEnv())
+	app, err := cfg.Connections[cfg.Default].DSN()
+	if err != nil || app != got {
+		t.Errorf("the application's DSN = %q (%v), the migrator's = %q", app, err, got)
+	}
+}
+
+// A component that cannot be read stops the command with the variable named,
+// rather than building a DSN around it.
+func TestGetDSNReportsAnUnreadablePort(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("DATABASE_URL_UNPOOLED", "")
+	t.Setenv("DB_PORT", "54x2")
+
+	_, err := GetDSN(dsnCommand(""), "postgres")
+	if err == nil || !strings.Contains(err.Error(), "DB_PORT") {
+		t.Fatalf("GetDSN() error = %v, want one naming DB_PORT", err)
+	}
 }

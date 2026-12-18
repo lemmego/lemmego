@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/gpa"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/migration"
 	"lemmego.org/orm"
 )
@@ -120,7 +120,7 @@ func TestIntegrationAssociations(t *testing.T) {
 			if dsn == "" {
 				t.Skipf("set %s", b.envVar)
 			}
-			db, err := Connect(gpa.Config{Driver: b.name, ConnectionURL: dsn, MaxOpenConns: 4})
+			db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 4})
 			if err != nil {
 				t.Fatal(err)
 			}

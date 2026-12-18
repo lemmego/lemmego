@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"lemmego.org/app"
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
@@ -71,7 +72,7 @@ func TestDialectMatchesMigrationDriverNames(t *testing.T) {
 }
 
 func TestConnectSQLite(t *testing.T) {
-	db, err := Connect(gpa.Config{Driver: "sqlite3", Database: ":memory:", MaxOpenConns: 1})
+	db, err := Connect(dbconfig.Connection{Driver: "sqlite3", Database: ":memory:", MaxOpenConns: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +87,10 @@ func TestConnectSQLite(t *testing.T) {
 }
 
 func TestConnectRejectsBadDriver(t *testing.T) {
-	if _, err := Connect(gpa.Config{Driver: "oracle", Database: "x"}); err == nil {
+	if _, err := Connect(dbconfig.Connection{Driver: "oracle", Database: "x"}); err == nil {
 		t.Fatal("expected an unsupported driver to be rejected")
 	}
-	if _, err := Connect(gpa.Config{Driver: "postgres"}); err == nil {
+	if _, err := Connect(dbconfig.Connection{Driver: "postgres"}); err == nil {
 		t.Fatal("expected a missing database name to be rejected")
 	}
 }
@@ -100,7 +101,7 @@ func TestConnectRejectsBadDriver(t *testing.T) {
 func TestConnectorMigrationORMAndGPATogether(t *testing.T) {
 	ctx := context.Background()
 
-	db, err := Connect(gpa.Config{Driver: "sqlite", Database: ":memory:", MaxOpenConns: 1})
+	db, err := Connect(dbconfig.Connection{Driver: "sqlite", Database: ":memory:", MaxOpenConns: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,11 +180,10 @@ func TestProviderShutdownIsSafeWhenUnused(t *testing.T) {
 }
 
 func TestProviderRegistersGPAProvider(t *testing.T) {
-	provider := &Provider{
-		UseGPA: true,
-		Config: gpa.Config{Driver: "sqlite", Database: ":memory:", MaxOpenConns: 1},
-	}
-	engine := app.Configure(app.WithProviders([]app.Provider{provider}))
+	provider := &Provider{UseGPA: true}
+	engine := app.Configure(app.WithProviders([]app.Provider{provider}), app.WithEnv(map[string]string{
+		"DB_DRIVER": "sqlite", "DB_DATABASE": ":memory:", "DB_MAX_OPEN_CONNS": "1",
+	}))
 	t.Cleanup(func() { _ = engine.Shutdown(context.Background()) })
 	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
@@ -295,7 +295,7 @@ func TestConnectWithOpensTheNamedDriver(t *testing.T) {
 	}
 	sql.Register(name, wrapped)
 
-	settings := gpa.Config{
+	settings := dbconfig.Connection{
 		Driver:   "sqlite",
 		Database: filepath.Join(t.TempDir(), "app.sqlite"),
 	}
@@ -323,7 +323,7 @@ func TestConnectWithOpensTheNamedDriver(t *testing.T) {
 
 // TestConnectWithAnEmptyNameIsConnect, so the common path is unchanged.
 func TestConnectWithAnEmptyNameIsConnect(t *testing.T) {
-	settings := gpa.Config{
+	settings := dbconfig.Connection{
 		Driver:   "sqlite",
 		Database: filepath.Join(t.TempDir(), "app.sqlite"),
 	}

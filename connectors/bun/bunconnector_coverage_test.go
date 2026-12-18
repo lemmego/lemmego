@@ -85,10 +85,6 @@ func TestBunOpenMySQLAndNilProviderShutdown(t *testing.T) {
 }
 
 func TestBunProviderOptionsAndModelGeneration(t *testing.T) {
-	provider := &Provider{}
-	if provider.WithGPAConfig(gpa.Config{Driver: "sqlite"}) != provider {
-		t.Fatal("WithGPAConfig should support chaining")
-	}
 	root := t.TempDir()
 	oldDir, err := os.Getwd()
 	if err != nil {
