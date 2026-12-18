@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -15,13 +15,16 @@ import (
 	"lemmego.org/observe/provider"
 )
 
-// booted runs the provider against a bare engine and returns the recorder it
-// installed.
-func booted(t *testing.T, p *provider.Provider) *observe.Recorder {
+// booted runs the provider against a bare engine with recording on and env
+// over the process environment, and returns the recorder it installed.
+func booted(t *testing.T, p *provider.Provider, env map[string]string) *observe.Recorder {
 	t.Helper()
-	t.Setenv("OBSERVE_ENABLED", "true")
+	values := map[string]string{"OBSERVE_ENABLED": "true", "OBSERVE_SAMPLE": "", "OBSERVE_EXPORT_URL": "", observe.EnvProfile: ""}
+	for key, value := range env {
+		values[key] = value
+	}
 
-	engine := app.Configure()
+	engine := app.Configure(app.WithEnv(values))
 	engine.WithProviders([]app.Provider{p})
 	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
@@ -42,8 +45,7 @@ func booted(t *testing.T, p *provider.Provider) *observe.Recorder {
 // One variable rather than five that have to be remembered together, which
 // is only true if the one variable actually arrives.
 func TestTheProductionProfileReachesTheRecorder(t *testing.T) {
-	t.Setenv(observe.EnvProfile, "production")
-	recorder := booted(t, &provider.Provider{})
+	recorder := booted(t, &provider.Provider{}, map[string]string{observe.EnvProfile: "production"})
 
 	if recorder.RecordsArgs() {
 		t.Error("bound parameters are still recorded under the production profile")
@@ -54,8 +56,7 @@ func TestTheProductionProfileReachesTheRecorder(t *testing.T) {
 }
 
 func TestDevelopmentKeepsEverything(t *testing.T) {
-	t.Setenv(observe.EnvProfile, "development")
-	recorder := booted(t, &provider.Provider{})
+	recorder := booted(t, &provider.Provider{}, map[string]string{observe.EnvProfile: "development"})
 
 	if !recorder.RecordsArgs() {
 		t.Error("bound parameters are dropped in development, where the whole " +
@@ -76,9 +77,7 @@ func TestDevelopmentKeepsEverything(t *testing.T) {
 // number read back out, because a rate that was configured and not wired is
 // exactly the failure worth catching.
 func TestTheProductionProfileSamplesWithoutBeingAsked(t *testing.T) {
-	t.Setenv(observe.EnvProfile, "production")
-	os.Unsetenv("OBSERVE_SAMPLE")
-	recorder := booted(t, &provider.Provider{})
+	recorder := booted(t, &provider.Provider{}, map[string]string{observe.EnvProfile: "production"})
 
 	kept := 0
 	const requests = 2000
@@ -96,9 +95,7 @@ func TestTheProductionProfileSamplesWithoutBeingAsked(t *testing.T) {
 
 // And an explicit variable wins, including one asking for everything back.
 func TestObserveSampleOverridesTheProfile(t *testing.T) {
-	t.Setenv(observe.EnvProfile, "production")
-	t.Setenv("OBSERVE_SAMPLE", "1")
-	recorder := booted(t, &provider.Provider{})
+	recorder := booted(t, &provider.Provider{}, map[string]string{observe.EnvProfile: "production", "OBSERVE_SAMPLE": "1"})
 
 	for range 200 {
 		if !recorder.ShouldSampleRequest(observe.NewID()) {
@@ -110,12 +107,9 @@ func TestObserveSampleOverridesTheProfile(t *testing.T) {
 // An explicit Sampler field beats both, because a field set in code is a
 // decision somebody wrote down.
 func TestAnExplicitSamplerBeatsTheEnvironment(t *testing.T) {
-	t.Setenv(observe.EnvProfile, "production")
-	t.Setenv("OBSERVE_SAMPLE", "0")
-
 	recorder := booted(t, &provider.Provider{
 		Sampler: func(string) bool { return true },
-	})
+	}, map[string]string{observe.EnvProfile: "production", "OBSERVE_SAMPLE": "0"})
 	if !recorder.ShouldSampleRequest(observe.NewID()) {
 		t.Error("the explicit Sampler was overridden by the environment")
 	}
@@ -144,12 +138,10 @@ func TestAConfiguredExporterIsWiredAndClosed(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	t.Setenv("OBSERVE_EXPORT_URL", server.URL)
-	t.Setenv("OBSERVE_EXPORT_TOKEN", "a-token")
-	t.Setenv("OBSERVE_ENABLED", "true")
-
 	p := &provider.Provider{}
-	engine := app.Configure()
+	engine := app.Configure(app.WithEnv(map[string]string{
+		"OBSERVE_EXPORT_URL": server.URL, "OBSERVE_EXPORT_TOKEN": "a-token", "OBSERVE_ENABLED": "true",
+	}))
 	engine.WithProviders([]app.Provider{p})
 	if err := engine.Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
@@ -180,16 +172,22 @@ func TestAConfiguredExporterIsWiredAndClosed(t *testing.T) {
 	}
 }
 
-// A configured endpoint that will not build is a boot error. An application
-// that starts, looks healthy and ships nothing is the worse outcome.
+// A configured endpoint that cannot be used is a boot problem. An
+// application that starts, looks healthy and ships nothing is the worse
+// outcome.
 func TestABrokenExportEndpointRefusesToBoot(t *testing.T) {
-	t.Setenv("OBSERVE_ENABLED", "true")
-	t.Setenv("OBSERVE_EXPORT_URL", "   ")
+	p := &provider.Provider{}
+	err := app.Configure(app.WithEnv(map[string]string{"OBSERVE_ENABLED": "true", "OBSERVE_EXPORT_URL": "collector.internal"}),
+		app.WithProviders([]app.Provider{p})).Boot()
+	if err == nil || !strings.Contains(err.Error(), "OBSERVE_EXPORT_URL") {
+		t.Fatalf("Boot() = %v, want an OBSERVE_EXPORT_URL problem", err)
+	}
 
 	// Whitespace trims to empty, which means "not configured" rather than
 	// "configured wrongly" — so this one boots with no sink.
-	p := &provider.Provider{}
-	if err := app.Configure(app.WithProviders([]app.Provider{p})).Boot(); err != nil {
+	p = &provider.Provider{}
+	if err := app.Configure(app.WithEnv(map[string]string{"OBSERVE_ENABLED": "true", "OBSERVE_EXPORT_URL": "   "}),
+		app.WithProviders([]app.Provider{p})).Boot(); err != nil {
 		t.Fatalf("providing: %v", err)
 	}
 	t.Cleanup(func() { observe.SetDefault(nil); _ = p.Shutdown(context.Background()) })
@@ -202,10 +200,8 @@ func TestABrokenExportEndpointRefusesToBoot(t *testing.T) {
 // An explicit Sinks field beats the environment, because a field set in code
 // is a decision somebody wrote down.
 func TestAnExplicitSinkBeatsTheEnvironment(t *testing.T) {
-	t.Setenv("OBSERVE_EXPORT_URL", "http://127.0.0.1:1/never")
-
 	mine := &countingSink{}
-	recorder := booted(t, &provider.Provider{Sinks: []observe.Sink{mine}})
+	recorder := booted(t, &provider.Provider{Sinks: []observe.Sink{mine}}, map[string]string{"OBSERVE_EXPORT_URL": "http://127.0.0.1:1/never"})
 
 	if recorder.Sinks() != 1 {
 		t.Fatalf("Sinks() = %d", recorder.Sinks())

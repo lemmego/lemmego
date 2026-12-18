@@ -96,7 +96,7 @@ func TestObservePruneRemovesEntriesOlderThanTheWindow(t *testing.T) {
 	}
 
 	// Without the flag the configured retention applies, which keeps both.
-	p.Retention = time.Hour
+	p.cfg = &Config{Retention: time.Hour}
 	if out, err = runCommand(t, p.pruneCommand(nil)); err != nil || !strings.Contains(out, "removed 0 entries") {
 		t.Fatalf("prune with the default window = %q, %v", out, err)
 	}

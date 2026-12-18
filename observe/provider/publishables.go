@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 
 	"lemmego.org/app"
-	"lemmego.org/utils"
 )
 
 // Publish tags, namespaced by the module.
@@ -44,28 +43,31 @@ const SourceMigrationVersion = "20261103000000"
 // Creating the table silently at startup would put a table in somebody's
 // database that nothing in their project mentions.
 //
-// Paths come from the project's configured directories rather than the
-// conventional ones, so a project that moved its migrations gets the file
+// The directory is the application's MIGRATION_PATH rather than the
+// conventional one, so a project that moved its migrations gets the file
 // where it asked for it.
 func (p *Provider) AddPublishables() []*app.Publishable {
 	p.mu.RLock()
-	cfg := p.appConfig
+	dir := p.migrationPath
 	p.mu.RUnlock()
+	if dir == "" {
+		dir = "./internal/migrations"
+	}
 	return []*app.Publishable{
 		{
-			FilePath: filepath.Join(utils.MigrationPath(cfg),
+			FilePath: filepath.Join(dir,
 				MigrationVersion+"_create_observe_entries_table.go"),
 			Content: []byte(MigrationStub),
 			Tag:     TagMigrations,
 		},
 		{
-			FilePath: filepath.Join(utils.MigrationPath(cfg),
+			FilePath: filepath.Join(dir,
 				TagsMigrationVersion+"_add_tags_to_observe_entries.go"),
 			Content: []byte(TagsMigrationStub),
 			Tag:     TagMigrations,
 		},
 		{
-			FilePath: filepath.Join(utils.MigrationPath(cfg),
+			FilePath: filepath.Join(dir,
 				SourceMigrationVersion+"_add_source_to_observe_entries.go"),
 			Content: []byte(SourceMigrationStub),
 			Tag:     TagMigrations,
