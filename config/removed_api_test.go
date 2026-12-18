@@ -72,22 +72,31 @@ func TestNothingInTheModuleUsesTheRemovedGlobalConfiguration(t *testing.T) {
 	}
 }
 
-// removedConfigAPI matches the string-keyed configuration v0.4.0 replaced with
-// typed configurations: config.Configuration, config.M, config.New,
-// config.NewContext, config.FromContext and config.MustEnv; app.WithConfig and
-// apptest.WithConfig, which took a config.M; the scaffold's configs.All; and
-// AppConfig, which is Config now.
+// removedConfigAPI matches the API v0.4.0 removed or changed:
+//
+//   - the string-keyed configuration it replaced with typed configurations:
+//     config.Configuration, config.M, config.New, config.NewContext,
+//     config.FromContext and config.MustEnv; app.WithConfig and
+//     apptest.WithConfig, which took a config.M; the scaffold's configs.All;
+//     and AppConfig, which is Config now;
+//   - apptest.WithWorkingDir and apptest.WithoutChdir, which are
+//     WithProjectRoot and the default now;
+//   - cache.Tags and cache.NewLock called with a name first, which take the
+//     context first now;
+//   - BodyLimiter's MaxBodyBytes() without the request's context.
 var removedConfigAPI = regexp.MustCompile(
-	`(^|[^.\w])(config\.(Configuration|M|New|NewContext|FromContext|MustEnv)\b|(app|apptest)\.WithConfig\(|configs\.All\(\))|\.AppConfig\(\)`)
+	`(^|[^.\w])(config\.(Configuration|M|New|NewContext|FromContext|MustEnv)\b|(app|apptest)\.WithConfig\(|configs\.All\(\)|apptest\.(WithWorkingDir|WithoutChdir)\(|cache\.(Tags|NewLock)\(")|\.AppConfig\(\)|MaxBodyBytes\(\) int64`)
 
 // The compiler guards the module's own packages against the removed
 // configuration API, but not what it does not compile: the scaffold's Go
 // files and templates under cli/_scaffold, which a project is generated
-// from, and code kept in strings and comments, which a person copies into
-// one. Those are checked by text.
+// from; code kept in strings and comments; and the documentation — the
+// README files, the agent skills and the mcp corpus, which is the docs
+// site's snapshot. Each is something a person or an agent copies into a
+// project, where the old call would fail to build, so they are checked by
+// text.
 //
-// Documentation is not checked here: the README files, skills and the mcp
-// corpus describe the removed API until they are rewritten for v0.4.0.
+// The upgrade notes show the removed API on purpose, as the "before".
 func TestNothingInTheModuleUsesTheRemovedConfigurationAPI(t *testing.T) {
 	root, err := filepath.Abs("..")
 	if err != nil {
@@ -107,7 +116,7 @@ func TestNothingInTheModuleUsesTheRemovedConfigurationAPI(t *testing.T) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
-		if rel == self || !scannedAsCode(rel) {
+		if rel == self || removedAPIHistory[rel] || !scannedForRemovedAPI(rel) {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -127,11 +136,18 @@ func TestNothingInTheModuleUsesTheRemovedConfigurationAPI(t *testing.T) {
 	}
 }
 
-// scannedAsCode reports whether the file at rel is Go source: the module's
-// own, or the scaffold's Go files and templates a project is generated from.
-func scannedAsCode(rel string) bool {
+// removedAPIHistory is documentation that names the removed API as history:
+// the upgrade notes, which show each removed call as the "before".
+var removedAPIHistory = map[string]bool{
+	filepath.Join("mcp", "corpus", "docs", "appendix", "upgrading.md"): true,
+}
+
+// scannedForRemovedAPI reports whether the file at rel is checked: Go source,
+// the module's own or the scaffold's Go files and templates a project is
+// generated from, and documentation.
+func scannedForRemovedAPI(rel string) bool {
 	switch filepath.Ext(rel) {
-	case ".go":
+	case ".go", ".md":
 		return true
 	case ".tpl":
 		return strings.HasPrefix(rel, filepath.Join("cli", "_scaffold")+string(filepath.Separator))
