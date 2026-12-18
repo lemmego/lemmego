@@ -1,5 +1,39 @@
 package oauth2
 
+import (
+	"context"
+	"time"
+)
+
+// PruneDynamicClients satisfies ClientPruner.
+func (m *MemoryStore) PruneDynamicClients(_ context.Context, createdBefore time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	used := map[string]bool{}
+	for _, code := range m.authCodes {
+		used[code.ClientID] = true
+	}
+	for _, token := range m.access {
+		used[token.ClientID] = true
+	}
+	for _, token := range m.refresh {
+		used[token.ClientID] = true
+	}
+	for _, device := range m.devices {
+		used[device.ClientID] = true
+	}
+
+	var removed int64
+	for id, client := range m.clients {
+		if client.Dynamic && client.CreatedAt.Before(createdBefore) && !used[id] {
+			delete(m.clients, id)
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 // CreateRefreshToken satisfies RefreshWriter.
 func (m *MemoryStore) CreateRefreshToken(_ Context, token *RefreshToken) error {
 	m.mu.Lock()

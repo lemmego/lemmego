@@ -301,14 +301,16 @@ func (p *Provider) purgeCommand(a app.App) *cobra.Command {
 				return nil
 			}
 
-			result, err := server.store.Prune(cmd.Context(), before)
+			result, err := server.Prune(cmd.Context(), before)
 			if err != nil {
 				return err
 			}
 			cmd.Printf("Deleted rows that expired before %s:\n", before.Format(time.RFC3339))
 			cmd.Printf("  authorization codes %d\n  access tokens       %d\n"+
-				"  refresh tokens      %d\n  device codes        %d\n",
-				result.AuthCodes, result.AccessTokens, result.RefreshTokens, result.DeviceCodes)
+				"  refresh tokens      %d\n  device codes        %d\n"+
+				"  unused registered clients %d\n",
+				result.AuthCodes, result.AccessTokens, result.RefreshTokens, result.DeviceCodes,
+				result.DynamicClients)
 			return nil
 		},
 	}
@@ -332,7 +334,7 @@ func (p *Provider) routesCommand(a app.App) *cobra.Command {
 			}
 			prefix := server.cfg.RoutePrefix
 
-			for _, row := range [][2]string{
+			rows := [][2]string{
 				{"GET  " + prefix + "/authorize", "consent screen"},
 				{"POST " + prefix + "/authorize", "the user's decision"},
 				{"POST " + prefix + "/token", "token endpoint"},
@@ -343,7 +345,11 @@ func (p *Provider) routesCommand(a app.App) *cobra.Command {
 				{"POST " + prefix + "/introspect", "RFC 7662 introspection"},
 				{"GET  /.well-known/jwks.json", "public keys"},
 				{"GET  /.well-known/oauth-authorization-server", "RFC 8414 metadata"},
-			} {
+			}
+			if server.cfg.Registration.Enabled {
+				rows = append(rows, [2]string{"POST " + prefix + "/register", "RFC 7591 registration"})
+			}
+			for _, row := range rows {
 				cmd.Printf("  %-46s %s\n", row[0], row[1])
 			}
 			cmd.Printf("\nIssuer: %s\n", server.cfg.Issuer)

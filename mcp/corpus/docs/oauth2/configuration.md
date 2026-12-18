@@ -169,6 +169,23 @@ is a public client using PKCE, not one authenticating with a cookie.
 `/oauth/introspect` gets no CORS at all, because RFC 7662 restricts it to
 confidential clients and a browser is not one.
 
+## Dynamic client registration
+
+Off by default. Set in Go, on `Config.Registration`, or under a
+`registration` key in the published configuration:
+
+| Key | Default | |
+|---|---|---|
+| `registration.enabled` | `false` | Mounts `{route_prefix}/register` and advertises it. |
+| `registration.limit` | `20` | Registrations per client IP in each window. |
+| `registration.window` | `1h` | |
+| `registration.max_redirect_uris` | `5` | |
+| `registration.unused_client_ttl` | `24h` | How long a registered client that was never used survives a purge. |
+| `registration.allow_confidential` | `false` | Lets a registrant ask for a client secret. |
+
+[Clients](/docs/oauth2/clients#dynamic-registration) explains what the
+endpoint accepts and why.
+
 ## Housekeeping
 
 | Key | Variable | Default |

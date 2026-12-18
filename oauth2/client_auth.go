@@ -99,7 +99,7 @@ func (s *Server) AuthenticateClient(ctx Context, header string, body url.Values)
 	// client" and "wrong secret" take the same path and the same time.
 	authenticated := checkSecret(client, credentials.Secret)
 
-	if client == nil || client.Revoked {
+	if client == nil || client.Revoked || !s.servesIssuer(ctx, client) {
 		return nil, errInvalidClient
 	}
 	if client.Confidential {

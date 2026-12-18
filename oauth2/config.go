@@ -69,10 +69,46 @@ type Config struct {
 	// DeviceInterval is the minimum gap between device polls, in seconds.
 	DeviceInterval int
 
+	// Registration configures RFC 7591 dynamic client registration, which
+	// is off unless enabled.
+	Registration RegistrationConfig
+
 	// audienceFromIssuer records that validate copied Audience from Issuer
 	// rather than it being configured, so the default audience can follow a
 	// per-request issuer instead of naming the configured one.
 	audienceFromIssuer bool
+}
+
+// RegistrationConfig configures the RFC 7591 registration endpoint.
+//
+// The endpoint is unauthenticated by design — it is how a client the
+// application has never heard of, such as an AI assistant connecting to an
+// MCP server, gets a client id at all. So what it accepts is narrow: public
+// clients by default, the authorization code and refresh grants only, scopes
+// from the configured set, and nothing that is shown to a user as a link or
+// an image.
+type RegistrationConfig struct {
+	// Enabled mounts {route_prefix}/register and advertises it as the
+	// registration_endpoint.
+	Enabled bool
+
+	// Limit registrations per client IP in each Window. Zero means 20 an
+	// hour; the endpoint is public, so it is never unlimited by default.
+	Limit  int
+	Window time.Duration
+
+	// MaxRedirectURIs caps how many redirect URIs one client may register.
+	// Zero means 5.
+	MaxRedirectURIs int
+
+	// UnusedClientTTL is how long a registered client that has never been
+	// used survives Prune. Zero means 24 hours.
+	UnusedClientTTL time.Duration
+
+	// AllowConfidential lets a registrant ask for a client secret. Off, only
+	// public clients ("none") are registered, which is what a native or
+	// browser-based client is anyway.
+	AllowConfidential bool
 }
 
 // DefaultConfig is what an application gets before it configures anything.
@@ -202,6 +238,19 @@ func (cfg *Config) apply(section config.M) error {
 		return fmt.Errorf("oauth: reuse_grace_period: %w", err)
 	}
 
+	if registration, ok := section["registration"].(config.M); ok {
+		applyBool(registration, "enabled", &cfg.Registration.Enabled)
+		applyInt(registration, "limit", &cfg.Registration.Limit)
+		applyInt(registration, "max_redirect_uris", &cfg.Registration.MaxRedirectURIs)
+		applyBool(registration, "allow_confidential", &cfg.Registration.AllowConfidential)
+		if err := applyDuration(registration, "window", &cfg.Registration.Window); err != nil {
+			return fmt.Errorf("oauth: registration.window: %w", err)
+		}
+		if err := applyDuration(registration, "unused_client_ttl", &cfg.Registration.UnusedClientTTL); err != nil {
+			return fmt.Errorf("oauth: registration.unused_client_ttl: %w", err)
+		}
+	}
+
 	if raw, ok := section["revocation"].(string); ok && raw != "" {
 		mode := RevocationMode(strings.ToLower(strings.TrimSpace(raw)))
 		switch mode {
@@ -296,6 +345,18 @@ func (cfg *Config) validate() error {
 	}
 	if cfg.AuthCodeTTL <= 0 {
 		return fmt.Errorf("oauth: ttl.auth_code must be positive")
+	}
+	if cfg.Registration.Limit == 0 {
+		cfg.Registration.Limit = 20
+	}
+	if cfg.Registration.Window <= 0 {
+		cfg.Registration.Window = time.Hour
+	}
+	if cfg.Registration.MaxRedirectURIs <= 0 {
+		cfg.Registration.MaxRedirectURIs = 5
+	}
+	if cfg.Registration.UnusedClientTTL <= 0 {
+		cfg.Registration.UnusedClientTTL = 24 * time.Hour
 	}
 	if cfg.Audience == "" {
 		cfg.Audience = cfg.Issuer

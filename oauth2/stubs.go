@@ -152,6 +152,8 @@ func mig_20260101000000_create_oauth2_tables_up(tx *sql.Tx) error {
 		t.Text("scopes").Nullable()
 		t.Boolean("confidential").Default(true)
 		t.Boolean("first_party").Default(false)
+		t.Boolean("dynamic").Default(false)
+		t.String("issuer", 255).Nullable()
 		t.Boolean("revoked").Default(false)
 		t.DateTime("created_at", 6).Default(migration.CurrentTimestamp)
 		t.DateTime("updated_at", 6).Default(migration.CurrentTimestamp)

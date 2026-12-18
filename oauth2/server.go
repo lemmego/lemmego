@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"lemmego.org/app"
@@ -37,6 +38,10 @@ type Server struct {
 	// resourceResolver turns an RFC 8707 resource into an audience; nil
 	// uses DefaultResource.
 	resourceResolver ResourceResolver
+
+	// clientIP identifies a caller for the registration rate limit; nil
+	// uses the connection's address.
+	clientIP func(*http.Request) string
 }
 
 // ServerOption configures a Server.

@@ -40,6 +40,10 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 	if err != nil {
 		return nil, errorf(ErrCodeServerError, "could not read the client").WithCause(err)
 	}
+	if !s.servesIssuer(ctx, client) {
+		// Registered under another issuer: on this one it does not exist.
+		return nil, errorf(ErrCodeInvalidClient, "unknown client")
+	}
 	if client.Revoked {
 		return nil, errorf(ErrCodeInvalidClient, "this client has been revoked")
 	}

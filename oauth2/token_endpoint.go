@@ -174,6 +174,7 @@ type Metadata struct {
 	DeviceAuthorizationEndpoint       string   `json:"device_authorization_endpoint,omitempty"`
 	RevocationEndpoint                string   `json:"revocation_endpoint"`
 	IntrospectionEndpoint             string   `json:"introspection_endpoint"`
+	RegistrationEndpoint              string   `json:"registration_endpoint,omitempty"`
 	ScopesSupported                   []string `json:"scopes_supported,omitempty"`
 	ResponseTypesSupported            []string `json:"response_types_supported"`
 	GrantTypesSupported               []string `json:"grant_types_supported"`
@@ -201,7 +202,7 @@ func (s *Server) MetadataFor(ctx Context) *Metadata {
 	}
 	sortStrings(scopes)
 
-	return &Metadata{
+	document := &Metadata{
 		Issuer:                      strings.TrimRight(s.issuer(ctx), "/"),
 		AuthorizationEndpoint:       s.endpointURL(ctx, "/authorize"),
 		TokenEndpoint:               s.endpointURL(ctx, "/token"),
@@ -220,4 +221,8 @@ func (s *Server) MetadataFor(ctx Context) *Metadata {
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "client_secret_post", "none"},
 		CodeChallengeMethodsSupported:     []string{ChallengeMethodS256},
 	}
+	if s.cfg.Registration.Enabled {
+		document.RegistrationEndpoint = s.endpointURL(ctx, "/register")
+	}
+	return document
 }

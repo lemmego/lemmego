@@ -15,6 +15,8 @@ type queries struct {
 	updateClient  string
 	revokeClient  string
 
+	pruneDynamicClients string
+
 	insertAuthCode  string
 	authCodeByID    string
 	consumeAuthCode string
@@ -50,7 +52,7 @@ type queries struct {
 }
 
 const (
-	clientColumns   = `id, user_id, name, secret, redirect_uris, grant_types, scopes, confidential, first_party, revoked, created_at, updated_at`
+	clientColumns   = `id, user_id, name, secret, redirect_uris, grant_types, scopes, confidential, first_party, revoked, created_at, updated_at, dynamic, issuer`
 	authCodeColumns = `id, user_id, client_id, scopes, redirect_uri, code_challenge, code_challenge_method, family_id, expires_at, consumed_at, revoked, created_at, resource`
 	accessColumns   = `id, user_id, client_id, name, scopes, family_id, revoked, expires_at, created_at, updated_at, audience`
 	refreshColumns  = `id, access_token_id, client_id, user_id, scopes, family_id, rotated_to, revoked, expires_at, created_at, audience`
@@ -69,11 +71,19 @@ func buildQueries(dialect, prefix string) queries {
 		clientByID:    `SELECT ` + clientColumns + ` FROM ` + clients + ` WHERE id = ?`,
 		clientsByUser: `SELECT ` + clientColumns + ` FROM ` + clients + ` WHERE user_id = ? ORDER BY created_at, id`,
 		insertClient: `INSERT INTO ` + clients + ` (` + clientColumns + `)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		updateClient: `UPDATE ` + clients + ` SET user_id = ?, name = ?, secret = ?,
 			redirect_uris = ?, grant_types = ?, scopes = ?, confidential = ?,
-			first_party = ?, revoked = ?, updated_at = ? WHERE id = ?`,
+			first_party = ?, revoked = ?, updated_at = ?, dynamic = ?, issuer = ? WHERE id = ?`,
 		revokeClient: `UPDATE ` + clients + ` SET revoked = 1, updated_at = ? WHERE id = ?`,
+		// A self-registered client nothing was ever issued to. Every table
+		// that names a client is checked, so a client with a live grant is
+		// never removed from under it.
+		pruneDynamicClients: `DELETE FROM ` + clients + ` WHERE dynamic = 1 AND created_at < ?
+			AND NOT EXISTS (SELECT 1 FROM ` + codes + ` WHERE ` + codes + `.client_id = ` + clients + `.id)
+			AND NOT EXISTS (SELECT 1 FROM ` + access + ` WHERE ` + access + `.client_id = ` + clients + `.id)
+			AND NOT EXISTS (SELECT 1 FROM ` + refresh + ` WHERE ` + refresh + `.client_id = ` + clients + `.id)
+			AND NOT EXISTS (SELECT 1 FROM ` + devices + ` WHERE ` + devices + `.client_id = ` + clients + `.id)`,
 
 		insertAuthCode: `INSERT INTO ` + codes + ` (` + authCodeColumns + `)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -153,6 +163,7 @@ func booleanLiterals(dialect, query string) string {
 	replacer := strings.NewReplacer(
 		"revoked = 0", "revoked = FALSE",
 		"revoked = 1", "revoked = TRUE",
+		"dynamic = 1", "dynamic = TRUE",
 	)
 	return replacer.Replace(query)
 }
@@ -169,6 +180,7 @@ func mapQueries(q queries, fn func(string) string) queries {
 func (q *queries) fields() []*string {
 	return []*string{
 		&q.clientByID, &q.clientsByUser, &q.insertClient, &q.updateClient, &q.revokeClient,
+		&q.pruneDynamicClients,
 		&q.insertAuthCode, &q.authCodeByID, &q.consumeAuthCode,
 		&q.insertAccess, &q.accessByID, &q.accessByUser, &q.revokeAccess,
 		&q.revokeAccessByFamily, &q.revokeAccessByClient, &q.revokeAccessByUserClient,

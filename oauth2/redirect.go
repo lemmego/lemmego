@@ -103,6 +103,12 @@ func ValidateRedirectURI(raw string) error {
 	return nil
 }
 
+// ValidateRedirectURI checks whether a URI may be registered with this
+// server, under its configuration.
+func (s *Server) ValidateRedirectURI(raw string) error {
+	return ValidateRedirectURI(raw)
+}
+
 // isPrivateUseScheme reports whether a scheme is a reverse-domain name, which
 // is what RFC 8252 section 7.1 asks a native application to register. The dot
 // is what distinguishes one from a scheme like https or mailto; a scheme

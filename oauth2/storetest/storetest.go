@@ -47,6 +47,8 @@ func Run(t *testing.T, newStore Factory) {
 		{"MissingRowsReportNotFound", missingRowsReportNotFound},
 		{"IssuingADuplicateIDFails", issuingADuplicateIDFails},
 		{"ResourceAndAudienceRoundTrip", resourceAndAudienceRoundTrip},
+		{"DynamicClientRoundTrip", dynamicClientRoundTrip},
+		{"PruneRemovesOnlyUnusedDynamicClients", pruneRemovesOnlyUnusedDynamicClients},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore) })
 	}
@@ -773,6 +775,103 @@ func resourceAndAudienceRoundTrip(t *testing.T, newStore Factory) {
 	for _, token := range owned {
 		if token.ID == "jti-2" && token.Audience != resource {
 			t.Errorf("AccessTokensForUser lost the audience: %q", token.Audience)
+		}
+	}
+}
+
+// dynamicClientRoundTrip pins the columns that bind a self-registered client
+// to its issuer. A store that dropped issuer would make a client registered
+// on one tenant usable on every other.
+func dynamicClientRoundTrip(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	registered := client("dyn-1")
+	registered.Dynamic = true
+	registered.Issuer = "https://a.example.test"
+	if err := s.CreateClient(ctx(), registered); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Client(ctx(), "dyn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Dynamic || got.Issuer != "https://a.example.test" {
+		t.Errorf("client = %+v, want dynamic and bound to its issuer", got)
+	}
+	owned, err := s.ClientsForUser(ctx(), "owner-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 1 || !owned[0].Dynamic || owned[0].Issuer != "https://a.example.test" {
+		t.Errorf("ClientsForUser = %+v", owned)
+	}
+
+	got.Issuer = "https://b.example.test"
+	got.Dynamic = false
+	if err := s.UpdateClient(ctx(), got); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.Client(ctx(), "dyn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Dynamic || updated.Issuer != "https://b.example.test" {
+		t.Errorf("UpdateClient did not persist dynamic and issuer: %+v", updated)
+	}
+
+	// A client registered by the application belongs to no issuer.
+	mustCreateClient(t, s)
+	static, err := s.Client(ctx(), "client-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if static.Dynamic || static.Issuer != "" {
+		t.Errorf("a static client = %+v", static)
+	}
+}
+
+func pruneRemovesOnlyUnusedDynamicClients(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	pruner, ok := s.(oauth2.ClientPruner)
+	if !ok {
+		t.Skip("this store does not prune dynamic clients")
+	}
+	mustCreateClient(t, s) // static, never pruned
+
+	for _, id := range []string{"dyn-unused", "dyn-code", "dyn-token", "dyn-new"} {
+		c := client(id)
+		c.Dynamic = true
+		if id == "dyn-new" {
+			c.CreatedAt = base.Add(time.Hour)
+		}
+		if err := s.CreateClient(ctx(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := authCode("code-1", "fam-1")
+	code.ClientID = "dyn-code"
+	if err := s.CreateAuthCode(ctx(), code); err != nil {
+		t.Fatal(err)
+	}
+	token := accessToken("jti-1", "fam-2")
+	token.ClientID = "dyn-token"
+	if err := s.CreateAccessToken(ctx(), token); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := pruner.PruneDynamicClients(ctx(), base.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d clients, want 1", removed)
+	}
+	if _, err := s.Client(ctx(), "dyn-unused"); !errors.Is(err, oauth2.ErrNotFound) {
+		t.Errorf("the unused dynamic client survived: %v", err)
+	}
+	for _, id := range []string{"client-1", "dyn-code", "dyn-token", "dyn-new"} {
+		if _, err := s.Client(ctx(), id); err != nil {
+			t.Errorf("%s was pruned: %v", id, err)
 		}
 	}
 }

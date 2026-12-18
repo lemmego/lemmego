@@ -106,12 +106,13 @@ func scanClient(row *sql.Row) (*Client, error) {
 		redirects string
 		grants    string
 		scopes    sql.NullString
+		issuer    sql.NullString
 		createdAt time.Time
 		updatedAt time.Time
 	)
 	err := row.Scan(&c.ID, &userID, &c.Name, &secret, &redirects, &grants, &scopes,
 		&c.Confidential, &c.FirstParty, &c.Revoked,
-		timeValue{into: &createdAt}, timeValue{into: &updatedAt})
+		timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &c.Dynamic, &issuer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -123,6 +124,7 @@ func scanClient(row *sql.Row) (*Client, error) {
 	c.RedirectURIs = decodeList(redirects)
 	c.GrantTypes = decodeList(grants)
 	c.Scopes = decodeScopes(stringFrom(scopes))
+	c.Issuer = stringFrom(issuer)
 	c.CreatedAt = createdAt
 	c.UpdatedAt = updatedAt
 	return &c, nil
@@ -132,7 +134,8 @@ func (s *SQLStore) CreateClient(ctx context.Context, c *Client) error {
 	_, err := s.db.ExecContext(ctx, s.q.insertClient,
 		c.ID, nullString(c.UserID), c.Name, nullString(c.SecretHash),
 		encodeList(c.RedirectURIs), encodeList(c.GrantTypes), nullString(encodeScopes(c.Scopes)),
-		c.Confidential, c.FirstParty, c.Revoked, utc(c.CreatedAt), utc(c.UpdatedAt))
+		c.Confidential, c.FirstParty, c.Revoked, utc(c.CreatedAt), utc(c.UpdatedAt),
+		c.Dynamic, nullString(c.Issuer))
 	return s.translateInsertErr(err)
 }
 
@@ -163,7 +166,8 @@ func (s *SQLStore) UpdateClient(ctx context.Context, c *Client) error {
 	result, err := s.db.ExecContext(ctx, s.q.updateClient,
 		nullString(c.UserID), c.Name, nullString(c.SecretHash),
 		encodeList(c.RedirectURIs), encodeList(c.GrantTypes), nullString(encodeScopes(c.Scopes)),
-		c.Confidential, c.FirstParty, c.Revoked, utc(c.UpdatedAt), c.ID)
+		c.Confidential, c.FirstParty, c.Revoked, utc(c.UpdatedAt),
+		c.Dynamic, nullString(c.Issuer), c.ID)
 	if err != nil {
 		return err
 	}
@@ -197,12 +201,13 @@ func (s *SQLStore) ClientsForUser(ctx context.Context, userID string) ([]*Client
 			redirects string
 			grants    string
 			scopes    sql.NullString
+			issuer    sql.NullString
 			createdAt time.Time
 			updatedAt time.Time
 		)
 		if err := rows.Scan(&c.ID, &owner, &c.Name, &secret, &redirects, &grants, &scopes,
 			&c.Confidential, &c.FirstParty, &c.Revoked,
-			timeValue{into: &createdAt}, timeValue{into: &updatedAt}); err != nil {
+			timeValue{into: &createdAt}, timeValue{into: &updatedAt}, &c.Dynamic, &issuer); err != nil {
 			return nil, err
 		}
 		c.UserID = stringFrom(owner)
@@ -210,6 +215,7 @@ func (s *SQLStore) ClientsForUser(ctx context.Context, userID string) ([]*Client
 		c.RedirectURIs = decodeList(redirects)
 		c.GrantTypes = decodeList(grants)
 		c.Scopes = decodeScopes(stringFrom(scopes))
+		c.Issuer = stringFrom(issuer)
 		c.CreatedAt, c.UpdatedAt = createdAt, updatedAt
 		out = append(out, &c)
 	}

@@ -144,21 +144,6 @@ consent: the code exchange and every refresh may repeat the resource but not
 change it, and a refreshed token keeps the audience of the one it replaced.
 Revocation and introspection answer for tokens of every audience.
 
-### Upgrading an existing database
-
-The audience is persisted, so three nullable columns were added. A project
-whose migration predates them adds them itself — the published migration is
-the project's own, and nothing re-runs it:
-
-```sql
-ALTER TABLE oauth_auth_codes     ADD COLUMN resource TEXT NULL;
-ALTER TABLE oauth_access_tokens  ADD COLUMN audience TEXT NULL;
-ALTER TABLE oauth_refresh_tokens ADD COLUMN audience TEXT NULL;
-```
-
-Rows written before then read as the default audience, which is what their
-tokens carry.
-
 ## Protecting your API
 
 ```go
@@ -189,6 +174,28 @@ client is not one to leave unprotected.
 
 Set `management_routes` to `false` to turn it off, or replace the page with
 `ClientsView`.
+
+## Dynamic client registration
+
+`Registration.Enabled` mounts RFC 7591 registration at `{prefix}/register`
+and advertises it as `registration_endpoint`. It exists for clients nobody
+registered ahead of time — an AI assistant connecting to an MCP server is the
+usual one — and since anyone can call it, it accepts little: public clients
+(`none`) unless `AllowConfidential`, the authorization code and refresh grants
+only, at most `MaxRedirectURIs` redirect URIs through the same validation as
+every other, scopes from the configured set, and a `client_name` stripped of
+control and formatting characters and cut to 100 runes. `logo_uri`,
+`client_uri`, `tos_uri` and `software_statement` are ignored and never stored,
+because a link or an image on a consent screen that anyone can set is a
+phishing kit. Errors use RFC 7591's `invalid_redirect_uri` and
+`invalid_client_metadata`.
+
+Registrations are rate limited per client IP through the package's limiter;
+`Provider.ClientIP` says where the IP comes from behind a proxy. A registered
+client is `Dynamic` and bound to the issuer it registered under, and the
+authorize and token endpoints treat it as unknown under any other.
+`Server.Prune` — what `oauth:purge` runs — also deletes dynamic clients older
+than `UnusedClientTTL` (24h) that hold no code or token.
 
 ## The consent screen
 
@@ -269,6 +276,24 @@ What the server does expect is that the columns it reads and writes still
 exist with compatible types. Removing a table disables the grant that uses it;
 removing a column the server writes fails at runtime rather than at migrate
 time.
+
+## Upgrading an existing database
+
+Resource indicators and dynamic registration added five columns — the
+audience and resource here, and `dynamic` and `issuer` on clients. A project
+whose migration predates them adds them itself — the published migration is
+the project's own, and nothing re-runs it:
+
+```sql
+ALTER TABLE oauth_clients        ADD COLUMN dynamic BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE oauth_clients        ADD COLUMN issuer VARCHAR(255) NULL;
+ALTER TABLE oauth_auth_codes     ADD COLUMN resource TEXT NULL;
+ALTER TABLE oauth_access_tokens  ADD COLUMN audience TEXT NULL;
+ALTER TABLE oauth_refresh_tokens ADD COLUMN audience TEXT NULL;
+```
+
+Rows written before then read as the default audience, which is what their
+tokens carry, and existing clients as static ones bound to no issuer.
 
 ## Testing
 

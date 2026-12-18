@@ -48,6 +48,16 @@ type Client struct {
 	// skipped for one, and only one may request the wildcard scope.
 	FirstParty bool
 
+	// Dynamic marks a client that registered itself through RFC 7591 rather
+	// than being registered by someone with access to the application. Prune
+	// removes one that is never used.
+	Dynamic bool
+
+	// Issuer binds the client to one issuer: the authorize and token
+	// endpoints treat it as unknown under any other. Empty means every
+	// issuer, which is what a client registered by the application is.
+	Issuer string
+
 	Revoked   bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -187,4 +197,8 @@ type PruneResult struct {
 	AccessTokens  int64
 	RefreshTokens int64
 	DeviceCodes   int64
+
+	// DynamicClients counts self-registered clients removed for never having
+	// been used. Server.Prune fills it; Store.Prune does not.
+	DynamicClients int64
 }

@@ -126,6 +126,9 @@ func (p *Provider) decideConsent(c app.Context) error {
 	}
 
 	client, err := server.store.Client(c.RequestContext(), pending.ClientID)
+	if err == nil && !server.servesIssuer(c.RequestContext(), client) {
+		err = ErrNotFound
+	}
 	if err != nil {
 		return p.renderAuthorizeError(c, errorf(ErrCodeInvalidClient, "unknown client"))
 	}

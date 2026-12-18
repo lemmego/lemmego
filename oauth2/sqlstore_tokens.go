@@ -223,6 +223,17 @@ func (s *SQLStore) Prune(ctx context.Context, before time.Time) (PruneResult, er
 	return result, err
 }
 
+// PruneDynamicClients satisfies ClientPruner, in one statement: the
+// NOT EXISTS checks and the delete are evaluated together, so a client cannot
+// be issued its first code between the check and the removal.
+func (s *SQLStore) PruneDynamicClients(ctx context.Context, createdBefore time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, s.q.pruneDynamicClients, utc(createdBefore))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // CreateRefreshToken satisfies RefreshWriter.
 func (s *SQLStore) CreateRefreshToken(ctx Context, token *RefreshToken) error {
 	_, err := s.db.ExecContext(ctx, s.q.insertRefresh,

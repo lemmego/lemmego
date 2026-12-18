@@ -3,6 +3,7 @@ package oauth2
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -51,6 +52,12 @@ type Provider struct {
 	// any URL on the issuer's own origin, and naming none gets the
 	// configured audience as before. See ResourceResolver.
 	Resource ResourceResolver
+
+	// ClientIP identifies the caller for the registration endpoint's per-IP
+	// rate limit. Left nil, it is the connection's address — the proxy's,
+	// behind one — so an application behind a proxy it trusts reads the
+	// forwarded address here.
+	ClientIP func(r *http.Request) string
 
 	mu       sync.RWMutex
 	resolved *Config
@@ -123,6 +130,9 @@ func (p *Provider) serverOptions() []ServerOption {
 	}
 	if p.Resource != nil {
 		opts = append(opts, WithResourceResolver(p.Resource))
+	}
+	if p.ClientIP != nil {
+		opts = append(opts, WithClientIP(p.ClientIP))
 	}
 	return opts
 }

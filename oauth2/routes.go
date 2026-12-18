@@ -49,6 +49,14 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 		router.Handle(cfg.RoutePrefix+"/revoke",
 			server.corsPublic(bind(http.HandlerFunc(server.HandleRevoke))))
 
+		// RFC 7591 registration is public and unauthenticated, so it exists
+		// only when asked for. Browser-based clients register too, hence the
+		// same CORS as the token endpoint.
+		if cfg.Registration.Enabled {
+			router.Handle(cfg.RoutePrefix+"/register",
+				server.corsPublic(bind(http.HandlerFunc(server.HandleRegister))))
+		}
+
 		// No CORS on introspection: RFC 7662 section 2.1 restricts it to
 		// confidential clients, and a browser is not one.
 		router.Handle(cfg.RoutePrefix+"/introspect", bind(http.HandlerFunc(server.HandleIntrospect)))

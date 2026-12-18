@@ -116,6 +116,55 @@ answers the same question with one fewer table and one fewer way to end up
 inconsistent. That is why the schema has five tables where Passport has six.
 {{< /callout >}}
 
+## Dynamic registration
+
+Some clients cannot be registered ahead of time, because nobody knows they
+are coming: an AI assistant connecting to an MCP server is the usual one.
+RFC 7591 lets such a client register itself. Turn it on with
+`Registration.Enabled`:
+
+```go
+cfg := oauth2.DefaultConfig()
+cfg.Registration = oauth2.RegistrationConfig{
+    Enabled: true,
+    Limit:   20,        // per client IP …
+    Window:  time.Hour, // … in this window
+}
+```
+
+That mounts `POST {route_prefix}/register` and advertises it as the
+`registration_endpoint` in the discovery document. A client posts its metadata
+as JSON and receives a client id:
+
+```bash
+curl -X POST https://auth.example.com/oauth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"redirect_uris":["http://127.0.0.1/callback"],"client_name":"My CLI"}'
+```
+
+The endpoint is unauthenticated, so what it accepts is narrow:
+
+- **Public clients only** (`token_endpoint_auth_method` `none`, using PKCE),
+  unless `AllowConfidential` is set.
+- **The authorization code and refresh grants only.** Client credentials and
+  the device grant stay with clients you register yourself.
+- **Redirect URIs pass the same checks as any other** — https, or http on a
+  loopback address — and at most `MaxRedirectURIs` (5) of them.
+- **Scopes from your configured set**, never the wildcard.
+- **`client_name` is cleaned** of control and formatting characters and cut
+  to 100 characters. `logo_uri`, `client_uri`, `tos_uri` and
+  `software_statement` are ignored and never stored: anything shown to a user
+  as a link or an image is a phishing kit when anyone can set it.
+
+Registrations are rate limited per client IP. Behind a proxy that address is
+the proxy's, so set `Provider.ClientIP` to read the forwarded one you trust.
+
+A registered client is marked `Dynamic` and bound to the issuer it registered
+under, so with [one issuer per host](/docs/oauth2/configuration#one-issuer-per-host)
+a client registered on one host is unknown on every other. `Server.Prune` —
+which `oauth:purge` calls — deletes a dynamic client that is older than
+`UnusedClientTTL` (24 hours) and holds no code or token.
+
 ## First-party clients
 
 ```bash

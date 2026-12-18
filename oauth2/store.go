@@ -103,6 +103,19 @@ type Store interface {
 	Prune(ctx context.Context, before time.Time) (PruneResult, error)
 }
 
+// ClientPruner is implemented by a store that can remove self-registered
+// clients nobody used.
+//
+// It is separate from Store so a store written before dynamic registration
+// existed still satisfies the interface; Server.Prune calls it when it is
+// there.
+type ClientPruner interface {
+	// PruneDynamicClients deletes dynamic clients created before the given
+	// time that hold no authorization code, token or device code, and
+	// reports how many it removed.
+	PruneDynamicClients(ctx context.Context, createdBefore time.Time) (int64, error)
+}
+
 // RefreshWriter is implemented by a store that can write a refresh token on
 // its own, outside a rotation.
 //
