@@ -17,6 +17,10 @@ import (
 // installs, routes mount. A harness that reassembled those pieces itself
 // would drift from production, and a test that passes against a drifted
 // harness is worse than no test.
+//
+// Importing apptest also sets BCRYPT_ROUNDS=4 for this test binary when the
+// environment, .env.test or .env has not set it, so a password hashed by a
+// signup or a fixture costs a millisecond rather than most of the test.
 
 // The package migrates once rather than once per test. Every test still has
 // a database of its own: a copy of one migrated database on Postgres, and on

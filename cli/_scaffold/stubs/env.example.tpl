@@ -17,6 +17,13 @@ APP_KEY=
 # absent, so setting this to an empty value would defeat the APP_KEY fallback
 # rather than leaving it in place.
 #JWT_SECRET=
+
+# The bcrypt cost passwords are hashed at: 10 when unset, clamped to 4..31.
+# Each step doubles the time a hash takes, for you and for whoever steals the
+# database. Commented out on purpose: a test binary that imports apptest
+# hashes at 4 when this is absent, and a value here would reach the tests
+# whenever there is no .env.test. Production can raise it; 4 is for tests.
+#BCRYPT_ROUNDS=10
 {{- if .HasDatabase}}
 
 # The application reads DB_CONNECTION; `lemmego run migrate` reads DB_DRIVER.
