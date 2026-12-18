@@ -30,7 +30,18 @@ func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }
 
 // Routes and nothing else: no providers, so no database, so this runs
 // anywhere. Useful for routing, redirects and status codes.
+//
+// Parallel, as a route test can be: every apptest.App has its own
+// configuration, scratch database, cache, mailer and queue, finds the
+// project's files without changing directory, and the package-level
+// functions (cache.Put, mail.Send, queue.Dispatch, notify.Send) reach the App
+// on the context they are given. What keeps a test sequential is anything it
+// changes for the whole process: t.Setenv or os.Setenv, apptest.WithChdir, a
+// process-wide default it installs itself (cache.SetGlobal, slog.SetDefault,
+// ratelimit.TrustProxies), the clock, or fixtures it shares with other tests
+// on one database server — WithScratchLibSQL empties a shared server.
 func TestTheAPIAnswersAPing(t *testing.T) {
+	t.Parallel()
 	a := apptest.New(t,
 		apptest.WithRoutes(bootstrap.LoadRoutes()...),
 	)
@@ -65,6 +76,9 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 // databases are created on it and dropped when each test ends.
 {{- end}}
 func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
+	{{- if ne (printf "%s" .SQLDriver) "libsql"}}
+	t.Parallel()
+	{{- end}}
 	a := apptest.New(t,
 		// This application's settings, read the way cmd/app reads them.
 		// Every App reads its own configuration, so tests can run in
