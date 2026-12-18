@@ -35,8 +35,6 @@ const MigrationStub = `package migrations
 
 import (
 	"database/sql"
-	"os"
-	"strings"
 
 	"lemmego.org/migration"
 )
@@ -69,28 +67,25 @@ func init() {
 // DATETIME(6) comes back a string — so a precision there makes this table
 // writable and unreadable. MySQL needs the 6, because a bare DATETIME
 // truncates to the second and a request's entries are ordered by this column.
-func recordedAtPrecision() uint {
-	// DB_DRIVER is what lemmego/migration reads to choose a dialect,
-	// defaulting to sqlite when unset, so this agrees with the DDL being
-	// generated around it rather than deciding separately.
-	driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER")))
-	// sqlite and sqlite3 by prefix; libsql by name, because libSQL is a fork
-	// of SQLite and rejects DATETIME(6) exactly as SQLite does. Matched
-	// literally rather than through db.ParseDialect on purpose: this file is
-	// published into your project and is yours to edit, so it should not
-	// reach into the framework to answer a two-case question.
-	if driver == "" || strings.HasPrefix(driver, "sqlite") || driver == "libsql" {
+func recordedAtPrecision(dialect string) uint {
+	// libsql is migrated as sqlite, because libSQL is a fork of SQLite and
+	// rejects DATETIME(6) exactly as SQLite does.
+	if dialect == migration.DriverSQLite {
 		return 0
 	}
 	return 6
 }
 
 func mig_20261028000000_create_observe_entries_table_up(tx *sql.Tx) error {
-	if _, err := tx.Exec(migration.Create("observe_entries", func(t *migration.Table) {
+	// The dialect of the database being migrated, which the migrator knows.
+	// The environment may name another database, as it does for a test
+	// migrating a scratch database of its own.
+	dialect := migration.GetMigrator().Dialect()
+	if _, err := tx.Exec(migration.CreateFor(dialect, "observe_entries", func(t *migration.Table) {
 		t.String("id", 64).Primary()
 		t.String("kind", 32)
 		t.String("request_id", 64).Default("")
-		t.DateTime("recorded_at", recordedAtPrecision())
+		t.DateTime("recorded_at", recordedAtPrecision(dialect))
 		t.BigInt("duration_ns").Default(0)
 		t.Int("level").Default(0)
 		t.Text("summary")

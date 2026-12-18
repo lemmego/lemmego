@@ -212,19 +212,49 @@ func TestThePublishedMigrationTakesItsPrecisionFromTheDialect(t *testing.T) {
 		t.Error("recorded_at is published with a fixed precision of 6, which " +
 			"SQLite cannot read back")
 	}
-	if !strings.Contains(provider.MigrationStub, `t.DateTime("recorded_at", recordedAtPrecision())`) {
+	if !strings.Contains(provider.MigrationStub, `t.DateTime("recorded_at", recordedAtPrecision(dialect))`) {
 		t.Error("recorded_at no longer takes its precision from the dialect")
 	}
 	// The helper has to be published with it, or the file does not compile.
 	// TestThePublishedMigrationIsValidGo parses it and a type error is not a
 	// parse error, so this is asserted rather than inferred.
 	for _, needed := range []string{
-		"func recordedAtPrecision() uint {", `"os"`, `"strings"`,
-		`os.Getenv("DB_DRIVER")`, "return 6",
+		"func recordedAtPrecision(dialect string) uint {", "return 6",
 	} {
 		if !strings.Contains(provider.MigrationStub, needed) {
 			t.Errorf("the published migration is missing %q, so it will not "+
 				"compile in a project", needed)
+		}
+	}
+}
+
+// TestThePublishedMigrationRendersForTheDatabaseBeingMigrated.
+//
+// The dialect is the migrator's — the database it is migrating — and not
+// DB_DRIVER. A test harness migrating a scratch SQLite database of its own,
+// in a process whose environment names Postgres, used to get the table
+// rendered and its precision chosen for Postgres: DATETIME(6), which SQLite
+// stores and cannot read back.
+func TestThePublishedMigrationRendersForTheDatabaseBeingMigrated(t *testing.T) {
+	for name, stub := range map[string]string{
+		"create": provider.MigrationStub,
+		"tags":   provider.TagsMigrationStub,
+		"source": provider.SourceMigrationStub,
+	} {
+		for _, env := range []string{"os.Getenv", "os.LookupEnv", "DB_DRIVER"} {
+			if strings.Contains(stub, env) {
+				t.Errorf("the %s migration reads %s, which names the environment's "+
+					"database rather than the one being migrated", name, env)
+			}
+		}
+	}
+	for _, needed := range []string{
+		"dialect := migration.GetMigrator().Dialect()",
+		`migration.CreateFor(dialect, "observe_entries"`,
+	} {
+		if !strings.Contains(provider.MigrationStub, needed) {
+			t.Errorf("the published migration does not render for the migrator's "+
+				"dialect: %q is missing", needed)
 		}
 	}
 }
