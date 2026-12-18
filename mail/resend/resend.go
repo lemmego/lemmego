@@ -1,10 +1,8 @@
 // Package resend delivers mail through Resend's HTTP API.
 //
-//	&mail.Provider{
-//	    Transport: resend.New(resend.Config{
-//	        APIKey: config.MustEnv("RESEND_KEY", ""),
-//	    }),
-//	}
+//	import _ "lemmego.org/mail/resend"
+//
+//	MAIL_MAILER=resend RESEND_KEY=…
 //
 // Resend takes a message as JSON fields, so this translates: bodies,
 // recipients, custom headers and the Message-ID become fields, attachments
@@ -50,6 +48,14 @@ var ErrNotConfigured = errors.New("resend: APIKey is required")
 
 // Transport sends through Resend.
 type Transport struct{ cfg Config }
+
+// init registers this transport as MAIL_MAILER=resend, built from the
+// resolved *mail.Config.
+func init() {
+	mail.RegisterTransport("resend", func(cfg *mail.Config) (mail.Transport, error) {
+		return New(Config{APIKey: cfg.Resend.Key}), nil
+	})
+}
 
 // New returns a Resend transport.
 func New(cfg Config) *Transport {

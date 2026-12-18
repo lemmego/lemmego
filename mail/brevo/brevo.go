@@ -50,6 +50,14 @@ var ErrNotConfigured = errors.New("brevo: APIKey is required")
 // Transport sends mail.Message values through Brevo.
 type Transport struct{ cfg Config }
 
+// init registers this transport as MAIL_MAILER=brevo, built from the
+// resolved *mail.Config.
+func init() {
+	mail.RegisterTransport("brevo", func(cfg *mail.Config) (mail.Transport, error) {
+		return New(Config{APIKey: cfg.Brevo.APIKey}), nil
+	})
+}
+
 // New returns a Transport.
 func New(cfg Config) *Transport {
 	if cfg.Endpoint == "" {

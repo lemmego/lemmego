@@ -16,13 +16,18 @@ import (
 
 func bootMail(t *testing.T, providers ...app.Provider) (app.App, error) {
 	t.Helper()
+	return bootMailWith(t, nil, providers...)
+}
+
+func bootMailWith(t *testing.T, env map[string]string, providers ...app.Provider) (app.App, error) {
+	t.Helper()
 	previous := Global()
 	t.Cleanup(func() { SetGlobal(previous) })
 	quiet := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)))
 	t.Cleanup(func() { slog.SetDefault(quiet) })
 
-	application := app.Configure(app.WithProviders(providers))
+	application := app.Configure(app.WithEnv(env), app.WithProviders(providers))
 	err := application.Boot()
 	t.Cleanup(func() { _ = application.Shutdown(context.Background()) })
 	return application, err
@@ -36,11 +41,13 @@ func TestProviderDefaultsComeFromTheEnvironment(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "hello.gohtml"), []byte("<p>Hi</p>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MAIL_TEMPLATES", dir)
-	t.Setenv("MAIL_FROM_NAME", "Acme")
-	t.Setenv("MAIL_FROM_ADDRESS", "hello@acme.test")
-
-	application, err := bootMail(t, &Provider{Locale: func(Context) string { return "" }})
+	application, err := bootMailWith(t, map[string]string{
+		"MAIL_TEMPLATES":    dir,
+		"MAIL_FROM_NAME":    "Acme",
+		"MAIL_FROM_ADDRESS": "hello@acme.test",
+		"MAIL_MAILER":       "",
+		"MAIL_HOST":         "",
+	}, &Provider{Locale: func(Context) string { return "" }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,6 +48,22 @@ type Config struct {
 // Transport sends over SMTP.
 type Transport struct{ cfg Config }
 
+// init registers this transport as MAIL_MAILER=smtp, built from the
+// resolved *mail.Config.
+func init() {
+	mail.RegisterTransport("smtp", func(cfg *mail.Config) (mail.Transport, error) {
+		return New(Config{
+			Host:       cfg.SMTP.Host,
+			Port:       cfg.SMTP.Port,
+			Username:   cfg.SMTP.Username,
+			Password:   cfg.SMTP.Password,
+			Encryption: cfg.SMTP.Encryption,
+			LocalName:  cfg.SMTP.EHLODomain,
+			Timeout:    cfg.SMTP.Timeout,
+		}), nil
+	})
+}
+
 // New returns an SMTP transport.
 func New(cfg Config) *Transport {
 	if cfg.Port == 0 {

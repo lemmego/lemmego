@@ -32,7 +32,9 @@ func TestProviderRegistersMailerAndPackageFacadeUsesIt(t *testing.T) {
 	provider := &Provider{
 		Transport: recorder,
 		Renderer:  NewRenderer("testdata/mail"),
-		From:      Address{Name: "Lemmego", Email: "hello@example.test"},
+		Configure: func(cfg *Config, _ *app.ConfigContext) {
+			cfg.From = Address{Name: "Lemmego", Email: "hello@example.test"}
+		},
 	}
 	application := app.Configure(app.WithProviders([]app.Provider{provider}))
 	if err := application.Boot(); err != nil {

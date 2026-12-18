@@ -6,12 +6,9 @@
 // absence of a Bcc header — and switching between the two transports changes
 // how a message travels and nothing about what it is.
 //
-//	&mail.Provider{
-//	    Transport: mailgun.New(mailgun.Config{
-//	        Domain: config.MustEnv("MAILGUN_DOMAIN", ""),
-//	        APIKey: config.MustEnv("MAILGUN_SECRET", ""),
-//	    }),
-//	}
+//	import _ "lemmego.org/mail/mailgun"
+//
+//	MAIL_MAILER=mailgun MAILGUN_DOMAIN=mg.example.com MAILGUN_SECRET=…
 //
 // Use it where outbound SMTP is blocked: it needs nothing but HTTPS.
 package mailgun
@@ -59,6 +56,18 @@ var ErrNotConfigured = errors.New("mailgun: Domain and APIKey are both required"
 
 // Transport sends through Mailgun.
 type Transport struct{ cfg Config }
+
+// init registers this transport as MAIL_MAILER=mailgun, built from the
+// resolved *mail.Config.
+func init() {
+	mail.RegisterTransport("mailgun", func(cfg *mail.Config) (mail.Transport, error) {
+		return New(Config{
+			Domain:   cfg.Mailgun.Domain,
+			APIKey:   cfg.Mailgun.Secret,
+			Endpoint: cfg.Mailgun.Endpoint,
+		}), nil
+	})
+}
 
 // New returns a Mailgun transport.
 func New(cfg Config) *Transport {

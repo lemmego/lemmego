@@ -1,10 +1,8 @@
 // Package postmark delivers mail through Postmark's HTTP API.
 //
-//	&mail.Provider{
-//	    Transport: postmark.New(postmark.Config{
-//	        ServerToken: config.MustEnv("POSTMARK_TOKEN", ""),
-//	    }),
-//	}
+//	import _ "lemmego.org/mail/postmark"
+//
+//	MAIL_MAILER=postmark POSTMARK_TOKEN=…
 //
 // Postmark takes a message as fields rather than as MIME, so this translates:
 // the bodies, the recipients, the custom headers and the Message-ID become
@@ -56,6 +54,17 @@ var ErrNotConfigured = errors.New("postmark: ServerToken is required")
 
 // Transport sends through Postmark.
 type Transport struct{ cfg Config }
+
+// init registers this transport as MAIL_MAILER=postmark, built from the
+// resolved *mail.Config.
+func init() {
+	mail.RegisterTransport("postmark", func(cfg *mail.Config) (mail.Transport, error) {
+		return New(Config{
+			ServerToken:   cfg.Postmark.Token,
+			MessageStream: cfg.Postmark.MessageStream,
+		}), nil
+	})
+}
 
 // New returns a Postmark transport.
 func New(cfg Config) *Transport {
