@@ -42,6 +42,7 @@ client side, a different and much smaller thing.
 | RFC 9068 | JWT access tokens |
 | RFC 9207 | `iss` on every authorization response |
 | RFC 9700 | Current best practice |
+| RFC 9728 | Protected resource metadata and the `resource_metadata` challenge |
 
 Two grants are not implemented: the **implicit** grant, which is obsolete,
 and the **password** grant, which RFC 9700 deprecates because it requires the
@@ -173,6 +174,23 @@ already written against `auth.AuthUser` keeps working against a bearer token
 unchanged — and `auth` never learns this package exists, which keeps the
 dependency pointing one way. Supply `UserResolver` to have it hand over a
 real user row instead of the principal.
+
+`ProtectWith` takes `ProtectOptions`: `Scopes`; `Audience`, which checks
+tokens with `VerifyFor` so one issued for another resource is refused;
+`ResourceMetadata`, the URL sent as `resource_metadata` in every challenge;
+and `Realm`. `Protect(scopes...)` is `ProtectWith` with only `Scopes`.
+
+Refusals carry RFC 6750 and RFC 9728 challenges: no token is 401
+`Bearer realm="api", resource_metadata="…", scope="…"`; a bad, expired or
+wrong-audience token is 401 `error="invalid_token"`; a valid token missing a
+scope is 403 `error="insufficient_scope", scope="…"`.
+
+`ProtectedResourceHandler(describe)` serves the RFC 9728 metadata document a
+client finds through `resource_metadata` — public, any origin, cached five
+minutes, under the request's issuer, 404 when `describe` returns false — and
+`ProtectedResourceMetadataURL(resource)` says where to mount it:
+`https://h/mcp` is described at
+`https://h/.well-known/oauth-protected-resource/mcp`.
 
 ## Managing clients
 
@@ -372,8 +390,6 @@ rather than using an audited one such as `ory/fosite`.
 - Documentation on lemmego.org.
 - A tagged release. The module is not yet versioned, so `go get` resolves it
   only from a branch.
-- RFC 9728 protected resource metadata and its `WWW-Authenticate`
-  `resource_metadata` challenge. `Protect` answers RFC 6750 challenges only.
 - Client ID Metadata Documents, the registration the 2025-11-25 MCP
   specification prefers to RFC 7591. Dynamic registration is what is
   implemented.

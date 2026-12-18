@@ -29,6 +29,11 @@ const (
 	// Dynamic client registration, RFC 7591 section 3.2.2.
 	ErrCodeInvalidRedirectURI    = "invalid_redirect_uri"
 	ErrCodeInvalidClientMetadata = "invalid_client_metadata"
+
+	// Bearer token challenges, RFC 6750 section 3.1, sent by a resource
+	// server rather than by this one's endpoints.
+	ErrCodeInvalidToken      = "invalid_token"
+	ErrCodeInsufficientScope = "insufficient_scope"
 )
 
 // Error is a protocol error, shaped the way RFC 6749 section 5.2 requires.
