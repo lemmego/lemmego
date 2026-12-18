@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
-	"os"
 	"strings"
 
 	"lemmego.org/app"
@@ -105,7 +104,7 @@ func (p *Provider) allowed(c app.Context) bool {
 	if p.Authorize != nil {
 		return p.Authorize(c)
 	}
-	return DevelopmentEnvironment(os.Getenv("APP_ENV"))
+	return DevelopmentEnvironment(c.App().AppConfig().Env)
 }
 
 // DevelopmentEnvironment reports whether an APP_ENV value names a place the
