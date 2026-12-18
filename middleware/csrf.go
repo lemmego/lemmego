@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/req"
+	"lemmego.org/session"
 )
 
 // CSRFOpts holds configuration options for CSRF middleware.
@@ -197,13 +197,17 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 				//	i.ShareProp("csrfToken", token)
 				//}
 
+				// Beside the session cookie, so with its lifetime, path,
+				// domain and Secure flag — but readable by the page's own
+				// script, which is what it is for.
+				cookie := csrfCookieSettings(c.App())
 				c.SetCookie(&http.Cookie{
 					Name:     "XSRF-TOKEN",
 					Value:    token,
-					Expires:  time.Now().Add(csrfCookieLifetime(c.Config())),
-					Path:     "/",
-					Domain:   "",
-					Secure:   c.App().InProduction(),
+					Expires:  time.Now().Add(cookie.lifetime),
+					Path:     cookie.path,
+					Domain:   cookie.domain,
+					Secure:   cookie.secure,
 					HttpOnly: false,
 					SameSite: http.SameSiteLaxMode, // Prevents the browser from sending this cookie along with cross-site requests
 				})
@@ -219,23 +223,32 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 // configuration does not say.
 const defaultCSRFCookieLifetime = 2 * time.Hour
 
-// csrfCookieLifetime reads the session lifetime from the configuration of
-// the application serving the request, tolerating a missing session section
-// and a lifetime given either as a duration or as a number of minutes, so
-// neither panics on the first request that sets the token cookie.
-func csrfCookieLifetime(cfg config.Configuration) time.Duration {
-	if cfg == nil {
-		return defaultCSRFCookieLifetime
-	}
-	switch value := cfg.Get("session.lifetime").(type) {
-	case time.Duration:
-		if value > 0 {
-			return value
+// csrfCookie is how the token cookie is issued.
+type csrfCookie struct {
+	lifetime     time.Duration
+	path, domain string
+	secure       bool
+}
+
+// csrfCookieSettings reads the token cookie's settings from the application's
+// *session.Config, so the token lives as long as the session it protects and
+// is sent wherever the session cookie is. An application without a session
+// provider gets two hours, the path "/", a host-only cookie, and Secure in
+// production.
+func csrfCookieSettings(a app.App) csrfCookie {
+	if cfg, ok := app.Lookup[*session.Config](a); ok && cfg != nil {
+		cookie := csrfCookie{lifetime: cfg.Lifetime, path: cfg.Cookie.Path, domain: cfg.Cookie.Domain, secure: cfg.Cookie.Secure}
+		if cookie.lifetime <= 0 {
+			cookie.lifetime = defaultCSRFCookieLifetime
 		}
-	case int:
-		if value > 0 {
-			return time.Duration(value) * time.Minute
+		if cookie.path == "" {
+			cookie.path = "/"
 		}
+		return cookie
 	}
-	return defaultCSRFCookieLifetime
+	cookie := csrfCookie{lifetime: defaultCSRFCookieLifetime, path: "/"}
+	if a != nil {
+		cookie.secure = a.InProduction()
+	}
+	return cookie
 }

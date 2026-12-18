@@ -8,7 +8,9 @@ import (
 	"errors"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
-	"lemmego.org/config"
+	"net/http"
+
+	sessionprovider "lemmego.org/providers/session"
 )
 
 func TestLoginRequiresHashedPassword(t *testing.T) {
@@ -144,18 +146,39 @@ func TestLoginUsesCustomJWTExpiration(t *testing.T) {
 	}
 }
 
-func TestCookieSecureValue(t *testing.T) {
-	if cookieSecureValue(false, config.M{}) {
-		t.Fatal("development cookies should not be secure by default")
-	}
-	if !cookieSecureValue(true, config.M{}) {
-		t.Fatal("production cookies should be secure by default")
-	}
-	if cookieSecureValue(true, config.M{"secure": false}) {
-		t.Fatal("explicit secure=false should override production default")
-	}
-	if !cookieSecureValue(false, config.M{"secure": true}) {
-		t.Fatal("explicit secure=true should override development default")
+// The JWT cookie is issued beside the session cookie and takes the session's
+// cookie settings, so the two cannot disagree about where they are sent.
+func TestTheJWTCookieTakesTheSessionCookieSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want Auth
+	}{
+		{"configured", map[string]string{
+			"SESSION_DRIVER": "memory", "SESSION_PATH": "/app", "SESSION_DOMAIN": "example.test",
+			"SESSION_SECURE_COOKIE": "true", "SESSION_HTTP_ONLY": "false", "SESSION_SAME_SITE": "strict",
+		}, Auth{cookiePath: "/app", cookieDomain: "example.test", cookieSecure: true, cookieHTTPOnly: false, cookieSameSite: http.SameSiteStrictMode}},
+		{"production defaults", map[string]string{"SESSION_DRIVER": "memory", "APP_ENV": "production",
+			"SESSION_PATH": "", "SESSION_DOMAIN": "", "SESSION_SECURE_COOKIE": "", "SESSION_HTTP_ONLY": "", "SESSION_SAME_SITE": ""},
+			Auth{cookiePath: "/", cookieSecure: true, cookieHTTPOnly: true, cookieSameSite: http.SameSiteLaxMode}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := app.Configure(app.WithEnv(tc.env), app.WithProviders([]app.Provider{
+				&sessionprovider.Provider{},
+				(&Provider{}).WithConfig(&Opts{JwtSecret: "cookie-test-secret"}),
+			}))
+			if err := a.Boot(); err != nil {
+				t.Fatal(err)
+			}
+			got := Get(a)
+			if got.cookiePath != tc.want.cookiePath || got.cookieDomain != tc.want.cookieDomain ||
+				got.cookieSecure != tc.want.cookieSecure || got.cookieHTTPOnly != tc.want.cookieHTTPOnly ||
+				got.cookieSameSite != tc.want.cookieSameSite {
+				t.Errorf("cookie = path %q domain %q secure %v httpOnly %v sameSite %v; want path %q domain %q secure %v httpOnly %v sameSite %v",
+					got.cookiePath, got.cookieDomain, got.cookieSecure, got.cookieHTTPOnly, got.cookieSameSite,
+					tc.want.cookiePath, tc.want.cookieDomain, tc.want.cookieSecure, tc.want.cookieHTTPOnly, tc.want.cookieSameSite)
+			}
+		})
 	}
 }
 

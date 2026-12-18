@@ -30,7 +30,9 @@ import (
 	"strings"
 
 	"lemmego.org/app"
+	"lemmego.org/config"
 	"lemmego.org/orm"
+	"lemmego.org/session"
 
 	"lemmego.org/tenancy"
 	"lemmego.org/tenancy/hostname"
@@ -143,19 +145,38 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// rather than inside it.
 	a.Router().Use(p.resolve())
 
-	// Refuse to serve with a session cookie that is not host-only.
-	//
-	// One cookie on .example.com would be sent to every tenant
-	// subdomain, so acme's session would travel to globex and the
-	// per-subdomain isolation this whole design assumes would be gone — in
-	// one configuration value, silently, with every test still passing.
-	if domain := a.Config().Get("session.domain", ""); domain != "" {
-		return fmt.Errorf(
-			"tenancy: session.domain is %q and must be empty: a cookie scoped to a "+
-				"parent domain is sent to every tenant subdomain, which ends session "+
-				"isolation between tenants", domain)
+	// Refuse to serve with a session cookie that is not host-only. LoadConfig
+	// reports it before anything starts when the session provider is listed
+	// first; this catches one listed after, or a Configure hook that set the
+	// domain later.
+	if sc, ok := app.Lookup[*session.Config](a); ok && sc != nil && sc.Cookie.Domain != "" {
+		return fmt.Errorf("tenancy: %s", sessionDomainReason(sc.Cookie.Domain))
 	}
 	return nil
+}
+
+// LoadConfig refuses a session cookie scoped to a parent domain, in the
+// configure phase, so it is reported with every other configuration problem
+// before anything starts.
+//
+// One cookie on .example.com would be sent to every tenant subdomain, so
+// acme's session would travel to globex and the per-subdomain isolation this
+// whole design assumes would be gone — in one configuration value, silently,
+// with every test still passing.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	if sc, ok := app.ConfigOf[session.Config](c); ok && sc.Cookie.Domain != "" {
+		c.Problem("tenancy", config.Problem{
+			Key:    "SESSION_DOMAIN",
+			Value:  sc.Cookie.Domain,
+			Reason: "must be empty under tenancy: a cookie scoped to a parent domain is sent to every tenant subdomain, which ends session isolation between tenants",
+		})
+	}
+}
+
+func sessionDomainReason(domain string) string {
+	return fmt.Sprintf("SESSION_DOMAIN is %q and must be empty: a cookie scoped to a "+
+		"parent domain is sent to every tenant subdomain, which ends session "+
+		"isolation between tenants", domain)
 }
 
 // resolve reads the host and headers and records what it found.

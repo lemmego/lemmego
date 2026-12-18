@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	sessionprovider "lemmego.org/providers/session"
 	"lemmego.org/session"
@@ -45,9 +44,7 @@ func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.AppEng
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": session.DriverDatabase},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": session.DriverDatabase}))
 	a.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error {
 		_, err := db.Register(p, &fakeConnection{pool: pool, dialect: dialect, name: name})
 		return err
@@ -84,9 +81,7 @@ func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
 // finds nothing — and the application would otherwise boot looking healthy and
 // sign everybody out, which is indistinguishable from a cookie problem.
 func TestDatabaseDriverWithoutAConnectionNamesTheOrdering(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": session.DriverDatabase},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": session.DriverDatabase}))
 
 	provider := &sessionprovider.Provider{}
 	a.WithProviders([]app.Provider{provider})
@@ -123,9 +118,7 @@ func TestDatabaseDriverRefusesADialectWithNoStore(t *testing.T) {
 // The unsupported-driver message is the only place a reader learns what the
 // choices are, so it has to list the one just added.
 func TestUnknownDriverErrorListsTheDatabaseDriver(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": "memcached"},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": "memcached"}))
 
 	provider := &sessionprovider.Provider{}
 	a.WithProviders([]app.Provider{provider})

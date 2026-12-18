@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/session"
 )
 
@@ -182,17 +180,17 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 		auth.jwtExpiration = ap.Opts.JwtExpiration
 	}
 
-	// Read cookie settings from session config
-	if sessionCfg := a.Config().Get("session"); sessionCfg != nil {
-		if sc, ok := sessionCfg.(config.M); ok {
-			if v := sc.String("path", ""); v != "" {
-				auth.cookiePath = v
-			}
-			if v := sc.String("domain", ""); v != "" {
-				auth.cookieDomain = v
-			}
-			auth.cookieSecure = cookieSecureValue(a.InProduction(), sc)
-			auth.cookieHTTPOnly = sc.Bool("http_only", true)
+	// The JWT cookie is issued beside the session cookie and takes its
+	// settings from the same *session.Config, so the two agree about path,
+	// domain, Secure, HttpOnly and SameSite. Without a session provider the
+	// defaults above stand.
+	if sc, ok := app.Lookup[*session.Config](a); ok && sc != nil {
+		auth.cookiePath = sc.Cookie.Path
+		auth.cookieDomain = sc.Cookie.Domain
+		auth.cookieSecure = sc.Cookie.Secure
+		auth.cookieHTTPOnly = sc.Cookie.HTTPOnly
+		if sc.Cookie.SameSite != 0 {
+			auth.cookieSameSite = sc.Cookie.SameSite
 		}
 	}
 
@@ -688,21 +686,6 @@ func (a *Auth) jwtExpirationOrDefault() time.Duration {
 		return a.jwtExpiration
 	}
 	return 24 * time.Hour
-}
-
-func cookieSecureValue(production bool, settings config.M) bool {
-	secure := production
-	if value, ok := settings["secure"]; ok {
-		switch value := value.(type) {
-		case bool:
-			secure = value
-		case string:
-			if parsed, err := strconv.ParseBool(value); err == nil {
-				secure = parsed
-			}
-		}
-	}
-	return secure
 }
 
 // Logout clears the user's session and removes the JWT cookie.

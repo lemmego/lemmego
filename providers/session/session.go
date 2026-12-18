@@ -3,81 +3,65 @@ package session
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/alexedwards/scs/mysqlstore"
 	"github.com/alexedwards/scs/postgresstore"
 	"github.com/alexedwards/scs/redisstore"
 	"github.com/alexedwards/scs/sqlite3store"
-	"github.com/alexedwards/scs/v2"
 	"github.com/gomodule/redigo/redis"
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/session"
 )
 
 type Provider struct {
+	// Configure changes the session configuration after it is read from
+	// SESSION_* and before it is validated:
+	//
+	//	&session.Provider{Configure: func(cfg *session.Config, c *app.ConfigContext) {
+	//	    cfg.Cookie.SameSite = http.SameSiteStrictMode
+	//	}}
+	//
+	// The result is published as *session.Config, which auth, the CSRF
+	// middleware and tenancy read too.
+	Configure func(cfg *session.Config, c *app.ConfigContext)
+
 	sess      *session.Session
 	redisPool *redis.Pool
 }
 
-// defaultSessionFiles is where a file-backed session stores its data when the
-// configuration does not say.
-const defaultSessionFiles = "./storage/session"
-
-// Default Redis connection settings, used when the keyvalue configuration is
-// absent. A project scaffolded without Redis has no such section, so
-// SESSION_DRIVER=redis there would otherwise panic on the first request that
-// touched the session rather than failing anywhere useful.
-const (
-	defaultRedisHost = "localhost"
-	defaultRedisPort = 6379
-)
+// LoadConfig resolves the application's *session.Config in the configure
+// phase.
+func (s *Provider) LoadConfig(c *app.ConfigContext) {
+	app.ResolveConfig(c, "session", session.ConfigFromEnv, s.Configure)
+}
 
 func (s *Provider) Provide(a *app.ProviderContext) error {
-	var sess *session.Session
-	cfg := a.Config()
-	cookie, lifetime := sessionOptions(cfg, a.InProduction())
-
-	// An absent driver means an absent session configuration, which is the
-	// default rather than an error: the file store needs nothing but a
-	// directory.
-	sessionDriver, _ := cfg.Get("session.driver").(string)
-	if sessionDriver == "" {
-		sessionDriver = session.DriverFile
+	cfg, ok := app.Lookup[*session.Config](a)
+	if !ok || cfg == nil {
+		return fmt.Errorf("session: no *session.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
 	}
+	var sess *session.Session
+	cookie := cfg.SessionCookie()
+	sessionDriver := cfg.Driver
 
 	switch sessionDriver {
 	case session.DriverMemory:
 		sess = session.New(session.NewMemoryStore(time.Minute), cookie)
 
 	case session.DriverFile:
-		files, ok := cfg.Get("session.files").(string)
-		if !ok || files == "" {
-			files = defaultSessionFiles
-		}
-		sess = session.New(session.NewFileSession(files), cookie)
+		sess = session.New(session.NewFileSession(cfg.Files), cookie)
 
 	case session.DriverRedis:
-		host, ok := cfg.Get("keyvalue.connections.redis.host").(string)
-		if !ok || host == "" {
-			host = defaultRedisHost
-		}
-		port, ok := cfg.Get("keyvalue.connections.redis.port").(int)
-		if !ok || port == 0 {
-			port = defaultRedisPort
-		}
-		password, _ := cfg.Get("keyvalue.connections.redis.password").(string)
-		address := fmt.Sprintf("%s:%d", host, port)
+		address := cfg.Redis.Addr()
+		password := cfg.Redis.Password
+		database := cfg.Redis.DB
 
 		pool := &redis.Pool{
 			MaxIdle: 10,
 			Dial: func() (redis.Conn, error) {
-				var opts []redis.DialOption
+				opts := []redis.DialOption{redis.DialDatabase(database)}
 				// The password was configured but never sent, so a session
 				// against an authenticated Redis could not connect.
 				if password != "" {
@@ -142,7 +126,7 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 			session.DriverDatabase)
 	}
 
-	sess.Lifetime = lifetime
+	sess.Lifetime = cfg.Lifetime
 	s.sess = sess
 	return a.Register(sess)
 }
@@ -161,69 +145,6 @@ func (s *Provider) Shutdown(context.Context) error {
 		return pool.Close()
 	}
 	return nil
-}
-
-func sessionOptions(c config.Configuration, production bool) (scs.SessionCookie, time.Duration) {
-	getString := func(key, fallback string) string {
-		if value, ok := c.Get(key).(string); ok {
-			return value
-		}
-		return fallback
-	}
-	getBool := func(key string, fallback bool) bool {
-		value := c.Get(key)
-		switch value := value.(type) {
-		case bool:
-			return value
-		case string:
-			parsed, err := strconv.ParseBool(value)
-			if err == nil {
-				return parsed
-			}
-		}
-		return fallback
-	}
-
-	expireOnClose := getBool("session.expire_on_close", false)
-	persist := getBool("session.persist", !expireOnClose)
-	if expireOnClose {
-		persist = false
-	}
-
-	sameSite := http.SameSiteLaxMode
-	switch value := c.Get("session.same_site").(type) {
-	case http.SameSite:
-		sameSite = value
-	case string:
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "strict":
-			sameSite = http.SameSiteStrictMode
-		case "none":
-			sameSite = http.SameSiteNoneMode
-		case "default", "0", "1":
-			sameSite = http.SameSiteDefaultMode
-		}
-	}
-
-	lifetime := 24 * time.Hour
-	switch value := c.Get("session.lifetime").(type) {
-	case time.Duration:
-		lifetime = value
-	case string:
-		if parsed, err := time.ParseDuration(value); err == nil {
-			lifetime = parsed
-		}
-	}
-
-	return scs.SessionCookie{
-		Name:     getString("session.cookie", "session"),
-		Domain:   getString("session.domain", ""),
-		HttpOnly: getBool("session.http_only", true),
-		Path:     getString("session.path", "/"),
-		Persist:  persist,
-		SameSite: sameSite,
-		Secure:   getBool("session.secure", production),
-	}, lifetime
 }
 
 func Get(a app.App) *session.Session {

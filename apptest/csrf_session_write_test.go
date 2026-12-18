@@ -18,7 +18,8 @@ import (
 func TestAReadDoesNotRewriteTheSession(t *testing.T) {
 	ok := func(c app.Context) error { return c.JSON(app.M{"ok": true}) }
 	a := New(t,
-		WithConfig(config.M{"app": config.M{"env": "test"}, "session": config.M{"driver": "memory", "cookie": "app_session"}}),
+		WithConfig(config.M{"app": config.M{"env": "test"}}),
+		WithEnv(map[string]string{"SESSION_DRIVER": "memory", "SESSION_COOKIE": "app"}),
 		WithProviders(&sessionprovider.Provider{}),
 		WithMiddlewares(middleware.VerifyCSRF(&middleware.CSRFOpts{})),
 		WithRoutes(func(a app.App) {

@@ -1,10 +1,10 @@
 package session_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	sessionprovider "lemmego.org/providers/session"
 	"lemmego.org/session"
 )
@@ -13,7 +13,7 @@ import (
 // an error would be worse than useless here: registerProviders turns one into a
 // panic, so "you did not configure me" would crash the application.
 func TestProvideWithoutAnySessionConfig(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": "", "SESSION_FILES": filepath.Join(t.TempDir(), "session")}))
 
 	provider := &sessionprovider.Provider{}
 	a.WithProviders([]app.Provider{provider})
@@ -27,9 +27,7 @@ func TestProvideWithoutAnySessionConfig(t *testing.T) {
 
 // The file driver needs a directory; an absent one is a default, not a panic.
 func TestProvideFileDriverWithoutAPath(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": "file"},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": "file"}))
 
 	provider := &sessionprovider.Provider{}
 	a.WithProviders([]app.Provider{provider})
@@ -43,9 +41,7 @@ func TestProvideFileDriverWithoutAPath(t *testing.T) {
 // without it used to panic on the first request that touched the session,
 // because the host and port were asserted inside the pool's dial closure.
 func TestProvideRedisDriverWithoutAKeyvalueSection(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": "redis"},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": "redis"}))
 
 	provider := &sessionprovider.Provider{}
 	a.WithProviders([]app.Provider{provider})
@@ -58,9 +54,7 @@ func TestProvideRedisDriverWithoutAKeyvalueSection(t *testing.T) {
 }
 
 func TestProvideRejectsAnUnknownDriver(t *testing.T) {
-	a := app.Configure(app.WithConfig(config.M{
-		"session": config.M{"driver": "memcached"},
-	}))
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": "memcached"}))
 
 	a.WithProviders([]app.Provider{(&sessionprovider.Provider{})})
 	err := a.Boot()

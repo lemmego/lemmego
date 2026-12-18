@@ -340,7 +340,9 @@ opening a transaction per static asset is not a thing to do.
 `AssertSurface` guards a route group, answering **404 rather than 403** — so
 `sys.example.com` never confirms that a console route exists somewhere.
 
-`Provide` also refuses to start when `session.domain` is set. One cookie on
+The application also refuses to start when `SESSION_DOMAIN` is set — a
+problem reported with the rest of the configuration, before anything opens,
+when the session provider is listed first. One cookie on
 `.example.com` is sent to every tenant subdomain, so acme's session would
 travel to globex and the per-subdomain isolation this whole design assumes
 would be gone — in one configuration value, silently, with every test still
