@@ -17,6 +17,7 @@ import (
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/option"
 
+	"lemmego.org/config"
 	"lemmego.org/fsys"
 )
 
@@ -182,4 +183,22 @@ func init() {
 			s.Get("service_account_key"),
 		)
 	})
+}
+
+// DiskFromEnv reads a Google Cloud Storage disk from the variables named
+// prefix_*: with "GCS", GCS_PROJECT_ID, GCS_BUCKET and GCS_KEY_FILE, the path
+// of the service account's JSON key. Add the result in the fs provider's
+// Configure hook:
+//
+//	cfg.Disks["gcs"] = gcs.DiskFromEnv(c.Env(), "GCS")
+func DiskFromEnv(env *config.Env, prefix string) fsys.Disk {
+	key := func(name string) string { return prefix + "_" + name }
+	return fsys.Disk{
+		Driver: fsys.DRIVER_GCS,
+		Settings: fsys.Settings{
+			"project_id":          env.String(key("PROJECT_ID"), ""),
+			"bucket":              env.String(key("BUCKET"), ""),
+			"service_account_key": env.String(key("KEY_FILE"), ""),
+		},
+	}
 }

@@ -26,11 +26,10 @@ import (
 	{{- end}}
 {{- end}}
 	{{- if eq .FilesystemDisk "s3"}}
-	// The S3 driver, for its side effect. fsys serves local from its root and
-	// every cloud driver from a subpackage, so a deployment links only the
-	// storage it uses. Without this the s3 disk fails when it is first
-	// opened, not at compile time.
-	_ "lemmego.org/fsys/s3"
+	// The S3 driver. fsys serves local from its root and every cloud driver
+	// from a subpackage, so a deployment links only the storage it uses; the
+	// s3 disk itself is read from AWS_* in fs.Provider's Configure hook below.
+	"lemmego.org/fsys/s3"
 	{{- end}}
 	{{- if and .UseMCP (not .EnableAuth)}}
 	"lemmego.org/config"
@@ -99,13 +98,22 @@ func LoadProviders() []app.Provider {
 		// fix something in code with &logger.Provider{Options: ...}.
 		&logger.Provider{},
 		// The public disk is served in full at /storage/, and the default
-		// disk is not served at all — see internal/configs/filesystems.go
-		// for the layout and why the split rather than an allowlist.
+		// disk is not served at all — see fs.DefaultConfig for the layout
+		// under STORAGE_PATH and why the split rather than an allowlist.
 		//
 		// Uploads reach it with c.UploadOn("public", field, dir, name). The
 		// default disk is for anything that should not be readable by
 		// anybody with the URL.
-		&fs.Provider{PublicDisk: "public", PublicEntireDisk: true},
+		&fs.Provider{
+			PublicDisk: "public", PublicEntireDisk: true,
+			{{- if eq .FilesystemDisk "s3"}}
+			// The s3 disk, from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+			// AWS_DEFAULT_REGION, AWS_BUCKET and AWS_ENDPOINT.
+			Configure: func(cfg *fs.Config, c *app.ConfigContext) {
+				cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
+			},
+			{{- end}}
+		},
 		{{- if .UseORMConnector}}
 		&ormconnector.Provider{
 			{{- if .UseGPA}}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"lemmego.org/config"
+	"lemmego.org/fsys"
 )
 
 // serveFixture builds a disk laid out like a real project's storage
@@ -36,14 +37,7 @@ func serveFixture(t *testing.T) (*FileSystem, string) {
 	write("logs/app.log", "confirm?token=0123456789abcdef")
 	write("session/abcdef", "a-session")
 
-	cfg := config.New(config.M{
-		"filesystems": config.M{
-			"default": "local",
-			"disks": config.M{
-				"local": config.M{"driver": "local", "path": root},
-			},
-		},
-	})
+	cfg := &Config{Default: "local", Disks: map[string]fsys.Disk{"local": fsys.LocalDisk(root)}}
 	return NewFileSystem(cfg), root
 }
 
@@ -241,16 +235,8 @@ func splitFixture(t *testing.T) *FileSystem {
 	write("logs/app.log", "confirm?token=0123456789abcdef")
 	write("session/abcdef", "a-session")
 
-	cfg := config.New(config.M{
-		"filesystems": config.M{
-			"default": "local",
-			"disks": config.M{
-				"local":  config.M{"driver": "local", "path": filepath.Join(root, "app", "private")},
-				"public": config.M{"driver": "local", "path": filepath.Join(root, "app", "public")},
-			},
-		},
-	})
-	return NewFileSystem(cfg)
+	cfg := ConfigFromEnv(config.MapEnv(map[string]string{"STORAGE_PATH": root}))
+	return NewFileSystem(&cfg)
 }
 
 func entireHandler(fm *FileSystem) http.Handler {

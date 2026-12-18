@@ -4,17 +4,11 @@ import (
 	"sync"
 	"testing"
 
-	"lemmego.org/config"
+	"lemmego.org/fsys"
 )
 
 func TestDiskConcurrentCacheAccess(t *testing.T) {
-	fm := NewFileSystem(config.New(config.M{
-		"filesystems": config.M{
-			"disks": config.M{
-				"local": config.M{"driver": "local", "path": t.TempDir()},
-			},
-		},
-	}))
+	fm := NewFileSystem(&Config{Default: "local", Disks: map[string]fsys.Disk{"local": fsys.LocalDisk(t.TempDir())}})
 
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {

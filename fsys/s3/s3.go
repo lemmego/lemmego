@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3"
 
+	"lemmego.org/config"
 	"lemmego.org/fsys"
 )
 
@@ -270,4 +271,29 @@ func init() {
 			s.Get("endpoint"),
 		)
 	})
+}
+
+// DiskFromEnv reads an S3-compatible disk from the variables named prefix_*:
+// with "AWS", AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION
+// (default us-east-1; prefix_REGION is read when it is unset), AWS_BUCKET and
+// AWS_ENDPOINT. Another prefix names another bucket or another provider — "R2"
+// reads R2_ACCESS_KEY_ID, R2_BUCKET, R2_ENDPOINT and the rest.
+//
+// An endpoint switches to path-style addressing, which MinIO and R2 need.
+// Add the result in the fs provider's Configure hook:
+//
+//	cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
+func DiskFromEnv(env *config.Env, prefix string) fsys.Disk {
+	key := func(name string) string { return prefix + "_" + name }
+	region := env.String(key("DEFAULT_REGION"), env.String(key("REGION"), "us-east-1"))
+	return fsys.Disk{
+		Driver: fsys.DRIVER_S3,
+		Settings: fsys.Settings{
+			"key":      env.String(key("ACCESS_KEY_ID"), ""),
+			"secret":   env.String(key("SECRET_ACCESS_KEY"), ""),
+			"region":   region,
+			"bucket":   env.String(key("BUCKET"), ""),
+			"endpoint": env.String(key("ENDPOINT"), ""),
+		},
+	}
 }

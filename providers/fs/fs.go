@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"fmt"
 	"log/slog"
 	"path/filepath"
 
@@ -9,7 +10,22 @@ import (
 	"lemmego.org/fsys"
 )
 
+// Config is fs.Config, named here so a Configure hook reads as
+// func(cfg *fs.Config, c *app.ConfigContext) beside &fs.Provider{}.
+type Config = fs.Config
+
 type Provider struct {
+	// Configure changes the disks after they are read from STORAGE_PATH and
+	// FILESYSTEM_DISK and before they are validated — which is where a cloud
+	// disk is added, since describing one here would link its SDK:
+	//
+	//	&fs.Provider{Configure: func(cfg *fs.Config, c *app.ConfigContext) {
+	//	    cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
+	//	}}
+	//
+	// The result is published as *fs.Config.
+	Configure func(cfg *fs.Config, c *app.ConfigContext)
+
 	fm *fs.FileSystem
 
 	// Public names the directories inside the default disk that may be
@@ -38,9 +54,24 @@ type Provider struct {
 	PublicEntireDisk bool
 }
 
+// LoadConfig resolves the application's *fs.Config in the configure phase,
+// and refuses a PublicDisk that names no configured disk.
+func (fss *Provider) LoadConfig(c *app.ConfigContext) {
+	cfg := app.ResolveConfig(c, "fs", fs.ConfigFromEnv, fss.Configure)
+	if fss.PublicDisk != "" {
+		if _, ok := cfg.Disks[fss.PublicDisk]; !ok {
+			c.Problem("fs", fmt.Errorf("fs.Provider.PublicDisk names %q, which is not a configured disk", fss.PublicDisk))
+		}
+	}
+}
+
 func (fss *Provider) Provide(a *app.ProviderContext) error {
 	slog.Debug("Registering FS")
-	fm := fs.NewFileSystem(a.Config())
+	cfg, ok := app.Lookup[*fs.Config](a)
+	if !ok {
+		return fmt.Errorf("fs: no *fs.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
+	fm := fs.NewFileSystem(cfg)
 	fss.fm = fm
 	// Under the concrete type, for anything that wants fs itself...
 	if err := a.Register(fm); err != nil {

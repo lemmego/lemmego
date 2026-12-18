@@ -9,9 +9,10 @@ package fs
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
-	"lemmego.org/config"
 	"lemmego.org/fsys"
 )
 
@@ -19,36 +20,31 @@ import (
 // storage backends through a unified interface. It handles disk resolution,
 // caching, and configuration-based storage driver selection.
 type FileSystem struct {
-	disks map[string]fsys.FS   // Cache of initialized file system instances
-	cfg   config.Configuration // The application's configuration, read for filesystems.*
+	disks map[string]fsys.FS // Cache of initialized file system instances
+	cfg   *Config            // The application's disks
 	mu    sync.RWMutex
 }
 
-// NewFileSystem creates a FileSystem that builds its disks from cfg — the
-// configuration of the application it belongs to, under filesystems.default
-// and filesystems.disks. A nil cfg is an application with no filesystems
-// configuration, which still gets a working local disk.
-func NewFileSystem(cfg config.Configuration) *FileSystem {
+// NewFileSystem creates a FileSystem that opens the disks cfg describes. A nil
+// cfg is DefaultConfig: the local and public disks under ./storage.
+func NewFileSystem(cfg *Config) *FileSystem {
 	if cfg == nil {
-		cfg = config.New()
+		defaults := DefaultConfig()
+		cfg = &defaults
 	}
 	return &FileSystem{disks: map[string]fsys.FS{}, cfg: cfg}
 }
 
+// Disk opens the named disk, or the default one when no name is given, and
+// keeps it for the next call.
 func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
-	var name string
-
+	cfg := fm.configuration()
+	name := cfg.Default
 	if len(diskName) > 0 {
 		name = diskName[0]
-	} else {
-		name = fm.configuration().String("filesystems.default")
-		if name == "" {
-			name = config.MustEnv("FILESYSTEM_DISK", "local")
-		}
 	}
-
 	if name == "" {
-		return nil, errors.New("default disk could not be found")
+		return nil, errors.New("fs: no disk named and no default disk configured")
 	}
 
 	fm.mu.RLock()
@@ -66,7 +62,7 @@ func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
 	if disk, ok := fm.disks[name]; ok {
 		return disk, nil
 	}
-	disk, err := resolve(fm.configuration(), name)
+	disk, err := resolve(cfg, name)
 	if err != nil {
 		return nil, err
 	}
@@ -75,53 +71,31 @@ func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
 }
 
 // configuration tolerates a FileSystem built as a zero value rather than by
-// NewFileSystem.
-func (fm *FileSystem) configuration() config.Configuration {
+// NewFileSystem, or with a nil configuration.
+func (fm *FileSystem) configuration() *Config {
 	if fm.cfg == nil {
-		return config.New()
+		cfg := DefaultConfig()
+		return &cfg
 	}
 	return fm.cfg
 }
 
-// defaultLocalPath is where a local disk stores files when the configuration
-// does not say. A project with no filesystems configuration still gets a
-// working local disk rather than a panic.
-const defaultLocalPath = "./storage"
-
-// resolve builds the named disk.
-//
-// Every configuration read here is guarded, so an application with no
-// filesystems section, or an S3 disk missing a key, gets an error the caller
-// can report rather than a panic on the first upload.
-func resolve(cfg config.Configuration, name string) (fsys.FS, error) {
-	disks := cfg.Section("filesystems.disks")
-	conf, _ := disks[name].(config.M)
-
-	// An unconfigured disk falls back to local storage. Returning an error
-	// instead would break the common case of a project that never configured
-	// filesystems and never uploads anything.
-	driver, _ := conf["driver"].(string)
-	if driver == "" {
-		driver = "local"
-	}
-
-	// Every string under the disk's configuration is handed to the driver,
-	// which reads the keys it knows. This package therefore needs to know
-	// nothing about what a driver wants — which is what lets the cloud
-	// drivers live in their own packages and keep their SDKs out of here.
-	settings := fsys.Settings{}
-	for key, value := range conf {
-		if text, ok := value.(string); ok {
-			settings[key] = text
+// resolve builds the named disk. A name the configuration does not describe
+// is an error naming the ones it does, rather than a local disk somewhere the
+// caller did not choose.
+func resolve(cfg *Config, name string) (fsys.FS, error) {
+	disk, ok := cfg.Disks[name]
+	if !ok {
+		names := make([]string, 0, len(cfg.Disks))
+		for configured := range cfg.Disks {
+			names = append(names, configured)
 		}
+		slices.Sort(names)
+		return nil, fmt.Errorf("fs: no disk named %q is configured (have: %s)", name, strings.Join(names, ", "))
 	}
-	if driver == fsys.DRIVER_LOCAL && settings.Get("path") == "" {
-		settings["path"] = defaultLocalPath
-	}
-
-	disk, err := fsys.Open(driver, settings)
+	opened, err := disk.Open()
 	if err != nil {
 		return nil, fmt.Errorf("fs: building the %q disk: %w", name, err)
 	}
-	return disk, nil
+	return opened, nil
 }
