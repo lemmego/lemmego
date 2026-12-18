@@ -29,9 +29,8 @@ is simply a named value handed to your program by whatever starts it, and a
 
 ## Reading and writing configuration
 
-You'll find your settings in `internal/configs/`, defined in `init()`
-functions — Go runs these automatically when the package loads, so there is
-nothing for you to call:
+You'll find your settings in `internal/configs/`, one file per area, each a
+function that returns a `config.M` — a map of settings:
 
 ```go
 // internal/configs/app.go
@@ -39,43 +38,87 @@ package configs
 
 import "lemmego.org/config"
 
-func init() {
-    config.Set("app", config.M{
+func App() config.M {
+    return config.M{
         "name":  config.MustEnv("APP_NAME", "Lemmego"),
         "host":  config.MustEnv("APP_HOST", ""),
         "port":  config.MustEnv("APP_PORT", 1490),
         "env":   config.MustEnv("APP_ENV", "development"),
         "debug": config.MustEnv("APP_DEBUG", false),
-    })
+    }
 }
 ```
 
-Config files are auto-loaded via a blank import in `cmd/app/main.go`:
+`configs.go` composes them, one key per area:
+
+```go
+// internal/configs/configs.go
+func All() config.M {
+    return config.M{
+        "app":         App(),
+        "session":     Session(),
+        "filesystems": Filesystems(),
+        "sql":         Database(),
+    }
+}
+```
+
+and `cmd/app/main.go` hands the result to the application:
 
 ```go
 // Assuming go.mod declares: module example.com/my-project
-import _ "example.com/my-project/internal/configs"
+import "example.com/my-project/internal/configs"
+
+webApp := app.Configure(app.WithConfig(configs.All()))
 ```
 
 Replace `example.com/my-project` with the module path declared in your own
 `go.mod`; `internal/configs` belongs to your application.
 
+**The configuration belongs to the application, not to the process.** There is
+no package-level map to set or read: the application keeps its own copy of what
+`All` returned. That is what lets a test build an application with a different
+setting — or two of them side by side — without one seeing the other's. A test
+builds its configuration the same way, with
+[`apptest.WithConfig(configs.All())`](/docs/testing/).
+
 ### Reading Configuration
 
-```go
-port := config.Get("app.port").(int)
-name := config.Get("app.name", "default").(string)
-```
-
-Or using the typed accessor on a `config.M` map:
+Read a setting from the application you are running in. Every reader takes a
+dotted key:
 
 ```go
-cfg := config.GetAll()
-port := cfg.Int("app.port")
-debug := cfg.Bool("app.debug")
+// In a handler
+name := c.Config().String("app.name")
+port := c.Config().Int("app.port", 1490)
+
+// In a provider's Provide
+debug := a.Config().Bool("app.debug")
+
+// In a model hook, a repository, a job or a command — anything holding only
+// a context.Context
+cfg, _ := config.FromContext(ctx)
+testMode := cfg.Bool("app.test_mode")
 ```
 
-Available accessor methods on `config.M`:
+The application puts itself on every context it hands out — each request's
+(`c.RequestContext()`), each queued job's, each command's (`cmd.Context()`),
+each dispatched event's, and the one [`apptest`](/docs/testing/) returns from
+`a.Ctx()` — so `config.FromContext` works anywhere downstream of one. Outside
+an application it returns an empty configuration and `false`, never `nil`, so
+a read takes its fallback rather than panicking. `app.FromContext(ctx)` returns
+the application itself, for reaching a service.
+
+A `config.Configuration` reads with:
+
+- `Get(key, fallback...) any` and `Lookup(key) (any, bool)`
+- `String(key, fallback...) string`, `Int`, `Bool` and `Duration`
+- `Section(key) config.M` — a nested map, for its own accessors:
+  `c.Config().Section("mail").String("host")`
+- `GetAll() config.M` — a deep copy of everything
+
+and the same typed accessors exist on a `config.M` map, keyed by one level:
+
 - `String(key, defaultVal...) string`
 - `Int(key, defaultVal...) int`
 - `Int64(key, defaultVal...) int64`
@@ -83,6 +126,14 @@ Available accessor methods on `config.M`:
 - `Float64(key, defaultVal...) float64`
 - `Duration(key, defaultVal...) time.Duration`
 - `Time(key, defaultVal...) time.Time`
+
+To give code a configuration outside an application — a test calling a model
+hook directly, say — build one and put it on a context:
+
+```go
+cfg := config.New(config.M{"app": config.M{"test_mode": true}})
+err := user.BeforeCreate(config.NewContext(context.Background(), cfg))
+```
 
 ### Environment Variables
 
@@ -232,7 +283,7 @@ means the dashboard refuses everyone.
 
 ## Adding Custom Configuration
 
-You can add your own configuration by creating new files in `internal/configs/`:
+Add a function in `internal/configs/`, and a line for it in `All`:
 
 ```go
 // internal/configs/mail.go
@@ -240,19 +291,25 @@ package configs
 
 import "lemmego.org/config"
 
-func init() {
-    config.Set("mail", config.M{
-        "default":  config.MustEnv("MAIL_MAILER", "smtp"),
-        "host":     config.MustEnv("MAIL_HOST", "smtp.mailtrap.io"),
-        "port":     config.MustEnv("MAIL_PORT", 2525),
-    })
+func Mail() config.M {
+    return config.M{
+        "default": config.MustEnv("MAIL_MAILER", "smtp"),
+        "host":    config.MustEnv("MAIL_HOST", "smtp.mailtrap.io"),
+        "port":    config.MustEnv("MAIL_PORT", 2525),
+    }
 }
 ```
 
-Access your config anywhere in your application:
+```go
+// internal/configs/configs.go
+"mail": Mail(),
+```
+
+A function `All` does not call configures nothing, so the line in `All` is the
+step not to skip. Then read it from the application:
 
 ```go
-mailHost := config.Get("mail.host").(string)
+mailHost := c.Config().String("mail.host")
 ```
 
 ## Next steps

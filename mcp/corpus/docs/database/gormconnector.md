@@ -34,14 +34,18 @@ func LoadProviders() []app.Provider {
 The connector reads from your application configuration (set in `internal/configs/database.go`):
 
 ```go
-// config.Set("sql", config.M{
-//     "default": "sqlite",
-//     "connections": config.M{
-//         "sqlite": config.M{
-//             "database": "storage/database.sqlite",
-//         },
-//     },
-// })
+// internal/configs/database.go — All puts it under "sql"
+func Database() config.M {
+    return config.M{
+        "default": "sqlite",
+        "connections": config.M{
+            "sqlite": config.M{
+                "driver":   "sqlite",
+                "database": "storage/database.sqlite",
+            },
+        },
+    }
+}
 ```
 
 ### WithGPAConfig

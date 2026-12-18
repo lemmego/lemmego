@@ -22,7 +22,8 @@ JSON's limitation is type fidelity — a value decoded into `any` arrives as
 API does, avoids it entirely.
 
 ```go
-config.Set("cache", config.M{"codec": "gob"})
+// internal/configs/cache.go, in the map Cache() returns
+"codec": config.MustEnv("CACHE_CODEC", "gob"),
 ```
 
 ## The generic methods

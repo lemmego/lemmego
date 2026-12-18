@@ -94,11 +94,33 @@ An empty host listens on all interfaces; `net.JoinHostPort` formatting keeps
 IPv6 addresses valid.
 
 ```go
-config.Set("app", config.M{
-    "host": "127.0.0.1",
-    "port": 1490,
-})
+// internal/configs/app.go
+func App() config.M {
+    return config.M{
+        "host": "127.0.0.1",
+        "port": 1490,
+    }
+}
 ```
+
+## Configuration belongs to the application
+
+There is no package-level configuration. `app.WithConfig(configs.All())` hands
+the application its map, and it keeps its own copy, so two applications in one
+process — two tests — never see each other's settings. Read it from where you
+are:
+
+| Where | How |
+| --- | --- |
+| a provider | `a.Config()` on the `ProviderContext` |
+| a handler | `c.Config()` |
+| a model hook, a job, a command | `config.FromContext(ctx)` |
+
+The application puts itself on every context it hands out — each request's,
+each job's, each command's (`cmd.Context()`), each dispatched event's, and
+`apptest.App.Ctx()` — so `app.FromContext(ctx)` finds the application and
+`config.FromContext(ctx)` its configuration. Outside an application,
+`config.FromContext` returns an empty configuration and `false`, never nil.
 
 ## The service container
 

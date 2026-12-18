@@ -66,6 +66,29 @@ application cannot boot.
 Without `WithConfig` the application gets only the minimum needed to boot,
 which is enough for routing tests and nothing else.
 
+## Each test's configuration is its own
+
+The App boots from a copy of the map `WithConfig` is given, and never writes to
+that map: the cache prefix and a scratch database's name are rewritten in the
+copy. There is no process-wide configuration, so a test that needs a different
+setting changes the map it passes, and nothing leaks into the next test:
+
+```go
+cfg := configs.All()
+cfg["app"].(config.M)["test_mode"] = true
+a := apptest.New(t, apptest.WithConfig(cfg))
+```
+
+`a.Ctx()` carries the booted application, as a request's context does, so a
+fixture created with it runs model hooks that read this App's configuration
+through `config.FromContext`. To call a hook or a job's `Handle` directly with
+a configuration of your own, put one on a context:
+
+```go
+ctx := config.NewContext(context.Background(),
+    config.New(config.M{"app": config.M{"test_mode": true}}))
+```
+
 ## Requests
 
 ```go
@@ -351,6 +374,13 @@ It is not `a.Get[T]()`, because `a.Get(path)` starts a GET request.
 
 No parallel-safe containers, no HTTP recording, no snapshot testing. Model
 factories belong next to your models rather than here.
+
+Configuration no longer stops two tests running side by side, but two things
+`New` does still do: it changes the working directory to the project root
+with `t.Chdir` (pass `WithoutChdir()` when the test already runs from there),
+and the scratch-database options set `DB_DRIVER` with `t.Setenv`, because the
+migration builder reads its dialect from the environment. Both refuse to run
+inside a parallel test.
 
 ## Running a suite
 

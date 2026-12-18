@@ -46,3 +46,21 @@ A real boot with every provider, a request builder, Inertia assertions,
 `ActingAs`, a Postgres schema per test, and `Server()`/`Client()` when a test needs a
 real connection — `httptest.NewRecorder` cannot be hijacked, so a WebSocket
 upgrade fails and an SSE handler blocks forever without them.
+
+## Each test's configuration is its own
+
+Build it the way `cmd/app` does: `apptest.WithConfig(configs.All())`. There is
+no package-level configuration to set in one test and forget to reset — the
+App takes a copy, and everything it rewrites (the cache prefix, a scratch
+database's name) it rewrites in that copy. A test that needs a different
+setting changes the map before passing it:
+
+```go
+cfg := configs.All()
+cfg["app"].(config.M)["test_mode"] = true
+a := apptest.New(t, apptest.WithConfig(cfg))
+```
+
+To exercise a model hook or a job directly, hand it a context carrying a
+configuration: `a.Ctx()` already does, or build one with
+`config.NewContext(ctx, config.New(config.M{...}))`.

@@ -33,19 +33,22 @@ connection. The other three can go anywhere.
 
 ## Configure it
 
-Settings live in `internal/configs/session.go`:
+Settings live in `internal/configs/session.go`, which `All` puts under
+`"session"`:
 
 ```go
-config.Set("session", config.M{
-    "driver":    config.MustEnv("SESSION_DRIVER", "file"),
-    "lifetime":  config.MustEnv("SESSION_LIFETIME", 120),   // minutes
-    "cookie":    config.MustEnv("SESSION_COOKIE", "lemmego_session"),
-    "domain":    config.MustEnv("SESSION_DOMAIN", ""),
-    "path":      "/",
-    "secure":    config.MustEnv("SESSION_SECURE", false),
-    "http_only": true,
-    "same_site": "lax",
-})
+func Session() config.M {
+    return config.M{
+        "driver":    config.MustEnv("SESSION_DRIVER", "file"),
+        "lifetime":  config.MustEnv("SESSION_LIFETIME", 120), // minutes
+        "cookie":    config.MustEnv("SESSION_COOKIE", "lemmego_session"),
+        "domain":    config.MustEnv("SESSION_DOMAIN", ""),
+        "path":      "/",
+        "secure":    config.MustEnv("SESSION_SECURE", false),
+        "http_only": true,
+        "same_site": "lax",
+    }
+}
 ```
 
 Set `SESSION_SECURE=true` in production so the cookie is only sent over HTTPS.
@@ -96,16 +99,19 @@ tests.
 On a platform with no persistent volume and no Redis, `database` is the only
 durable option that costs nothing extra to run.
 
+Each driver below is the `"driver"` key of the map `Session()` returns —
+usually set through `SESSION_DRIVER` rather than in Go.
+
 ### memory
 
 ```go
-config.Set("session", config.M{"driver": "memory"})
+"driver": "memory",
 ```
 
 ### file
 
 ```go
-config.Set("session", config.M{"driver": "file"})
+"driver": "file",
 ```
 
 Sessions are written to `storage/session/`, with expired files cleaned up
@@ -115,19 +121,26 @@ platform that means a mounted volume.
 ### redis
 
 ```go
-config.Set("session", config.M{"driver": "redis"})
-config.Set("keyvalue", config.M{
-    "connections": config.M{"redis": config.M{
-        "host": config.MustEnv("REDIS_HOST", "127.0.0.1"),
-        "port": 6379,
-    }},
-})
+"driver": "redis",
+```
+
+and the shared Redis connection, under `"keyvalue"` in `All`:
+
+```go
+func KeyValue() config.M {
+    return config.M{
+        "connections": config.M{"redis": config.M{
+            "host": config.MustEnv("REDIS_HOST", "127.0.0.1"),
+            "port": 6379,
+        }},
+    }
+}
 ```
 
 ### database
 
 ```go
-config.Set("session", config.M{"driver": "database"})
+"driver": "database",
 ```
 
 Sessions live in a `sessions` table in your own database. The driver takes its

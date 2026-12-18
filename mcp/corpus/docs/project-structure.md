@@ -115,7 +115,7 @@ my-project/
 ```go
 // cmd/app/main.go
 func main() {
-    webApp := app.Configure()
+    webApp := app.Configure(app.WithConfig(configs.All()))
     webApp.WithRoutes(bootstrap.LoadRoutes()).
         WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).
         WithMiddlewares(bootstrap.LoadMiddlewares()).
@@ -126,14 +126,21 @@ func main() {
 }
 ```
 
-### Auto-Loaded Configuration
+### Configuration as Functions
 
-Configuration files use `init()` functions, triggered by a blank import in `main.go`:
+Each file in `internal/configs` is a function returning `config.M`, and
+`configs.All()` composes them. `main.go` hands the result to the application,
+and a test passes the same call to `apptest.WithConfig` — the configuration
+belongs to the application, so there is nothing global to load:
 
 ```go
 // Assuming go.mod declares: module example.com/my-project
-import _ "example.com/my-project/internal/configs"
+import "example.com/my-project/internal/configs"
+
+webApp := app.Configure(app.WithConfig(configs.All()))
 ```
+
+See [Configuration](/docs/configuration/).
 
 ### Convention-Based Routing
 

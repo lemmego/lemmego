@@ -61,7 +61,7 @@ The application is configured through a chain of `With*` methods:
 
 ```go
 app.Configure().
-    WithConfig(cfg).
+    WithConfig(configs.All()).
     WithRoutes(routes).
     WithProviders(providers).
     Run()

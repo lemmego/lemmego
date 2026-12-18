@@ -26,7 +26,7 @@ before `Run` starts listening:
 
 ```go
 func main() {
-    webApp := app.Configure()
+    webApp := app.Configure(app.WithConfig(configs.All()))
 
     webApp.
         WithRoutes(bootstrap.LoadRoutes()).
@@ -53,7 +53,8 @@ app.Configure(
 
 When `Run()` is called, the framework initializes in this order:
 
-1. **Configuration** — Config map is set up from `internal/configs/`
+1. **Configuration** — the application keeps its own copy of the map
+   `configs.All()` returned; nothing is set process-wide
 2. **Commands** — CLI commands are registered
 3. **Events** — Middleware, routes, commands, and services events fire
 4. **HTTP Middleware** — Global `net/http` middleware wraps the router

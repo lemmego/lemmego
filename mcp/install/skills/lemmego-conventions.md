@@ -207,6 +207,19 @@ Add a new concern as a new file plus one line in `LoadRoutes()`, rather than
 growing `ApiRoutes` — a route file that needs scrolling is one nobody reads
 before adding a duplicate path.
 
+## Configuration
+
+One file per area in `internal/configs`, each a function returning `config.M`
+(`func Mail() config.M`), composed by `All` in `configs.go` and handed to
+`app.WithConfig(configs.All())` in `cmd/app` and to
+`apptest.WithConfig(configs.All())` in tests. A new area is a new function
+plus one line in `All` — a function `All` does not call configures nothing.
+
+There is no package-level configuration to read. Read the application's:
+`c.Config()` in a handler, `a.Config()` in a provider, and
+`config.FromContext(ctx)` in a model hook, a repository, a job or a command —
+every context the application hands out carries it.
+
 ## Before you write any of it
 
 - `list-routes` — what this application already serves, so you do not add a

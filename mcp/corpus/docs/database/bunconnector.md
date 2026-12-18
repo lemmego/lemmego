@@ -33,18 +33,21 @@ func LoadProviders() []app.Provider {
 Reads from your application configuration (`internal/configs/database.go`):
 
 ```go
-config.Set("sql", config.M{
-    "default": "postgres",
-    "connections": config.M{
-        "postgres": config.M{
-            "host":     config.MustEnv("DB_HOST", "127.0.0.1"),
-            "port":     config.MustEnv("DB_PORT", 5432),
-            "database": config.MustEnv("DB_DATABASE", "lemmego"),
-            "username": config.MustEnv("DB_USERNAME", "root"),
-            "password": config.MustEnv("DB_PASSWORD", ""),
+// internal/configs/database.go — All puts it under "sql"
+func Database() config.M {
+    return config.M{
+        "default": "postgres",
+        "connections": config.M{
+            "postgres": config.M{
+                "host":     config.MustEnv("DB_HOST", "127.0.0.1"),
+                "port":     config.MustEnv("DB_PORT", 5432),
+                "database": config.MustEnv("DB_DATABASE", "lemmego"),
+                "username": config.MustEnv("DB_USERNAME", "root"),
+                "password": config.MustEnv("DB_PASSWORD", ""),
+            },
         },
-    },
-})
+    }
+}
 ```
 
 ## Without GPA
@@ -70,16 +73,15 @@ db := a.Services().MustGet[*bun.DB]()
 ## Connection Pooling
 
 ```go
-config.Set("sql", config.M{
-    "connections": config.M{
-        "postgres": config.M{
-            "host":           "127.0.0.1",
-            "max_open_conns": 25,
-            "max_idle_conns": 10,
-            "conn_max_lifetime": "5m",
-        },
+// in the map Database() returns
+"connections": config.M{
+    "postgres": config.M{
+        "host":              "127.0.0.1",
+        "max_open_conns":    25,
+        "max_idle_conns":    10,
+        "conn_max_lifetime": "5m",
     },
-})
+},
 ```
 
 ## Differences from GORM Connector

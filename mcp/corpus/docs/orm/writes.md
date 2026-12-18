@@ -112,6 +112,22 @@ func (u *User) BeforeCreate(ctx context.Context) error {
 }
 ```
 
+A hook receives the context the query was made with. Make the query with a
+request's context (`c.RequestContext()`), a job's or a command's, and the hook
+can read the application's configuration from it:
+
+```go
+func (u *User) BeforeCreate(ctx context.Context) error {
+    cfg, _ := config.FromContext(ctx)
+    u.IsTester = cfg.Bool("app.test_mode")
+    return nil
+}
+```
+
+`config.FromContext` returns an empty configuration and `false` for a context
+that carries none, such as `context.Background()`, so the read takes its
+default rather than panicking.
+
 `BeforeCreate`, `AfterCreate`, `BeforeUpdate`, `AfterUpdate`, `BeforeDelete`, `AfterDelete`. The order is:
 
 ```

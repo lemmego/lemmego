@@ -19,6 +19,188 @@ they share one Go module and one version tag. Upgrade with
 `go get lemmego.org/<package>@v0.3.36`; Go compiles only the packages your
 application imports.
 
+## Breaking changes
+
+### Framework v0.4.0 — configuration belongs to the application
+
+There is no package-level configuration any more. An application keeps its own,
+built from the map you hand `app.WithConfig`, and everything reads it from the
+application: a provider from its `ProviderContext`, a handler from
+`c.Config()`, and anything holding only a `context.Context` — a model hook, a
+repository, a job, a command — from `config.FromContext(ctx)`. Two
+applications in one process, which is every test suite, no longer share one
+map, so a test can change a setting without leaking it into the next and tests
+can run side by side.
+
+**Removed, and what replaces each:**
+
+| Removed | Use instead |
+| --- | --- |
+| `config.Set(key, value)` in an `init()` | a function returning `config.M`, composed by `configs.All()` |
+| `config.GetAll()` | `configs.All()` in `main` and in tests; `a.Config().GetAll()` for a running application |
+| `config.Get(key, fallback)` | `c.Config().Get(...)` in a handler, `a.Config().Get(...)` in a provider, `config.FromContext(ctx)` elsewhere — each also has `String`, `Int`, `Bool`, `Duration`, `Section` and `Lookup` |
+| `config.GetInstance()` | `config.New(maps...)` for a configuration of your own |
+| `Configuration.SetConfigMap` returning a value | it returns nothing |
+| `inertia.SetStrictSSR` / `inertia.StrictSSR` | methods on `*inertia.Inertia`; apptest's `WithStrictSSR()` sets the App's own |
+| `utils.ConfigPath()` and the other path helpers, `app.ResolvedPaths()` | take the application's `config.Configuration` |
+| `fs.NewFileSystem()` | `fs.NewFileSystem(a.Config())` |
+
+`config.MustEnv`, `config.M` and its accessors, `config.Lookup` and the `.env`
+loading are unchanged: the environment is process-wide, and reading it is still
+how a configuration function fills itself in.
+
+**New:** `config.FromContext(ctx) (config.Configuration, bool)` and
+`config.NewContext(ctx, cfg)`; `app.FromContext(ctx) (app.App, bool)` and
+`app.ContextWithApp(ctx, a)`; `c.Config()` on `app.Context`; typed readers on
+`config.Configuration`; `config.New(initial ...config.M)`; `config.M.Clone()`;
+`tasker.WithBaseContext` and `tasker.Config.BaseContext`. The application puts
+itself on every request's context, every queued job's, every command's
+(`cmd.Context()`), every event's from `Dispatch`, and the context
+`apptest.App.Ctx()` returns. `config.FromContext` on a context without one
+returns an empty configuration and `false`, never `nil`. `queue.Dispatch`
+queues onto the application its context belongs to.
+
+**Action: your configuration files.** Each `init()` becomes a function, and a
+new `configs.go` composes them:
+
+```go
+// Before — internal/configs/app.go
+func init() {
+    config.Set("app", config.M{
+        "name":      config.MustEnv("APP_NAME", "Lemmego"),
+        "test_mode": config.MustEnv("TEST_MODE", false),
+    })
+}
+
+// Now — internal/configs/app.go
+func App() config.M {
+    return config.M{
+        "name":      config.MustEnv("APP_NAME", "Lemmego"),
+        "test_mode": config.MustEnv("TEST_MODE", false),
+    }
+}
+
+// Now — internal/configs/configs.go
+func All() config.M {
+    return config.M{
+        "app":         App(),
+        "session":     Session(),
+        "filesystems": Filesystems(),
+        "sql":         Database(),
+        "cache":       Cache(),
+        "tasker":      Tasker(),
+        "keyvalue":    KeyValue(),
+    }
+}
+```
+
+The key in `All` is the key the `init` passed to `config.Set`. A file that
+computed something before setting it (`settings := config.M{...}` then
+`config.Set("tasker", settings)`) returns `settings` instead. Forgetting a line
+in `All` is the mistake to look for: the function compiles and configures
+nothing. A config file published from a module (`lemmego run publish
+--tags=...`) is now such a function too; add it to `All` the same way.
+
+**Action: `cmd/app/main.go`.** Import the package for its `All` rather than for
+its side effects:
+
+```go
+// Before
+import _ "example.com/my-project/internal/configs"
+webApp := app.Configure(app.WithConfig(config.GetAll()))
+
+// Now
+import "example.com/my-project/internal/configs"
+webApp := app.Configure(app.WithConfig(configs.All()))
+```
+
+**Action: tests.** Build each test's configuration the way `main` does. The
+blank import goes too:
+
+```go
+// Before
+import _ "example.com/my-project/internal/configs"
+a := apptest.New(t, apptest.WithConfig(config.GetAll()), ...)
+
+// Now
+import "example.com/my-project/internal/configs"
+a := apptest.New(t, apptest.WithConfig(configs.All()), ...)
+```
+
+A test that flipped a global setting changes its own map instead, and
+`apptest` never writes to the map it is given:
+
+```go
+// Before
+config.Set("app.test_mode", true)
+t.Cleanup(func() { config.Set("app.test_mode", false) })
+
+// Now
+cfg := configs.All()
+cfg["app"].(config.M)["test_mode"] = true
+a := apptest.New(t, apptest.WithConfig(cfg), ...)
+```
+
+**Action: reading a setting.** Read it from the application you are in:
+
+```go
+// Before — anywhere
+name, _ := config.Get("app.name", "Lemmego").(string)
+
+// Now — a handler, or a service given the app.Context
+name := c.Config().String("app.name", "Lemmego")
+
+// Now — a provider
+domain := pc.Config().String("app.domain", "localhost")
+```
+
+**Action: a model hook, a repository, a job.** These hold a
+`context.Context`, and the context carries the configuration:
+
+```go
+// Before
+func (u *User) BeforeCreate(ctx context.Context) error {
+    if testMode, _ := config.Get("app.test_mode", false).(bool); testMode {
+        u.IsTester = true
+    }
+    return nil
+}
+
+// Now
+func (u *User) BeforeCreate(ctx context.Context) error {
+    cfg, _ := config.FromContext(ctx)
+    u.IsTester = cfg.Bool("app.test_mode")
+    return nil
+}
+
+// A job
+func (j *Rollup) Handle(ctx context.Context) error {
+    cfg, _ := config.FromContext(ctx)
+    disk := cfg.String("filesystems.default", "local")
+    // ...
+}
+```
+
+The context has to come from the application for this to work: pass
+`c.RequestContext()` from a handler, the `ctx` a job or a command was given,
+or `a.Ctx()` in a test — not a fresh `context.Background()`. A unit test that
+calls the hook directly hands it one:
+
+```go
+// Before
+config.Set("app.test_mode", true)
+err := user.BeforeCreate(context.Background())
+
+// Now
+cfg := config.New(config.M{"app": config.M{"test_mode": true}})
+err := user.BeforeCreate(config.NewContext(context.Background(), cfg))
+```
+
+A command reads `cmd.Context()` the same way. Code with no context at all —
+a package-level variable initialised from configuration, say — has to be
+handed its value, from a provider or from the caller, because there is no
+longer a configuration that exists outside an application.
+
 ## Additive changes
 
 ### Framework v0.3.36 — when a token was last used, and the provider in the container
@@ -833,7 +1015,7 @@ when the host is an IPv6 address. Generated Inertia layouts also start with a
 viewport-height shell. The scaffold cache version is `2.48.7`, so existing
 projects refresh their cached templates when they use a newer CLI.
 
-## Breaking changes
+## Earlier breaking changes
 
 ### `api` v0.17.0 — providers register through `ProviderContext`
 

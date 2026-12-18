@@ -73,7 +73,31 @@ func init() {
 }
 ```
 
+### Reading configuration in a job
+
+A job runs on a context carrying the application whose worker runs it, so it
+reads that application's settings — and reaches its services — from `ctx`:
+
+```go
+func (j *SendWelcomeEmail) Handle(ctx context.Context) error {
+    cfg, _ := config.FromContext(ctx)
+    from := cfg.String("mail.from", "hello@example.com")
+
+    a, _ := app.FromContext(ctx)
+    mailer := app.Get[*mail.Mailer](a)
+    // ...
+}
+```
+
+A scheduled job dispatched by `tasker:schedule`, and one run by hand with
+`tasker:run`, see the same. There is no package-level configuration to read
+instead.
+
 ## Dispatching Jobs
+
+`queue.Dispatch` queues onto the application `ctx` belongs to — a request's,
+a job's, a command's — so pass the context you were given rather than
+`context.Background()`.
 
 ```go
 queue.Dispatch(ctx, &SendWelcomeEmail{

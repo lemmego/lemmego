@@ -60,7 +60,8 @@ Setting `events: true` also publishes them on the application's event emitter,
 for listeners registered with `a.On`:
 
 ```go
-config.Set("cache", config.M{"events": true})
+// internal/configs/cache.go, in the map Cache() returns
+"events": config.MustEnv("CACHE_EVENTS", true),
 ```
 
 It is off by default because dispatch is synchronous either way, and because

@@ -156,33 +156,36 @@ show the number.
 
 ## Configuration
 
-Configuration is set in `internal/configs/filesystems.go`:
+Configuration is set in `internal/configs/filesystems.go`, which `All` puts
+under `"filesystems"`:
 
 ```go
-config.Set("filesystems", config.M{
-    "default": config.MustEnv("FILESYSTEM_DISK", "local"),
-    "disks": config.M{
-        "local": config.M{
-            "driver": "local",
-            "root":   "storage/app",
+func Filesystems() config.M {
+    return config.M{
+        "default": config.MustEnv("FILESYSTEM_DISK", "local"),
+        "disks": config.M{
+            "local": config.M{
+                "driver": "local",
+                "root":   "storage/app",
+            },
+            "s3": config.M{
+                "driver": "s3",
+                "key":    config.MustEnv("AWS_ACCESS_KEY_ID", ""),
+                "secret": config.MustEnv("AWS_SECRET_ACCESS_KEY", ""),
+                "region": config.MustEnv("AWS_DEFAULT_REGION", "us-east-1"),
+                "bucket": config.MustEnv("AWS_BUCKET", ""),
+            },
+            "r2": config.M{
+                "driver": "s3",
+                "key":    config.MustEnv("R2_ACCESS_KEY_ID", ""),
+                "secret": config.MustEnv("R2_SECRET_ACCESS_KEY", ""),
+                "region": "auto",
+                "bucket": config.MustEnv("R2_BUCKET", ""),
+                "endpoint": config.MustEnv("R2_ENDPOINT", ""),
+            },
         },
-        "s3": config.M{
-            "driver": "s3",
-            "key":    config.MustEnv("AWS_ACCESS_KEY_ID", ""),
-            "secret": config.MustEnv("AWS_SECRET_ACCESS_KEY", ""),
-            "region": config.MustEnv("AWS_DEFAULT_REGION", "us-east-1"),
-            "bucket": config.MustEnv("AWS_BUCKET", ""),
-        },
-        "r2": config.M{
-            "driver": "s3",
-            "key":    config.MustEnv("R2_ACCESS_KEY_ID", ""),
-            "secret": config.MustEnv("R2_SECRET_ACCESS_KEY", ""),
-            "region": "auto",
-            "bucket": config.MustEnv("R2_BUCKET", ""),
-            "endpoint": config.MustEnv("R2_ENDPOINT", ""),
-        },
-    },
-})
+    }
+}
 ```
 
 ## A cloud disk needs one blank import
