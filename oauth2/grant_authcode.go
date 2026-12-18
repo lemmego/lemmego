@@ -21,6 +21,11 @@ type AuthorizeRequest struct {
 	// Issuer is returned as the iss parameter of the authorization
 	// response, RFC 9207.
 	Issuer string
+
+	// Audience is what Resource resolved to when the request was parsed,
+	// for the consent screen to show. The code exchange resolves it again
+	// from Resource rather than trusting this.
+	Audience string
 }
 
 // ParseAuthorizeRequest validates an authorization request.
@@ -96,8 +101,9 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 	// request for a resource this server does not serve never reaches the
 	// consent screen.
 	resource, err := requestedResource(params)
+	var audience string
 	if err == nil {
-		_, err = s.resolveAudience(ctx, resource)
+		audience, err = s.resolveAudience(ctx, resource)
 	}
 	if err != nil {
 		return nil, redirect(asProtocolError(err))
@@ -127,6 +133,7 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 		CodeChallengeMethod: method,
 		Resource:            resource,
 		Issuer:              issuer,
+		Audience:            audience,
 	}, nil
 }
 

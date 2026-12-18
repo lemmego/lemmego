@@ -40,6 +40,9 @@ needs publishing or configuring for the flow to work.
 | `CSRFToken` | The framework's token, when one exists |
 | `Nonce` | This module's own token — **always include it** |
 | `Untrusted` | True unless the client is first-party |
+| `Issuer` | The authorization server, per host under an `IssuerResolver` |
+| `Resource` | The RFC 8707 resource the client asked for, or empty |
+| `Audience` | What the token will be for: the resource, or the default audience |
 
 The form must post `decision=approve` or `decision=deny`, and must include
 `_oauth_nonce`.
@@ -55,15 +58,21 @@ ConsentView: func(w io.Writer, data oauth2.ConsentData) error {
 ### With Inertia
 
 An Inertia page is a component in a JavaScript bundle this module knows
-nothing about, so an Inertia project **must** override the view — the default
-would render plain HTML in the middle of a single-page application.
+nothing about, so an Inertia project **must** replace the screen — the
+default would render plain HTML in the middle of a single-page application.
+`ConsentPage` hands the data to the application's own renderer, with the
+request, in place of `ConsentView`:
 
 ```go
-ConsentView: func(w io.Writer, data oauth2.ConsentData) error {
-    // Render your own page component, or write an HTML document that boots
-    // the relevant part of your bundle.
+&oauth2.Provider{
+    ConsentPage: func(c app.Context, data oauth2.ConsentData) error {
+        return inertia.Respond(c, "OAuth/Consent", app.M{"consent": data})
+    },
 }
 ```
+
+The page posts the same form to `data.FormAction`: `decision`,
+`_oauth_nonce` set to `data.Nonce`, and the CSRF token.
 
 ## Why the decision is rebuilt from the session
 
@@ -99,18 +108,33 @@ A visitor who is not signed in is redirected to `login_route`, not refused
 with a 401 — this is a browser flow, and a person who is not signed in should
 be given the chance to sign in.
 
-To identify users another way:
+To identify users another way, set `Owner`:
 
 ```go
 &oauth2.Provider{
-    ResourceOwner: func(c app.Context) (string, bool) {
-        id, ok := c.Get("current_user_id").(string)
-        return id, ok
+    Owner: func(c app.Context) (string, error) {
+        id, ok := auth.UserID(c)
+        if !ok {
+            return "", oauth2.ErrLoginRequired
+        }
+        if !tenants.IsMember(c, id) {
+            return "", errNotAMember // 403, not a trip to the login page
+        }
+        return id, nil
     },
 }
 ```
 
-Return `false` to send them to the login route.
+`ErrLoginRequired` (or an error wrapping it) sends the visitor to the login
+route. Any other error answers 403 with a page that does not show the
+error's text: the visitor is signed in, so sending them to sign in again
+would only loop. `Owner` takes precedence over the older `ResourceOwner`,
+which returns `(id, ok)` and can only redirect.
+
+The login redirect carries the consent URL twice: as the `redirect` query
+parameter, and in the session under `auth.IntendedKey` — for a `GET` only —
+so a login handler that finishes with `auth.Intended(c, "/dashboard")`
+returns the visitor to the consent screen without reading the parameter.
 
 ## Skipping consent
 

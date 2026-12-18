@@ -80,6 +80,10 @@ func errorf(code, description string) *Error {
 // between "this code never existed" and "this code was already used" changes
 // what the server does even though the client is told the same thing.
 var (
+	// ErrLoginRequired is what Provider.Owner returns for a visitor who
+	// has not signed in, to send them to the login route.
+	ErrLoginRequired = errors.New("oauth2: the visitor must sign in")
+
 	// ErrNotFound means no such row.
 	ErrNotFound = errors.New("oauth2: not found")
 

@@ -41,6 +41,21 @@ type Provider struct {
 	// visitor to the login route.
 	ResourceOwner func(c app.Context) (string, bool)
 
+	// Owner identifies who is granting consent, and takes precedence over
+	// ResourceOwner. Return ErrLoginRequired to send the visitor to the
+	// login route. Any other error refuses with 403 rather than a login
+	// redirect: the visitor is signed in but may not authorize here — a
+	// member of another tenant, say — and sending them to sign in again
+	// would loop.
+	Owner func(c app.Context) (string, error)
+
+	// ConsentPage renders the consent screen through the application, in
+	// place of ConsentView — with Inertia, say, which writes its own
+	// response. The page posts the decision to data.FormAction with
+	// _oauth_nonce set to data.Nonce, decision set to approve or deny, and
+	// the framework's CSRF token.
+	ConsentPage func(c app.Context, data ConsentData) error
+
 	// Issuer makes the issuer a property of each request rather than of the
 	// configuration — one authorization server per tenant host, say. Left
 	// nil, every request is served as the configured issuer. A request it

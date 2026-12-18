@@ -52,6 +52,19 @@ type ConsentData struct {
 	// Untrusted marks a client the application does not own, so a screen can
 	// say so.
 	Untrusted bool
+
+	// Issuer is the authorization server the request is addressed to,
+	// which differs per host under an IssuerResolver.
+	Issuer string
+
+	// Resource is the RFC 8707 resource the client asked for, as it sent
+	// it, and empty when it named none. It is already carried in FormAction
+	// and bound into Nonce, so a custom form needs only to show it.
+	Resource string
+
+	// Audience is what the token will be issued for: the resolved resource,
+	// or the default audience when none was named.
+	Audience string
 }
 
 // ConsentView renders the consent screen. Returning an error from one is
@@ -112,6 +125,9 @@ func (s *Server) ConsentDataFor(request *AuthorizeRequest, csrfToken, nonce stri
 		CSRFToken:    csrfToken,
 		Nonce:        nonce,
 		Untrusted:    !request.Client.FirstParty,
+		Issuer:       request.Issuer,
+		Resource:     request.Resource,
+		Audience:     request.Audience,
 	}
 }
 

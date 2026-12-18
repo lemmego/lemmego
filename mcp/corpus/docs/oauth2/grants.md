@@ -29,7 +29,8 @@ GET /oauth/authorize
 ```
 
 A signed-out visitor is redirected to `login_route` with a `redirect`
-parameter, and lands back here afterwards.
+parameter, and with the page remembered under `auth.IntendedKey`, so a login
+handler that ends with `auth.Intended` lands them back here afterwards.
 
 A request with no `scope` asks for the client's registered scopes, or for
 `default_scopes` when those are configured — which a server whose clients

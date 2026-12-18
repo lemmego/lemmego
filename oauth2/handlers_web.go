@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"lemmego.org/app"
-	"lemmego.org/session"
 	"lemmego.org/auth"
+	"lemmego.org/session"
 )
 
 // ownerKey is where the resolved resource owner is put on the context.
@@ -25,6 +25,19 @@ const ownerKey = "oauth:owner"
 // DisableSession, so the user on the context is a map decoded from a JWT
 // rather than a live row; this has to read both shapes.
 func (p *Provider) requireResourceOwner(c app.Context) error {
+	if p.Owner != nil {
+		id, err := p.Owner(c)
+		switch {
+		case err == nil && id != "":
+			c.Set(ownerKey, id)
+			return c.Next()
+		case err == nil || errors.Is(err, ErrLoginRequired):
+			return p.redirectToLogin(c)
+		default:
+			return p.renderForbidden(c)
+		}
+	}
+
 	if p.ResourceOwner != nil {
 		if id, ok := p.ResourceOwner(c); ok && id != "" {
 			c.Set(ownerKey, id)
@@ -44,14 +57,49 @@ func (p *Provider) requireResourceOwner(c app.Context) error {
 	return p.redirectToLogin(c)
 }
 
+// redirectToLogin sends the visitor to sign in, and remembers where they
+// were going in two ways: the redirect query parameter, and auth's intended
+// page in the session, which is what auth.Intended — and so an application's
+// login handler — reads to send them back to the consent screen.
+//
+// Only a GET or HEAD is remembered in the session, as auth itself does: what
+// is replayed after sign-in is a GET, and a GET of a form's target is not the
+// same request.
 func (p *Provider) redirectToLogin(c app.Context) error {
 	server := p.Server()
 	login := "/login"
 	if server != nil {
 		login = server.cfg.LoginRoute
 	}
+	target := c.Request().URL.RequestURI()
+	if method := c.Request().Method; method == http.MethodGet || method == http.MethodHead {
+		c.PutSession(auth.IntendedKey, target)
+	}
 	return c.SetStatus(http.StatusFound).
-		Redirect(login + "?redirect=" + url.QueryEscape(c.Request().URL.RequestURI()))
+		Redirect(login + "?redirect=" + url.QueryEscape(target))
+}
+
+// renderForbidden refuses a visitor who is signed in but may not authorize
+// here. It is not a redirect to the login page, which would only bring a
+// signed-in visitor straight back.
+func (p *Provider) renderForbidden(c app.Context) error {
+	const description = "this account cannot authorize applications here"
+	if c.WantsJSON() {
+		return c.SetStatus(http.StatusForbidden).JSON(app.M{
+			"error":             ErrCodeAccessDenied,
+			"error_description": description,
+		})
+	}
+	c.SetHeader("Content-Type", "text/html; charset=utf-8")
+	c.SetHeader("Cache-Control", "no-store")
+	c.WriteStatus(http.StatusForbidden)
+	_, err := fmt.Fprint(c.ResponseWriter(),
+		"<!doctype html><meta charset=utf-8><title>Not allowed</title>"+
+			"<body style=\"font:16px/1.5 system-ui;margin:3rem auto;max-width:34rem;padding:0 1rem\">"+
+			"<h1 style=\"font-size:1.25rem\">You cannot authorize applications here</h1>"+
+			"<p>You are signed in, but this account does not have access to authorize "+
+			"applications on this site. Sign in with a different account, or ask its owner for access.</p>")
+	return err
 }
 
 // showConsent renders the authorization screen.
@@ -85,6 +133,11 @@ func (p *Provider) showConsent(c app.Context) error {
 
 	csrfToken, _ := c.Get("_token").(string)
 	data := server.ConsentDataFor(request, csrfToken, pending.Nonce)
+
+	if p.ConsentPage != nil {
+		c.SetHeader("Cache-Control", "no-store")
+		return p.ConsentPage(c, data)
+	}
 
 	view := p.ConsentView
 	if view == nil {

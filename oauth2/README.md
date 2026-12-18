@@ -260,7 +260,15 @@ Go template cache to render through and no page component for this route.
 
 Override it with `ConsentView` and `DeviceView`. An Inertia project must,
 because its pages live in a JavaScript bundle this package knows nothing
-about.
+about; `ConsentPage(c, data)` hands the `ConsentData` — which also carries
+`Issuer`, the requested `Resource` and the resulting `Audience` — to the
+application's own renderer, so it can answer with `inertia.Respond`.
+
+`Owner(c) (id, error)` says who is consenting, ahead of the older
+`ResourceOwner`. `ErrLoginRequired` sends the visitor to `login_route`; any
+other error is a 403, since a signed-in visitor sent to sign in would loop.
+The login redirect keeps its `redirect` parameter and also stores the page
+under `auth.IntendedKey`, so `auth.Intended` returns the visitor to consent.
 
 The decision is rebuilt from the session, not from the posted body — a page
 that displayed `read` cannot post back `read write admin`. The form carries
