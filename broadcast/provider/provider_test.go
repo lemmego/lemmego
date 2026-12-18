@@ -19,12 +19,18 @@ import (
 	bprovider "lemmego.org/broadcast/provider"
 )
 
-// AllowedOrigins is required rather than defaulted, because a WebSocket is
-// not subject to CORS and an unset allowlist is the difference between a
-// private channel and a public one.
+// origins is a Configure hook that sets the allowlist.
+func origins(list ...string) func(*bprovider.Settings, *app.ConfigContext) {
+	return func(s *bprovider.Settings, _ *app.ConfigContext) { s.AllowedOrigins = list }
+}
+
+// The allowlist defaults to the application's own URL, and an empty one is
+// refused rather than read as "anywhere", because a WebSocket is not subject
+// to CORS and an unset allowlist is the difference between a private channel
+// and a public one.
 func TestProvideRefusesAnEmptyOriginAllowlist(t *testing.T) {
 	engine := app.Configure()
-	p := &bprovider.Provider{}
+	p := &bprovider.Provider{Configure: origins()}
 
 	engine.WithProviders([]app.Provider{p})
 	err := engine.Boot()
@@ -43,7 +49,7 @@ func TestProvideRefusesAnEmptyOriginAllowlist(t *testing.T) {
 func boot(t *testing.T, subject string) (*httptest.Server, *broadcast.Hub) {
 	t.Helper()
 
-	p := &bprovider.Provider{AllowedOrigins: []string{"https://productshore.com"}}
+	p := &bprovider.Provider{Configure: origins("https://productshore.com")}
 
 	engine := app.Configure()
 	// Handler panics without an "app" section, which is the framework
@@ -283,7 +289,7 @@ func TestAnUnreachableBusFailsTheBoot(t *testing.T) {
 	})
 
 	p := &bprovider.Provider{
-		AllowedOrigins: []string{"https://productshore.test"},
+		Configure: origins("https://productshore.test"),
 		BusFor: func(app.App) (broadcast.Bus, error) {
 			return unreachableBus{}, nil
 		},
@@ -309,7 +315,7 @@ func TestABusThatCannotBeBuiltFailsTheBoot(t *testing.T) {
 	})
 
 	p := &bprovider.Provider{
-		AllowedOrigins: []string{"https://productshore.test"},
+		Configure: origins("https://productshore.test"),
 		BusFor: func(app.App) (broadcast.Bus, error) {
 			return nil, errors.New("no redis address was configured")
 		},
@@ -328,7 +334,7 @@ func TestNoBusIsTheInProcessMode(t *testing.T) {
 		"app": config.M{"name": "broadcast-test", "env": "test", "port": 0},
 	})
 
-	p := &bprovider.Provider{AllowedOrigins: []string{"https://productshore.test"}}
+	p := &bprovider.Provider{Configure: origins("https://productshore.test")}
 	engine.WithProviders([]app.Provider{p})
 	if err := engine.Boot(); err != nil {
 		t.Fatalf("a provider with no bus failed to boot: %v", err)

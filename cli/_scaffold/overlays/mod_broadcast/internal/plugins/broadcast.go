@@ -1,12 +1,8 @@
 package plugins
 
 import (
-	"fmt"
-
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/broadcast"
-	redisbus "lemmego.org/broadcast/bus/redis"
 	broadcastprovider "lemmego.org/broadcast/provider"
 )
 
@@ -16,16 +12,20 @@ import (
 // user and the auth service has to be registered before a subscriber
 // arrives.
 //
-// **AllowedOrigins is required rather than defaulted, and that is a security
-// property rather than a configuration style.** A WebSocket is not subject
-// to CORS: without an allowlist, any page on the internet could open an
-// authenticated connection carrying the reader's cookies and receive
-// everything on their channels. Set it to the origins this application is
-// actually served from.
+// **The origin allowlist is never empty, and that is a security property
+// rather than a configuration style.** A WebSocket is not subject to CORS:
+// without an allowlist, any page on the internet could open an authenticated
+// connection carrying the reader's cookies and receive everything on their
+// channels. It is APP_URL unless BROADCAST_ALLOWED_ORIGINS names the origins
+// this application is actually served from.
+//
+// The bus is BROADCAST_BUS: memory for one process, redis (with
+// BROADCAST_REDIS_PREFIX) for more than one. An unreachable Redis fails the
+// boot rather than falling back, because a fallback passes staging — where
+// there is one replica and every subscriber is local — and then delivers half
+// the events in production.
 func Broadcast() app.Provider {
 	p := &broadcastprovider.Provider{
-		AllowedOrigins: []string{config.MustEnv("APP_URL", "http://localhost:1490")},
-		BusFor:         broadcastBus(),
 
 		Config: broadcast.Config{
 			// Opted into, because a channel without the "private-" prefix is
@@ -67,28 +67,4 @@ func Broadcast() app.Provider {
 	})
 
 	return p
-}
-
-// broadcastBus returns memory for one process and Redis for more than one.
-//
-// An unreachable Redis fails the boot rather than falling back, because a
-// fallback passes staging — where there is one replica and every subscriber
-// is local — and then delivers half the events in production.
-func broadcastBus() func(a app.App) (broadcast.Bus, error) {
-	return func(a app.App) (broadcast.Bus, error) {
-		switch config.MustEnv("BROADCAST_BUS", "memory") {
-		case "memory":
-			return broadcast.NewMemoryBus(), nil
-		case "redis":
-			return redisbus.New(redisbus.Config{
-				Addr:     fmt.Sprintf("%s:%d", config.MustEnv("REDIS_HOST", "localhost"), config.MustEnv("REDIS_PORT", 6379)),
-				Password: config.MustEnv("REDIS_PASSWORD", ""),
-				// A database of its own, so flushing the cache does not
-				// disconnect every subscriber.
-				DB: config.MustEnv("BROADCAST_REDIS_DB", 2),
-			})
-		default:
-			return nil, fmt.Errorf("BROADCAST_BUS must be memory or redis")
-		}
-	}
 }

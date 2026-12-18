@@ -26,6 +26,7 @@ import (
 	"lemmego.org/auth"
 
 	"lemmego.org/broadcast"
+	redisbus "lemmego.org/broadcast/bus/redis"
 	"lemmego.org/broadcast/transport/sse"
 	"lemmego.org/broadcast/transport/ws"
 )
@@ -42,17 +43,21 @@ type Provider struct {
 	// Transports to mount. Empty means both.
 	Transports []string
 
-	// AllowedOrigins is the cross-origin allowlist.
+	// Configure changes the broadcast settings after they are read from
+	// BROADCAST_* and before they are validated:
 	//
-	// Required: Provide returns an error when it is empty, because a
-	// WebSocket is not subject to CORS and an unset allowlist is the
-	// difference between a private channel and a public one. Pass
-	// []string{"*"} to say so deliberately — it is one greppable string in
-	// one configuration file, which is the point.
-	AllowedOrigins []string
+	//	&broadcastprovider.Provider{Configure: func(s *broadcastprovider.Settings, c *app.ConfigContext) {
+	//	    s.AllowedOrigins = append(s.AllowedOrigins, "https://admin.example.com")
+	//	}}
+	//
+	// The allowlist defaults to the application's APP_URL and is never
+	// empty: a WebSocket is not subject to CORS, and an unset allowlist is
+	// the difference between a private channel and a public one.
+	Configure func(s *Settings, c *app.ConfigContext)
 
-	// Bus is the bus to use. Nil means the in-process memory bus, which is a
-	// supported mode for a single binary and not a degraded one.
+	// Bus is the bus to use, over BROADCAST_BUS. Nil leaves the choice to
+	// BROADCAST_BUS: memory, the in-process bus — a supported mode for a
+	// single binary and not a degraded one — or redis.
 	Bus broadcast.Bus
 
 	// BusFor resolves the bus from the container, for a bus that needs
@@ -65,7 +70,7 @@ type Provider struct {
 	// point. A bus that was asked for and cannot be reached must not quietly
 	// become the in-process one.
 	//
-	// Takes precedence over Bus when both are set.
+	// Takes precedence over Bus and BROADCAST_BUS.
 	BusFor func(a app.App) (broadcast.Bus, error)
 
 	// DrainOnSignal installs its own SIGINT/SIGTERM watcher as a fallback.
@@ -81,8 +86,9 @@ type Provider struct {
 	// provider supplies.
 	Config broadcast.Config
 
-	rules []rule
-	hub   *broadcast.Hub
+	rules   []rule
+	hub     *broadcast.Hub
+	origins []string
 	once  sync.Once
 }
 
@@ -90,6 +96,7 @@ var (
 	_ app.Provider         = (*Provider)(nil)
 	_ app.RouteProvider    = (*Provider)(nil)
 	_ app.ShutdownProvider = (*Provider)(nil)
+	_ app.ConfigLoader     = (*Provider)(nil)
 )
 
 // authContext is what a channel rule is handed.
@@ -140,13 +147,11 @@ func OwnSubject(c app.Context, params Params) error {
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	if len(p.AllowedOrigins) == 0 {
-		return errors.New("broadcast: AllowedOrigins is required. A WebSocket " +
-			"is not subject to CORS, so without an allowlist any page on the " +
-			"internet can open an authenticated connection with the viewer's " +
-			"cookies. Name your own origins, or pass []string{\"*\"} to say " +
-			"deliberately that you mean any")
+	settings, ok := app.Lookup[*Settings](a)
+	if !ok || settings == nil {
+		return errors.New("broadcast: no *provider.Settings was resolved; register the provider with the application's providers so its LoadConfig runs")
 	}
+	p.origins = append([]string(nil), settings.AllowedOrigins...)
 	if p.Prefix == "" {
 		p.Prefix = DefaultPrefix
 	}
@@ -158,7 +163,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// — which is what lemmego/notify publishes to.
 	p.Channel("private-user.{subject}", OwnSubject)
 
-	bus, err := p.resolveBus(a)
+	bus, err := p.resolveBus(a, settings)
 	if err != nil {
 		return err
 	}
@@ -202,7 +207,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 // plain field: a failure has to be able to stop the process from serving,
 // and a value assembled before the container exists has nowhere to report
 // one.
-func (p *Provider) resolveBus(a app.App) (broadcast.Bus, error) {
+func (p *Provider) resolveBus(a app.App, settings *Settings) (broadcast.Bus, error) {
 	bus := p.Bus
 	if p.BusFor != nil {
 		resolved, err := p.BusFor(a)
@@ -210,6 +215,19 @@ func (p *Provider) resolveBus(a app.App) (broadcast.Bus, error) {
 			return nil, fmt.Errorf("broadcast: the bus could not be built: %w", err)
 		}
 		bus = resolved
+	}
+	if bus == nil && p.BusFor == nil && settings.Bus == BusRedis {
+		redis, err := redisbus.New(redisbus.Config{
+			Addr:     settings.Redis.Addr,
+			Password: settings.Redis.Password,
+			DB:       settings.Redis.DB,
+			Prefix:   settings.Redis.Prefix,
+			PoolSize: settings.Redis.PoolSize,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("broadcast: the redis bus could not be built: %w", err)
+		}
+		bus = redis
 	}
 	if bus == nil {
 		return nil, nil
@@ -298,8 +316,8 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 // would turn a deliberate configuration into a confusing boot error. Our own
 // check above has already allowed the request by then.
 func (p *Provider) originPatterns() []string {
-	out := make([]string, 0, len(p.AllowedOrigins))
-	for _, origin := range p.AllowedOrigins {
+	out := make([]string, 0, len(p.origins))
+	for _, origin := range p.origins {
 		if origin == "*" {
 			continue
 		}
@@ -344,7 +362,7 @@ func (p *Provider) handler(transport broadcast.Transport) app.Handler {
 		r := c.Request()
 		w := c.ResponseWriter()
 
-		if err := checkOrigin(r, p.AllowedOrigins); err != nil {
+		if err := checkOrigin(r, p.origins); err != nil {
 			slog.Warn("broadcast: a connection was refused on its origin",
 				"error", err, "remote", r.RemoteAddr)
 			return c.Forbidden(err)

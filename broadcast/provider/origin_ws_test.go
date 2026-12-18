@@ -32,7 +32,7 @@ func TestAnAllowedCrossOriginWebSocketIsAccepted(t *testing.T) {
 	p := &bprovider.Provider{
 		// Written the way productshore writes it, and the way anybody
 		// copying APP_URL into this field would: a URL, not a host.
-		AllowedOrigins: []string{"http://trusted.example"},
+		Configure: origins("http://trusted.example"),
 	}
 
 	engine := app.Configure()
@@ -77,7 +77,7 @@ func TestAnAllowedCrossOriginWebSocketIsAccepted(t *testing.T) {
 // And a foreign origin is still refused, so the fix above does not widen the
 // rule it was meant to make work.
 func TestAForeignCrossOriginWebSocketIsStillRefused(t *testing.T) {
-	p := &bprovider.Provider{AllowedOrigins: []string{"http://trusted.example"}}
+	p := &bprovider.Provider{Configure: origins("http://trusted.example")}
 
 	engine := app.Configure()
 	engine.WithConfig(config.M{
