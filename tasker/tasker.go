@@ -11,11 +11,12 @@ import (
 )
 
 type Manager struct {
-	mu      sync.RWMutex
-	driver  Driver
-	config  ManagerConfig
-	workers map[QueueName]*Pool
-	done    chan struct{}
+	mu          sync.RWMutex
+	driver      Driver
+	config      ManagerConfig
+	workers     map[QueueName]*Pool
+	done        chan struct{}
+	baseContext func(context.Context) context.Context
 }
 
 type ManagerConfig struct {
@@ -83,6 +84,31 @@ func WithNodeID(id NodeID) ManagerOption {
 		}
 		m.config.NodeID = id
 	}
+}
+
+// WithBaseContext sets a function every job's context passes through before
+// the job runs: its middleware, its hooks and its Handle all see what it
+// returns. It is how lemmego/queue puts the application on a job's context,
+// so a job can read its application's configuration with
+// config.FromContext(ctx). A nil function is ignored.
+func WithBaseContext(fn func(context.Context) context.Context) ManagerOption {
+	return func(m *Manager) {
+		if fn != nil {
+			m.baseContext = fn
+		}
+	}
+}
+
+// jobContext is ctx as a job sees it: through the base context, when one is
+// set.
+func (m *Manager) jobContext(ctx context.Context) context.Context {
+	if m.baseContext == nil {
+		return ctx
+	}
+	if derived := m.baseContext(ctx); derived != nil {
+		return derived
+	}
+	return ctx
 }
 
 func NewManager(opts ...ManagerOption) *Manager {

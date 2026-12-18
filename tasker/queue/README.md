@@ -142,7 +142,10 @@ The provider publishes `internal/configs/tasker.go` via `AddPublishables()`:
 lemmego run publish --tags=config
 ```
 
-This creates a config file with env-var-driven defaults for all tasker settings.
+This creates a config file with env-var-driven defaults for all tasker
+settings, as `func Tasker() config.M`. Add `"tasker": Tasker(),` to `All` in
+`internal/configs/configs.go`: the application is configured with what `All`
+returns and nothing else.
 
 ## Dependencies
 

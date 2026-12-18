@@ -4,12 +4,25 @@ import (
 	"context"
 	"errors"
 
+	"lemmego.org/app"
 	"lemmego.org/tasker"
 )
 
 var ErrNotInitialized = errors.New("queue: provider is not initialized")
 
-func manager() (*tasker.Manager, error) {
+// manager is the queue to dispatch onto: the manager of the application ctx
+// belongs to when it carries one — a request's, a job's, a command's — and
+// otherwise the last one a provider booted. Preferring the context's is what
+// keeps two applications in one process, such as two tests running in
+// parallel, from dispatching onto each other's queue.
+func manager(ctx context.Context) (*tasker.Manager, error) {
+	if ctx != nil {
+		if a, ok := app.FromContext(ctx); ok {
+			if mgr, ok := app.Lookup[*tasker.Manager](a); ok && mgr != nil {
+				return mgr, nil
+			}
+		}
+	}
 	mgr := tasker.Global()
 	if mgr == nil {
 		return nil, ErrNotInitialized
@@ -18,7 +31,7 @@ func manager() (*tasker.Manager, error) {
 }
 
 func Dispatch(ctx context.Context, job tasker.Job, opts ...tasker.DispatchOpt) (*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +39,7 @@ func Dispatch(ctx context.Context, job tasker.Job, opts ...tasker.DispatchOpt) (
 }
 
 func DispatchBatch(ctx context.Context, jobs []tasker.Job, opts ...tasker.DispatchOpt) ([]*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +47,7 @@ func DispatchBatch(ctx context.Context, jobs []tasker.Job, opts ...tasker.Dispat
 }
 
 func Chain(ctx context.Context, jobs []tasker.Job, opts ...tasker.DispatchOpt) ([]*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +55,7 @@ func Chain(ctx context.Context, jobs []tasker.Job, opts ...tasker.DispatchOpt) (
 }
 
 func Retry(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +63,7 @@ func Retry(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
 }
 
 func Cancel(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +71,7 @@ func Cancel(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
 }
 
 func GetJob(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
-	mgr, err := manager()
+	mgr, err := manager(ctx)
 	if err != nil {
 		return nil, err
 	}

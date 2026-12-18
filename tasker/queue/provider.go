@@ -125,10 +125,17 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		}
 	}
 
+	// Every job runs on a context carrying this application, so a job reads
+	// its own application's configuration with config.FromContext(ctx) and
+	// reaches its services through app.FromContext.
+	application := a.App
 	mgr := tasker.NewConfiguredManager(tasker.Config{
 		Driver:             d,
 		DefaultQueue:       tasker.QueueName(cfg.DefaultQueue),
 		DefaultMaxAttempts: cfg.DefaultMaxAttempts,
+		BaseContext: func(ctx context.Context) context.Context {
+			return app.ContextWithApp(ctx, application)
+		},
 	})
 	p.mu.Lock()
 	p.resolved = cfg

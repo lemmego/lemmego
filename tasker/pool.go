@@ -243,6 +243,10 @@ type execResult struct {
 func (w *worker) execute(ctx context.Context, job *JobRow) {
 	logger := slog.With("job_id", job.ID, "kind", job.Kind, "queue", job.Queue)
 
+	// Through the manager's base context first, so the job — and its failed
+	// hook — runs on a context that knows which application it belongs to.
+	ctx = w.manager.jobContext(ctx)
+
 	execCtx := ctx
 	if job.Timeout > 0 {
 		var cancel context.CancelFunc

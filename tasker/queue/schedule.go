@@ -130,7 +130,14 @@ func ScheduleCommand(a app.App) *cobra.Command {
 				os.Exit(1)
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
+			// From the command's context, which carries the application, so
+			// a dispatch middleware or a run listener can tell which one
+			// scheduled the job.
+			parent := cmd.Context()
+			if parent == nil {
+				parent = app.ContextWithApp(context.Background(), a)
+			}
+			ctx, cancel := context.WithCancel(parent)
 			defer cancel()
 
 			if err := sched.Start(ctx); err != nil {

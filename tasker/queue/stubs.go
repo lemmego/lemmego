@@ -8,8 +8,12 @@ import (
 	"lemmego.org/config"
 )
 
-func init() {
-	config.Set("tasker", config.M{
+// Tasker is the queue configuration. Add it to All in configs.go, under
+// the key the provider reads:
+//
+//	"tasker": Tasker(),
+func Tasker() config.M {
+	return config.M{
 		"driver":           config.MustEnv("TASKER_DRIVER", "sql"),
 		"dsn":              config.MustEnv("TASKER_DSN", ""),
 		"driver_name":      config.MustEnv("TASKER_SQL_DRIVER", ""),
@@ -34,6 +38,6 @@ func init() {
 		"prune_interval":     config.MustEnv("TASKER_PRUNE_INTERVAL_HOURS", 24),
 		"prune_after_hours":  config.MustEnv("TASKER_PRUNE_HOURS", 168),
 		"autoscale":          config.MustEnv("TASKER_AUTOSCALE", false),
-	})
+	}
 }
 `
