@@ -312,6 +312,15 @@ rejected before anything touches a filesystem.
 Rotation moves the active key aside; its public half stays in the ring and in
 the JWKS, so tokens it signed keep verifying until they expire.
 
+A refresh token is spent when it is used. Presenting a spent one again is
+reuse — one of its two holders is not the client — so every token of that
+authorization is revoked and the error says `this refresh token has already
+been used; every token from the same authorization has been revoked`. A
+refresh token revoked without being spent — by `RevokeAuthorization`,
+`RevokeClient` or the family revocation that follows a reuse — answers
+`invalid_grant` with `this refresh token has been revoked` instead, so a
+disconnected client is not reported as a thief.
+
 Each access token records when it was last used. `Verify`, `VerifyFor` — and
 so `Protect` — set `AccessToken.LastUsedAt` on the row they have just read,
 but only when it is unset or older than `LastUsedInterval` (five minutes), and

@@ -88,11 +88,21 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 		return response, nil
 	}
 
-	_, err = s.store.RotateRefresh(ctx, presentedID, issued, s.now())
+	old, err := s.store.RotateRefresh(ctx, presentedID, issued, s.now())
 	switch {
 	case errors.Is(err, ErrRefreshReused):
 		if err := s.store.RevokeFamily(ctx, stored.FamilyID, s.now()); err != nil {
 			return nil, errorf(ErrCodeServerError, "could not revoke the token family").WithCause(err)
+		}
+		// A token that was rotated has a successor, so presenting it again is
+		// reuse — the theft signal. One revoked without being rotated was
+		// disconnected, by the user or an administrator, and saying it was
+		// reused would send whoever reads the error looking for a thief.
+		if old == nil {
+			old = stored
+		}
+		if old.RotatedTo == "" {
+			return nil, errRevokedRefresh
 		}
 		return nil, errorf(ErrCodeInvalidGrant,
 			"this refresh token has already been used; every token from the same authorization has been revoked")
@@ -110,3 +120,7 @@ func (s *Server) RefreshTokens(ctx Context, client *Client, params url.Values) (
 // unusable. Telling a client whether a token was unknown, expired or bound to
 // another client is an oracle, and nothing legitimate needs the distinction.
 var errInvalidRefresh = errorf(ErrCodeInvalidGrant, "the refresh token is invalid or has expired")
+
+// errRevokedRefresh is a refresh token revoked rather than rotated: its
+// grant was disconnected, and the client has to ask the user again.
+var errRevokedRefresh = errorf(ErrCodeInvalidGrant, "this refresh token has been revoked")
