@@ -345,14 +345,18 @@ func TestUploadOnUsesTheExplicitSafeFilename(t *testing.T) {
 }
 
 func TestResolvedPathsCommandPrintsProjectConfiguration(t *testing.T) {
-	paths := ResolvedPaths()
+	a := Configure(WithConfig(config.M{"app": config.M{"handler_path": "./domain/handlers"}}))
+	paths := ResolvedPaths(a.Config())
+	if paths.HandlerPath != "./domain/handlers" {
+		t.Fatalf("ResolvedPaths ignored the application's configuration: %#v", paths)
+	}
 	if paths.ConfigPath == "" || paths.HandlerPath == "" || paths.InputPath == "" || paths.ServicePath == "" || paths.MigrationPath == "" {
 		t.Fatalf("resolved paths are incomplete: %#v", paths)
 	}
 	var output bytes.Buffer
 	command := &cobra.Command{}
 	command.SetOut(&output)
-	if err := pathsCmd.RunE(command, nil); err != nil {
+	if err := pathsCommand(a).RunE(command, nil); err != nil {
 		t.Fatalf("paths command: %v", err)
 	}
 	var decoded ProjectPaths

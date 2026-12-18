@@ -204,15 +204,6 @@ func TestGetAllReturnsDeepCopy(t *testing.T) {
 	}
 }
 
-func TestSingletonPattern(t *testing.T) {
-	instance1 := GetInstance()
-	instance2 := GetInstance()
-
-	if instance1 != instance2 {
-		t.Errorf("GetInstance() should return the same instance")
-	}
-}
-
 func TestNewReturnsIsolatedConfiguration(t *testing.T) {
 	first := New()
 	second := New()
@@ -220,20 +211,6 @@ func TestNewReturnsIsolatedConfiguration(t *testing.T) {
 
 	if second.Get("app.name") != nil {
 		t.Fatal("New configurations should not share values")
-	}
-}
-
-func TestGlobalFunctions(t *testing.T) {
-	Set("global.test", "global_value")
-	result := Get("global.test")
-
-	if result != "global_value" {
-		t.Errorf("Expected 'global_value', got %v", result)
-	}
-
-	all := GetAll()
-	if all["global"].(M)["test"] != "global_value" {
-		t.Errorf("GetAll() should include globally set values")
 	}
 }
 
@@ -454,30 +431,6 @@ func TestMustEnvPanicOnInvalidBool(t *testing.T) {
 	}()
 
 	MustEnv("INVALID_BOOL", false)
-}
-
-func TestSingletonConcurrency(t *testing.T) {
-	var wg sync.WaitGroup
-	instances := make(chan Configuration, 100)
-
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			instances <- GetInstance()
-		}()
-	}
-
-	wg.Wait()
-	close(instances)
-
-	first := <-instances
-	for instance := range instances {
-		if instance != first {
-			t.Errorf("Singleton pattern failed under concurrent access")
-			break
-		}
-	}
 }
 
 func BenchmarkGet(b *testing.B) {

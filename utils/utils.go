@@ -74,28 +74,51 @@ func StructToMap(obj interface{}) (map[string]interface{}, error) {
 	return ret, nil
 }
 
-// The paths below say where generated code goes. They are read from the
-// application's config, which a project may not have loaded — the generators
+// The paths below say where generated code goes. They are read from an
+// application's config, which may be nil or lack the keys — the generators
 // run outside a project too — so each falls back to the conventional location
 // rather than asserting, so a missing app section or key yields the
 // convention instead of a panic.
-func projectPath(key, fallback string) string {
-	if value, ok := config.Get("app." + key).(string); ok && value != "" {
+func projectPath(cfg config.Configuration, key, fallback string) string {
+	if cfg == nil {
+		return fallback
+	}
+	if value := cfg.String("app." + key); value != "" {
 		return value
 	}
 	return fallback
 }
 
-func ConfigPath() string     { return projectPath("config_path", "./internal/configs") }
-func CommandPath() string    { return projectPath("command_path", "./internal/commands") }
-func HandlerPath() string    { return projectPath("handler_path", "./internal/handlers") }
-func InputPath() string      { return projectPath("input_path", "./internal/inputs") }
-func ServicePath() string    { return projectPath("service_path", "./internal/services") }
-func MiddlewarePath() string { return projectPath("middleware_path", "./internal/middleware") }
-func MigrationPath() string  { return projectPath("migration_path", "./internal/migrations") }
-func ModelPath() string      { return projectPath("model_path", "./internal/models") }
-func RoutePath() string      { return projectPath("route_path", "./internal/routes") }
-func AIAgentPath() string    { return projectPath("ai_agent_path", "./internal/ai/agents") }
+func ConfigPath(cfg config.Configuration) string {
+	return projectPath(cfg, "config_path", "./internal/configs")
+}
+func CommandPath(cfg config.Configuration) string {
+	return projectPath(cfg, "command_path", "./internal/commands")
+}
+func HandlerPath(cfg config.Configuration) string {
+	return projectPath(cfg, "handler_path", "./internal/handlers")
+}
+func InputPath(cfg config.Configuration) string {
+	return projectPath(cfg, "input_path", "./internal/inputs")
+}
+func ServicePath(cfg config.Configuration) string {
+	return projectPath(cfg, "service_path", "./internal/services")
+}
+func MiddlewarePath(cfg config.Configuration) string {
+	return projectPath(cfg, "middleware_path", "./internal/middleware")
+}
+func MigrationPath(cfg config.Configuration) string {
+	return projectPath(cfg, "migration_path", "./internal/migrations")
+}
+func ModelPath(cfg config.Configuration) string {
+	return projectPath(cfg, "model_path", "./internal/models")
+}
+func RoutePath(cfg config.Configuration) string {
+	return projectPath(cfg, "route_path", "./internal/routes")
+}
+func AIAgentPath(cfg config.Configuration) string {
+	return projectPath(cfg, "ai_agent_path", "./internal/ai/agents")
+}
 
 func GenerateKey() ([]byte, error) {
 	key := make([]byte, 32)

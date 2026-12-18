@@ -1,9 +1,16 @@
 // Package config provides configuration management for the Lemmego framework.
 //
-// It supports environment-based configuration with .env file loading,
-// type-safe access methods, default values, and nested configuration access
-// using dot notation. The configuration system automatically loads .env files
-// and provides convenient methods for accessing configuration values.
+// Configuration belongs to an application, not to the process. A project
+// describes its settings as functions returning M — conventionally
+// internal/configs, with an All function composing one per area — and hands
+// the result to app.WithConfig in main and to apptest.WithConfig in a test.
+// The application keeps its own Configuration, and code reads it from there:
+// a provider through the ProviderContext, a handler through c.Config(), and
+// code holding only a context.Context through FromContext.
+//
+// The environment is the one thing that is process-wide, because it is:
+// MustEnv reads a variable, and the package loads .env (or .env.test under a
+// test binary) when it is first imported.
 package config
 
 import (
@@ -115,7 +122,45 @@ func Lookup[T any](m M, key string) (T, bool) {
 	return result, ok
 }
 
-// config represents a nested configuration map with thread-safe operations
+// Configuration is one application's settings: the map an application was
+// configured with, read by dotted key.
+//
+// There is no package-level configuration. Each application owns one,
+// filled from the config.M it was given (app.WithConfig), and everything that
+// needs a setting reads it from that application — a provider from the
+// ProviderContext it is handed, a handler from c.Config(), and code holding
+// only a context.Context (a model hook, a job, a command) from FromContext.
+// Two applications in one process, which is what a parallel test suite is,
+// therefore never see each other's values.
+//
+// Reads are by dotted path: Get("sql.connections.main.host") walks nested M
+// and map[string]any values. The typed readers return the value when it is
+// present and of the expected type, the caller's fallback when one was given,
+// and otherwise the zero value — the same rules as the accessors on M.
+type Configuration interface {
+	// Get returns the value at key, or fallback[0] when it is absent or nil.
+	Get(key string, fallback ...any) any
+	// Lookup returns the value at key and whether it is present, telling an
+	// absent key from one that holds a zero value.
+	Lookup(key string) (any, bool)
+	// String, Int, Bool and Duration read a typed value at key.
+	String(key string, fallback ...string) string
+	Int(key string, fallback ...int) int
+	Bool(key string, fallback ...bool) bool
+	Duration(key string, fallback ...time.Duration) time.Duration
+	// Section returns the map at key as an M, or an empty M when there is
+	// none, so its own accessors can be used: Section("app").String("name").
+	// It is the stored map, not a copy; read it, do not write to it.
+	Section(key string) M
+	// GetAll returns a deep copy of every value.
+	GetAll() M
+	// Set writes one value, creating intermediate maps for a dotted key.
+	Set(key string, value any)
+	// SetConfigMap replaces every value with a deep copy of cm.
+	SetConfigMap(cm M)
+}
+
+// config is the Configuration implementation: a nested map behind a lock.
 type config struct {
 	mu sync.RWMutex
 	m  M
@@ -126,30 +171,29 @@ func newConfig() *config {
 	return &config{m: make(M)}
 }
 
-// New returns an isolated configuration instance.
-func New() Configuration {
-	return newConfig()
-}
-
-var (
-	instance *config
-	once     sync.Once
-)
-
-// GetInstance returns the singleton instance of config
-func GetInstance() Configuration {
-	once.Do(func() {
-		instance = newConfig()
-	})
-	return instance
+// New returns a configuration of its own, holding a deep copy of each map in
+// initial merged in order (a later map's top-level keys win).
+//
+// It is what an application is built with, and what a test reaches for to
+// hand code a configuration without booting one:
+//
+//	cfg := config.New(config.M{"app": config.M{"test_mode": true}})
+//	ctx := config.NewContext(context.Background(), cfg)
+func New(initial ...M) Configuration {
+	c := newConfig()
+	for _, m := range initial {
+		for key, value := range m {
+			c.m[key] = deepCopyValue(value)
+		}
+	}
+	return c
 }
 
 // SetConfigMap sets or replaces the entire configuration map
-func (c *config) SetConfigMap(cm M) *config {
+func (c *config) SetConfigMap(cm M) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m = deepCopy(cm)
-	return c
 }
 
 // Set sets a configuration value, supporting nested keys
@@ -182,18 +226,54 @@ func (c *config) setRecursive(keys []string, value any, depth int) {
 
 // Get retrieves a configuration value with optional fallback
 func (c *config) Get(key string, fallback ...any) any {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	value, _ := c.getRecursive(strings.Split(key, "."), c.m)
+	value, _ := c.Lookup(key)
 	if value == nil && len(fallback) > 0 {
 		return fallback[0]
 	}
 	return value
 }
 
-func (c *config) getRecursive(keys []string, current map[string]any) (any, bool) {
-	return lookup(current, keys)
+// Lookup returns the value at key and whether it is present.
+func (c *config) Lookup(key string) (any, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return lookup(c.m, strings.Split(key, "."))
+}
+
+func (c *config) String(key string, fallback ...string) string {
+	return typed(c, key, fallback)
+}
+
+func (c *config) Int(key string, fallback ...int) int {
+	return typed(c, key, fallback)
+}
+
+func (c *config) Bool(key string, fallback ...bool) bool {
+	return typed(c, key, fallback)
+}
+
+func (c *config) Duration(key string, fallback ...time.Duration) time.Duration {
+	return typed(c, key, fallback)
+}
+
+func (c *config) Section(key string) M {
+	value, _ := c.Lookup(key)
+	switch section := value.(type) {
+	case M:
+		return section
+	case map[string]any:
+		return M(section)
+	}
+	return M{}
+}
+
+func typed[T any](c *config, key string, fallback []T) T {
+	if value, ok := c.Lookup(key); ok {
+		if result, ok := value.(T); ok {
+			return result
+		}
+	}
+	return firstOr(fallback)
 }
 
 func lookup(current map[string]any, keys []string) (any, bool) {
@@ -219,6 +299,15 @@ func (c *config) GetAll() M {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return deepCopy(c.m)
+}
+
+// Clone returns a deep copy of m, so a caller can change the copy without
+// reaching into maps somebody else still holds.
+func (m M) Clone() M {
+	if m == nil {
+		return nil
+	}
+	return deepCopy(m)
 }
 
 // deepCopy creates a deep copy of the configuration map
@@ -251,9 +340,9 @@ func deepCopyValue(value any) any {
 // fallback, or panics.
 //
 // Panicking is deliberate: a variable that is set but unreadable is a mistake,
-// and quietly using the fallback would hide it. But these calls run from the
-// init functions of a project's config package, before main and before
-// logging is configured, so the message has to carry everything needed to fix
+// and quietly using the fallback would hide it. But these calls run from a
+// project's config functions (configs.All and the functions it composes),
+// at the top of main and before logging is configured, so the message has to carry everything needed to fix
 // the problem on its own — which variable, what it held, and what was
 // expected.
 func MustEnv[T any](key string, fallback T) T {
@@ -330,26 +419,4 @@ func parseSameSite(value string) (http.SameSite, error) {
 	default:
 		return http.SameSiteDefaultMode, fmt.Errorf("invalid SameSite value %q", value)
 	}
-}
-
-// Set sets a configuration value in the singleton instance
-func Set(key string, value any) {
-	GetInstance().Set(key, value)
-}
-
-// Get retrieves a configuration value from the singleton instance
-func Get(key string, fallback ...any) any {
-	return GetInstance().Get(key, fallback...)
-}
-
-// GetAll returns all configurations from the singleton instance
-func GetAll() M {
-	return GetInstance().GetAll()
-}
-
-type Configuration interface {
-	SetConfigMap(cm M) *config
-	Set(key string, value any)
-	Get(key string, fallback ...any) any
-	GetAll() M
 }

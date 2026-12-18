@@ -156,7 +156,7 @@ func TestPrettyPrint(t *testing.T) {
 }
 
 func TestConfigPath(t *testing.T) {
-	config.Set("app", config.M{
+	cfg := config.New(config.M{"app": config.M{
 		"config_path":     "./internal/configs",
 		"command_path":    "./internal/commands",
 		"handler_path":    "./internal/handlers",
@@ -165,20 +165,20 @@ func TestConfigPath(t *testing.T) {
 		"migration_path":  "./internal/migrations",
 		"model_path":      "./internal/models",
 		"route_path":      "./internal/routes",
-	})
-	if p := ConfigPath(); p != "./internal/configs" {
+	}})
+	if p := ConfigPath(cfg); p != "./internal/configs" {
 		t.Errorf("expected ./internal/configs, got %s", p)
 	}
-	if p := CommandPath(); p != "./internal/commands" {
+	if p := CommandPath(cfg); p != "./internal/commands" {
 		t.Errorf("expected ./internal/commands, got %s", p)
 	}
-	if p := HandlerPath(); p != "./internal/handlers" {
+	if p := HandlerPath(cfg); p != "./internal/handlers" {
 		t.Errorf("expected ./internal/handlers, got %s", p)
 	}
-	if p := ServicePath(); p != "./internal/services" {
+	if p := ServicePath(cfg); p != "./internal/services" {
 		t.Errorf("expected ./internal/services, got %s", p)
 	}
-	if p := RoutePath(); p != "./internal/routes" {
+	if p := RoutePath(cfg); p != "./internal/routes" {
 		t.Errorf("expected ./internal/routes, got %s", p)
 	}
 }
@@ -187,9 +187,7 @@ func TestConfigPath(t *testing.T) {
 // been loaded. Each path used to be asserted straight out of the config, so an
 // absent app section panicked rather than falling back.
 func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
-	config.Set("app", nil)
-
-	paths := map[string]func() string{
+	paths := map[string]func(config.Configuration) string{
 		"config":     ConfigPath,
 		"command":    CommandPath,
 		"handler":    HandlerPath,
@@ -208,8 +206,13 @@ func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
 					t.Fatalf("%sPath() panicked with no app config: %v", name, r)
 				}
 			}()
-			if got := path(); got == "" {
-				t.Errorf("%sPath() = %q, want a fallback", name, got)
+			for label, cfg := range map[string]config.Configuration{
+				"nil":    nil,
+				"no app": config.New(config.M{"app": nil}),
+			} {
+				if got := path(cfg); got == "" {
+					t.Errorf("%sPath(%s) = %q, want a fallback", name, label, got)
+				}
 			}
 		})
 	}
@@ -217,12 +220,12 @@ func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
 
 // A configured path still wins.
 func TestProjectPathsPreferTheConfiguredValue(t *testing.T) {
-	config.Set("app", config.M{"model_path": "./domain/models", "service_path": "./domain/services"})
+	cfg := config.New(config.M{"app": config.M{"model_path": "./domain/models", "service_path": "./domain/services"}})
 
-	if got := ModelPath(); got != "./domain/models" {
+	if got := ModelPath(cfg); got != "./domain/models" {
 		t.Errorf("ModelPath() = %q, want the configured value", got)
 	}
-	if got := ServicePath(); got != "./domain/services" {
+	if got := ServicePath(cfg); got != "./domain/services" {
 		t.Errorf("ServicePath() = %q, want the configured value", got)
 	}
 }

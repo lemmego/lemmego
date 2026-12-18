@@ -29,6 +29,7 @@ import (
 	"unicode"
 
 	inertia "github.com/romsar/gonertia/v3"
+	"lemmego.org/config"
 	"lemmego.org/shared"
 
 	"lemmego.org/req"
@@ -49,6 +50,10 @@ type Context interface {
 	HttpProvider
 	// App returns the application instance
 	App() App
+	// Config returns the configuration of the application serving this
+	// request. It is c.App().Config(), for the common case of reading one
+	// setting in a handler: c.Config().String("app.name").
+	Config() config.Configuration
 	// Services returns the service view for this request’s app.
 	Services() ServiceView
 	// Inputs returns a request-bound helper for decoding and validating typed inputs.
@@ -271,8 +276,11 @@ type ctx struct {
 // nil. Note that Set rebinds the underlying request: pass c.Request() on to
 // the wrapped handler, not the original, or values written by a middleware
 // are lost.
+//
+// The request it holds carries a on its context (see ContextWithApp), as a
+// request routed by the application does.
 func NewContext(a App, w http.ResponseWriter, r *http.Request) Context {
-	return &ctx{app: a, request: r, writer: w, index: -1}
+	return &ctx{app: a, request: requestWithApp(a, r), writer: w, index: -1}
 }
 
 func (c *ctx) Write(p []byte) (n int, err error) {
@@ -433,6 +441,18 @@ func (c *ctx) Render(r Renderer) error {
 
 func (c *ctx) App() App {
 	return c.app
+}
+
+// Config returns the configuration of the application serving the request,
+// or an empty one for a Context built without an application.
+func (c *ctx) Config() config.Configuration {
+	if c.app == nil {
+		return config.New()
+	}
+	if cfg := c.app.Config(); cfg != nil {
+		return cfg
+	}
+	return config.New()
 }
 
 func (c *ctx) Services() ServiceView {

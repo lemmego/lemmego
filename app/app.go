@@ -202,7 +202,7 @@ func (a *application) On(event string, listener EventListener) {
 // tell which request caused the event, and neither can anything watching the
 // emitter.
 func (a *application) Dispatch(event string, payload ...any) {
-	a.DispatchContext(context.Background(), event, payload...)
+	a.DispatchContext(ContextWithApp(context.Background(), a), event, payload...)
 }
 
 // DispatchContext delivers an event to its listeners.
@@ -438,9 +438,11 @@ func (a *application) registerCommands() error {
 	rootCmd.AddCommand(publishCmd)
 
 	rootCmd.AddCommand(cmd.MigrateCmd)
-	rootCmd.AddCommand(pathsCmd)
+	rootCmd.AddCommand(pathsCommand(a))
 
-	return rootCmd.Execute()
+	// The application rides on the command's context, so a command's RunE
+	// reaches it — and its configuration — through cmd.Context().
+	return rootCmd.ExecuteContext(ContextWithApp(context.Background(), a))
 }
 
 func (a *application) registerProviders() error {
@@ -690,10 +692,15 @@ func (a *application) serveHandler() http.Handler {
 	// than serving the API it was configured to serve. Hence Lookup.
 	// The memo outermost, so every context built from the request — by any
 	// middleware, at any point in the chain — shares it.
+	//
+	// withApp outermost of all, so every context built from the request —
+	// the session's, a middleware's, a handler's, an ORM hook's — can find
+	// the application serving it, and with it that application's
+	// configuration.
 	if sess, ok := Lookup[*session.Session](a); ok && sess != nil {
-		return withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router)))
+		return withApp(a, withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router))))
 	}
-	return withRequestMemo(a.router)
+	return withApp(a, withRequestMemo(a.router))
 }
 
 // withSessionID puts the current session's id on the request context.
@@ -791,8 +798,8 @@ func (a *application) Run() {
 		os.Exit(0)
 	}
 
-	host, _ := a.config.Get("app.host", "").(string)
-	port, _ := a.config.Get("app.port", 3000).(int)
+	host := a.config.String("app.host")
+	port := a.config.Int("app.port", 3000)
 	srv := &http.Server{
 		Addr:              listenAddress(host, port),
 		Handler:           a.Handler(),
@@ -809,7 +816,7 @@ func (a *application) Run() {
 			log.Fatalf("listen: %s\n", err)
 		}
 	}()
-	slog.Info(fmt.Sprintf("%s is running on port %d, Press Ctrl+C to close the server...", a.config.Get("app.name", "Lemmego"), a.config.Get("app.port", 3000)))
+	slog.Info(fmt.Sprintf("%s is running on port %d, Press Ctrl+C to close the server...", a.config.String("app.name", "Lemmego"), port))
 	a.Dispatch(ServerStarted)
 	a.HandleSignals(srv)
 }
@@ -839,7 +846,7 @@ func (a *application) registerPreBootCommands() error {
 		}
 	}
 	root.SetArgs(os.Args[1:])
-	return root.Execute()
+	return root.ExecuteContext(ContextWithApp(context.Background(), a))
 }
 
 func (a *application) HandleSignals(srv *http.Server) {
