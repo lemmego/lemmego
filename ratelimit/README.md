@@ -92,6 +92,18 @@ having no limiter, because it also looks like one is working.
 
 Enable it only when something you control overwrites the header at the edge.
 
+## Code that holds an `*http.Request`
+
+`ClientIPFromRequest(r)` is `ClientIP` for a plain `http.Handler` or a hook
+that is handed a request rather than an `app.Context` — the oauth2 provider's
+`ClientIP`, say. It applies the same rules (`TrustProxies`, then `TrustProxy`,
+then the peer address); `ClientIP` is implemented by it, so the two cannot
+disagree.
+
+```go
+ip := ratelimit.ClientIPFromRequest(r)
+```
+
 ## What a refused request looks like
 
 ```http

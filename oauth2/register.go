@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"lemmego.org/ratelimit"
 )
 
 var (
@@ -47,8 +48,10 @@ type RegisteredClient struct {
 }
 
 // WithClientIP replaces how the registration rate limit identifies a caller.
-// The default is the connection's address, which behind a proxy is the
-// proxy's; an application that trusts a forwarding header says so here.
+// The default is ratelimit.ClientIPFromRequest, so the registration limit
+// reads the forwarded address exactly as the application's own rate limits
+// do once it has called ratelimit.TrustProxies — and the connection's
+// address until it has.
 func WithClientIP(clientIP func(*http.Request) string) ServerOption {
 	return func(s *Server) { s.clientIP = clientIP }
 }
@@ -59,11 +62,7 @@ func (s *Server) callerIP(r *http.Request) string {
 			return ip
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+	return ratelimit.ClientIPFromRequest(r)
 }
 
 // registrationBodyLimit bounds what an unauthenticated caller can make the

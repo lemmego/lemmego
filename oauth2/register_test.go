@@ -13,6 +13,7 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/config"
+	"lemmego.org/ratelimit"
 )
 
 func registrationHarness(t *testing.T, configure ...func(*Config)) *harness {
@@ -222,6 +223,38 @@ func TestRegistrationIsRateLimitedPerAddress(t *testing.T) {
 	h.server.HandleRegister(recorder, request)
 	if recorder.Code != http.StatusCreated {
 		t.Errorf("a caller the hook distinguishes = %d, want 201", recorder.Code)
+	}
+}
+
+// With no hook, the registration limit reads the caller the way the
+// application's own rate limits do: behind proxies trusted with
+// ratelimit.TrustProxies, each forwarded client is its own caller rather than
+// every caller sharing the proxy's address.
+func TestRegistrationReadsTheClientIPAsRatelimitDoes(t *testing.T) {
+	if err := ratelimit.TrustProxies(ratelimit.PrivateNetworks...); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ratelimit.TrustProxies() })
+
+	h := registrationHarness(t, func(cfg *Config) { cfg.Registration.Limit = 1 })
+	from := func(client string) int {
+		request := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(`{"redirect_uris":["https://claude.example/cb"]}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Forwarded-For", client)
+		request.RemoteAddr = "10.0.0.2:443"
+		recorder := httptest.NewRecorder()
+		h.server.HandleRegister(recorder, request)
+		return recorder.Code
+	}
+
+	if got := from("203.0.113.7"); got != http.StatusCreated {
+		t.Fatalf("first caller = %d, want 201", got)
+	}
+	if got := from("198.51.100.1"); got != http.StatusCreated {
+		t.Errorf("a second caller behind the same proxy = %d, want 201: the limit counted the proxy", got)
+	}
+	if got := from("203.0.113.7"); got != http.StatusTooManyRequests {
+		t.Errorf("the first caller again = %d, want 429", got)
 	}
 }
 

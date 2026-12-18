@@ -226,8 +226,10 @@ because a link or an image on a consent screen that anyone can set is a
 phishing kit. Errors use RFC 7591's `invalid_redirect_uri` and
 `invalid_client_metadata`.
 
-Registrations are rate limited per client IP through the package's limiter;
-`Provider.ClientIP` says where the IP comes from behind a proxy. A registered
+Registrations are rate limited per client IP through the package's limiter.
+The IP is `ratelimit.ClientIPFromRequest`'s, so once the application has
+called `ratelimit.TrustProxies` the limit counts the forwarded client exactly
+as its own rate limits do, with no hook; `Provider.ClientIP` replaces that. A registered
 client is `Dynamic` and bound to the issuer it registered under, and the
 authorize and token endpoints treat it as unknown under any other.
 `Server.Prune` — what `oauth:purge` runs — also deletes dynamic clients older

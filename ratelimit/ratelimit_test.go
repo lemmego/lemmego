@@ -335,3 +335,62 @@ func TestClientIPReadsPastTrustedProxies(t *testing.T) {
 		})
 	}
 }
+
+// ClientIPFromRequest is what a hook holding only an *http.Request calls — the
+// oauth2 provider's, say. It must answer exactly as ClientIP does in every
+// trust mode, or a limit keyed one way is bypassed the other.
+func TestClientIPFromRequestAgreesWithClientIP(t *testing.T) {
+	t.Cleanup(func() {
+		TrustProxy(false)
+		trustedNetworks = nil
+	})
+	trustNothing := func() { TrustProxy(false); trustedNetworks = nil }
+	trustHeaders := func() { trustedNetworks = nil; TrustProxy(true) }
+	trustNetworks := func() {
+		TrustProxy(false)
+		if err := TrustProxies(append(PrivateNetworks, CloudflareNetworks...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		trust   func()
+		peer    string
+		headers map[string]string
+		want    string
+	}{
+		{"no proxy trusted ignores X-Forwarded-For", trustNothing, "198.51.100.9:5000",
+			map[string]string{"X-Forwarded-For": "1.2.3.4"}, "198.51.100.9"},
+		{"no proxy trusted ignores CF-Connecting-IP", trustNothing, "198.51.100.9:5000",
+			map[string]string{"CF-Connecting-IP": "1.2.3.4"}, "198.51.100.9"},
+		{"TrustProxy reads the left-most X-Forwarded-For", trustHeaders, "10.0.0.2:443",
+			map[string]string{"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}, "203.0.113.7"},
+		{"TrustProxy falls back to X-Real-IP", trustHeaders, "10.0.0.2:443",
+			map[string]string{"X-Real-IP": " 203.0.113.8 "}, "203.0.113.8"},
+		{"through Cloudflare and the ingress", trustNetworks, "10.0.0.2:443",
+			map[string]string{"X-Forwarded-For": "203.0.113.7, 172.70.1.1", "CF-Connecting-IP": "203.0.113.7"}, "203.0.113.7"},
+		{"a client writing its own header behind Cloudflare", trustNetworks, "10.0.0.2:443",
+			map[string]string{"X-Forwarded-For": "1.2.3.4, 203.0.113.7, 172.70.1.1", "CF-Connecting-IP": "1.2.3.4"}, "203.0.113.7"},
+		{"an untrusted peer's headers are ignored", trustNetworks, "198.51.100.9:5000",
+			map[string]string{"X-Forwarded-For": "1.2.3.4", "CF-Connecting-IP": "1.2.3.4"}, "198.51.100.9"},
+		{"a peer without a port", trustNothing, "198.51.100.10", nil, "198.51.100.10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.trust()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = tc.peer
+			for name, value := range tc.headers {
+				r.Header.Set(name, value)
+			}
+			fromRequest := ClientIPFromRequest(r)
+			fromContext := ClientIP(app.NewContext(nil, httptest.NewRecorder(), r))
+			if fromRequest != tc.want {
+				t.Errorf("ClientIPFromRequest = %s, want %s", fromRequest, tc.want)
+			}
+			if fromContext != fromRequest {
+				t.Errorf("ClientIP = %s but ClientIPFromRequest = %s", fromContext, fromRequest)
+			}
+		})
+	}
+}

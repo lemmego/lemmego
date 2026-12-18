@@ -166,11 +166,20 @@ func Route(c app.Context) string {
 // bypass an IP limit by sending a different value on every request, which is
 // worse than having no limiter at all.
 func ClientIP(c app.Context) string {
+	return ClientIPFromRequest(c.Request())
+}
+
+// ClientIPFromRequest is ClientIP for code that holds an *http.Request rather
+// than an app.Context — an http.Handler, or a hook such as the oauth2
+// provider's ClientIP. It applies exactly the same rules: the proxies trusted
+// with TrustProxies, else TrustProxy's forwarded headers, else the peer
+// address. ClientIP is this function, so the two cannot disagree.
+func ClientIPFromRequest(r *http.Request) string {
 	if networks := trustedNetworks; len(networks) > 0 {
-		return forwardedClient(c.Request(), networks)
+		return forwardedClient(r, networks)
 	}
 	if trustProxy {
-		if forwarded := c.Header("X-Forwarded-For"); forwarded != "" {
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 			// The left-most entry is the original client; the rest were added
 			// by each hop.
 			if idx := indexByte(forwarded, ','); idx > 0 {
@@ -178,13 +187,13 @@ func ClientIP(c app.Context) string {
 			}
 			return trimSpace(forwarded)
 		}
-		if real := c.Header("X-Real-IP"); real != "" {
+		if real := r.Header.Get("X-Real-IP"); real != "" {
 			return trimSpace(real)
 		}
 	}
-	host, _, err := net.SplitHostPort(c.Request().RemoteAddr)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return c.Request().RemoteAddr
+		return r.RemoteAddr
 	}
 	return host
 }

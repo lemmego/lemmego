@@ -69,9 +69,10 @@ type Provider struct {
 	Resource ResourceResolver
 
 	// ClientIP identifies the caller for the registration endpoint's per-IP
-	// rate limit. Left nil, it is the connection's address — the proxy's,
-	// behind one — so an application behind a proxy it trusts reads the
-	// forwarded address here.
+	// rate limit. Left nil, it is ratelimit.ClientIPFromRequest: the
+	// connection's address, or the forwarded one once the application has
+	// trusted its proxies with ratelimit.TrustProxies — so an application
+	// that has done that needs no hook here.
 	ClientIP func(r *http.Request) string
 
 	mu       sync.RWMutex
