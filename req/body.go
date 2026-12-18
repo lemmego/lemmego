@@ -69,7 +69,7 @@ func mediaType(r *http.Request) string {
 // encoding/xml does not expand entities — but it will still happily read a
 // gigabyte of nested elements if something hands it one.
 func DecodeXMLBody(w http.ResponseWriter, r *http.Request, dst any) error {
-	body, err := readBody(w, r, bodyLimit(dst))
+	body, err := readBody(w, r, bodyLimit(r.Context(), dst))
 	if err != nil {
 		return err
 	}

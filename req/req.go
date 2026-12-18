@@ -14,6 +14,7 @@ package req
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,14 +201,26 @@ type UnknownFieldsRejecter interface {
 
 // BodyLimiter is implemented by an input that takes bodies larger than the
 // 1 MiB every other input is limited to, such as a batch of recorded events.
+//
+// ctx is the request's context, which carries its application, so a limit
+// can be the application's setting rather than a constant:
+//
+//	func (*ReplayBatchInput) MaxBodyBytes(ctx context.Context) int64 {
+//	    return configs.From(ctx).ReplayMaxBatchBytes
+//	}
+//
+// Zero or less keeps the default.
 type BodyLimiter interface {
-	MaxBodyBytes() int64
+	MaxBodyBytes(ctx context.Context) int64
 }
 
-// bodyLimit is the input's own limit, or the default.
-func bodyLimit(dst any) int64 {
-	if limiter, ok := dst.(BodyLimiter); ok && limiter.MaxBodyBytes() > 0 {
-		return limiter.MaxBodyBytes()
+// bodyLimit is the input's own limit for the request ctx belongs to, or the
+// default.
+func bodyLimit(ctx context.Context, dst any) int64 {
+	if limiter, ok := dst.(BodyLimiter); ok {
+		if limit := limiter.MaxBodyBytes(ctx); limit > 0 {
+			return limit
+		}
 	}
 	return maxBodyBytes
 }
@@ -253,7 +266,7 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 			Message: fmt.Sprintf("Content-Type %s is not JSON", media),
 		}
 	}
-	bodyBytes, err := readBody(w, r, bodyLimit(dst))
+	bodyBytes, err := readBody(w, r, bodyLimit(r.Context(), dst))
 	if err != nil {
 		return err
 	}

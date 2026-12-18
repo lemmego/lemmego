@@ -2,6 +2,7 @@ package req
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -247,7 +248,7 @@ type largeInput struct {
 	Events []string `json:"events"`
 }
 
-func (*largeInput) MaxBodyBytes() int64 { return 4 << 20 }
+func (*largeInput) MaxBodyBytes(context.Context) int64 { return 4 << 20 }
 
 // An input that takes large bodies, such as a batch of recorded events, says
 // how large; the limit for every other input stays where it was.
@@ -269,5 +270,43 @@ func TestAnInputRaisesItsOwnBodyLimit(t *testing.T) {
 	var malformed *MalformedRequest
 	if !errors.As(err, &malformed) || malformed.Status != http.StatusRequestEntityTooLarge || malformed.Message != "Request body must not be larger than 4MB" {
 		t.Fatalf("err = %#v, want a 413 at the input's own limit", err)
+	}
+}
+
+type limitKey struct{}
+
+// settingInput takes its limit from the request's context, as an input
+// reading the application's settings does.
+type settingInput struct {
+	Events []string `json:"events"`
+}
+
+func (*settingInput) MaxBodyBytes(ctx context.Context) int64 {
+	limit, _ := ctx.Value(limitKey{}).(int64)
+	return limit
+}
+
+// An input's limit can be a setting of the application the request belongs
+// to, which it reads from the request's context; two applications in one
+// process can then allow different sizes for the same input. A limit of
+// zero keeps the default.
+func TestAnInputReadsItsBodyLimitFromTheRequestContext(t *testing.T) {
+	body := `{"events":["` + strings.Repeat("x", 2<<20) + `"]}`
+	send := func(limit int64) error {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r = r.WithContext(context.WithValue(r.Context(), limitKey{}, limit))
+		var input settingInput
+		return DecodeJSONBody(httptest.NewRecorder(), r, &input)
+	}
+	if err := send(4 << 20); err != nil {
+		t.Fatalf("a 2 MiB body was refused by a request allowing 4 MiB: %v", err)
+	}
+	var malformed *MalformedRequest
+	if err := send(3 << 20 >> 1); !errors.As(err, &malformed) || malformed.Status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("err = %#v, want a 413 at the request's 1.5 MiB limit", err)
+	}
+	if err := send(0); !errors.As(err, &malformed) || malformed.Message != "Request body must not be larger than 1MB" {
+		t.Fatalf("err = %#v, want the default 1MB limit when the setting is zero", err)
 	}
 }
