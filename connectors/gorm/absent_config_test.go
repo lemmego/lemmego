@@ -10,7 +10,7 @@ import (
 // this asserted one unconditionally — so a generated GORM project with
 // DB_CONNECTION=mysql panicked at boot.
 func TestSQLConfigWithoutAnOptionsKey(t *testing.T) {
-	config.Set("sql", config.M{
+	sqlSettings := config.New(config.M{"sql": config.M{
 		"default": "mysql",
 		"connections": config.M{
 			"mysql": config.M{
@@ -22,9 +22,9 @@ func TestSQLConfigWithoutAnOptionsKey(t *testing.T) {
 				"password": "",
 			},
 		},
-	})
+	}})
 
-	cfg, _ := sqlConfig()
+	cfg, _ := sqlConfig(sqlSettings)
 	if cfg.Driver != "mysql" || cfg.Database != "lemmego" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
@@ -35,12 +35,12 @@ func TestSQLConfigWithoutAnOptionsKey(t *testing.T) {
 
 // A connection missing the optional host settings entirely must still resolve.
 func TestSQLConfigWithOnlyTheRequiredKeys(t *testing.T) {
-	config.Set("sql", config.M{
+	sqlSettings := config.New(config.M{"sql": config.M{
 		"default":     "pgsql",
 		"connections": config.M{"pgsql": config.M{"driver": "postgres", "database": "app"}},
-	})
+	}})
 
-	cfg, _ := sqlConfig()
+	cfg, _ := sqlConfig(sqlSettings)
 	if cfg.Driver != "postgres" || cfg.Database != "app" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
@@ -49,12 +49,12 @@ func TestSQLConfigWithOnlyTheRequiredKeys(t *testing.T) {
 // sqlite3 is an accepted alias, so it must take the sqlite path rather than
 // looking for a host and port.
 func TestSQLConfigTreatsSqlite3AsSqlite(t *testing.T) {
-	config.Set("sql", config.M{
+	sqlSettings := config.New(config.M{"sql": config.M{
 		"default":     "sqlite",
 		"connections": config.M{"sqlite": config.M{"driver": "sqlite3", "database": "./app.db"}},
-	})
+	}})
 
-	cfg, _ := sqlConfig()
+	cfg, _ := sqlConfig(sqlSettings)
 	if cfg.Host != "" || cfg.Port != 0 {
 		t.Errorf("sqlite3 was treated as a networked driver: %+v", cfg)
 	}
@@ -63,18 +63,18 @@ func TestSQLConfigTreatsSqlite3AsSqlite(t *testing.T) {
 // A missing configuration is a mistake worth reporting, and the message should
 // name what is missing.
 func TestSQLConfigReportsAMissingConnection(t *testing.T) {
-	config.Set("sql", config.M{"default": "nowhere", "connections": config.M{}})
+	sqlSettings := config.New(config.M{"sql": config.M{"default": "nowhere", "connections": config.M{}}})
 
 	defer func() {
 		r := recover()
 		if r == nil {
-			t.Fatal("sqlConfig() accepted a missing connection")
+			t.Fatal("sqlConfig(sqlSettings) accepted a missing connection")
 		}
 		if msg, ok := r.(string); !ok || !contains(msg, "nowhere") {
 			t.Errorf("panic message does not name the connection: %v", r)
 		}
 	}()
-	sqlConfig()
+	sqlConfig(sqlSettings)
 }
 
 func contains(haystack, needle string) bool {

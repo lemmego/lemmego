@@ -27,7 +27,7 @@ const TagConfig = "search-config"
 func (p *Provider) AddPublishables() []*app.Publishable {
 	return []*app.Publishable{
 		{
-			FilePath: filepath.Join(utils.ConfigPath(), "search.go"),
+			FilePath: filepath.Join(utils.ConfigPath(p.appConfig), "search.go"),
 			Content:  []byte(ConfigStub),
 			Tag:      TagConfig,
 		},
@@ -42,8 +42,9 @@ var InstallInstructions = `
 Next:
 
   1. lemmego run publish --tags=` + TagConfig + `
-  2. add &searchprovider.Provider{} to LoadProviders, after the database connector
-  3. set SEARCH_ENGINE in .env — postgres needs no infrastructure you do not
+  2. add "search": Search(), to All in internal/configs/configs.go
+  3. add &searchprovider.Provider{} to LoadProviders, after the database connector
+  4. set SEARCH_ENGINE in .env — postgres needs no infrastructure you do not
      already have; meilisearch needs SEARCH_MEILISEARCH_URL and a scoped key;
      typesense needs SEARCH_TYPESENSE_URL and a search key, plus a separate
      write key for imports

@@ -133,8 +133,10 @@ none.
 
 ## Configuration
 
-`lemmego publish --tags=config` writes `internal/configs/cache.go`. The
-settings that matter most:
+`lemmego publish --tags=config` writes `internal/configs/cache.go`, which
+defines `func Cache() config.M`; add `"cache": Cache(),` to `All` in
+`internal/configs/configs.go`, because nothing is configured that `All` does not
+return. The settings that matter most:
 
 | Key | Default | |
 |---|---|---|

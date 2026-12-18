@@ -19,13 +19,20 @@ import (
 // storage backends through a unified interface. It handles disk resolution,
 // caching, and configuration-based storage driver selection.
 type FileSystem struct {
-	disks map[string]fsys.FS // Cache of initialized file system instances
+	disks map[string]fsys.FS   // Cache of initialized file system instances
+	cfg   config.Configuration // The application's configuration, read for filesystems.*
 	mu    sync.RWMutex
 }
 
-// NewFileSystem creates a new FileSystem manager with an empty disk cache.
-func NewFileSystem() *FileSystem {
-	return &FileSystem{disks: map[string]fsys.FS{}}
+// NewFileSystem creates a FileSystem that builds its disks from cfg — the
+// configuration of the application it belongs to, under filesystems.default
+// and filesystems.disks. A nil cfg is an application with no filesystems
+// configuration, which still gets a working local disk.
+func NewFileSystem(cfg config.Configuration) *FileSystem {
+	if cfg == nil {
+		cfg = config.New()
+	}
+	return &FileSystem{disks: map[string]fsys.FS{}, cfg: cfg}
 }
 
 func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
@@ -34,7 +41,10 @@ func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
 	if len(diskName) > 0 {
 		name = diskName[0]
 	} else {
-		name = config.MustEnv("FILESYSTEM_DISK", "local")
+		name = fm.configuration().String("filesystems.default")
+		if name == "" {
+			name = config.MustEnv("FILESYSTEM_DISK", "local")
+		}
 	}
 
 	if name == "" {
@@ -56,12 +66,21 @@ func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
 	if disk, ok := fm.disks[name]; ok {
 		return disk, nil
 	}
-	disk, err := resolve(name)
+	disk, err := resolve(fm.configuration(), name)
 	if err != nil {
 		return nil, err
 	}
 	fm.disks[name] = disk
 	return disk, nil
+}
+
+// configuration tolerates a FileSystem built as a zero value rather than by
+// NewFileSystem.
+func (fm *FileSystem) configuration() config.Configuration {
+	if fm.cfg == nil {
+		return config.New()
+	}
+	return fm.cfg
 }
 
 // defaultLocalPath is where a local disk stores files when the configuration
@@ -74,8 +93,8 @@ const defaultLocalPath = "./storage"
 // Every configuration read here is guarded, so an application with no
 // filesystems section, or an S3 disk missing a key, gets an error the caller
 // can report rather than a panic on the first upload.
-func resolve(name string) (fsys.FS, error) {
-	disks, _ := config.Get("filesystems.disks").(config.M)
+func resolve(cfg config.Configuration, name string) (fsys.FS, error) {
+	disks := cfg.Section("filesystems.disks")
 	conf, _ := disks[name].(config.M)
 
 	// An unconfigured disk falls back to local storage. Returning an error

@@ -409,11 +409,12 @@ var installInstructions = fmt.Sprintf(`
 Next:
 
   1. lemmego run publish --tags=%s,%s
-  2. go build ./...          # the published migration must be compiled in
-  3. lemmego run migrate up
-  4. lemmego run oauth:client --personal --name "Personal Access Client"
+  2. add "oauth": OAuth(), to All in internal/configs/configs.go
+  3. go build ./...          # the published migration must be compiled in
+  4. lemmego run migrate up
+  5. lemmego run oauth:client --personal --name "Personal Access Client"
 
-Step 2 is not optional and is the easy one to miss: the migration was
+Step 3 is not optional and is the easy one to miss: the migration was
 written by a running binary that does not contain it yet.
 
 Then register the provider in bootstrap/providers.go, below the database

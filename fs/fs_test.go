@@ -8,15 +8,14 @@ import (
 )
 
 func TestDiskConcurrentCacheAccess(t *testing.T) {
-	config.GetInstance().SetConfigMap(config.M{
+	fm := NewFileSystem(config.New(config.M{
 		"filesystems": config.M{
 			"disks": config.M{
 				"local": config.M{"driver": "local", "path": t.TempDir()},
 			},
 		},
-	})
+	}))
 
-	fm := NewFileSystem()
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		wg.Add(1)

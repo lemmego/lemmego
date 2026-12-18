@@ -55,7 +55,7 @@ func (b *Provider) Name() string { return b.connName }
 
 func (b *Provider) Provide(a *app.ProviderContext) error {
 	b.appConfig = a.Config()
-	dbConfig, connName := sqlConfig()
+	dbConfig, connName := sqlConfig(a.Config())
 	if b.config.Host != "" {
 		dbConfig = b.config
 	}
@@ -170,21 +170,22 @@ func openSQLite(config gpa.Config) (*sql.DB, error) {
 	return sql.Open("sqlite", config.Database)
 }
 
-// sqlConfig also returns the connection name it resolved, which the seam
+// sqlConfig reads the sql block of cfg, the application's configuration.
+// It also returns the connection name it resolved, which the seam
 // reports so a package reading connection-scoped configuration knows which
 // block to read.
-func sqlConfig(connName ...string) (gpa.Config, string) {
+func sqlConfig(cfg config.Configuration, connName ...string) (gpa.Config, string) {
 	name := "default"
 	if len(connName) > 0 && connName[0] != "" {
 		name = connName[0]
 	}
 
-	defaultConnection, _ := config.Get(fmt.Sprintf("sql.%s", name)).(string)
+	defaultConnection, _ := cfg.Get(fmt.Sprintf("sql.%s", name)).(string)
 	if defaultConnection == "" {
 		panic(fmt.Sprintf("%s: sql.%s is not configured", "bunconnector", name))
 	}
 
-	connection, ok := config.Get(fmt.Sprintf("sql.connections.%s", defaultConnection)).(config.M)
+	connection, ok := cfg.Get(fmt.Sprintf("sql.connections.%s", defaultConnection)).(config.M)
 	if !ok {
 		panic(fmt.Sprintf("%s: sql.connections.%s is not configured", "bunconnector", defaultConnection))
 	}

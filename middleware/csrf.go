@@ -200,7 +200,7 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 				c.SetCookie(&http.Cookie{
 					Name:     "XSRF-TOKEN",
 					Value:    token,
-					Expires:  time.Now().Add(csrfCookieLifetime()),
+					Expires:  time.Now().Add(csrfCookieLifetime(c.Config())),
 					Path:     "/",
 					Domain:   "",
 					Secure:   c.App().InProduction(),
@@ -219,11 +219,15 @@ func VerifyCSRF(opts *CSRFOpts) app.Handler {
 // configuration does not say.
 const defaultCSRFCookieLifetime = 2 * time.Hour
 
-// csrfCookieLifetime reads the session lifetime, tolerating a missing session
-// section and a lifetime given either as a duration or as a number of
-// seconds, so neither panics on the first request that sets the token cookie.
-func csrfCookieLifetime() time.Duration {
-	switch value := config.Get("session.lifetime").(type) {
+// csrfCookieLifetime reads the session lifetime from the configuration of
+// the application serving the request, tolerating a missing session section
+// and a lifetime given either as a duration or as a number of minutes, so
+// neither panics on the first request that sets the token cookie.
+func csrfCookieLifetime(cfg config.Configuration) time.Duration {
+	if cfg == nil {
+		return defaultCSRFCookieLifetime
+	}
+	switch value := cfg.Get("session.lifetime").(type) {
 	case time.Duration:
 		if value > 0 {
 			return value

@@ -36,7 +36,7 @@ func serveFixture(t *testing.T) (*FileSystem, string) {
 	write("logs/app.log", "confirm?token=0123456789abcdef")
 	write("session/abcdef", "a-session")
 
-	config.GetInstance().SetConfigMap(config.M{
+	cfg := config.New(config.M{
 		"filesystems": config.M{
 			"default": "local",
 			"disks": config.M{
@@ -44,7 +44,7 @@ func serveFixture(t *testing.T) (*FileSystem, string) {
 			},
 		},
 	})
-	return NewFileSystem(), root
+	return NewFileSystem(cfg), root
 }
 
 func serveHandler(fm *FileSystem, dirs ...string) http.Handler {
@@ -241,7 +241,7 @@ func splitFixture(t *testing.T) *FileSystem {
 	write("logs/app.log", "confirm?token=0123456789abcdef")
 	write("session/abcdef", "a-session")
 
-	config.GetInstance().SetConfigMap(config.M{
+	cfg := config.New(config.M{
 		"filesystems": config.M{
 			"default": "local",
 			"disks": config.M{
@@ -250,7 +250,7 @@ func splitFixture(t *testing.T) *FileSystem {
 			},
 		},
 	})
-	return NewFileSystem()
+	return NewFileSystem(cfg)
 }
 
 func entireHandler(fm *FileSystem) http.Handler {

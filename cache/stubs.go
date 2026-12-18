@@ -6,8 +6,12 @@ const ConfigStub = `package configs
 
 import "lemmego.org/config"
 
-func init() {
-	config.Set("cache", config.M{
+// Cache is the cache configuration. Add it to All in configs.go, under
+// the key the provider reads:
+//
+//	"cache": Cache(),
+func Cache() config.M {
+	return config.M{
 		// file keeps the cache on disk, so the CLI and the server share it.
 		// memory is faster but private to one process, which makes
 		// ` + "`lemmego run cache:clear`" + ` unable to reach the server's cache.
@@ -41,6 +45,6 @@ func init() {
 				"db":       config.MustEnv("CACHE_REDIS_DB", 1),
 			},
 		},
-	})
+	}
 }
 `

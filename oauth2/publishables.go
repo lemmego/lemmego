@@ -33,14 +33,17 @@ const (
 // where it asked for them. queue and cache both hardcode these and would
 // write to the wrong place in such a project.
 func (p *Provider) AddPublishables() []*app.Publishable {
+	p.mu.RLock()
+	cfg := p.appConfig
+	p.mu.RUnlock()
 	return []*app.Publishable{
 		{
-			FilePath: filepath.Join(utils.ConfigPath(), "oauth.go"),
+			FilePath: filepath.Join(utils.ConfigPath(cfg), "oauth.go"),
 			Content:  []byte(ConfigStub),
 			Tag:      TagConfig,
 		},
 		{
-			FilePath: filepath.Join(utils.MigrationPath(),
+			FilePath: filepath.Join(utils.MigrationPath(cfg),
 				MigrationVersion+"_create_oauth2_tables.go"),
 			Content: []byte(MigrationStub),
 			Tag:     TagMigrations,

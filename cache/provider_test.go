@@ -168,7 +168,7 @@ func TestConfigStubIsValidGo(t *testing.T) {
 func TestConfigStubSetsWhatTheProviderReads(t *testing.T) {
 	stub := cache.ConfigStub
 	for _, want := range []string{
-		"package configs", "config.Set(\"cache\"",
+		"package configs", "func Cache() config.M", "\"cache\": Cache(),",
 		"\"driver\"", "\"prefix\"", "\"ttl\"", "\"codec\"", "\"events\"", "\"lenient\"",
 		"\"stores\"", "\"file\"", "\"redis\"",
 		"CACHE_DRIVER", "CACHE_PREFIX", "CACHE_REDIS_ADDR",

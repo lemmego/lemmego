@@ -12,17 +12,20 @@ import (
 	"lemmego.org/config"
 )
 
-func newProviderTestApp() app.AppEngine {
-	return app.Configure(app.WithConfig(config.M{"app": config.M{
-		"name": "provider-test", "port": 1490, "env": "test",
-	}}))
+func newProviderTestApp(filesystems config.M) app.AppEngine {
+	return app.Configure(app.WithConfig(config.M{
+		"app": config.M{
+			"name": "provider-test", "port": 1490, "env": "test",
+		},
+		"filesystems": filesystems,
+	}))
 }
 
 func TestProviderRegistersConcreteAndApplicationFilesystem(t *testing.T) {
 	path := t.TempDir()
-	config.Set("filesystems", config.M{"disks": config.M{"local": config.M{"driver": "local", "path": path}}})
+	filesystems := config.M{"disks": config.M{"local": config.M{"driver": "local", "path": path}}}
 	provider := &Provider{}
-	a := newProviderTestApp()
+	a := newProviderTestApp(filesystems)
 	a.WithProviders([]app.Provider{provider})
 	if err := a.Boot(); err != nil {
 		t.Fatal(err)
@@ -41,9 +44,9 @@ func TestProviderRegistersConcreteAndApplicationFilesystem(t *testing.T) {
 
 func TestProviderPublishesOnlyConfiguredStorageRoutes(t *testing.T) {
 	path := t.TempDir()
-	config.Set("filesystems", config.M{"disks": config.M{"local": config.M{"driver": "local", "path": path}}})
+	filesystems := config.M{"disks": config.M{"local": config.M{"driver": "local", "path": path}}}
 
-	withoutPublic := newProviderTestApp()
+	withoutPublic := newProviderTestApp(filesystems)
 	withoutPublic.WithProviders([]app.Provider{&Provider{}})
 	if err := withoutPublic.Boot(); err != nil {
 		t.Fatal(err)
@@ -54,7 +57,7 @@ func TestProviderPublishesOnlyConfiguredStorageRoutes(t *testing.T) {
 		t.Fatalf("unconfigured public storage returned %d", w.Code)
 	}
 
-	withPublic := newProviderTestApp()
+	withPublic := newProviderTestApp(filesystems)
 	withPublic.WithProviders([]app.Provider{&Provider{Public: []string{"avatars"}}})
 	if err := os.MkdirAll(filepath.Join(path, "avatars"), 0700); err != nil {
 		t.Fatal(err)
@@ -79,10 +82,9 @@ func TestProviderPublishesOnlyConfiguredStorageRoutes(t *testing.T) {
 
 func TestProviderCanServeAnEntireDedicatedPublicDisk(t *testing.T) {
 	path := t.TempDir()
-	config.Set("filesystems", config.M{"disks": config.M{
+	a := newProviderTestApp(config.M{"disks": config.M{
 		"assets": config.M{"driver": "local", "path": path},
 	}})
-	a := newProviderTestApp()
 	a.WithProviders([]app.Provider{&Provider{
 		PublicDisk: "assets", PublicPrefix: "/assets/", PublicEntireDisk: true,
 	}})

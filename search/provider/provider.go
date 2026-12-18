@@ -78,6 +78,11 @@ type Provider struct {
 
 	engine search.Engine
 	finder *search.Finder
+
+	// appConfig is the configuration of the application this provider was
+	// registered with, kept for AddPublishables, which runs after Provide
+	// and is handed nothing.
+	appConfig config.Configuration
 }
 
 var (
@@ -94,6 +99,9 @@ var (
 // nothing is slow but correct, whereas a search that finds nothing looks like
 // an empty database and is the kind of outage somebody notices a week later.
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	if a != nil && a.App != nil {
+		p.appConfig = a.Config()
+	}
 	engine, err := p.resolve(a)
 	if err != nil {
 		return err

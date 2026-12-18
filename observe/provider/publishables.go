@@ -48,21 +48,24 @@ const SourceMigrationVersion = "20261103000000"
 // conventional ones, so a project that moved its migrations gets the file
 // where it asked for it.
 func (p *Provider) AddPublishables() []*app.Publishable {
+	p.mu.RLock()
+	cfg := p.appConfig
+	p.mu.RUnlock()
 	return []*app.Publishable{
 		{
-			FilePath: filepath.Join(utils.MigrationPath(),
+			FilePath: filepath.Join(utils.MigrationPath(cfg),
 				MigrationVersion+"_create_observe_entries_table.go"),
 			Content: []byte(MigrationStub),
 			Tag:     TagMigrations,
 		},
 		{
-			FilePath: filepath.Join(utils.MigrationPath(),
+			FilePath: filepath.Join(utils.MigrationPath(cfg),
 				TagsMigrationVersion+"_add_tags_to_observe_entries.go"),
 			Content: []byte(TagsMigrationStub),
 			Tag:     TagMigrations,
 		},
 		{
-			FilePath: filepath.Join(utils.MigrationPath(),
+			FilePath: filepath.Join(utils.MigrationPath(cfg),
 				SourceMigrationVersion+"_add_source_to_observe_entries.go"),
 			Content: []byte(SourceMigrationStub),
 			Tag:     TagMigrations,

@@ -12,8 +12,12 @@ const ConfigStub = `package configs
 
 import "lemmego.org/config"
 
-func init() {
-	config.Set("search", config.M{
+// Search is the search configuration. Add it to All in configs.go, under
+// the key the provider reads:
+//
+//	"search": Search(),
+func Search() config.M {
+	return config.M{
 		// postgres searches the tsvector columns this application already
 		// has, and needs nothing else running. meilisearch and typesense keep
 		// their own indexes and have to be reachable at boot — a configured engine that
@@ -43,6 +47,6 @@ func init() {
 			"search_key": config.MustEnv("SEARCH_TYPESENSE_SEARCH_KEY", ""),
 			"write_key":  config.MustEnv("SEARCH_TYPESENSE_WRITE_KEY", ""),
 		},
-	})
+	}
 }
 `

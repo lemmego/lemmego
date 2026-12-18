@@ -2,17 +2,21 @@ package oauth2
 
 // ConfigStub is the configuration file published into a project.
 //
-// It follows the shape queue and cache use: a config.Set of a single section,
-// every leaf read through config.MustEnv so a deployment can override it
-// without editing Go.
+// It follows the shape queue and cache use: a function returning a single
+// section, which the project adds to its configs.All, with every leaf read
+// through config.MustEnv so a deployment can override it without editing Go.
 const ConfigStub = `package configs
 
 import (
 	"lemmego.org/config"
 )
 
-func init() {
-	config.Set("oauth", config.M{
+// OAuth is the OAuth2 authorization server configuration. Add it to All in configs.go, under
+// the key the provider reads:
+//
+//	"oauth": OAuth(),
+func OAuth() config.M {
+	return config.M{
 		// Where the endpoints are mounted. The discovery document and the
 		// JWKS always live at the root, as RFC 8414 requires, and are not
 		// affected by this.
@@ -89,7 +93,7 @@ func init() {
 		"prune_after_hours": config.MustEnv("OAUTH_PRUNE_AFTER_HOURS", 168),
 
 		"table_prefix": config.MustEnv("OAUTH_TABLE_PREFIX", "oauth_"),
-	})
+	}
 }
 `
 

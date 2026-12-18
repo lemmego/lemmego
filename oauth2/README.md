@@ -69,12 +69,13 @@ Then:
 ```bash
 lemmego run oauth:install                        # signing keys, and what to do next
 lemmego run publish --tags=oauth2-config,oauth2-migrations     # config and the migration
+# add "oauth": OAuth(), to All in internal/configs/configs.go
 go build ./...                                   # the migration must be compiled in
 lemmego run migrate up
 lemmego run oauth:client --name "My App" --redirect-uri https://app.example.com/cb
 ```
 
-Step 3 is the one people miss: the migration was written by a running binary
+The build is the step people miss: the migration was written by a running binary
 that does not contain it yet.
 
 ### Commands

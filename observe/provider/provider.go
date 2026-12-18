@@ -133,6 +133,11 @@ type Provider struct {
 	mu       sync.RWMutex
 	recorder *observe.Recorder
 	shutdown sync.Once
+
+	// appConfig is the configuration of the application this provider was
+	// registered with, kept for AddPublishables, which runs after Provide
+	// and is handed nothing.
+	appConfig config.Configuration
 }
 
 const (
@@ -157,6 +162,9 @@ var (
 // connection it borrows, and before anything whose queries you want
 // recorded. It does not create its tables; see AddPublishables.
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	p.mu.Lock()
+	p.appConfig = a.Config()
+	p.mu.Unlock()
 	if !p.enabled(a) {
 		slog.Debug("observe: recording is off; set OBSERVE_ENABLED=true to turn it on")
 		return nil

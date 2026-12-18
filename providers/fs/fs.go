@@ -40,7 +40,7 @@ type Provider struct {
 
 func (fss *Provider) Provide(a *app.ProviderContext) error {
 	slog.Debug("Registering FS")
-	fm := fs.NewFileSystem()
+	fm := fs.NewFileSystem(a.Config())
 	fss.fm = fm
 	// Under the concrete type, for anything that wants fs itself...
 	if err := a.Register(fm); err != nil {

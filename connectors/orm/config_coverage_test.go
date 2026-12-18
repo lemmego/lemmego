@@ -21,8 +21,8 @@ func TestSQLConfigReportsInvalidSelections(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			config.Set("sql", tt.value)
-			_, _, err := sqlConfig(tt.selectName)
+			sqlSettings := config.New(config.M{"sql": tt.value})
+			_, _, err := sqlConfig(sqlSettings, tt.selectName)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("sqlConfig error = %v, want substring %q", err, tt.want)
 			}
@@ -31,7 +31,7 @@ func TestSQLConfigReportsInvalidSelections(t *testing.T) {
 }
 
 func TestSQLConfigReadsNamedSQLiteAndRemoteURLSettings(t *testing.T) {
-	config.Set("sql", config.M{
+	sqlSettings := config.New(config.M{"sql": config.M{
 		"default":   "local",
 		"analytics": "remote",
 		"connections": config.M{
@@ -41,13 +41,13 @@ func TestSQLConfigReadsNamedSQLiteAndRemoteURLSettings(t *testing.T) {
 				"options": config.M{"authToken": "test-token"},
 			},
 		},
-	})
+	}})
 
-	local, selected, err := sqlConfig("")
+	local, selected, err := sqlConfig(sqlSettings, "")
 	if err != nil || selected != "local" || local.Database != ":memory:" {
 		t.Fatalf("default config = %+v, %q, %v", local, selected, err)
 	}
-	remote, selected, err := sqlConfig("analytics")
+	remote, selected, err := sqlConfig(sqlSettings, "analytics")
 	if err != nil || selected != "remote" || remote.ConnectionURL != "https://db.example.test" || remote.Options["authToken"] != "test-token" {
 		t.Fatalf("named config = %+v, %q, %v", remote, selected, err)
 	}

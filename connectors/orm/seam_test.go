@@ -26,7 +26,7 @@ func TestProvideRegistersConnection(t *testing.T) {
 			name = "with GPA"
 		}
 		t.Run(name, func(t *testing.T) {
-			config.Set("sql", config.M{
+			appConfig := config.M{"sql": config.M{
 				"default": "sqlite",
 				"connections": config.M{
 					"sqlite": config.M{
@@ -34,9 +34,9 @@ func TestProvideRegistersConnection(t *testing.T) {
 						"database": filepath.Join(t.TempDir(), "seam.sqlite"),
 					},
 				},
-			})
+			}}
 
-			a := app.Configure()
+			a := app.Configure(app.WithConfig(appConfig))
 			p := &Provider{UseGPA: useGPA}
 			a.WithProviders([]app.Provider{p})
 			if err := a.Boot(); err != nil {

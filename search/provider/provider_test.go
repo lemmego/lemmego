@@ -45,7 +45,7 @@ func TestTheConfigStubSetsEveryKeyTheProviderReads(t *testing.T) {
 			t.Errorf("the published config never sets %s, which resolveConfig reads", key)
 		}
 	}
-	if !strings.Contains(ConfigStub, `config.Set("search"`) {
+	if !strings.Contains(ConfigStub, `func Search() config.M`) || !strings.Contains(ConfigStub, `"search": Search(),`) {
 		t.Error(`the published config does not register under "search"`)
 	}
 	// Nothing in it may name the Postgres handle: it cannot come from a

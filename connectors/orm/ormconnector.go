@@ -64,7 +64,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	settings := p.Config
 	connName := p.Connection
 	if settings.Driver == "" {
-		resolved, selected, err := sqlConfig(p.Connection)
+		resolved, selected, err := sqlConfig(a.Config(), p.Connection)
 		if err != nil {
 			return err
 		}
@@ -349,21 +349,22 @@ func optionsToParams(options map[string]any) string {
 	return strings.Join(parts, "&")
 }
 
-// sqlConfig reads the same configuration tree gormconnector reads, so swapping
+// sqlConfig reads the sql block of cfg, the application's configuration —
+// the same tree gormconnector reads, so swapping
 // connectors needs no config changes.
 // It also returns the connection name it resolved, which the seam reports so
 // a package reading connection-scoped configuration knows which block to read.
-func sqlConfig(connName string) (gpa.Config, string, error) {
+func sqlConfig(cfg config.Configuration, connName string) (gpa.Config, string, error) {
 	name := connName
 	if name == "" {
 		name = "default"
 	}
 
-	selected, ok := config.Get(fmt.Sprintf("sql.%s", name)).(string)
+	selected, ok := cfg.Get(fmt.Sprintf("sql.%s", name)).(string)
 	if !ok || selected == "" {
 		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.%s is not configured", name)
 	}
-	connection, ok := config.Get(fmt.Sprintf("sql.connections.%s", selected)).(config.M)
+	connection, ok := cfg.Get(fmt.Sprintf("sql.connections.%s", selected)).(config.M)
 	if !ok {
 		return gpa.Config{}, "", fmt.Errorf("ormconnector: sql.connections.%s is not configured", selected)
 	}
@@ -388,11 +389,11 @@ func sqlConfig(connName string) (gpa.Config, string, error) {
 	}
 
 	if normalised, err := driverName(settings.Driver); err == nil && normalised != migration.DriverSQLite {
-		settings.Host, _ = config.Get(fmt.Sprintf("sql.connections.%s.host", selected)).(string)
-		settings.Port, _ = config.Get(fmt.Sprintf("sql.connections.%s.port", selected)).(int)
-		settings.Username, _ = config.Get(fmt.Sprintf("sql.connections.%s.user", selected)).(string)
-		settings.Password, _ = config.Get(fmt.Sprintf("sql.connections.%s.password", selected)).(string)
-		if options, ok := config.Get(fmt.Sprintf("sql.connections.%s.options", selected)).(config.M); ok {
+		settings.Host, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.host", selected)).(string)
+		settings.Port, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.port", selected)).(int)
+		settings.Username, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.user", selected)).(string)
+		settings.Password, _ = cfg.Get(fmt.Sprintf("sql.connections.%s.password", selected)).(string)
+		if options, ok := cfg.Get(fmt.Sprintf("sql.connections.%s.options", selected)).(config.M); ok {
 			settings.Options = options
 		}
 	}

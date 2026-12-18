@@ -79,6 +79,11 @@ type Provider struct {
 	resolved *Config
 	store    Store
 	server   *Server
+
+	// appConfig is the configuration of the application this provider was
+	// registered with, kept for AddPublishables, which runs after Provide
+	// and is handed nothing.
+	appConfig config.Configuration
 }
 
 var (
@@ -88,6 +93,9 @@ var (
 
 // Provide resolves configuration, opens the store and builds the server.
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	p.mu.Lock()
+	p.appConfig = a.Config()
+	p.mu.Unlock()
 	section, _ := a.Config().Get("oauth").(config.M)
 
 	cfg, err := resolveConfig(p.Config, section)

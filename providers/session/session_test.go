@@ -79,13 +79,6 @@ func TestProviderUsesApplicationConfigForRedis(t *testing.T) {
 	}()
 
 	port := listener.Addr().(*net.TCPAddr).Port
-	config.GetInstance().SetConfigMap(config.M{
-		"keyvalue": config.M{"connections": config.M{"redis": config.M{
-			"host": "127.0.0.1",
-			"port": 1,
-		}}},
-	})
-
 	a := app.Configure(app.WithConfig(config.M{
 		"session": config.M{"driver": "redis"},
 		"keyvalue": config.M{"connections": config.M{"redis": config.M{
