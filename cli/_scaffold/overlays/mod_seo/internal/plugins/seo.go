@@ -55,7 +55,7 @@ func Seo() app.Provider {
 			// repository, and a repository needs a connection: LoadProviders
 			// runs before anything is registered.
 			Sources: func(a app.App) []seo.Source {
-				return []seo.Source{staticPages(a.AppConfig().URL)}
+				return []seo.Source{staticPages(a.Config().URL)}
 			},
 		}
 	})

@@ -8,7 +8,6 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/apptest"
 	"lemmego.org/audit"
-	"lemmego.org/config"
 )
 
 // A successful change is recorded after its handler: named after its route,
@@ -25,7 +24,7 @@ func TestMiddlewareRecordsSuccessfulChanges(t *testing.T) {
 		Skip:     regexp.MustCompile(`mark-read`),
 	})
 	a := apptest.New(t,
-		apptest.WithConfig(config.M{"app": config.M{"name": "test"}}),
+		apptest.WithEnv(map[string]string{"APP_NAME": "test"}),
 		apptest.WithRoutes(func(a app.App) {
 			ok := func(c app.Context) error { return c.JSON(app.M{"ok": true}) }
 			a.Router().Put("/admin/boards/{board}", trail, ok)
@@ -83,7 +82,7 @@ func TestTheSubjectIsTypedByItsParam(t *testing.T) {
 	store := audit.NewMemoryStore()
 	trail := audit.Middleware(audit.MiddlewareOptions{StoreFor: func(app.App) (audit.Store, error) { return store, nil }})
 	a := apptest.New(t,
-		apptest.WithConfig(config.M{"app": config.M{"name": "test"}}),
+		apptest.WithEnv(map[string]string{"APP_NAME": "test"}),
 		apptest.WithRoutes(func(a app.App) {
 			ok := func(c app.Context) error { return c.JSON(app.M{"ok": true}) }
 			a.Router().Delete("/admin/categories/{category}", trail, ok)

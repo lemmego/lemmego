@@ -95,8 +95,8 @@ func redactURLCredentials(text string) (string, bool) {
 // asStringMap reports whether v is any map keyed by string, and returns it as
 // a plain map[string]any.
 //
-// Reflection rather than a type assertion, because the configuration is built
-// from config.M — a NAMED map type — and `v.(map[string]any)` does not match a
+// Reflection rather than a type assertion, because a map handed in may be a
+// NAMED map type (app.M, say) — and `v.(map[string]any)` does not match a
 // named type with that underlying type. A type switch missed every nested
 // subtree, so a password at sql.connections.pgsql.password passed through
 // unredacted while the test suite, which used plain maps, stayed green.

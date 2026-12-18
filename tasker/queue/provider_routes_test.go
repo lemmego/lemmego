@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/tasker/web"
 )
 
 func TestProviderAddRoutesRequiresServerAndResolvedConfig(t *testing.T) {
 	provider := &Provider{}
 	callback := provider.AddRoutes()
-	withoutServer := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}))
+	withoutServer := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test"}))
 	callback(withoutServer)
 	response := httptest.NewRecorder()
 	withoutServer.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/jobs/", nil))
@@ -22,7 +21,7 @@ func TestProviderAddRoutesRequiresServerAndResolvedConfig(t *testing.T) {
 		t.Fatalf("route without a management server returned %d", response.Code)
 	}
 
-	providerApp := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}), app.WithProviders([]app.Provider{
+	providerApp := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test"}), app.WithProviders([]app.Provider{
 		app.ProviderFunc(func(ctx *app.ProviderContext) error {
 			return ctx.Register[*web.Server](newWebServer(nil, nil, "/admin/jobs"))
 		}),

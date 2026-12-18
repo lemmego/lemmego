@@ -15,12 +15,11 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/config"
 )
 
 func TestApplicationOptionsAndEnvironmentHelpers(t *testing.T) {
-	t.Setenv("APP_ENV", "testing")
-	if !Env("testing") || InProduction() || !Configure().Env("testing") {
+	env := Configure(WithEnv(map[string]string{"APP_ENV": "testing"}))
+	if !env.Env("testing") || env.InProduction() {
 		t.Fatal("environment helpers returned an unexpected result")
 	}
 
@@ -28,14 +27,14 @@ func TestApplicationOptionsAndEnvironmentHelpers(t *testing.T) {
 	command := func(App) *cobra.Command { return &cobra.Command{Use: "sample"} }
 	errMap := ErrMap{errors.New("sentinel"): func(Context) error { return nil }}
 	configured := Configure(
-		WithConfig(config.M{"app": config.M{"name": "demo"}}),
+		WithEnv(map[string]string{"APP_NAME": "demo"}),
 		WithCommands([]Command{command}),
 		WithPreBootCommands([]Command{command}),
 		WithRoutes([]RouteCallback{route}),
 		WithProviders([]Provider{ProviderFunc(func(*ProviderContext) error { return nil })}),
 		WithErrMap(errMap),
 	).(*application)
-	if configured.Config().Get("app.name") != "demo" || len(configured.commands) != 1 ||
+	if configured.Config().Name != "demo" || len(configured.commands) != 1 ||
 		len(configured.preBootCommands) != 1 || len(configured.routeCallbacks) != 1 ||
 		len(configured.providers) != 1 || len(configured.errMap) != 1 {
 		t.Fatalf("options were not applied: %#v", configured)
@@ -342,16 +341,7 @@ func TestUploadOnUsesTheExplicitSafeFilename(t *testing.T) {
 	}
 }
 
-func TestResolvedPathsCommandPrintsProjectConfiguration(t *testing.T) {
-	a := Configure(WithConfig(config.M{"app": config.M{"handler_path": "./domain/handlers"}}))
-	paths := ResolvedPaths(a.Config())
-	if paths.HandlerPath != "./domain/handlers" {
-		t.Fatalf("ResolvedPaths ignored the application's configuration: %#v", paths)
-	}
-	if paths.ConfigPath == "" || paths.HandlerPath == "" || paths.InputPath == "" || paths.ServicePath == "" || paths.MigrationPath == "" {
-		t.Fatalf("resolved paths are incomplete: %#v", paths)
-	}
-
+func TestPathsCommandPrintsProjectConfiguration(t *testing.T) {
 	// config:paths prints the typed configuration's paths, read from the
 	// environment the application was given.
 	typed := Configure(WithEnv(map[string]string{"HANDLER_PATH": "./domain/handlers"}))

@@ -136,8 +136,8 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 
 	// Every job runs on a context carrying this application, so a job reads
-	// its own application's configuration with config.FromContext(ctx) and
-	// reaches its services through app.FromContext.
+	// its own application's configuration with app.ConfigFrom(ctx) or
+	// app.GetFrom(ctx) and reaches its services through app.FromContext.
 	application := a.App
 	mgr := tasker.NewConfiguredManager(tasker.Config{
 		Driver:             d,

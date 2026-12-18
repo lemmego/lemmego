@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"lemmego.org/config"
-	"lemmego.org/utils"
 )
 
 // ProjectPaths is where generated code goes, as the application resolves it.
@@ -27,23 +26,6 @@ type ProjectPaths struct {
 	AIAgentPath    string `json:"ai_agent_path"`
 }
 
-// ResolvedPaths reports where an application with this configuration puts
-// generated code. A nil configuration yields the conventional paths.
-func ResolvedPaths(cfg config.Configuration) ProjectPaths {
-	return ProjectPaths{
-		ConfigPath:     utils.ConfigPath(cfg),
-		CommandPath:    utils.CommandPath(cfg),
-		HandlerPath:    utils.HandlerPath(cfg),
-		InputPath:      utils.InputPath(cfg),
-		ServicePath:    utils.ServicePath(cfg),
-		MiddlewarePath: utils.MiddlewarePath(cfg),
-		MigrationPath:  utils.MigrationPath(cfg),
-		ModelPath:      utils.ModelPath(cfg),
-		RoutePath:      utils.RoutePath(cfg),
-		AIAgentPath:    utils.AIAgentPath(cfg),
-	}
-}
-
 // pathsCommand prints the application's resolved paths as JSON.
 //
 // It exists so the CLI's generators can put a file where this project says it
@@ -60,7 +42,7 @@ func pathsCommand(a App) *cobra.Command {
 		Short:  "Print the paths this project generates code into",
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			encoded, err := json.Marshal(a.AppConfig().Paths)
+			encoded, err := json.Marshal(a.Config().Paths)
 			if err != nil {
 				return err
 			}

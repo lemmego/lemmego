@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/tasker"
 )
 
 // configProbeJob reports what a running job can see of the application it
-// was dispatched by: the configuration through config.FromContext, and the
+// was dispatched by: the configuration through app.LookupFrom, and the
 // application through app.FromContext.
 type configProbeJob struct {
 	Want string `json:"want"`
@@ -28,9 +27,13 @@ type probeReport struct {
 var probeReports = make(chan probeReport, 16)
 
 func (j *configProbeJob) Handle(ctx context.Context) error {
-	cfg, ok := config.FromContext(ctx)
+	cfg, ok := app.LookupFrom[*app.Config](ctx)
+	seen := ""
+	if ok {
+		seen = cfg.Name
+	}
 	owner, _ := app.FromContext(ctx)
-	probeReports <- probeReport{want: j.Want, seen: cfg.String("app.name"), hasConfig: ok, app: owner}
+	probeReports <- probeReport{want: j.Want, seen: seen, hasConfig: ok, app: owner}
 	return nil
 }
 
@@ -48,7 +51,7 @@ func bootQueueApp(t *testing.T, name string) app.AppEngine {
 		cfg.Workers, cfg.DefaultQueue = map[string]int{"default": 1}, "default"
 	}}
 	engine := app.Configure(
-		app.WithConfig(config.M{"app": config.M{"name": name}}),
+		app.WithEnv(map[string]string{"APP_NAME": name}),
 		app.WithProviders([]app.Provider{provider}),
 	)
 	if err := engine.Boot(); err != nil {

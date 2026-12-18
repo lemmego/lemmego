@@ -9,12 +9,11 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func recoveryRequest(t *testing.T, opts *RecoveryOpts, accept string) *httptest.ResponseRecorder {
 	t.Helper()
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "recovery-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "recovery-test", "APP_ENV": "test"})).
 		WithMiddlewares([]app.Handler{RecoveryWithOpts(opts)}).
 		WithRoutes([]app.RouteCallback{func(a app.App) {
 			a.Router().Get("/panic", func(app.Context) error { panic("boom") })
@@ -55,7 +54,7 @@ func TestRecoveryHandlesHTMLAndJSONPanicResponses(t *testing.T) {
 
 func TestRecoveryUsesCustomCallback(t *testing.T) {
 	called := false
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "recovery-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "recovery-test", "APP_ENV": "test"})).
 		WithMiddlewares([]app.Handler{RecoveryWithCustomFunc(func(c *app.Context, value any) {
 			called = true
 			if value != "custom" || (*c).Request().URL.Path != "/panic" {

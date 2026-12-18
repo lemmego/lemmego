@@ -34,9 +34,8 @@ const EnvProfile = "OBSERVE_PROFILE"
 // first is the one you can see. A production deployment that silently
 // recorded nothing because of a typo would look like a broken installation.
 //
-// Read directly rather than through config.MustEnv, for the reason
-// OBSERVE_ENABLED is: MustEnv treats a variable that is present and empty as
-// a decision, and panics on a value it cannot parse.
+// Read directly, as a process-wide setting, and never an error: a variable
+// that is present and empty is unset, and an unreadable one is development.
 func ProfileFromEnv() Profile {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvProfile))) {
 	case string(ProfileProduction), "prod":

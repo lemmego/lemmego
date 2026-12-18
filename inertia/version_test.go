@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 // The version Version reports is the one the middleware accepts: an Inertia
@@ -20,7 +19,7 @@ func TestVersionIsTheOneTheMiddlewareAccepts(t *testing.T) {
 	if err := os.WriteFile(root, []byte(`<html><body>{{ .inertia }}</body></html>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	application := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}))
+	application := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test"}))
 	i, err := NewInertiaWithError(application, root, WithVersion("assets-v1"))
 	if err != nil {
 		t.Fatal(err)

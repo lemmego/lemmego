@@ -3,8 +3,6 @@ package utils
 import (
 	"strings"
 	"testing"
-
-	"lemmego.org/config"
 )
 
 func TestGenerateRandomString(t *testing.T) {
@@ -152,80 +150,5 @@ func TestPrettyPrint(t *testing.T) {
 	}
 	if _, err := PrettyPrint(map[string]any{"bad": make(chan int)}); err == nil {
 		t.Fatal("PrettyPrint accepted a value JSON cannot encode")
-	}
-}
-
-func TestConfigPath(t *testing.T) {
-	cfg := config.New(config.M{"app": config.M{
-		"config_path":     "./internal/configs",
-		"command_path":    "./internal/commands",
-		"handler_path":    "./internal/handlers",
-		"input_path":      "./internal/inputs",
-		"middleware_path": "./internal/middlewares",
-		"migration_path":  "./internal/migrations",
-		"model_path":      "./internal/models",
-		"route_path":      "./internal/routes",
-	}})
-	if p := ConfigPath(cfg); p != "./internal/configs" {
-		t.Errorf("expected ./internal/configs, got %s", p)
-	}
-	if p := CommandPath(cfg); p != "./internal/commands" {
-		t.Errorf("expected ./internal/commands, got %s", p)
-	}
-	if p := HandlerPath(cfg); p != "./internal/handlers" {
-		t.Errorf("expected ./internal/handlers, got %s", p)
-	}
-	if p := ServicePath(cfg); p != "./internal/services" {
-		t.Errorf("expected ./internal/services, got %s", p)
-	}
-	if p := RoutePath(cfg); p != "./internal/routes" {
-		t.Errorf("expected ./internal/routes, got %s", p)
-	}
-}
-
-// The generators run outside a project too, where no application config has
-// been loaded. Each path used to be asserted straight out of the config, so an
-// absent app section panicked rather than falling back.
-func TestProjectPathsWithoutAnAppConfig(t *testing.T) {
-	paths := map[string]func(config.Configuration) string{
-		"config":     ConfigPath,
-		"command":    CommandPath,
-		"handler":    HandlerPath,
-		"input":      InputPath,
-		"service":    ServicePath,
-		"middleware": MiddlewarePath,
-		"migration":  MigrationPath,
-		"model":      ModelPath,
-		"route":      RoutePath,
-	}
-
-	for name, path := range paths {
-		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Fatalf("%sPath() panicked with no app config: %v", name, r)
-				}
-			}()
-			for label, cfg := range map[string]config.Configuration{
-				"nil":    nil,
-				"no app": config.New(config.M{"app": nil}),
-			} {
-				if got := path(cfg); got == "" {
-					t.Errorf("%sPath(%s) = %q, want a fallback", name, label, got)
-				}
-			}
-		})
-	}
-}
-
-// A configured path still wins.
-func TestProjectPathsPreferTheConfiguredValue(t *testing.T) {
-	cfg := config.New(config.M{"app": config.M{"model_path": "./domain/models", "service_path": "./domain/services"}})
-
-	if got := ModelPath(cfg); got != "./domain/models" {
-		t.Errorf("ModelPath() = %q, want the configured value", got)
-	}
-	if got := ServicePath(cfg); got != "./domain/services" {
-		t.Errorf("ServicePath() = %q, want the configured value", got)
 	}
 }

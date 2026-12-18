@@ -104,8 +104,8 @@ func TestGetDSNFallsBackToComponents(t *testing.T) {
 }
 
 // An empty DATABASE_URL_UNPOOLED must not shadow DATABASE_URL. A present but
-// empty variable is a stray line in a .env, not a decision — the same trap
-// config.MustEnv has fallen into twice in this repo.
+// empty variable is a stray line in a .env, not a decision — as config.Env
+// treats it everywhere else.
 func TestGetDSNTreatsAnEmptyUnpooledURLAsAbsent(t *testing.T) {
 	t.Setenv("DATABASE_URL_UNPOOLED", "")
 	t.Setenv("DATABASE_URL", pooled)

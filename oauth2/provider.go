@@ -118,7 +118,7 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 // Provide resolves configuration, opens the store and builds the server.
 func (p *Provider) Provide(a *app.ProviderContext) error {
 	p.mu.Lock()
-	p.migrationPath = a.AppConfig().Paths.MigrationPath
+	p.migrationPath = a.Config().Paths.MigrationPath
 	p.mu.Unlock()
 
 	cfg, ok := app.Lookup[*Config](a)

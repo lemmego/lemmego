@@ -90,7 +90,7 @@ func WithNodeID(id NodeID) ManagerOption {
 // the job runs: its middleware, its hooks and its Handle all see what it
 // returns. It is how lemmego/queue puts the application on a job's context,
 // so a job can read its application's configuration with
-// config.FromContext(ctx). A nil function is ignored.
+// app.ConfigFrom(ctx). A nil function is ignored.
 func WithBaseContext(fn func(context.Context) context.Context) ManagerOption {
 	return func(m *Manager) {
 		if fn != nil {

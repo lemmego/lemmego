@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"lemmego.org/config"
 )
 
 func observedEndpoint(c Context) error { return c.JSON(M{"ok": true}) }
@@ -14,7 +12,7 @@ func observedEndpoint(c Context) error { return c.JSON(M{"ok": true}) }
 // Code wrapping the router from outside learns which route served the
 // request, once, through the context it passed in.
 func TestObserveRouteReportsTheMatchedRoute(t *testing.T) {
-	a := Configure(WithConfig(config.M{"app": config.M{"name": "test"}}), WithRoutes([]RouteCallback{func(a App) {
+	a := Configure(WithEnv(map[string]string{"APP_NAME": "test"}), WithRoutes([]RouteCallback{func(a App) {
 		a.Router().Get("/posts/{id}", observedEndpoint)
 	}}))
 	if err := a.Boot(); err != nil {

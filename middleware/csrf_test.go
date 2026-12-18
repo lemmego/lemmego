@@ -7,12 +7,11 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func csrfRequest(t *testing.T, method, path string, opts *CSRFOpts) *httptest.ResponseRecorder {
 	t.Helper()
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "csrf-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "csrf-test", "APP_ENV": "test"})).
 		WithMiddlewares([]app.Handler{VerifyCSRF(opts)}).
 		WithRoutes([]app.RouteCallback{func(a app.App) {
 			router := a.Router()

@@ -71,3 +71,65 @@ func TestNothingInTheModuleUsesTheRemovedGlobalConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// removedConfigAPI matches the string-keyed configuration v0.4.0 replaced with
+// typed configurations: config.Configuration, config.M, config.New,
+// config.NewContext, config.FromContext and config.MustEnv; app.WithConfig and
+// apptest.WithConfig, which took a config.M; the scaffold's configs.All; and
+// AppConfig, which is Config now.
+var removedConfigAPI = regexp.MustCompile(
+	`(^|[^.\w])(config\.(Configuration|M|New|NewContext|FromContext|MustEnv)\b|(app|apptest)\.WithConfig\(|configs\.All\(\))|\.AppConfig\(\)`)
+
+// The compiler guards the module's own packages against the removed
+// configuration API, but not what it does not compile: code kept in strings
+// and comments, which a person copies into a project. Those are checked by
+// text.
+//
+// Documentation is not checked here: the README files, skills and the mcp
+// corpus describe the removed API until they are rewritten for v0.4.0.
+func TestNothingInTheModuleUsesTheRemovedConfigurationAPI(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join("config", "removed_api_test.go")
+
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "testdata":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if rel == self || !scannedAsCode(rel) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(data), "\n") {
+			if removedConfigAPI.MatchString(line) {
+				t.Errorf("%s:%d uses the removed configuration API: %s",
+					rel, i+1, strings.TrimSpace(line))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// scannedAsCode reports whether the file at rel is Go source a project
+// compiles. The CLI and its scaffold move to the typed configuration in a
+// change of their own, and are not scanned yet.
+func scannedAsCode(rel string) bool {
+	return filepath.Ext(rel) == ".go" &&
+		!strings.HasPrefix(rel, "cli"+string(filepath.Separator))
+}

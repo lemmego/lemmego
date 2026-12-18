@@ -34,7 +34,7 @@ const DotEnvTestFile = ".env.test"
 // nowhere else. That is correct when a binary is started from the project
 // root, and wrong in the one place it matters most: `go test ./internal/...`
 // runs each package with the working directory set to that package, so .env
-// is never found and every config.MustEnv call silently falls back to its
+// is never found and every variable read silently falls back to its
 // default. A test then runs against an application configured differently
 // from the one that ships — an unset APP_KEY means no JWT secret, which means
 // no token, which means an authentication test fails for a reason that has

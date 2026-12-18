@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/config"
 )
 
 func namedApplication(name string) *application {
-	return Configure(WithConfig(config.M{"app": config.M{"name": name}})).(*application)
+	return Configure(WithEnv(map[string]string{"APP_NAME": name})).(*application)
 }
 
 func TestFromContextFindsOnlyWhatWasPutThere(t *testing.T) {
@@ -22,9 +21,8 @@ func TestFromContextFindsOnlyWhatWasPutThere(t *testing.T) {
 		if !ok || got != a {
 			t.Fatalf("FromContext did not return the application put there")
 		}
-		cfg, ok := config.FromContext(ctx)
-		if !ok || cfg.String("app.name") != a.Config().String("app.name") {
-			t.Fatalf("config.FromContext = %q, %v", cfg.String("app.name"), ok)
+		if cfg := ConfigFrom(ctx); cfg != a.Config() || cfg.Name != a.Config().Name {
+			t.Fatalf("ConfigFrom = %q, want %q", cfg.Name, a.Config().Name)
 		}
 	}
 
@@ -57,8 +55,7 @@ func TestCommandsRunOnAContextCarryingTheirApplication(t *testing.T) {
 			return &cobra.Command{
 				Use: "whoami",
 				RunE: func(cmd *cobra.Command, _ []string) error {
-					cfg, _ := config.FromContext(cmd.Context())
-					seen = cfg.String("app.name")
+					seen = ConfigFrom(cmd.Context()).Name
 					owner, _ = FromContext(cmd.Context())
 					return nil
 				},
@@ -83,8 +80,7 @@ func TestDispatchedEventsCarryTheApplication(t *testing.T) {
 	a := namedApplication("events")
 	var seen string
 	a.On("probe", func(ctx context.Context, _ any) error {
-		cfg, _ := config.FromContext(ctx)
-		seen = cfg.String("app.name")
+		seen = ConfigFrom(ctx).Name
 		return nil
 	})
 
@@ -102,7 +98,7 @@ func TestNewContextPutsTheApplicationOnTheRequest(t *testing.T) {
 	a := namedApplication("wrapped")
 	c := NewContext(a, httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
 
-	if got := c.Config().String("app.name"); got != "wrapped" {
+	if got := c.Config().Name; got != "wrapped" {
 		t.Errorf("c.Config() app.name = %q", got)
 	}
 	if owner, ok := FromContext(c.Request().Context()); !ok || owner != a {

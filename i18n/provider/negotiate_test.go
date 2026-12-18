@@ -37,7 +37,7 @@ func configured(t *testing.T, p *provider.Provider, env map[string]string) *prov
 	t.Helper()
 	a := app.Configure(app.WithEnv(env))
 	a.WithProviders([]app.Provider{p})
-	a.AppConfig()
+	a.Config()
 	return p
 }
 

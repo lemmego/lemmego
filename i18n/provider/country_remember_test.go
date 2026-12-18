@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/i18n"
 	"lemmego.org/i18n/provider"
 )
@@ -80,7 +79,7 @@ func TestWithoutCountryLocalesTheHeaderIsIgnored(t *testing.T) {
 func remember(t *testing.T, providers []app.Provider, locale string) (error, *http.Response) {
 	t.Helper()
 	var rememberErr error
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "i18n-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "i18n-test", "APP_ENV": "test"})).
 		WithProviders(providers).
 		WithRoutes([]app.RouteCallback{func(a app.App) {
 			a.Router().Post("/locale", func(c app.Context) error {

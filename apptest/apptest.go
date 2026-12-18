@@ -12,7 +12,7 @@
 //
 //	func TestPing(t *testing.T) {
 //	    a := apptest.New(t,
-//	        apptest.WithConfig(configs.All()),
+//	        apptest.WithSettings(configs.New),
 //	        apptest.WithRoutes(bootstrap.LoadRoutes()...),
 //	    )
 //	    a.Get("/api/ping").Send().AssertStatus(200).AssertJSONPath("message", "pong")
@@ -65,7 +65,6 @@ type App struct {
 }
 
 type options struct {
-	config          config.M
 	env             map[string]string
 	appOpts         []app.OptFunc // WithSettings and Override, in the order given
 	providers       []app.Provider
@@ -91,16 +90,6 @@ type Option func(*options)
 
 // baseURL is parsed in New rather than here so a malformed one fails the test
 // with the harness's own message instead of a panic from net/url.
-
-// WithConfig sets the configuration map, as cmd/app/main.go does with
-// app.WithConfig(configs.All()). Without it the application gets only the
-// minimum needed to boot, which is enough for routing tests and nothing else.
-//
-// The App takes a deep copy, and everything it changes — the cache prefix —
-// it changes in that copy, which only this App's
-// application reads. So the map passed here is never modified, and two Apps
-// in one test binary, parallel or not, each see only their own settings.
-func WithConfig(c config.M) Option { return func(o *options) { o.config = c } }
 
 // WithEnv overlays values on the environment for this App only, as if they
 // were exported before it started: every module reads them, and the process
@@ -219,19 +208,6 @@ func New(t *testing.T, opts ...Option) *App {
 		opt(o)
 	}
 
-	// A copy of its own, before anything below rewrites a key in it. The
-	// application boots from this copy and nothing else reads it.
-	o.config = o.config.Clone()
-	if o.config == nil {
-		o.config = config.M{}
-	}
-	cfg := o.config
-	// app.Handler panics without these two, and a test that forgot to pass a
-	// config should get a working application rather than a panic.
-	if _, ok := cfg["app"]; !ok {
-		cfg["app"] = config.M{"name": "apptest", "env": "test", "port": 0}
-	}
-
 	base := &url.URL{Scheme: "http", Host: "apptest.local"}
 	if o.baseURL != "" {
 		parsed, err := url.Parse(o.baseURL)
@@ -294,7 +270,6 @@ func New(t *testing.T, opts ...Option) *App {
 		appOpts = append(appOpts, app.WithEnv(o.env))
 	}
 	engine := app.Configure(appOpts...)
-	engine.WithConfig(cfg)
 	if len(providers) > 0 {
 		engine.WithProviders(providers)
 	}
@@ -385,8 +360,8 @@ func (a *App) Delete(path string) *Request { return a.request(http.MethodDelete,
 // by a failed assertion does not outlive it.
 //
 // It carries the booted application, as a request's context does, so a model
-// hook run by the test's own query reads this App's configuration through
-// config.FromContext, and app.FromContext finds the application.
+// hook run by the test's own query finds this App's configuration through
+// app.ConfigFrom and app.GetFrom, and app.FromContext finds the application.
 func (a *App) Ctx() context.Context {
 	if a.ctx == nil {
 		ctx, cancel := context.WithCancel(app.ContextWithApp(context.Background(), a.engine))

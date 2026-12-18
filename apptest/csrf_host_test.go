@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/middleware"
 	sessionprovider "lemmego.org/providers/session"
 )
@@ -16,7 +15,7 @@ import (
 func TestTheCSRFTokenComesFromTheTargetHost(t *testing.T) {
 	ok := func(c app.Context) error { return c.JSON(app.M{"ok": true}) }
 	a := New(t,
-		WithConfig(config.M{"app": config.M{"env": "test"}}),
+		WithEnv(map[string]string{"APP_ENV": "test"}),
 		WithEnv(map[string]string{"SESSION_DRIVER": "memory"}),
 		WithProviders(&sessionprovider.Provider{}),
 		WithMiddlewares(middleware.VerifyCSRF(&middleware.CSRFOpts{})),

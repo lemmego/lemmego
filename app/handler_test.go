@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
-
-	"lemmego.org/config"
 )
 
 // Handler is the seam a test harness boots through. Run does the same work
@@ -14,14 +12,12 @@ import (
 // ships — providers registered, middleware installed, routes mounted, the
 // session wrapper outermost. These tests pin each of those, because a harness
 // that boots a subtly different application proves nothing about production.
-func testConfig() config.M {
-	return config.M{
-		"app": config.M{"name": "handlertest", "port": 0, "env": "test"},
-	}
+func testConfig() OptFunc {
+	return WithEnv(map[string]string{"APP_NAME": "handlertest", "APP_PORT": "0", "APP_ENV": "test"})
 }
 
 func TestHandlerServesRegisteredRoutes(t *testing.T) {
-	engine := Configure().WithConfig(testConfig()).WithRoutes([]RouteCallback{
+	engine := Configure(testConfig()).WithRoutes([]RouteCallback{
 		func(a App) {
 			a.Router().Get("/ping", func(c Context) error {
 				return c.JSON(M{"message": "pong"})
@@ -44,7 +40,7 @@ func TestHandlerServesRegisteredRoutes(t *testing.T) {
 // resolving a service gets nil.
 func TestHandlerRegistersProviders(t *testing.T) {
 	provided := false
-	engine := Configure().WithConfig(testConfig()).
+	engine := Configure(testConfig()).
 		WithProviders([]Provider{&probeProvider{onProvide: func() { provided = true }}})
 
 	engine.Handler()
@@ -59,7 +55,7 @@ func TestHandlerRegistersProviders(t *testing.T) {
 // was meant to prove the opposite.
 func TestHandlerInstallsMiddleware(t *testing.T) {
 	var ran bool
-	engine := Configure().WithConfig(testConfig()).
+	engine := Configure(testConfig()).
 		WithMiddlewares([]Handler{func(c Context) error {
 			ran = true
 			return c.Next()
@@ -77,7 +73,7 @@ func TestHandlerInstallsMiddleware(t *testing.T) {
 }
 
 func TestHandlerInstallsHTTPMiddleware(t *testing.T) {
-	engine := Configure().WithConfig(testConfig()).
+	engine := Configure(testConfig()).
 		WithHTTPMiddlewares([]HTTPMiddleware{func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("X-Probe", "seen")
@@ -99,7 +95,7 @@ func TestHandlerInstallsHTTPMiddleware(t *testing.T) {
 // An unmatched path must reach the catch-all rather than the mux's bare 404,
 // so error pages and the errMap behave in a test as they do in production.
 func TestHandlerServesTheCatchAll(t *testing.T) {
-	engine := Configure().WithConfig(testConfig())
+	engine := Configure(testConfig())
 
 	recorder := httptest.NewRecorder()
 	engine.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/nothing-here", nil))
@@ -115,7 +111,7 @@ func TestHandlerServesTheCatchAll(t *testing.T) {
 // Handler must not publish. publish writes files into the project directory,
 // and booting an application in a test must not have that side effect.
 func TestHandlerDoesNotPublish(t *testing.T) {
-	engine := Configure().WithConfig(testConfig()).
+	engine := Configure(testConfig()).
 		WithProviders([]Provider{&probeProvider{
 			publishables: []*Publishable{{
 				FilePath: "handler_test_should_not_exist.go",
@@ -151,7 +147,7 @@ func (p *probeProvider) AddPublishables() []*Publishable { return p.publishables
 // service — so such an application took the process down at boot, and then
 // on every single request. Neither is recoverable by a middleware.
 func TestHandlerServesAnApplicationWithoutASession(t *testing.T) {
-	engine := Configure().WithConfig(testConfig()).WithRoutes([]RouteCallback{
+	engine := Configure(testConfig()).WithRoutes([]RouteCallback{
 		func(a App) {
 			a.Router().Get("/api/ping", func(c Context) error {
 				return c.JSON(M{"message": "pong"})

@@ -41,7 +41,7 @@ func (s *Server) addAppInfo(server *sdk.Server) {
 func (s *Server) appInfo(_ context.Context, _ *sdk.CallToolRequest, _ emptyInput) (*sdk.CallToolResult, appInfoOutput, error) {
 	out := appInfoOutput{
 		GoVersion:   runtime.Version(),
-		Environment: s.app.AppConfig().Env,
+		Environment: s.app.Config().Env,
 		Production:  s.app.InProduction(),
 		Platform:    runtime.GOOS + "/" + runtime.GOARCH,
 		Drivers:     map[string]string{},
@@ -192,7 +192,7 @@ func (s *Server) addAbsoluteURL(server *sdk.Server) {
 }
 
 func (s *Server) absoluteURL(_ context.Context, _ *sdk.CallToolRequest, in absoluteURLInput) (*sdk.CallToolResult, absoluteURLOutput, error) {
-	base := strings.TrimRight(s.app.AppConfig().URL, "/")
+	base := strings.TrimRight(s.app.Config().URL, "/")
 	if base == "" {
 		return failure("APP_URL is not configured, so there is no base to build on"), absoluteURLOutput{}, nil
 	}

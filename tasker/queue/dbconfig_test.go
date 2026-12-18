@@ -56,7 +56,7 @@ func TestTheQueueReadsTheResolvedDatabaseConfig(t *testing.T) {
 // scratch database no connector serves.
 type configOnly struct{}
 
-func (configOnly) LoadConfig(c *app.ConfigContext) { app.ResolveConfig(c, "db", db.ConfigFromEnv, nil) }
+func (configOnly) LoadConfig(c *app.ConfigContext)    { app.ResolveConfig(c, "db", db.ConfigFromEnv, nil) }
 func (configOnly) Provide(*app.ProviderContext) error { return nil }
 
 // With no connection to share, the queue opens the DSN it derived — and it

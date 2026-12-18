@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 // corsServe boots an application and serves one request. With routeOpts the
@@ -18,7 +17,7 @@ import (
 // on the router and the routes carry no CORS at all.
 func corsServe(t *testing.T, routeOpts *CORSOpts, routerOpts *CORSOpts, withOptions bool, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "cors-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "cors-test", "APP_ENV": "test"})).
 		WithRoutes([]app.RouteCallback{func(a app.App) {
 			router := a.Router()
 			if routerOpts != nil {

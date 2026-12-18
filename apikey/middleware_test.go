@@ -8,7 +8,6 @@ import (
 	"lemmego.org/apikey"
 	"lemmego.org/app"
 	"lemmego.org/apptest"
-	"lemmego.org/config"
 )
 
 // A request is let in only with a valid, unrevoked key of its scope, and a
@@ -36,7 +35,7 @@ func TestMiddleware(t *testing.T) {
 		Scope:    func(app.Context) (string, bool) { return "acme", true },
 	})
 	a := apptest.New(t,
-		apptest.WithConfig(config.M{"app": config.M{"name": "test"}}),
+		apptest.WithEnv(map[string]string{"APP_NAME": "test"}),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/api/things", keys, func(c app.Context) error {
 				key, _ := apikey.FromContext(c)

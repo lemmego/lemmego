@@ -386,7 +386,7 @@ func ConfigFrom(ctx context.Context) *Config {
 	if !ok {
 		panic("app.ConfigFrom: the context carries no application; use a context from a request (c.RequestContext()), a job, a command or apptest.App.Ctx, or app.ContextWithApp")
 	}
-	return a.AppConfig()
+	return a.Config()
 }
 
 // Configs returns every configuration a's configure phase resolved — the

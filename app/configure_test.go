@@ -200,11 +200,11 @@ func TestWithEnvIsPerApplicationAndLeavesTheProcessAlone(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if got := engine.AppConfig().Name; got != name {
+			if got := engine.Config().Name; got != name {
 				t.Errorf("app %s sees APP_NAME %q", name, got)
 			}
 			if !engine.Env(name + "-env") {
-				t.Errorf("app %s sees APP_ENV %q", name, engine.AppConfig().Env)
+				t.Errorf("app %s sees APP_ENV %q", name, engine.Config().Env)
 			}
 			ctx := ContextWithApp(context.Background(), engine)
 			if got := ConfigFrom(ctx).Name; got != name {
@@ -222,7 +222,7 @@ func TestInProductionFollowsTheApplicationsEnvironment(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	production := Configure(WithEnv(map[string]string{"APP_ENV": "production"}))
 	if !production.InProduction() || !production.Env("production") {
-		t.Fatalf("InProduction() with APP_ENV=production via WithEnv = false (Env %q)", production.AppConfig().Env)
+		t.Fatalf("InProduction() with APP_ENV=production via WithEnv = false (Env %q)", production.Config().Env)
 	}
 	if Configure().InProduction() {
 		t.Fatal("an application without the overlay is in production")
@@ -244,7 +244,7 @@ func TestAppConfigHooksOverridesAndLookups(t *testing.T) {
 	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := engine.AppConfig()
+	cfg := engine.Config()
 	if cfg.Name != "from-hook" || cfg.Port != 8080 || !cfg.Debug || cfg.URL != "http://localhost:8080" || cfg.Paths.ModelPath != "./domain/models" {
 		t.Fatalf("app config = %+v", cfg)
 	}
@@ -333,7 +333,7 @@ func TestAPanickingAppConfigHookIsAProblemNotACrash(t *testing.T) {
 	if len(ps) != 1 || !strings.Contains(ps[0].Reason, "broken hook") || ps[0].Scope != "app" {
 		t.Fatalf("problems = %#v", ps)
 	}
-	if engine.AppConfig() == nil {
+	if engine.Config() == nil {
 		t.Fatal("AppConfig is nil after a hook panicked")
 	}
 }

@@ -11,7 +11,7 @@ import (
 //
 // It runs from Boot, before any provider's Provide, and from Run before a
 // pre-boot command; anything that reads the application's configuration
-// before then (AppConfig, InProduction) runs it too. The phase only reads:
+// before then (Config, InProduction) runs it too. The phase only reads:
 //
 //  1. the environment — the WithEnv overlay, or the process environment —
 //     where an unparsable .env is the first problem;
@@ -57,7 +57,7 @@ func (a *application) runConfigure() error {
 	if a.appConfig.Load() == nil {
 		// A hook panicked before the value was published: carry on with what
 		// was built, or the defaults, so the rest of the report is complete
-		// and AppConfig is never nil.
+		// and Config is never nil.
 		if c.app == nil {
 			cfg := DefaultConfig()
 			c.app = &cfg
@@ -150,10 +150,10 @@ func (a *application) resolvedConfigs() []any {
 	return a.configs.all()
 }
 
-// AppConfig returns the application's typed configuration, resolving it on
+// Config returns the application's typed configuration, resolving it on
 // first use. It is never nil: an application whose configuration has problems
 // still has one, holding what could be read.
-func (a *application) AppConfig() *Config {
+func (a *application) Config() *Config {
 	if cfg := a.appConfig.Load(); cfg != nil {
 		return cfg
 	}

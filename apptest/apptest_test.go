@@ -220,19 +220,22 @@ func TestQueryStringsReachTheHandler(t *testing.T) {
 	a.Get("/search?q=indie+hackers").Send().AssertJSONPath("q", "indie hackers")
 }
 
+// answerSettings stands in for a project's configs.Settings.
+type answerSettings struct{ Answer int }
+
 // The configuration a test passes must reach the application, or every
 // config-dependent provider behaves differently under test.
 func TestConfigReachesTheApplication(t *testing.T) {
 	a := New(t,
-		WithConfig(config.M{
-			"app":    config.M{"name": "productshore", "env": "test", "port": 0},
-			"custom": config.M{"answer": 42},
+		WithEnv(map[string]string{"APP_NAME": "productshore", "APP_ENV": "test", "CUSTOM_ANSWER": "42"}),
+		WithSettings(func(env *config.Env) answerSettings {
+			return answerSettings{Answer: env.Int("CUSTOM_ANSWER", 0)}
 		}),
 		WithRoutes(func(a app.App) {
 			a.Router().Get("/cfg", func(c app.Context) error {
 				return c.JSON(app.M{
-					"name":   c.App().Config().Get("app.name"),
-					"answer": c.App().Config().Get("custom.answer"),
+					"name":   c.App().Config().Name,
+					"answer": app.GetFrom[*answerSettings](c.RequestContext()).Answer,
 				})
 			})
 		}),

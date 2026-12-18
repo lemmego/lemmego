@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func TestOptionsSetApplicationConfiguration(t *testing.T) {
 	var o options
-	settings := config.M{"app": config.M{"name": "test"}}
+	settings := map[string]string{"APP_NAME": "test"}
 	var provider app.Provider
-	WithConfig(settings)(&o)
+	WithEnv(settings)(&o)
 	WithProviders(provider)(&o)
 	WithRoutes(func(app.App) {})(&o)
 	WithMiddlewares(func(app.Context) error { return nil })(&o)
@@ -25,8 +24,8 @@ func TestOptionsSetApplicationConfiguration(t *testing.T) {
 	WithoutChdir()(&o)
 	WithSharedCache()(&o)
 
-	if o.config == nil || o.config["app"] == nil {
-		t.Error("WithConfig did not store the supplied config")
+	if o.env["APP_NAME"] != "test" {
+		t.Error("WithEnv did not store the supplied values")
 	}
 	if len(o.providers) != 1 || len(o.routes) != 1 || len(o.middlewares) != 1 || len(o.httpMiddlewares) != 1 {
 		t.Errorf("variadic options did not append their inputs: %+v", o)

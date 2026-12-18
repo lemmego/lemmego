@@ -29,7 +29,6 @@ import (
 	"unicode"
 
 	inertia "github.com/romsar/gonertia/v3"
-	"lemmego.org/config"
 	"lemmego.org/shared"
 
 	"lemmego.org/req"
@@ -52,8 +51,8 @@ type Context interface {
 	App() App
 	// Config returns the configuration of the application serving this
 	// request. It is c.App().Config(), for the common case of reading one
-	// setting in a handler: c.Config().String("app.name").
-	Config() config.Configuration
+	// setting in a handler: c.Config().Name.
+	Config() *Config
 	// Services returns the service view for this request’s app.
 	Services() ServiceView
 	// Inputs returns a request-bound helper for decoding and validating typed inputs.
@@ -444,15 +443,16 @@ func (c *ctx) App() App {
 }
 
 // Config returns the configuration of the application serving the request,
-// or an empty one for a Context built without an application.
-func (c *ctx) Config() config.Configuration {
-	if c.app == nil {
-		return config.New()
+// or the defaults for a Context built without an application. It is never
+// nil.
+func (c *ctx) Config() *Config {
+	if c.app != nil {
+		if cfg := c.app.Config(); cfg != nil {
+			return cfg
+		}
 	}
-	if cfg := c.app.Config(); cfg != nil {
-		return cfg
-	}
-	return config.New()
+	cfg := DefaultConfig()
+	return &cfg
 }
 
 func (c *ctx) Services() ServiceView {

@@ -54,9 +54,6 @@ func (m M) Error() string {
 // It provides a fluent API for registering various application components before
 // the application starts handling requests.
 type Bootstrapper interface {
-	// WithConfig sets the configuration map for the application
-	WithConfig(c config.M) Bootstrapper
-
 	// WithCommands registers CLI commands with the application
 	WithCommands(commands []Command) Bootstrapper
 	WithPreBootCommands(commands []Command) Bootstrapper
@@ -96,12 +93,9 @@ type Bootstrapper interface {
 // It provides access to configuration, routing, sessions, file systems,
 // and service management capabilities.
 type AppCore interface {
-	// Config returns the application configuration instance
-	Config() config.Configuration
-
-	// AppConfig returns the application's typed configuration (APP_* and the
+	// Config returns the application's typed configuration (APP_* and the
 	// generated-code paths), resolved in the configure phase. It is never nil.
-	AppConfig() *Config
+	Config() *Config
 
 	// Router returns the HTTP router for registering routes
 	Router() Router
@@ -162,16 +156,15 @@ type AppEngine interface {
 // framework lifecycle including configuration, routing, middleware, services,
 // and request handling.
 type application struct {
-	mu                sync.Mutex           // Mutex for thread-safe operations
-	config            config.Configuration // Application configuration
-	router            *httpRouter          // HTTP router for handling requests
-	routeCallbacks    []RouteCallback      // Route registration callbacks
-	commands          []Command            // CLI commands
-	preBootCommands   []Command            // CLI commands dispatched before providers boot
-	middleware        []Handler            // Application-level middleware
-	httpMiddleware    []HTTPMiddleware     // HTTP-level middleware
-	errMap            ErrMap               // Application-level middleware
-	runningInConsole  bool                 // True if running as CLI command
+	mu                sync.Mutex       // Mutex for thread-safe operations
+	router            *httpRouter      // HTTP router for handling requests
+	routeCallbacks    []RouteCallback  // Route registration callbacks
+	commands          []Command        // CLI commands
+	preBootCommands   []Command        // CLI commands dispatched before providers boot
+	middleware        []Handler        // Application-level middleware
+	httpMiddleware    []HTTPMiddleware // HTTP-level middleware
+	errMap            ErrMap           // Application-level middleware
+	runningInConsole  bool             // True if running as CLI command
 	bootstrapped      atomic.Bool
 	routeCallbacksRun int
 
@@ -245,10 +238,10 @@ func (a *application) WithProviders(providers []Provider) Bootstrapper {
 }
 
 // Options contains configuration options for creating a new application instance.
-// It allows specifying configuration, commands, routes, and providers during
-// application initialization.
+// It allows specifying commands, routes, and providers during application
+// initialization; configuration comes from the environment, through WithEnv,
+// WithAppConfig, WithSettings and WithOverride.
 type Options struct {
-	Config          config.M        // Configuration map
 	Commands        []Command       // CLI commands to register
 	PreBootCommands []Command       // CLI commands dispatched before providers boot
 	Routes          []RouteCallback // Route registration callbacks
@@ -286,19 +279,8 @@ func (a *application) FileSystem() FileSystem {
 	return fm
 }
 
-func (a *application) Config() config.Configuration {
-	return a.config
-}
-
 func (a *application) Services() ServiceView {
 	return ServiceView{registry: a.serviceRegistry}
-}
-
-// WithConfig returns an OptFunc that sets the configuration map for the application.
-func WithConfig(values config.M) OptFunc {
-	return func(opts *Options) {
-		opts.Config = values
-	}
 }
 
 // WithCommands returns an OptFunc that registers CLI commands with the application.
@@ -347,16 +329,11 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 	i := &application{
 		mu:               sync.Mutex{},
 		router:           newRouter(),
-		config:           config.New(),
 		runningInConsole: len(os.Args) > 1,
 		serviceRegistry:  newServiceRegistry(),
 		eventRegistry:    newEventRegistry(),
 		options:          opts,
 		configs:          newConfigStore(),
-	}
-
-	if opts.Config != nil {
-		i.config.SetConfigMap(opts.Config)
 	}
 
 	if opts.Commands != nil && len(opts.Commands) > 0 {
@@ -376,29 +353,14 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 	return i
 }
 
-// InProduction reports whether the process environment's APP_ENV is
-// "production".
-//
-// It reads the process, not an application: prefer the method on App, which
-// reads the application's own configuration and so sees a test's WithEnv.
-func InProduction() bool {
-	return os.Getenv("APP_ENV") == "production"
-}
-
-// Env reports whether the process environment's APP_ENV is environment.
-// Prefer the method on App, as for InProduction.
-func Env(environment string) bool {
-	return os.Getenv("APP_ENV") == environment
-}
-
 // InProduction reports whether this application's APP_ENV is "production".
 func (a *application) InProduction() bool {
-	return a.AppConfig().InProduction()
+	return a.Config().InProduction()
 }
 
 // Env reports whether this application's APP_ENV is environment.
 func (a *application) Env(environment string) bool {
-	return a.AppConfig().Env == environment
+	return a.Config().Env == environment
 }
 
 func (a *application) RunningInConsole() bool {
@@ -407,12 +369,6 @@ func (a *application) RunningInConsole() bool {
 
 func (a *application) Bootstrapped() bool {
 	return a.bootstrapped.Load()
-}
-
-// WithConfig sets the config map to the current config instance
-func (a *application) WithConfig(c config.M) Bootstrapper {
-	a.config.SetConfigMap(c)
-	return a
 }
 
 // WithRoutes calls the provided callback and registers the routes
@@ -817,7 +773,7 @@ func (a *application) Run() {
 		os.Exit(0)
 	}
 
-	appConfig := a.AppConfig()
+	appConfig := a.Config()
 	host, port := appConfig.Host, appConfig.Port
 	srv := &http.Server{
 		Addr:              listenAddress(host, port),

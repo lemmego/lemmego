@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"lemmego.org/config"
 )
 
 // The built frontend was served by nothing.
@@ -35,7 +33,7 @@ func TestTheBuiltFrontendIsServedAtBuild(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+	handler := Configure(WithEnv(map[string]string{"APP_NAME": "test"})).Handler()
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/build/assets/app-BqS5Qndi.js", nil))
@@ -55,7 +53,7 @@ func TestTheBuiltFrontendIsServedAtBuild(t *testing.T) {
 func TestAMissingBuildDirectoryStillAnswers404(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+	handler := Configure(WithEnv(map[string]string{"APP_NAME": "test"})).Handler()
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/build/assets/nothing.js", nil))
@@ -83,7 +81,7 @@ func TestAssetCaching(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+	handler := Configure(WithEnv(map[string]string{"APP_NAME": "test"})).Handler()
 
 	for path, want := range map[string]struct {
 		status int
@@ -115,7 +113,7 @@ func TestTheFaviconIsServedAtTheRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
-	handler := Configure(WithConfig(config.M{"app": config.M{"name": "test"}})).Handler()
+	handler := Configure(WithEnv(map[string]string{"APP_NAME": "test"})).Handler()
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"lemmego.org/config"
 )
 
 type lifecycleProvider struct {
@@ -130,7 +128,7 @@ func (routesAtBoot) AddRoutes() RouteCallback {
 
 func TestEarlyRouteDiscoveryIncludesProviderRoutesAfterBoot(t *testing.T) {
 	engine := Configure(
-		WithConfig(config.M{"app": config.M{"name": "test"}}),
+		WithEnv(map[string]string{"APP_NAME": "test"}),
 		WithRoutes([]RouteCallback{func(a App) { a.Router().Get("/base", noopHandler) }}),
 		WithProviders([]Provider{routesAtBoot{}}),
 	)

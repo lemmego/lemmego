@@ -150,9 +150,10 @@ how to do something; use ` + "`module-api`" + ` for exact signatures.
   environment variable naming a database, and it fails rather than skipping
   when the server is unreachable — because a suite that skips and one that
   passes are the same exit code.
-- **` + "`config.MustEnv`" + ` treats a variable that is present and empty as a decision**,
-  and panics on a value it cannot parse. A stray ` + "`FOO=`" + ` line is not the same as an
-  absent one.
+- **Configuration is typed and read once, before any provider starts.** A
+  variable that is present and empty counts as unset, and every value that
+  cannot be read is collected: boot fails with the whole list. Run
+  ` + "`go run ./cmd/app config:check`" + ` to see it without starting anything.
 - **Write migrations with raw ` + "`tx.Exec`" + ` when the schema matters.** The schema
   builder has sharp edges on Postgres: multi-column index names carry no table
   prefix and collide, ` + "`Enum`" + ` emits no constraint at all, and ` + "`ForeignID`" + ` adds its
@@ -337,13 +338,12 @@ func WiringInstructions(wiring ServerWiring) string {
 		b.WriteString("   so it reports on everything the providers above it register:\n\n")
 		b.WriteString("     import lemmegomcp \"lemmego.org/mcp\"\n\n")
 		b.WriteString("     func LoadProviders() []app.Provider {\n")
-		b.WriteString("         providers := []app.Provider{ /* ...existing... */ }\n\n")
-		b.WriteString("         // A development tool: it serves this application's configuration\n")
-		b.WriteString("         // and database to whatever starts it.\n")
-		b.WriteString("         if config.MustEnv(\"APP_ENV\", \"development\") != \"production\" {\n")
-		b.WriteString("             providers = append(providers, &lemmegomcp.Provider{})\n")
+		b.WriteString("         return []app.Provider{\n")
+		b.WriteString("             /* ...existing... */\n\n")
+		b.WriteString("             // A development tool: it serves this application's configuration\n")
+		b.WriteString("             // and database to whatever starts it.\n")
+		b.WriteString("             app.When(func(c *app.ConfigContext) bool { return !c.App().InProduction() }, &lemmegomcp.Provider{}),\n")
 		b.WriteString("         }\n")
-		b.WriteString("         return providers\n")
 		b.WriteString("     }\n\n")
 		step++
 	}

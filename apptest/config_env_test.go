@@ -25,8 +25,8 @@ func TestWithEnvIsPerAppAndNeverTouchesTheProcess(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a := New(t, WithoutChdir(), WithEnv(map[string]string{"APP_NAME": name}), WithRoutes(nameRoute))
-			if got := a.App().AppConfig().Name; got != name {
-				t.Fatalf("AppConfig().Name = %q, want %q", got, name)
+			if got := a.App().Config().Name; got != name {
+				t.Fatalf("Config().Name = %q, want %q", got, name)
 			}
 			a.Get("/name").Send().AssertStatus(200).AssertJSONPath("name", name)
 			if after, ok := os.LookupEnv("APP_NAME"); after != before || ok != hadBefore {
@@ -39,7 +39,7 @@ func TestWithEnvIsPerAppAndNeverTouchesTheProcess(t *testing.T) {
 func TestInProductionFollowsAPP_ENVFromWithEnv(t *testing.T) {
 	production := New(t, WithoutChdir(), WithEnv(map[string]string{"APP_ENV": "production"}), WithRoutes(nameRoute))
 	if !production.App().InProduction() {
-		t.Fatalf("InProduction() = false with APP_ENV=production (Env %q)", production.App().AppConfig().Env)
+		t.Fatalf("InProduction() = false with APP_ENV=production (Env %q)", production.App().Config().Env)
 	}
 	production.Get("/name").Send().AssertJSONPath("production", true)
 
@@ -67,7 +67,7 @@ func TestWithSettingsAndOverride(t *testing.T) {
 	if settings.StripeKey != "sk_test" || settings.Trial != 7 {
 		t.Fatalf("settings = %+v, want the env value and the override", settings)
 	}
-	if got := a.App().AppConfig().URL; got != "https://acme.example.test" {
+	if got := a.App().Config().URL; got != "https://acme.example.test" {
 		t.Fatalf("URL = %q, want the override", got)
 	}
 }

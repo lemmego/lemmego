@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func csrfTestApp(routes func(r app.Router)) app.Bootstrapper {
-	return app.Configure().WithConfig(config.M{"app": config.M{"name": "csrf-test", "env": "test"}}).
+	return app.Configure(app.WithEnv(map[string]string{"APP_NAME": "csrf-test", "APP_ENV": "test"})).
 		WithMiddlewares([]app.Handler{VerifyCSRF(nil)}).
 		WithRoutes([]app.RouteCallback{func(a app.App) { routes(a.Router()) }})
 }
@@ -80,7 +79,7 @@ func TestCSRFTokenIsTheTokenTheMiddlewareIssued(t *testing.T) {
 // Where VerifyCSRF did not run there is no token, and none is invented.
 func TestCSRFTokenIsEmptyWithoutTheMiddleware(t *testing.T) {
 	var embedded = "unset"
-	a := app.Configure().WithConfig(config.M{"app": config.M{"name": "csrf-test", "env": "test"}}).
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "csrf-test", "APP_ENV": "test"})).
 		WithRoutes([]app.RouteCallback{func(a app.App) {
 			a.Router().Get("/page", func(c app.Context) error {
 				embedded = CSRFToken(c)

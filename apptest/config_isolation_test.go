@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/orm"
 )
 
@@ -17,22 +16,19 @@ import (
 // process-wide map that every application was filled from and most packages
 // read, which is what kept a suite's tests from running side by side.
 
-func isolationConfig(name string) config.M {
-	return config.M{
-		"app":     config.M{"name": name, "env": "test", "port": 0},
-		"session": config.M{"lifetime": 30},
-	}
+func isolationEnv(name string) map[string]string {
+	return map[string]string{"APP_NAME": name, "APP_ENV": "test", "APP_PORT": "0", "SESSION_LIFETIME": "30"}
 }
 
 // whoAmI answers with what the request can see of its application's
 // configuration, through the Context and through the request's context.
 func whoAmI(a app.App) {
 	a.Router().Get("/whoami", func(c app.Context) error {
-		fromContext, ok := config.FromContext(c.RequestContext())
+		fromContext, ok := app.LookupFrom[*app.Config](c.RequestContext())
 		owner, owned := app.FromContext(c.RequestContext())
 		return c.JSON(app.M{
-			"config":       c.Config().String("app.name"),
-			"context":      fromContext.String("app.name"),
+			"config":       c.Config().Name,
+			"context":      fromContext.Name,
 			"context_ok":   ok,
 			"same_app":     owned && owner == c.App(),
 			"hook_through": probeName(c.RequestContext(), probeDB(c)),
@@ -56,8 +52,10 @@ type IsolationProbe struct {
 }
 
 func (p *IsolationProbe) BeforeCreate(ctx context.Context) error {
-	cfg, _ := config.FromContext(ctx)
-	p.Created = cfg.String("app.name", "no configuration")
+	p.Created = "no configuration"
+	if cfg, ok := app.LookupFrom[*app.Config](ctx); ok {
+		p.Created = cfg.Name
+	}
 	return nil
 }
 
@@ -90,7 +88,7 @@ func openProbeDB(t *testing.T) *orm.DB {
 func bootIsolated(t *testing.T, name string, db *orm.DB) *App {
 	t.Helper()
 	return New(t,
-		WithConfig(isolationConfig(name)),
+		WithEnv(isolationEnv(name)),
 		WithRoutes(whoAmI),
 		WithMiddlewares(func(c app.Context) error {
 			c.Set("probe_db", db)
@@ -110,7 +108,7 @@ func TestTwoAppsInOneProcessEachSeeTheirOwnConfiguration(t *testing.T) {
 		a    *App
 	}{{"first", first}, {"second", second}} {
 		// The application's own configuration.
-		if got := tc.a.App().Config().String("app.name"); got != tc.name {
+		if got := tc.a.App().Config().Name; got != tc.name {
 			t.Errorf("%s: a.App().Config() says app.name = %q", tc.name, got)
 		}
 
@@ -125,9 +123,8 @@ func TestTwoAppsInOneProcessEachSeeTheirOwnConfiguration(t *testing.T) {
 			AssertJSONPath("hook_through", tc.name)
 
 		// The test's own context, as a fixture seeded with a.Ctx() would use.
-		cfg, ok := config.FromContext(tc.a.Ctx())
-		if !ok || cfg.String("app.name") != tc.name {
-			t.Errorf("%s: config.FromContext(a.Ctx()) = %q, %v", tc.name, cfg.String("app.name"), ok)
+		if got := app.ConfigFrom(tc.a.Ctx()).Name; got != tc.name {
+			t.Errorf("%s: app.ConfigFrom(a.Ctx()).Name = %q", tc.name, got)
 		}
 		if owner, ok := app.FromContext(tc.a.Ctx()); !ok || owner != tc.a.App() {
 			t.Errorf("%s: app.FromContext(a.Ctx()) did not find this App's application", tc.name)
@@ -155,20 +152,18 @@ func TestAppsWithDifferentConfigurationsRunInParallel(t *testing.T) {
 	}
 }
 
-// The map handed to WithConfig is the caller's and is never written to: the
-// App fills in its own copy. A suite that builds configs.All() once and
-// passes it to every test must not see one test's additions in the next.
-func TestWithConfigLeavesTheCallersMapAlone(t *testing.T) {
-	shared := config.M{
-		"session": config.M{"driver": "memory"},
-	}
+// The map handed to WithEnv is the caller's and is never written to: the
+// App merges it into its own. A suite that builds one map and passes it to
+// every test must not see one test's additions in the next.
+func TestWithEnvLeavesTheCallersMapAlone(t *testing.T) {
+	shared := map[string]string{"SESSION_DRIVER": "memory"}
 
-	a := New(t, WithConfig(shared), WithoutChdir())
+	a := New(t, WithEnv(shared), WithEnv(map[string]string{"APP_NAME": "own"}), WithoutChdir())
 
-	if _, ok := shared["app"]; ok {
-		t.Errorf("the caller's map was given an app block: %v", shared)
+	if len(shared) != 1 {
+		t.Errorf("the caller's map was written to: %v", shared)
 	}
-	if got := a.App().Config().String("app.name"); got != "apptest" {
-		t.Errorf("the App's own app.name = %q, want the default it filled in", got)
+	if got := a.App().Config().Name; got != "own" {
+		t.Errorf("the App's own APP_NAME = %q, want the later overlay's", got)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"testing/fstest"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func TestViteResolvesManifestEntriesAndReportsInvalidInput(t *testing.T) {
@@ -65,7 +64,7 @@ func TestInertiaTemplateSharingAndSubresourceMiddleware(t *testing.T) {
 	if err := os.WriteFile(root, []byte("<!doctype html><html><body><div id=\"app\"></div></body></html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	application := app.Configure(app.WithConfig(config.M{"app": config.M{"env": "test"}}))
+	application := app.Configure(app.WithEnv(map[string]string{"APP_ENV": "test"}))
 	i, err := NewInertiaWithError(application, root, WithVite(WithBuildManifest("manifest.json")))
 	if err != nil {
 		t.Fatal(err)

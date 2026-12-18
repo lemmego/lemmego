@@ -152,8 +152,8 @@ func renderTree(in map[string]any) string {
 	return fmt.Sprintf("%v", in)
 }
 
-// M mirrors config.M: a NAMED map type, which is how the real configuration is
-// built. A type switch on map[string]any does not match it, so the first
+// M is a NAMED map type, as the configuration map this redacted once was. A
+// type switch on map[string]any does not match it, so the first
 // version of RedactMap walked none of the nested configuration and leaked
 // every secret below the top level.
 //

@@ -3,14 +3,12 @@ package app
 import (
 	"context"
 	"net/http"
-
-	"lemmego.org/config"
 )
 
 // appContextKey is the key an application stores itself under on a context.
 type appContextKey struct{}
 
-// ContextWithApp returns a copy of ctx carrying a and a's configuration.
+// ContextWithApp returns a copy of ctx carrying a.
 //
 // The application calls it on every context it hands out, so code that holds
 // only a context.Context can reach the application it is running in:
@@ -24,8 +22,8 @@ type appContextKey struct{}
 //   - every event dispatched with Dispatch;
 //   - the context apptest.App.Ctx returns.
 //
-// Read it back with FromContext, or read only the configuration with
-// config.FromContext, which needs no import of this package. Call it yourself
+// Read it back with FromContext, the application's configuration with
+// ConfigFrom, and a module's or the project's with GetFrom. Call it yourself
 // only where you build a context outside the application, such as a
 // goroutine started from Background.
 func ContextWithApp(ctx context.Context, a App) context.Context {
@@ -35,8 +33,7 @@ func ContextWithApp(ctx context.Context, a App) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx = context.WithValue(ctx, appContextKey{}, a)
-	return config.NewContext(ctx, a.Config())
+	return context.WithValue(ctx, appContextKey{}, a)
 }
 
 // FromContext returns the application ctx belongs to, and whether there is

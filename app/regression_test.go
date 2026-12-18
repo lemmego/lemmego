@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/alexedwards/scs/v2"
-	"lemmego.org/config"
 	"lemmego.org/session"
 )
 
@@ -32,14 +31,14 @@ func TestConfigureRetainsProvidersAndErrMap(t *testing.T) {
 }
 
 func TestConfigureUsesIsolatedConfiguration(t *testing.T) {
-	first := Configure(WithConfig(config.M{"app": config.M{"name": "first"}}))
-	second := Configure(WithConfig(config.M{"app": config.M{"name": "second"}}))
+	first := Configure(WithEnv(map[string]string{"APP_NAME": "first"}))
+	second := Configure(WithEnv(map[string]string{"APP_NAME": "second"}))
 
-	if first.Config().Get("app.name") != "first" {
-		t.Fatalf("first application configuration was overwritten: %v", first.Config().Get("app.name"))
+	if first.Config().Name != "first" {
+		t.Fatalf("first application configuration was overwritten: %v", first.Config().Name)
 	}
-	if second.Config().Get("app.name") != "second" {
-		t.Fatalf("second application configuration was overwritten: %v", second.Config().Get("app.name"))
+	if second.Config().Name != "second" {
+		t.Fatalf("second application configuration was overwritten: %v", second.Config().Name)
 	}
 }
 

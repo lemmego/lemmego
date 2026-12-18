@@ -104,7 +104,7 @@ func (p *Provider) allowed(c app.Context) bool {
 	if p.Authorize != nil {
 		return p.Authorize(c)
 	}
-	return DevelopmentEnvironment(c.App().AppConfig().Env)
+	return DevelopmentEnvironment(c.App().Config().Env)
 }
 
 // DevelopmentEnvironment reports whether an APP_ENV value names a place the

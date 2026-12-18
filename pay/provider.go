@@ -7,15 +7,17 @@ import (
 	"lemmego.org/app"
 )
 
-// Provider builds the application's Billing.
+// Provider builds the application's Billing. Built with app.Lazy, it reads
+// its keys from the application's environment in the configure phase:
 //
-//	&pay.Provider{
-//	    Gateway: stripe.New(stripe.Config{
-//	        SecretKey: config.MustEnv("STRIPE_SECRET_KEY", ""),
-//	    }),
-//	    Store:   &billing.Store{},
-//	    Secrets: []string{config.MustEnv("STRIPE_WEBHOOK_SECRET", "")},
-//	}
+//	app.Lazy(func(c *app.ConfigContext) app.Provider {
+//	    env := c.Env()
+//	    return &pay.Provider{
+//	        Gateway: stripe.New(stripe.Config{SecretKey: env.String("STRIPE_SECRET_KEY", "")}),
+//	        Store:   &billing.Store{},
+//	        Secrets: env.List("STRIPE_WEBHOOK_SECRET", nil),
+//	    }
+//	})
 //
 // With no Gateway, every paid path refuses with ErrNoGateway and the rest of
 // the application runs. That default matters for a development boot and for

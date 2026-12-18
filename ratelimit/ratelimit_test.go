@@ -12,7 +12,6 @@ import (
 	"lemmego.org/apptest"
 	"lemmego.org/cache"
 	_ "lemmego.org/cache/store/memory"
-	"lemmego.org/config"
 )
 
 // The provider is configured in code rather than through CACHE_*, so the test
@@ -25,14 +24,14 @@ func cacheProvider() app.Provider {
 	}}
 }
 
-func cacheConfig() config.M {
-	return config.M{"app": config.M{"name": "ratelimit", "env": "test", "port": 0}}
+func appEnv() map[string]string {
+	return map[string]string{"APP_NAME": "ratelimit", "APP_ENV": "test", "APP_PORT": "0"}
 }
 
 func boot(t *testing.T, opts *Opts) *apptest.App {
 	t.Helper()
 	return apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/limited", Middleware(opts), func(c app.Context) error {
@@ -79,7 +78,7 @@ func TestARefusalSaysWhenToRetry(t *testing.T) {
 func TestCallersAreLimitedSeparately(t *testing.T) {
 	var caller string
 	a := apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/limited",
@@ -160,7 +159,7 @@ func TestForwardedHeadersAreIgnoredUnlessProxyIsTrusted(t *testing.T) {
 	t.Cleanup(func() { TrustProxy(false) })
 
 	a := apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/ip", func(c app.Context) error {
@@ -208,7 +207,7 @@ func TestTrimAndIndexHelpers(t *testing.T) {
 // had not moved.
 func TestTwoRoutesWithOneWindowDoNotShareACounter(t *testing.T) {
 	a := apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			// Same caller, same window length, different thresholds — which
@@ -237,7 +236,7 @@ func TestTwoRoutesWithOneWindowDoNotShareACounter(t *testing.T) {
 // by /search at 30 a minute.
 func TestPerIPDoesNotShareACounterBetweenRoutes(t *testing.T) {
 	a := apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/search",
@@ -265,7 +264,7 @@ func TestPerIPDoesNotShareACounterBetweenRoutes(t *testing.T) {
 // different target — the one thing a vote limit exists to stop.
 func TestAParameterisedRouteIsOneCounter(t *testing.T) {
 	a := apptest.New(t,
-		apptest.WithConfig(cacheConfig()),
+		apptest.WithEnv(appEnv()),
 		apptest.WithProviders(cacheProvider()),
 		apptest.WithRoutes(func(a app.App) {
 			a.Router().Get("/things/{id}/vote",

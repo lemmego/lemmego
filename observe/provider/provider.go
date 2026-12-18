@@ -114,7 +114,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 	p.mu.Lock()
 	p.cfg = cfg
-	p.migrationPath = a.AppConfig().Paths.MigrationPath
+	p.migrationPath = a.Config().Paths.MigrationPath
 	p.mu.Unlock()
 	if !cfg.Enabled {
 		slog.Debug("observe: recording is off; set OBSERVE_ENABLED=true to turn it on")
@@ -151,7 +151,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 			"sample_rate", cfg.Sample)
 	}
 
-	source := observe.Source{Service: a.AppConfig().Name, Environment: string(profile), Release: cfg.Release}
+	source := observe.Source{Service: a.Config().Name, Environment: string(profile), Release: cfg.Release}
 	options = append(options, observe.WithSource(source))
 
 	sinks, err := p.sinks(cfg, source)

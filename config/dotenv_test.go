@@ -11,7 +11,7 @@ import (
 // godotenv's autoload looks in the working directory and nowhere else. That
 // is wrong in the place it matters most: `go test ./internal/...` runs each
 // package with its own working directory, so .env is never found and every
-// MustEnv call silently falls back to a default — and a test then exercises
+// variable read silently falls back to a default — and a test then exercises
 // an application configured differently from the one that ships.
 func TestFindDotEnvSearchesUpward(t *testing.T) {
 	root := t.TempDir()

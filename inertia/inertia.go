@@ -367,7 +367,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// Before the Inertia middleware, so the recorder sees the response it
 	// produces and times the whole request.
 	if cfg.DevTools {
-		newDevTools(p.DevTools, a.AppConfig().Env).install(a)
+		newDevTools(p.DevTools, a.Config().Env).install(a)
 	}
 	a.Router().Use(inertia.Middleware)
 	return nil
@@ -722,7 +722,7 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 
 	var env string
 	if a != nil {
-		if appCfg := a.AppConfig(); appCfg != nil {
+		if appCfg := a.Config(); appCfg != nil {
 			env = appCfg.Env
 		}
 	}
