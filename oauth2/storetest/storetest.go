@@ -49,6 +49,8 @@ func Run(t *testing.T, newStore Factory) {
 		{"ResourceAndAudienceRoundTrip", resourceAndAudienceRoundTrip},
 		{"DynamicClientRoundTrip", dynamicClientRoundTrip},
 		{"PruneRemovesOnlyUnusedDynamicClients", pruneRemovesOnlyUnusedDynamicClients},
+		{"RefreshTokensForUser", refreshTokensForUser},
+		{"RevokeForUserClientRevokesRefreshTokens", revokeForUserClientRevokesRefreshTokens},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore) })
 	}
@@ -873,5 +875,80 @@ func pruneRemovesOnlyUnusedDynamicClients(t *testing.T, newStore Factory) {
 		if _, err := s.Client(ctx(), id); err != nil {
 			t.Errorf("%s was pruned: %v", id, err)
 		}
+	}
+}
+
+// refreshTokensForUser lists one user's refresh tokens, revoked ones
+// included, oldest first, with every field a connected-applications page
+// reads.
+func refreshTokensForUser(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	mustCreateClient(t, s)
+
+	older := refreshToken("rt-older", "fam-1", "")
+	older.Audience = "https://app.example.com/mcp"
+	newer := refreshToken("rt-newer", "fam-2", "")
+	newer.CreatedAt = base.Add(time.Minute)
+	newer.Revoked = true
+	other := refreshToken("rt-other", "fam-3", "")
+	other.UserID = "user-2"
+	for _, token := range []*oauth2.RefreshToken{newer, other, older} {
+		if err := seedRefresh(s, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	owned, err := s.RefreshTokensForUser(ctx(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owned) != 2 || owned[0].ID != "rt-older" || owned[1].ID != "rt-newer" {
+		var ids []string
+		for _, token := range owned {
+			ids = append(ids, token.ID)
+		}
+		t.Fatalf("RefreshTokensForUser = %v, want [rt-older rt-newer]", ids)
+	}
+	got := owned[0]
+	if got.ClientID != "client-1" || got.UserID != "user-1" || got.FamilyID != "fam-1" ||
+		got.Audience != "https://app.example.com/mcp" || got.Scopes.String() != "read" ||
+		!got.ExpiresAt.Equal(older.ExpiresAt) || !got.CreatedAt.Equal(base) || got.Revoked {
+		t.Errorf("round trip = %#v", got)
+	}
+	if !owned[1].Revoked {
+		t.Error("a revoked token lost its flag")
+	}
+
+	none, err := s.RefreshTokensForUser(ctx(), "nobody")
+	if err != nil || len(none) != 0 {
+		t.Errorf("a user with no tokens = %v, %v", none, err)
+	}
+}
+
+// revokeForUserClientRevokesRefreshTokens checks the half of disconnecting
+// an application that accessTokenRevocation does not: the refresh tokens go
+// too, or the application refreshes its way straight back in. Another
+// user's grant to the same client is untouched.
+func revokeForUserClientRevokesRefreshTokens(t *testing.T, newStore Factory) {
+	s := newStore(t)
+	mustCreateClient(t, s)
+
+	mine := refreshToken("rt-mine", "fam-1", "")
+	theirs := refreshToken("rt-theirs", "fam-2", "")
+	theirs.UserID = "user-2"
+	for _, token := range []*oauth2.RefreshToken{mine, theirs} {
+		if err := seedRefresh(s, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.RevokeForUserClient(ctx(), "user-1", "client-1", base); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := s.RefreshToken(ctx(), "rt-mine"); err != nil || !token.Revoked {
+		t.Errorf("the user's refresh token survived disconnecting the application: %#v %v", token, err)
+	}
+	if token, err := s.RefreshToken(ctx(), "rt-theirs"); err != nil || token.Revoked {
+		t.Errorf("another user's refresh token was revoked: %#v %v", token, err)
 	}
 }

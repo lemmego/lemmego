@@ -215,6 +215,7 @@ func mig_20260101000000_create_oauth2_tables_up(tx *sql.Tx) error {
 		t.DateTime("expires_at", 6)
 		t.DateTime("created_at", 6).Default(migration.CurrentTimestamp)
 		t.Index("access_token_id")
+		t.Index("user_id")
 		t.Index("family_id")
 		t.Index("expires_at")
 	}).Build()); err != nil {

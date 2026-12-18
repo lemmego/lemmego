@@ -16,7 +16,32 @@ func (s *SQLStore) RefreshToken(ctx context.Context, id string) (*RefreshToken, 
 	return scanRefresh(s.db.QueryRowContext(ctx, s.q.refreshByID, id))
 }
 
-func scanRefresh(row *sql.Row) (*RefreshToken, error) {
+// RefreshTokensForUser returns every refresh token issued to a user, oldest
+// first.
+func (s *SQLStore) RefreshTokensForUser(ctx context.Context, userID string) ([]*RefreshToken, error) {
+	rows, err := s.db.QueryContext(ctx, s.q.refreshByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*RefreshToken
+	for rows.Next() {
+		token, err := scanRefresh(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, token)
+	}
+	return out, rows.Err()
+}
+
+// rowScanner is what *sql.Row and *sql.Rows have in common.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanRefresh(row rowScanner) (*RefreshToken, error) {
 	var (
 		t         RefreshToken
 		accessID  sql.NullString

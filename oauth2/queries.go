@@ -31,6 +31,7 @@ type queries struct {
 
 	insertRefresh             string
 	refreshByID               string
+	refreshByUser             string
 	rotateRefresh             string
 	revokeRefreshByFamily     string
 	revokeRefreshByClient     string
@@ -104,7 +105,8 @@ func buildQueries(dialect, prefix string) queries {
 
 		insertRefresh: `INSERT INTO ` + refresh + ` (` + refreshColumns + `)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		refreshByID: `SELECT ` + refreshColumns + ` FROM ` + refresh + ` WHERE id = ?`,
+		refreshByID:   `SELECT ` + refreshColumns + ` FROM ` + refresh + ` WHERE id = ?`,
+		refreshByUser: `SELECT ` + refreshColumns + ` FROM ` + refresh + ` WHERE user_id = ? ORDER BY created_at, id`,
 		// Rotation and the reuse check are the same statement: a token that
 		// is already revoked or already rotated matches nothing.
 		rotateRefresh: `UPDATE ` + refresh + ` SET revoked = 1, rotated_to = ?
@@ -184,7 +186,7 @@ func (q *queries) fields() []*string {
 		&q.insertAuthCode, &q.authCodeByID, &q.consumeAuthCode,
 		&q.insertAccess, &q.accessByID, &q.accessByUser, &q.revokeAccess,
 		&q.revokeAccessByFamily, &q.revokeAccessByClient, &q.revokeAccessByUserClient,
-		&q.insertRefresh, &q.refreshByID, &q.rotateRefresh,
+		&q.insertRefresh, &q.refreshByID, &q.refreshByUser, &q.rotateRefresh,
 		&q.revokeRefreshByFamily, &q.revokeRefreshByClient, &q.revokeRefreshByUserClient,
 		&q.insertDevice, &q.deviceByID, &q.deviceByUserCode,
 		&q.approveDevice, &q.denyDevice, &q.claimDevicePoll, &q.penaliseDevicePoll, &q.consumeDevice,

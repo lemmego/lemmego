@@ -2,6 +2,7 @@ package oauth2
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 )
@@ -271,6 +272,25 @@ func (m *MemoryStore) AccessTokensForUser(_ context.Context, userID string) ([]*
 			out = append(out, cloneAccess(token))
 		}
 	}
+	return out, nil
+}
+
+func (m *MemoryStore) RefreshTokensForUser(_ context.Context, userID string) ([]*RefreshToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*RefreshToken
+	for _, token := range m.refresh {
+		if token.UserID == userID {
+			out = append(out, cloneRefresh(token))
+		}
+	}
+	// Oldest first, as the SQL store orders them, rather than in map order.
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 

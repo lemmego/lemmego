@@ -71,6 +71,13 @@ type Store interface {
 	AccessToken(ctx context.Context, jti string) (*AccessToken, error)
 
 	AccessTokensForUser(ctx context.Context, userID string) ([]*AccessToken, error)
+
+	// RefreshTokensForUser returns every refresh token issued to a user,
+	// revoked and expired ones included, oldest first. With the access
+	// tokens it is what a "connected applications" page lists: a grant
+	// whose access token has expired is still live while its refresh token
+	// is.
+	RefreshTokensForUser(ctx context.Context, userID string) ([]*RefreshToken, error)
 	RevokeAccessToken(ctx context.Context, jti string, now time.Time) error
 
 	// RevokeFamily kills every token descended from one grant.

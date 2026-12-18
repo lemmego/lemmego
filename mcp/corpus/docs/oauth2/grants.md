@@ -210,15 +210,54 @@ Not an HTTP grant — there is no client to authenticate and no redirect to
 follow. Issue one from your own settings page:
 
 ```go
-response, token, err := server.CreatePersonalAccessToken(
-    ctx, userID, "CI deploy key", oauth2.ParseScopes("deploy:write"),
-)
+response, token, err := server.IssuePersonalAccessToken(ctx, oauth2.PersonalAccessTokenRequest{
+    UserID:   userID,
+    Name:     "Claude Desktop",
+    Scopes:   oauth2.ParseScopes("mcp"),
+    TTL:      90 * 24 * time.Hour,             // zero is ttl.personal_token
+    Resource: "https://acme.example.com/mcp",  // empty is the default audience
+})
 // response.AccessToken is shown to the user once
 // token.ID is the jti, which is what revokes it later
 ```
 
-Default lifetime is a year, and no refresh token is issued. The name is stored
-on the row so a user can recognise which token to revoke.
+Tokens are issued against the client whose id is
+`oauth2.PersonalAccessClientID` (`personal-access-client`), which
+`oauth:client --personal` creates; without it, issuing fails. `TTL` may
+shorten the configured lifetime (a year by default) but never extend it. A
+`Resource` goes through the same resolver as the authorize flow, under the
+issuer on `ctx`, so the token's `aud` is that resource and only
+`ProtectWith` with that `Audience` (or `VerifyFor`) accepts it. No refresh
+token is issued. `CreatePersonalAccessToken(ctx, userID, name, scopes)` is the
+same with the defaults.
+
+The name is stored on the row so a user can recognise which token to revoke:
+
+```go
+tokens, err := server.PersonalAccessTokens(ctx, userID)     // live ones, newest first
+err = server.RevokePersonalAccessToken(ctx, userID, tokenID) // ErrNotFound if not theirs
+```
+
+## Connected applications
+
+`Authorizations` lists the applications a user has granted access that still
+hold a live access or refresh token — one entry per client, with the union of
+the scopes, the audience, and when the grant started and runs out. Personal
+access tokens are not included.
+
+```go
+grants, err := server.Authorizations(ctx, userID)
+for _, g := range grants {
+    fmt.Println(g.Client.Name, g.Scopes, g.Audience, g.ExpiresAt)
+}
+
+err = server.RevokeAuthorization(ctx, userID, clientID)
+```
+
+`RevokeAuthorization` revokes every access **and refresh** token the user
+granted that client, so it cannot refresh its way back in; other users'
+grants to it are untouched. Under an `IssuerResolver`, grants from every host
+are listed; filter on `Audience` or `Client.Issuer` to show one host's.
 
 ## Next steps
 

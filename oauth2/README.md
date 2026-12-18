@@ -296,6 +296,23 @@ rejected before anything touches a filesystem.
 Rotation moves the active key aside; its public half stays in the ring and in
 the JWKS, so tokens it signed keep verifying until they expire.
 
+## Personal access tokens and connected applications
+
+`IssuePersonalAccessToken(ctx, PersonalAccessTokenRequest{UserID, Name,
+Scopes, TTL, Resource})` issues a token against the client
+`PersonalAccessClientID` (`personal-access-client`, made by
+`oauth:client --personal`). `TTL` can only shorten `ttl.personal_token`;
+`Resource` resolves to the token's audience under the issuer on the context.
+`CreatePersonalAccessToken` is the same with the defaults.
+`PersonalAccessTokens(ctx, userID)` lists a user's live ones and
+`RevokePersonalAccessToken(ctx, userID, id)` revokes one, answering
+`ErrNotFound` for a token that is not theirs.
+
+`Authorizations(ctx, userID)` lists the applications a user granted access
+that still hold a live access or refresh token, one per client, without
+personal access tokens; `RevokeAuthorization(ctx, userID, clientID)` revokes
+that user's access and refresh tokens for the client.
+
 ## Persistence
 
 The store is written against `database/sql` and a dialect, resolved through
@@ -356,6 +373,17 @@ ALTER TABLE oauth_refresh_tokens ADD COLUMN audience TEXT NULL;
 
 Rows written before then read as the default audience, which is what their
 tokens carry, and existing clients as static ones bound to no issuer.
+
+Listing a user's connected applications reads refresh tokens by `user_id`,
+which a fresh migration now indexes. An existing database adds the index
+itself:
+
+```sql
+CREATE INDEX oauth_refresh_tokens_user_id_index ON oauth_refresh_tokens (user_id);
+```
+
+A `Store` of your own gains one method, `RefreshTokensForUser`, which
+`storetest.Run` checks.
 
 ## Testing
 
