@@ -180,7 +180,11 @@ type Metadata struct {
 	GrantTypesSupported               []string `json:"grant_types_supported"`
 	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported"`
 	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported"`
-	ServiceDocumentation              string   `json:"service_documentation,omitempty"`
+
+	// AuthorizationResponseIssParameterSupported says every authorization
+	// response carries iss, RFC 9207.
+	AuthorizationResponseIssParameterSupported bool   `json:"authorization_response_iss_parameter_supported,omitempty"`
+	ServiceDocumentation                       string `json:"service_documentation,omitempty"`
 }
 
 // Metadata builds the discovery document for the configured issuer.
@@ -220,6 +224,12 @@ func (s *Server) MetadataFor(ctx Context) *Metadata {
 		},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "client_secret_post", "none"},
 		CodeChallengeMethodsSupported:     []string{ChallengeMethodS256},
+
+		AuthorizationResponseIssParameterSupported: true,
+	}
+	if s.cfg.DisableDeviceFlow {
+		document.DeviceAuthorizationEndpoint = ""
+		document.GrantTypesSupported = []string{GrantAuthorizationCode, GrantRefreshToken, GrantClientCredentials}
 	}
 	if s.cfg.Registration.Enabled {
 		document.RegistrationEndpoint = s.endpointURL(ctx, "/register")

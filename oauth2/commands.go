@@ -338,14 +338,19 @@ func (p *Provider) routesCommand(a app.App) *cobra.Command {
 				{"GET  " + prefix + "/authorize", "consent screen"},
 				{"POST " + prefix + "/authorize", "the user's decision"},
 				{"POST " + prefix + "/token", "token endpoint"},
-				{"POST " + prefix + "/device/code", "device authorization"},
-				{"GET  " + prefix + "/device", "user code entry"},
-				{"POST " + prefix + "/device", "device decision"},
+			}
+			if !server.cfg.DisableDeviceFlow {
+				rows = append(rows,
+					[2]string{"POST " + prefix + "/device/code", "device authorization"},
+					[2]string{"GET  " + prefix + "/device", "user code entry"},
+					[2]string{"POST " + prefix + "/device", "device decision"})
+			}
+			rows = append(rows, [][2]string{
 				{"POST " + prefix + "/revoke", "RFC 7009 revocation"},
 				{"POST " + prefix + "/introspect", "RFC 7662 introspection"},
 				{"GET  /.well-known/jwks.json", "public keys"},
 				{"GET  /.well-known/oauth-authorization-server", "RFC 8414 metadata"},
-			}
+			}...)
 			if server.cfg.Registration.Enabled {
 				rows = append(rows, [2]string{"POST " + prefix + "/register", "RFC 7591 registration"})
 			}

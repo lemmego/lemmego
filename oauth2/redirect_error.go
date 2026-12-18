@@ -17,6 +17,11 @@ type RedirectError struct {
 	RedirectURI string
 	State       string
 	Err         *Error
+
+	// Issuer is sent back as the iss parameter, RFC 9207, so a client
+	// talking to several authorization servers can tell which one answered.
+	// Empty sends none.
+	Issuer string
 }
 
 func (e *RedirectError) Error() string { return e.Err.Error() }
@@ -40,16 +45,31 @@ func (e *RedirectError) Location() string {
 		if e.State != "" {
 			values.Set("state", e.State)
 		}
+		if e.Issuer != "" {
+			values.Set("iss", e.Issuer)
+		}
 	})
 }
 
 // SuccessRedirect is where to send the user agent after an approved
 // authorization.
 func SuccessRedirect(redirectURI, code, state string) string {
+	return successRedirect(redirectURI, code, state, "")
+}
+
+// successRedirect is SuccessRedirect with the RFC 9207 iss parameter.
+//
+// iss is what defeats a mix-up attack: a client using several authorization
+// servers checks that the response came from the one it sent the user to,
+// before handing the code to that server's token endpoint.
+func successRedirect(redirectURI, code, state, issuer string) string {
 	return appendQuery(redirectURI, func(values url.Values) {
 		values.Set("code", code)
 		if state != "" {
 			values.Set("state", state)
+		}
+		if issuer != "" {
+			values.Set("iss", issuer)
 		}
 	})
 }

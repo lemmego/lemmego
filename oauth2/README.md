@@ -25,6 +25,24 @@ client side, a different and much smaller thing.
 | Device authorization | RFC 8628, for CLIs, TVs and headless devices. |
 | Personal access tokens | Long-lived tokens a user makes for themselves. |
 
+### Standards
+
+| | |
+|---|---|
+| RFC 6749, 6750 | The framework and bearer tokens |
+| RFC 7009 | Revocation |
+| RFC 7591 | Dynamic client registration — public clients, off by default |
+| RFC 7636 | PKCE, S256 only |
+| RFC 7638 | JWK thumbprints as key ids |
+| RFC 7662 | Introspection, confidential clients only |
+| RFC 8252 | Loopback redirects on any port; `localhost` behind `LoopbackLocalhost` |
+| RFC 8414 | Server metadata, per issuer |
+| RFC 8628 | Device authorization, which `DisableDeviceFlow` removes |
+| RFC 8707 | Resource indicators, one resource per token |
+| RFC 9068 | JWT access tokens |
+| RFC 9207 | `iss` on every authorization response |
+| RFC 9700 | Current best practice |
+
 Two grants are not implemented: the **implicit** grant, which is obsolete,
 and the **password** grant, which RFC 9700 deprecates because it requires the
 client to handle the user's credentials directly. Passport dropped both too.
@@ -206,6 +224,15 @@ recommends; `LoopbackLocalhost` makes it one, for the native and CLI clients
 — MCP clients among them — that register it anyway. The host must then be
 exactly `localhost`: `localhost.evil.test` and `localhost@evil.test` are not.
 
+## Authorization responses and defaults
+
+Every authorization response — the code, a refusal, an error — carries RFC
+9207's `iss`, and the metadata says so with
+`authorization_response_iss_parameter_supported`. `DefaultScopes` is what a
+request naming no scope asks for; without it, such a request gets the
+client's registered scopes as before. `DisableDeviceFlow` unmounts the device
+endpoints and drops them from the metadata.
+
 ## The consent screen
 
 The default is one self-contained HTML document: inline styles, no
@@ -345,6 +372,15 @@ rather than using an audited one such as `ory/fosite`.
 - Documentation on lemmego.org.
 - A tagged release. The module is not yet versioned, so `go get` resolves it
   only from a branch.
+- RFC 9728 protected resource metadata and its `WWW-Authenticate`
+  `resource_metadata` challenge. `Protect` answers RFC 6750 challenges only.
+- Client ID Metadata Documents, the registration the 2025-11-25 MCP
+  specification prefers to RFC 7591. Dynamic registration is what is
+  implemented.
+- Several resources in one token. RFC 8707 allows a client to name more than
+  one; this server refuses that with `invalid_target` rather than pick one.
+- RFC 7592 registration management: a dynamically registered client cannot
+  read, update or delete its own registration. An unused one is pruned.
 
 ## Licence
 

@@ -86,10 +86,12 @@ that tries gets an answer rather than a puzzle:
 ## Standards
 
 The implementation follows RFC 6749 (the core framework), RFC 6750 (bearer
-token usage), RFC 7636 (PKCE), RFC 7009 (revocation), RFC 7638 (JWK
-thumbprints), RFC 7662 (introspection), RFC 8414 (server metadata), RFC 8628
-(the device grant), RFC 9068 (the JWT profile for access tokens), and the
-current best practice in RFC 9700.
+token usage), RFC 7009 (revocation), RFC 7591 (dynamic client registration),
+RFC 7636 (PKCE), RFC 7638 (JWK thumbprints), RFC 7662 (introspection), RFC
+8252 (native apps and loopback redirects), RFC 8414 (server metadata), RFC
+8628 (the device grant), RFC 8707 (resource indicators), RFC 9068 (the JWT
+profile for access tokens), RFC 9207 (the issuer in authorization
+responses), and the current best practice in RFC 9700.
 
 ## Requirements
 

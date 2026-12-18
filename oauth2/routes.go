@@ -44,8 +44,10 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 		bind := server.bindIssuer
 		router.Handle(cfg.RoutePrefix+"/token",
 			server.corsPublic(bind(http.HandlerFunc(server.HandleToken))))
-		router.Handle(cfg.RoutePrefix+"/device/code",
-			server.corsPublic(bind(http.HandlerFunc(server.HandleDeviceCode))))
+		if !cfg.DisableDeviceFlow {
+			router.Handle(cfg.RoutePrefix+"/device/code",
+				server.corsPublic(bind(http.HandlerFunc(server.HandleDeviceCode))))
+		}
 		router.Handle(cfg.RoutePrefix+"/revoke",
 			server.corsPublic(bind(http.HandlerFunc(server.HandleRevoke))))
 
@@ -80,8 +82,10 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 		group.UseBefore(p.requireResourceOwner)
 		group.Get("/authorize", p.showConsent)
 		group.Post("/authorize", p.decideConsent)
-		group.Get("/device", p.showDeviceForm)
-		group.Post("/device", p.submitDeviceCode)
+		if !cfg.DisableDeviceFlow {
+			group.Get("/device", p.showDeviceForm)
+			group.Post("/device", p.submitDeviceCode)
+		}
 
 		if cfg.ManagementRoutes {
 			group.Get("/clients", p.showClients)

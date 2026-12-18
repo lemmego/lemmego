@@ -133,6 +133,7 @@ func (p *Provider) decideConsent(c app.Context) error {
 		return p.renderAuthorizeError(c, errorf(ErrCodeInvalidClient, "unknown client"))
 	}
 	request := pending.Request(client)
+	request.Issuer = server.issuerIdentifier(c.RequestContext())
 
 	if c.Request().PostFormValue("decision") != "approve" {
 		denial := server.DenyAuthorization(request)
@@ -153,7 +154,7 @@ func (p *Provider) completeAuthorization(c app.Context, server *Server, request 
 		return p.renderAuthorizeError(c, err)
 	}
 	return c.SetStatus(http.StatusFound).
-		Redirect(SuccessRedirect(request.RedirectURI, code, request.State))
+		Redirect(successRedirect(request.RedirectURI, code, request.State, request.Issuer))
 }
 
 // renderAuthorizeError sends the user somewhere sensible.

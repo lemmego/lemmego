@@ -31,6 +31,10 @@ GET /oauth/authorize
 A signed-out visitor is redirected to `login_route` with a `redirect`
 parameter, and lands back here afterwards.
 
+A request with no `scope` asks for the client's registered scopes, or for
+`default_scopes` when those are configured — which a server whose clients
+never send a scope needs, or they receive nothing.
+
 Only `S256` is accepted. RFC 7636 also defines `plain`, and makes it the
 default when `code_challenge_method` is omitted — so an omitted method is
 rejected rather than treated as "no PKCE requested".
@@ -41,9 +45,14 @@ They see [the consent screen](/docs/oauth2/consent-screen) and approve or
 refuse. Either way they are redirected back:
 
 ```text
-https://app.example.com/callback?code=<code>&state=xyz
-https://app.example.com/callback?error=access_denied&state=xyz
+https://app.example.com/callback?code=<code>&state=xyz&iss=https%3A%2F%2Fauth.example.com
+https://app.example.com/callback?error=access_denied&state=xyz&iss=https%3A%2F%2Fauth.example.com
 ```
+
+`iss` is RFC 9207's authorization server issuer identifier, the same value as
+`issuer` in the discovery document. A client that talks to several
+authorization servers checks it before sending the code anywhere, which is
+what stops a mix-up attack.
 
 {{< callout type="info" >}}
 Errors discovered *before* `redirect_uri` is validated — an unknown
@@ -134,7 +143,10 @@ should use `Principal.IsClientCredentials()` rather than comparing claims.
 
 ## Device authorization
 
-For a CLI, a TV app, or anything without a browser.
+For a CLI, a TV app, or anything without a browser. An application with no
+such clients can set `device_flow` to `false` (`DisableDeviceFlow` in Go),
+which unmounts the device endpoints and drops them from the discovery
+document.
 
 ### 1. The device asks for a code
 

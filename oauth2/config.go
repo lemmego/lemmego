@@ -67,6 +67,18 @@ type Config struct {
 	// them — so a server that has to accept them turns this on.
 	LoopbackLocalhost bool
 
+	// DefaultScopes is what an authorization request that names no scope
+	// asks for. Left empty, such a request gets the client's registered
+	// scopes, or none — as it always has. Clients that never send a scope,
+	// which many MCP clients do not, need this to receive anything at all.
+	DefaultScopes []string
+
+	// DisableDeviceFlow unmounts the RFC 8628 device endpoints and drops
+	// them from the discovery document. An application with no CLI or TV
+	// clients has no use for a page that asks a signed-in user to type in a
+	// code someone else gave them.
+	DisableDeviceFlow bool
+
 	// Scopes maps a scope to the description shown on the consent screen. A
 	// scope absent from here is rejected rather than silently dropped, which
 	// is what stops a client believing it has access it was never granted.
@@ -224,6 +236,15 @@ func (cfg *Config) apply(section config.M) error {
 	applyBool(section, "skip_consent_for_first_party", &cfg.SkipConsentForFirstParty)
 	applyBool(section, "management_routes", &cfg.ManagementRoutes)
 	applyBool(section, "loopback_localhost", &cfg.LoopbackLocalhost)
+	if enabled, ok := section["device_flow"].(bool); ok {
+		cfg.DisableDeviceFlow = !enabled
+	}
+	switch defaults := section["default_scopes"].(type) {
+	case string:
+		cfg.DefaultScopes = strings.Fields(strings.ReplaceAll(defaults, ",", " "))
+	case []string:
+		cfg.DefaultScopes = append([]string(nil), defaults...)
+	}
 	applyInt(section, "prune_after_hours", &cfg.PruneAfterHours)
 
 	if keys, ok := section["keys"].(config.M); ok {

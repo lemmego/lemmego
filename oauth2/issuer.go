@@ -53,6 +53,12 @@ func (s *Server) issuer(ctx Context) string {
 	return s.cfg.Issuer
 }
 
+// issuerIdentifier is the issuer as the discovery document spells it, with
+// no trailing slash. RFC 9207 requires the iss parameter to be exactly that.
+func (s *Server) issuerIdentifier(ctx Context) string {
+	return strings.TrimRight(s.issuer(ctx), "/")
+}
+
 // defaultAudience is the aud of a token issued without a resource indicator.
 //
 // An audience that was configured explicitly is kept whatever the issuer.

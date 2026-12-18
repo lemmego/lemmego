@@ -17,6 +17,10 @@ type AuthorizeRequest struct {
 	// Resource is the RFC 8707 resource indicator, as the client sent it.
 	// Empty means the token will carry the default audience.
 	Resource string
+
+	// Issuer is returned as the iss parameter of the authorization
+	// response, RFC 9207.
+	Issuer string
 }
 
 // ParseAuthorizeRequest validates an authorization request.
@@ -67,8 +71,9 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 	// From here the redirect target is trusted, so failures travel back to
 	// the client rather than being rendered.
 	state := params.Get("state")
+	issuer := s.issuerIdentifier(ctx)
 	redirect := func(err *Error) error {
-		return &RedirectError{RedirectURI: redirectURI, State: state, Err: err}
+		return &RedirectError{RedirectURI: redirectURI, State: state, Err: err, Issuer: issuer}
 	}
 
 	if responseType := params.Get("response_type"); responseType != "code" {
@@ -78,7 +83,7 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 			"only the code response_type is supported"))
 	}
 
-	scopes, err := s.validateScopes(client, ParseScopes(params.Get("scope")))
+	scopes, err := s.validateScopes(client, s.requestedScopes(client, params.Get("scope")))
 	if err != nil {
 		var protocolErr *Error
 		if errors.As(err, &protocolErr) {
@@ -121,7 +126,31 @@ func (s *Server) ParseAuthorizeRequest(ctx Context, params url.Values) (*Authori
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: method,
 		Resource:            resource,
+		Issuer:              issuer,
 	}, nil
+}
+
+// requestedScopes is what an authorization asks for: the scope parameter, or
+// DefaultScopes when it names none.
+//
+// A client limited to particular scopes gets only the defaults it may hold,
+// and its own scopes if none of them are — which is what an empty scope
+// meant before DefaultScopes existed.
+func (s *Server) requestedScopes(client *Client, raw string) Scopes {
+	if requested := ParseScopes(raw); len(requested) > 0 || len(s.cfg.DefaultScopes) == 0 {
+		return requested
+	}
+	defaults := newScopes(s.cfg.DefaultScopes)
+	if len(client.Scopes) == 0 {
+		return defaults
+	}
+	var allowed []string
+	for _, scope := range defaults {
+		if client.Scopes.Has(scope) {
+			allowed = append(allowed, scope)
+		}
+	}
+	return newScopes(allowed)
 }
 
 // GrantAuthorization issues an authorization code for an approved request.
@@ -175,6 +204,7 @@ func (s *Server) DenyAuthorization(request *AuthorizeRequest) *RedirectError {
 		RedirectURI: request.RedirectURI,
 		State:       request.State,
 		Err:         errorf(ErrCodeAccessDenied, "the user refused the request"),
+		Issuer:      request.Issuer,
 	}
 }
 

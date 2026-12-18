@@ -117,6 +117,18 @@ and revokes their own clients. It lists only their own, so it needs no
 administrator role. Turn it off if the application registers clients another
 way or shows them in its own interface.
 
+### `loopback_localhost` — default `false`
+
+Accepts `http://localhost` redirect URIs as loopback ones, on any port. Off,
+only `127.0.0.1` and `[::1]` are — see
+[Redirect URIs](/docs/oauth2/clients#redirect-uris) for why, and when to turn
+it on.
+
+### `device_flow` — default `true`
+
+`false` unmounts `{route_prefix}/device/code` and `{route_prefix}/device` and
+drops the device grant from the discovery document.
+
 ### `skip_consent_for_first_party` — default `true`
 
 A client marked `--first-party` is one your own application owns, so there is
@@ -148,6 +160,16 @@ server.TokensCan(map[string]string{
 
 The description is what a user reads on the consent screen, so write it as a
 sentence addressed to them.
+
+### Default scopes
+
+```go
+"default_scopes": "orders:read profile", // or cfg.DefaultScopes in Go
+```
+
+What an authorization request asks for when it names no scope. Without it,
+such a request gets the client's registered scopes, or none. A client limited
+to particular scopes gets only the defaults it is allowed.
 
 ### The wildcard
 
