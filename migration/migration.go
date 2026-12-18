@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,16 +51,72 @@ func GetMigrator() *Migrator {
 	return migrator
 }
 
-// AddMigration adds a migration to the migrator
-// Dialect reports the database the migrator was initialised for.
+// Dialect reports the database being migrated: while a migration's Up or
+// Down runs, the dialect of that run; otherwise the one the migrator was last
+// initialised for. Empty before Init runs.
 //
-// A migration that writes its own DDL needs this: the schema builder reads
-// DB_DRIVER, but a package shipping a migration renders through
-// SchemaStatements or CreateFor and has to be told. Empty before Init runs.
+// A migration that writes its own DDL needs this: a package shipping a
+// migration renders through SchemaStatements or CreateFor and has to be told.
+//
+// It does not take the migrator's lock while a run is in progress, because
+// the run holds it and the migration asking is running inside it.
 func (m *Migrator) Dialect() string {
+	if dialect := RunningDialect(); dialect != "" {
+		return dialect
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.dialect
+}
+
+// running is the dialect of the migration run in progress, if any.
+//
+// The schema builder's Create, Alter and Drop take no dialect, so a
+// migration's Up — which only receives a *sql.Tx — renders for whatever
+// this says. It used to be DB_DRIVER alone, which made every caller that
+// knew its database (a test harness migrating a Postgres scratch database
+// beside a SQLite one) set a process-wide environment variable first, and
+// two of them in parallel then rendered each other's DDL.
+var running atomic.Pointer[string]
+
+// runMu makes Migrate one step: Init and Up share the package's migrator, so
+// two runs against two databases have to take turns or one runs the other's
+// migrations against the wrong connection.
+var runMu sync.Mutex
+
+// RunningDialect is the dialect of the migration run in progress, or "" when
+// nothing is being migrated. The schema builder prefers it over DB_DRIVER.
+func RunningDialect() string {
+	if dialect := running.Load(); dialect != nil {
+		return *dialect
+	}
+	return ""
+}
+
+// during marks dialect as the one being migrated until the returned function
+// is called.
+func during(dialect string) func() {
+	running.Store(&dialect)
+	return func() { running.Store(nil) }
+}
+
+// Migrate applies every pending registered migration to db, as Init followed
+// by Up(-1), and is safe to call from concurrent goroutines against different
+// databases: the runs take turns, each against its own connection, and each
+// migration's schema builder renders for that run's dialect rather than for
+// DB_DRIVER. It is what a test harness migrating a scratch database per test
+// calls; the migrate command keeps Init and Up for its steps and paths.
+func Migrate(db *sql.DB, dialect string) error {
+	runMu.Lock()
+	defer runMu.Unlock()
+	m, err := Init(db, dialect)
+	if err != nil {
+		return fmt.Errorf("migration: initialising the migrator: %w", err)
+	}
+	if err := m.Up(-1); err != nil {
+		return fmt.Errorf("migration: running migrations: %w", err)
+	}
+	return nil
 }
 
 // AddMigration registers a migration, replacing any already registered under
@@ -261,6 +318,7 @@ func Init(db *sql.DB, dialect string) (*Migrator, error) {
 func (m *Migrator) Up(step int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer during(m.dialect)()
 
 	var bindPlaceHolders string
 	if m.dialect == DriverMySQL || m.dialect == DriverSQLite {
@@ -347,6 +405,7 @@ func (m *Migrator) Up(step int) error {
 func (m *Migrator) Down(step int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer during(m.dialect)()
 
 	var bindPlaceHolder string
 	switch m.dialect {

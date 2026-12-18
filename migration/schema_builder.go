@@ -114,7 +114,15 @@ type Schema struct {
 // a bug this used to have: a typo'd DB_DRIVER silently generated SQLite DDL,
 // which a Postgres server then refused with a syntax error near AUTOINCREMENT
 // — and the value it was handed never appeared anywhere.
+//
+// A migration run in progress wins over DB_DRIVER: the migrator knows which
+// database it is migrating, and a process migrating two (a test harness with
+// a scratch database per test) cannot say so through one environment
+// variable.
 func determineDialect() string {
+	if dialect := RunningDialect(); dialect != "" {
+		return dialect
+	}
 	raw := os.Getenv("DB_DRIVER")
 	if raw == "" {
 		// Unset is the one case that legitimately defaults: a project with no
@@ -128,7 +136,8 @@ func determineDialect() string {
 	return raw
 }
 
-// NewSchema creates a new schema based on the driver provided in the environment variable DB_DRIVER
+// NewSchema creates a schema for the dialect being migrated, or, outside a
+// migration run, the one DB_DRIVER names.
 func NewSchema() *Schema {
 	return &Schema{dialect: determineDialect()}
 }
