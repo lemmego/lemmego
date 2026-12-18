@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -46,21 +47,57 @@ func ResolvedPaths(cfg config.Configuration) ProjectPaths {
 // pathsCommand prints the application's resolved paths as JSON.
 //
 // It exists so the CLI's generators can put a file where this project says it
-// belongs. The CLI runs as its own binary and cannot read internal/configs,
-// which is Go source only this application can execute — so it asks rather
+// belongs. The CLI runs as its own binary and cannot read the project's
+// configuration, which only this application can resolve — so it asks rather
 // than guesses, and a project that moved its models to ./domain/models gets
 // its next generated model there.
+//
+// A pre-boot command: it needs no provider, and a configuration with
+// problems is reported as a warning rather than stopping it.
 func pathsCommand(a App) *cobra.Command {
 	return &cobra.Command{
 		Use:    "config:paths",
 		Short:  "Print the paths this project generates code into",
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			encoded, err := json.Marshal(ResolvedPaths(a.Config()))
+			encoded, err := json.Marshal(a.AppConfig().Paths)
 			if err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), string(encoded))
+			return nil
+		},
+	}
+}
+
+// configCheckUse is config:check's name, which the pre-boot dispatcher
+// recognises: it is the one command that reports problems itself.
+const configCheckUse = "config:check"
+
+// errConfigCheckFailed is config:check's failure, already reported.
+var errConfigCheckFailed = errors.New("the configuration has problems")
+
+// configCheckCommand resolves every configuration — the application's, its
+// settings and each provider's — without starting anything, and fails when
+// any setting needs fixing. Run it against each environment before deploying.
+func configCheckCommand(a App) *cobra.Command {
+	return &cobra.Command{
+		Use:           configCheckUse,
+		Short:         "Check the configuration without starting the application",
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			resolved := Configs(a)
+			if impl, ok := a.(interface{ configure() error }); ok {
+				if err := impl.configure(); err != nil {
+					var problems config.Problems
+					if !errors.As(err, &problems) {
+						problems = config.AsProblems(err, "")
+					}
+					fmt.Fprint(cmd.ErrOrStderr(), problems.Report())
+					return errConfigCheckFailed
+				}
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "The configuration is valid: %d configurations resolved.\n", len(resolved))
 			return nil
 		},
 	}

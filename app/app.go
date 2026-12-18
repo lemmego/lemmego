@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"maps"
 
 	"lemmego.org/session"
@@ -97,6 +98,10 @@ type Bootstrapper interface {
 type AppCore interface {
 	// Config returns the application configuration instance
 	Config() config.Configuration
+
+	// AppConfig returns the application's typed configuration (APP_* and the
+	// generated-code paths), resolved in the configure phase. It is never nil.
+	AppConfig() *Config
 
 	// Router returns the HTTP router for registering routes
 	Router() Router
@@ -189,6 +194,14 @@ type application struct {
 
 	// Graceful shutdown tracking
 	isShuttingDown bool // Flag to indicate shutdown is in progress
+
+	// The configure phase: what the options asked for, and what it resolved.
+	options       *Options
+	configureOnce sync.Once
+	configureErr  error
+	appConfig     atomic.Pointer[Config]
+	configs       *configStore
+	env           *config.Env
 }
 
 func (a *application) On(event string, listener EventListener) {
@@ -241,6 +254,13 @@ type Options struct {
 	Routes          []RouteCallback // Route registration callbacks
 	Providers       []Provider      // Service providers to register
 	ErrMap          ErrMap          // Service providers to register
+
+	// Set by WithEnv, WithAppConfig, WithSettings and WithOverride, and read
+	// by the configure phase.
+	env            map[string]string
+	appConfigHooks []func(*Config, *ConfigContext)
+	settings       []func(*ConfigContext)
+	overrides      []*override
 }
 
 // OptFunc is a function that modifies Options during application configuration.
@@ -331,6 +351,8 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 		runningInConsole: len(os.Args) > 1,
 		serviceRegistry:  newServiceRegistry(),
 		eventRegistry:    newEventRegistry(),
+		options:          opts,
+		configs:          newConfigStore(),
 	}
 
 	if opts.Config != nil {
@@ -354,24 +376,29 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 	return i
 }
 
-// InProduction returns true if the application is running in production environment.
-// It checks the APP_ENV environment variable.
+// InProduction reports whether the process environment's APP_ENV is
+// "production".
+//
+// It reads the process, not an application: prefer the method on App, which
+// reads the application's own configuration and so sees a test's WithEnv.
 func InProduction() bool {
 	return os.Getenv("APP_ENV") == "production"
 }
 
-// Env checks if the application is running in the specified environment.
-// It compares the APP_ENV environment variable with the provided environment name.
+// Env reports whether the process environment's APP_ENV is environment.
+// Prefer the method on App, as for InProduction.
 func Env(environment string) bool {
 	return os.Getenv("APP_ENV") == environment
 }
 
+// InProduction reports whether this application's APP_ENV is "production".
 func (a *application) InProduction() bool {
-	return InProduction()
+	return a.AppConfig().InProduction()
 }
 
+// Env reports whether this application's APP_ENV is environment.
 func (a *application) Env(environment string) bool {
-	return Env(environment)
+	return a.AppConfig().Env == environment
 }
 
 func (a *application) RunningInConsole() bool {
@@ -438,7 +465,6 @@ func (a *application) registerCommands() error {
 	rootCmd.AddCommand(publishCmd)
 
 	rootCmd.AddCommand(cmd.MigrateCmd)
-	rootCmd.AddCommand(pathsCommand(a))
 
 	// The application rides on the command's context, so a command's RunE
 	// reaches it — and its configuration — through cmd.Context().
@@ -736,9 +762,6 @@ func withSessionID(sess *session.Session, next http.Handler) http.Handler {
 func (a *application) Handler() http.Handler {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
-	if a.config == nil || a.config.Get("app") == nil {
-		panic("app configuration is missing")
-	}
 	if err := a.bootLocked(); err != nil {
 		panic(err)
 	}
@@ -749,21 +772,8 @@ func (a *application) Handler() http.Handler {
 }
 
 func (a *application) Run() {
-	// Check if the main config is nil
-	if a.config == nil {
-		panic("main configuration is missing")
-	}
-
-	// Check if the app configuration is nil
-	if a.config.Get("app") == nil {
-		panic("app configuration is missing")
-	}
 	if a.RunningInConsole() && a.hasPreBootCommand(os.Args[1:]) {
-		if err := a.registerPreBootCommands(); err != nil {
-			slog.Error("pre-boot command failed", "error", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		os.Exit(a.runPreBootCommand(os.Args[1:], os.Stdout, os.Stderr))
 	}
 
 	// Quietening a command's logs is logger.Provider's job, not this one's.
@@ -776,7 +786,16 @@ func (a *application) Run() {
 	// command that fails overnight still leaves a record.
 
 	// Register providers — this also collects commands, routes, middlewares, etc.
+	//
+	// A configuration with problems is reported as the list it is, in plain
+	// text on stderr, before any provider has opened anything: logging is
+	// not configured yet, and a person reads this.
 	if err := a.Boot(); err != nil {
+		var problems config.Problems
+		if errors.As(err, &problems) {
+			fmt.Fprint(os.Stderr, problems.Report())
+			os.Exit(1)
+		}
 		slog.Error("application boot failed", "error", err)
 		os.Exit(1)
 	}
@@ -798,8 +817,8 @@ func (a *application) Run() {
 		os.Exit(0)
 	}
 
-	host := a.config.String("app.host")
-	port := a.config.Int("app.port", 3000)
+	appConfig := a.AppConfig()
+	host, port := appConfig.Host, appConfig.Port
 	srv := &http.Server{
 		Addr:              listenAddress(host, port),
 		Handler:           a.Handler(),
@@ -816,7 +835,7 @@ func (a *application) Run() {
 			log.Fatalf("listen: %s\n", err)
 		}
 	}()
-	slog.Info(fmt.Sprintf("%s is running on port %d, Press Ctrl+C to close the server...", a.config.String("app.name", "Lemmego"), port))
+	slog.Info(fmt.Sprintf("%s is running on port %d, Press Ctrl+C to close the server...", appConfig.Name, port))
 	a.Dispatch(ServerStarted)
 	a.HandleSignals(srv)
 }
@@ -825,7 +844,7 @@ func (a *application) hasPreBootCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	for _, factory := range a.preBootCommands {
+	for _, factory := range a.allPreBootCommands() {
 		command := factory(a)
 		if command == nil {
 			continue
@@ -838,15 +857,43 @@ func (a *application) hasPreBootCommand(args []string) bool {
 	return false
 }
 
-func (a *application) registerPreBootCommands() error {
-	root := &cobra.Command{Use: "fieldbubble", SilenceUsage: true}
-	for _, factory := range a.preBootCommands {
+// allPreBootCommands is the framework's pre-boot commands — config:check and
+// config:paths — followed by the application's.
+func (a *application) allPreBootCommands() []Command {
+	return append([]Command{configCheckCommand, pathsCommand}, a.preBootCommands...)
+}
+
+// runPreBootCommand runs a command that needs no provider, and returns the
+// process exit code.
+//
+// The configure phase runs first, so the command reads the resolved
+// configuration; its problems are printed to stderr as a warning, because
+// these commands — printing the paths, generating a key — are often how a
+// configuration gets fixed. config:check is the exception: reporting them is
+// its job, and it fails when there are any.
+func (a *application) runPreBootCommand(args []string, stdout, stderr io.Writer) int {
+	if err := a.configure(); err != nil && (len(args) == 0 || args[0] != configCheckUse) {
+		var problems config.Problems
+		if errors.As(err, &problems) {
+			fmt.Fprint(stderr, problems.Warning())
+		}
+	}
+	root := &cobra.Command{Use: "lemmego", SilenceUsage: true}
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	for _, factory := range a.allPreBootCommands() {
 		if command := factory(a); command != nil {
 			root.AddCommand(command)
 		}
 	}
-	root.SetArgs(os.Args[1:])
-	return root.ExecuteContext(ContextWithApp(context.Background(), a))
+	root.SetArgs(args)
+	if err := root.ExecuteContext(ContextWithApp(context.Background(), a)); err != nil {
+		if !errors.Is(err, errConfigCheckFailed) {
+			slog.Error("pre-boot command failed", "error", err)
+		}
+		return 1
+	}
+	return 0
 }
 
 func (a *application) HandleSignals(srv *http.Server) {

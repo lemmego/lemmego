@@ -27,6 +27,13 @@ func (a *application) bootLocked() error {
 		return nil
 	}
 	a.bootAttempted = true
+	// The configure phase first: every configuration resolved and checked,
+	// and the whole list of problems returned, before any provider opens or
+	// dials anything.
+	if err := a.configure(); err != nil {
+		a.bootErr = err
+		return err
+	}
 	a.Dispatch(ServicesRegistering)
 	if err := a.registerProviders(); err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

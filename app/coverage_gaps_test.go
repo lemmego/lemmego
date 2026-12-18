@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -77,11 +78,8 @@ func TestPreBootCommandMatchingAndExecution(t *testing.T) {
 	if a.hasPreBootCommand(nil) || a.hasPreBootCommand([]string{"other"}) || !a.hasPreBootCommand([]string{"migrate", "up"}) {
 		t.Fatal("pre-boot command matching returned an unexpected result")
 	}
-	oldArgs := os.Args
-	t.Cleanup(func() { os.Args = oldArgs })
-	os.Args = []string{"app", "migrate", "up"}
-	if err := a.registerPreBootCommands(); err != nil {
-		t.Fatalf("registerPreBootCommands() = %v", err)
+	if code := a.runPreBootCommand([]string{"migrate", "up"}, io.Discard, io.Discard); code != 0 {
+		t.Fatalf("runPreBootCommand() = %d", code)
 	}
 	if !called {
 		t.Fatal("pre-boot command did not run")
@@ -353,18 +351,22 @@ func TestResolvedPathsCommandPrintsProjectConfiguration(t *testing.T) {
 	if paths.ConfigPath == "" || paths.HandlerPath == "" || paths.InputPath == "" || paths.ServicePath == "" || paths.MigrationPath == "" {
 		t.Fatalf("resolved paths are incomplete: %#v", paths)
 	}
+
+	// config:paths prints the typed configuration's paths, read from the
+	// environment the application was given.
+	typed := Configure(WithEnv(map[string]string{"HANDLER_PATH": "./domain/handlers"}))
 	var output bytes.Buffer
 	command := &cobra.Command{}
 	command.SetOut(&output)
-	if err := pathsCommand(a).RunE(command, nil); err != nil {
+	if err := pathsCommand(typed).RunE(command, nil); err != nil {
 		t.Fatalf("paths command: %v", err)
 	}
 	var decoded ProjectPaths
 	if err := json.Unmarshal(output.Bytes(), &decoded); err != nil {
 		t.Fatalf("paths command output %q is not JSON: %v", output.String(), err)
 	}
-	if decoded.HandlerPath != paths.HandlerPath {
-		t.Fatalf("command handler path = %q, want %q", decoded.HandlerPath, paths.HandlerPath)
+	if decoded.HandlerPath != "./domain/handlers" || decoded.ModelPath != "./internal/models" {
+		t.Fatalf("command paths = %#v", decoded)
 	}
 }
 
