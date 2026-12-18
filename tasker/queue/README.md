@@ -36,20 +36,21 @@ func LoadProviders() []app.Provider {
 }
 ```
 
-That's it. The provider auto-reads database credentials from your existing `configs/database.go` (same `sql.connections.<default>` that `gormconnector` uses). No hardcoded DSN needed.
+That's it. The provider reads `queue.Config` from `TASKER_*` once, in the
+configure phase, and with the SQL driver and no `TASKER_DSN` it uses the
+application's own database — the connection the connector opened, or a DSN
+derived from the resolved `*db.Config` (`DB_*`). No hardcoded DSN needed.
 
-### With explicit configuration
+### Changing it in code
+
+A `Configure` hook runs after the environment is read, so it has the last
+word:
 
 ```go
 &queue.Provider{
-    Config: &queue.Config{
-        Driver:             "redis",
-        RedisAddr:          ":6379",
-        RoutePrefix:        "/background-jobs",  // default: "/tasker"
-        DefaultQueue:       "default",
-        DefaultMaxAttempts: 3,
-        Workers:            map[string]int{"default": 3, "email": 2},
-        EnableAutoscale:    false,
+    Configure: func(cfg *queue.Config, c *app.ConfigContext) {
+        cfg.RoutePrefix = "/background-jobs" // default: "/tasker"
+        cfg.Workers = map[string]int{"default": 3, "email": 2}
     },
 }
 ```
@@ -57,12 +58,16 @@ That's it. The provider auto-reads database credentials from your existing `conf
 ## Configuration Priority
 
 ```
-1. Explicit Config fields (highest)
-2. App config (published tasker.go + env vars)
-3. Sensible defaults (lowest)
+1. apptest.Override / app.WithOverride (highest)
+2. The provider's Configure hook
+3. TASKER_* environment variables
+4. Defaults (lowest)
 ```
 
-### `.env` overrides
+A value that cannot be read stops the boot with every other configuration
+problem; an empty value is the same as an unset one.
+
+### `.env`
 
 ```env
 TASKER_ROUTE_PREFIX=/jobs
@@ -75,8 +80,8 @@ TASKER_MAX_IDLE_CONNS=10
 TASKER_CONN_MAX_LIFETIME_SEC=0
 TASKER_QUEUE=default
 TASKER_MAX_ATTEMPTS=3
-TASKER_WORKERS=3
-TASKER_HEARTBEAT_SEC=5
+TASKER_WORKERS=3                 # or default=3,email=2
+TASKER_HEARTBEAT_SEC=5           # a whole number in the unit, or a duration
 TASKER_REQUEUE_INTERVAL_SEC=30
 TASKER_REQUEUE_SEC=60
 TASKER_PRUNE_INTERVAL_HOURS=24
@@ -84,16 +89,16 @@ TASKER_PRUNE_HOURS=168
 TASKER_AUTOSCALE=false
 ```
 
-### When Config is nil (auto-mode)
-
-- Reads `sql.connections.<default>` from app config (same source as gormconnector)
-- Picks up `driver`, `database`, `host`, `port`, `user`, `password`
-- Works with SQLite, MySQL, PostgreSQL out of the box
-- Uses `tasker_` table prefix, `/tasker` route prefix
+The intervals are `time.Duration` fields on `queue.Config`:
+`HeartbeatInterval`, `RequeueInterval`, `RequeueTimeout`, `PruneInterval` and
+`PruneAfter`.
 
 ### When Driver is `"redis"`
 
-Skips SQL config entirely — use `RedisAddr`, `RedisPass`, `RedisDB` fields.
+Skips SQL config entirely — set `TASKER_REDIS_ADDR` (default the shared
+`REDIS_*` connection), `TASKER_REDIS_PASSWORD`, `TASKER_REDIS_DB`,
+`TASKER_REDIS_POOL_SIZE` and `TASKER_REDIS_PREFIX`, which are
+`queue.Config.Redis`.
 
 ## What Gets Created
 
@@ -101,7 +106,11 @@ Skips SQL config entirely — use `RedisAddr`, `RedisPass`, `RedisDB` fields.
 
 - **Driver** — database connection (SQL or Redis)
 - **Migration** — tables auto-created (`CREATE TABLE IF NOT EXISTS`)
-- **Manager** — job dispatcher, registered as `tasker.Global()`
+- **Manager** — job dispatcher, registered in the container as `*tasker.Manager`
+  and installed as the process-wide `tasker.Global()` (an application sharing
+  its process, such as an apptest App, only fills an empty slot).
+  `queue.Dispatch(ctx, job)` dispatches onto the manager of the application
+  `ctx` belongs to
 
 ### HTTP only (skipped in console mode)
 
@@ -128,24 +137,8 @@ Mounted automatically via `RouteProvider`:
 | `GET /tasker/api/*` | JSON API |
 | `POST /tasker/api/*` | Actions (retry, cancel, pause, resume, prune) |
 
-Customize with `Config.RoutePrefix`:
-
-```go
-Config: &Config{RoutePrefix: "/jobs"}  // → GET /jobs/api/stats
-```
-
-## Publishing Config
-
-The provider publishes `internal/configs/tasker.go` via `AddPublishables()`:
-
-```bash
-lemmego run publish --tags=config
-```
-
-This creates a config file with env-var-driven defaults for all tasker
-settings, as `func Tasker() config.M`. Add `"tasker": Tasker(),` to `All` in
-`internal/configs/configs.go`: the application is configured with what `All`
-returns and nothing else.
+Customize with `TASKER_ROUTE_PREFIX=/jobs` (→ `GET /jobs/api/stats`), or
+`cfg.RoutePrefix` in a `Configure` hook.
 
 ## Dependencies
 

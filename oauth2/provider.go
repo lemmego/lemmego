@@ -223,10 +223,10 @@ Clients, authorization codes, refresh tokens and the revocation list are all
 persisted, so there is nothing sensible to fall back to.
 
 To use OAuth2:
-  1. configure a connection in internal/configs/database.go and set DB_CONNECTION
+  1. set DB_CONNECTION and DB_DRIVER (and DB_HOST, DB_DATABASE…) in .env
   2. add a connector to bootstrap/providers.go, above &oauth2.Provider{}:
      &ormconnector.Provider{} | &gormconnector.Provider{} | &bunconnector.Provider{}
-  3. lemmego publish --tags=migrations && go build ./... && lemmego run migrate up
+  3. lemmego publish --tags=oauth2-migrations && go build ./... && lemmego run migrate up
 
 Or supply storage yourself: &oauth2.Provider{Store: myStore}`)
 

@@ -15,6 +15,13 @@ users, err := cache.Remember(ctx, "users:active", 5*time.Minute,
     })
 ```
 
+The package functions — `cache.Remember`, `cache.Get`, `cache.Put`,
+`cache.Tags(ctx, …)`, `cache.NewLock(ctx, name, ttl, …)` — take a context first
+and use the cache of the application it belongs to (a request's, a job's, a
+command's, apptest's `a.Ctx()`), so two applications in one process never
+share one. `cache.From(ctx)` returns that `*cache.Cache`; `cache.FromApp(a)`
+resolves it from the container.
+
 ## Two layers
 
 `Store` is the driver contract and deals only in `[]byte`, so a driver never
@@ -41,7 +48,7 @@ processes, so a memory cache would leave `cache:clear` unable to reach the
 cache the server is using.
 
 `null` keeps nothing. Reads always miss, so it exercises the cache-miss path on
-every request — useful in tests, and what `lenient` falls back to when the real
+every request — useful in tests, and what `CACHE_LENIENT` falls back to when the real
 backend is unreachable. Its locks always "succeed" and therefore exclude
 nothing; that is Laravel's behaviour too, and it is worth knowing before you
 rely on a lock in a test.
@@ -89,13 +96,16 @@ deleting are two operations with a window between them.
 expected outcome, not an error.
 
 A store that cannot lock returns a lock that refuses, rather than one that
-pretends to have been acquired.
+pretends to have been acquired. From a context, `cache.NewLock(ctx, "import",
+time.Minute)` returns the same lock from the context's application's cache.
 
 ## Tags
 
 ```go
 c.Tags("posts").Put(ctx, "1", post, time.Hour)
 c.Tags("posts").Flush(ctx)
+
+cache.Tags(ctx, "posts").Flush(ctx) // the same, from a context
 ```
 
 `Tags` returns a `*Cache`, so everything — including `Remember` — works on a
@@ -127,31 +137,46 @@ id from the context can say which request made the lookup. The context is the
 caller's own, so it may already be cancelled — a listener doing further work
 with it should expect that.
 
-Set `events: true` in configuration to also publish them on the application's
+Set `CACHE_EVENTS=true` to also publish them on the application's
 event emitter. That bridge drops the context, because `app.Dispatch` takes
 none.
 
 ## Configuration
 
-`lemmego publish --tags=config` writes `internal/configs/cache.go`, which
-defines `func Cache() config.M`; add `"cache": Cache(),` to `All` in
-`internal/configs/configs.go`, because nothing is configured that `All` does not
-return. The settings that matter most:
+`&cache.Provider{}` reads `cache.Config` from the environment once, in the
+configure phase, before anything starts. The settings that matter most:
 
-| Key | Default | |
-|---|---|---|
-| `driver` | `file` | `memory`, `file`, `redis`, `null` |
-| `prefix` | `lemmego_cache:` | Namespaces keys, and bounds what a flush removes |
-| `ttl` | `3600` | Seconds |
-| `codec` | `json` | `json` or `gob` |
-| `events` | `false` | Publish events on the app emitter |
-| `lenient` | `false` | Serve without a cache rather than failing to boot |
+| Env variable | Field | Default | |
+|---|---|---|---|
+| `CACHE_DRIVER` | `Driver` | `file` | `memory`, `file`, `redis`, `null` |
+| `CACHE_PREFIX` | `Prefix` | `lemmego_cache:` | Namespaces keys, and bounds what a flush removes |
+| `CACHE_TTL` | `DefaultTTL` | `3600` | Seconds, or a duration (`1h`) |
+| `CACHE_CODEC` | `Codec` | `json` | `json` or `gob` |
+| `CACHE_EVENTS` | `Events` | `false` | Publish events on the app emitter |
+| `CACHE_LENIENT` | `Lenient` | `false` | Serve without a cache rather than failing to boot |
+| `CACHE_FILE_PATH` | `File.Path` | `storage/framework/cache` | |
+| `CACHE_REDIS_ADDR` | `Redis.Addr` | the shared `REDIS_HOST:REDIS_PORT` | Also `CACHE_REDIS_PASSWORD`, `_DB` (1), `_POOL_SIZE`, `_ALLOW_FLUSHDB` |
+
+A value that cannot be read stops the boot with every other configuration
+problem; an empty value is the same as an unset one. Decide something in code
+with a `Configure` hook, which runs after the environment is read:
+
+```go
+&cache.Provider{Configure: func(cfg *cache.Config, c *app.ConfigContext) {
+    cfg.Prefix = "shop:"
+}}
+```
+
+Read the resolved value with `app.Lookup[*cache.Config](a)`. In a test,
+`apptest.Override(func(cfg *cache.Config) { ... })` changes it for one App;
+each apptest App gets an isolated cache unless it asks for
+`apptest.WithSharedCache()`.
 
 An unreachable backend fails the boot by default, so a wrong address stops a
-deployment instead of quietly degrading it. `lenient` turns that into a warning
-and a cache that keeps nothing.
+deployment instead of quietly degrading it. `CACHE_LENIENT` turns that into a
+warning and a cache that keeps nothing.
 
-`prefix` is load-bearing on Redis. A Lemmego application usually shares one
+`CACHE_PREFIX` is load-bearing on Redis. A Lemmego application usually shares one
 Redis database between its cache, its sessions and its queue, so `Flush` scans
 for the prefix rather than calling `FLUSHDB` — which would log every user out
 and drop queued work.

@@ -10,6 +10,11 @@ sidebar:
 
 ## Environment Variables
 
+The variables most projects set. Each module's page lists the rest, and your
+project's `.env.example` lists every variable it reads. An empty value is the
+same as an unset one. Run `go run ./cmd/app config:check` to see what your
+environment resolves to problems.
+
 {{< tabs >}}
 {{< tab name="Application" >}}
 
@@ -28,12 +33,16 @@ sidebar:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DB_CONNECTION` | `sqlite` | Database driver |
-| `DB_HOST` | `127.0.0.1` | Database host |
-| `DB_PORT` | (driver default) | Database port |
-| `DB_DATABASE` | `storage/database.sqlite` | Database name/path |
-| `DB_USERNAME` | `root` | Database user |
+| `DB_CONNECTION` | `sqlite` | The connection's name (`sqlite`, `libsql`, `mysql`, `pgsql`) |
+| `DB_DRIVER` | follows `DB_CONNECTION` | `sqlite`, `libsql`, `mysql` or `postgres` |
+| `DB_URL` | — | A connection URL; a libSQL server's address |
+| `DB_HOST` | `localhost` | Database host |
+| `DB_PORT` | `5432` / `3306` | Database port |
+| `DB_DATABASE` | `./storage/database.sqlite`, else `lemmego` | Database name/path |
+| `DB_USERNAME` | `root` on MySQL | Database user |
 | `DB_PASSWORD` | — | Database password |
+| `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS` | `100`, `10` on Postgres | Connection pool size |
+| `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME` | `2h` on Postgres | Connection recycling, as a duration |
 
 {{< /tab >}}
 {{< tab name="Session" >}}
@@ -41,9 +50,11 @@ sidebar:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SESSION_DRIVER` | `file` | Session store (`memory`, `file`, `redis`, `database`) |
-| `SESSION_LIFETIME` | `120` | Session lifetime in minutes |
+| `SESSION_LIFETIME` | `120m` | Session lifetime, as a duration or bare minutes |
 | `SESSION_COOKIE` | `lemmego_session` | Session cookie name |
-| `REDIS_HOST` | `127.0.0.1` | Redis host |
+| `REDIS_URL` | — | The shared Redis connection, as a URL |
+| `REDIS_HOST` | `localhost` | Shared Redis host |
+| `REDIS_PORT` | `6379` | Shared Redis port |
 
 {{< /tab >}}
 {{< tab name="Filesystem" >}}
@@ -51,6 +62,7 @@ sidebar:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FILESYSTEM_DISK` | `local` | Default storage disk |
+| `STORAGE_PATH` | `./storage` | Where the local disks live |
 | `AWS_ACCESS_KEY_ID` | — | S3 access key |
 | `AWS_SECRET_ACCESS_KEY` | — | S3 secret key |
 | `AWS_DEFAULT_REGION` | `us-east-1` | S3 region |
@@ -61,9 +73,11 @@ sidebar:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MAIL_MAILER` | `smtp` | Mail driver |
-| `MAIL_HOST` | `smtp.mailtrap.io` | SMTP host |
-| `MAIL_PORT` | `2525` | SMTP port |
+| `MAIL_MAILER` | `log`, or `smtp` when `MAIL_HOST` is set | Mail transport |
+| `MAIL_HOST` | — | SMTP host |
+| `MAIL_PORT` | `587` | SMTP port |
+| `MAIL_FROM_ADDRESS` | — | Sender address |
+| `MAIL_FROM_NAME` | `APP_NAME` | Sender name |
 
 {{< /tab >}}
 {{< /tabs >}}

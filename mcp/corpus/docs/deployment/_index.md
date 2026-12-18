@@ -48,8 +48,9 @@ APP_DEBUG=false
 APP_PORT=1490
 APP_URL=https://yourdomain.com
 
-# Database
-DB_CONNECTION=postgres
+# Database — unset, the application opens a local SQLite file
+DB_CONNECTION=pgsql
+DB_DRIVER=postgres
 DB_HOST=your-db-host
 DB_DATABASE=your-db-name
 DB_USERNAME=your-db-user
@@ -71,6 +72,23 @@ APP_KEY=base64:your-32-byte-key
 # Auth (if using JWT)
 JWT_SECRET=your-jwt-secret
 ```
+
+`.env.example` lists every variable your project reads, with its default. An
+empty value is the same as an unset one, so `FOO=` keeps `FOO`'s default.
+
+### Checking the configuration before you deploy
+
+Run `config:check` with the production environment before you ship:
+
+```shell
+go run ./cmd/app config:check
+```
+
+It reads every setting, opens nothing, and exits 1 with the full list of
+variables that are missing or cannot be read — the same list the application
+would stop with at startup. A value that cannot be read is never replaced by a
+default, so a typo in `LOG_LEVEL` or `DB_PORT` fails here rather than after
+the deploy. Put it in your deploy pipeline before the restart.
 
 ### Sessions on a container platform
 

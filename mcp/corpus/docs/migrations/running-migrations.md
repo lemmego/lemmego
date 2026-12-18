@@ -81,16 +81,18 @@ references it, and an up that only works on an empty schema.
 1. `--dsn`
 2. `DATABASE_URL_UNPOOLED`
 3. `DATABASE_URL`
-4. the `DB_*` components — `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`,
-   `DB_DATABASE`, `DB_PARAMS`
+4. the `DB_*` settings the application itself connects with — `DB_URL`, or
+   `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE`,
+   `DB_PARAMS` and `DB_SSLMODE`
 
 A present-but-empty variable is treated as absent, so a stray line in a `.env`
 does not shadow the next source.
 
-Note `DB_PARAMS` is **separate** from the `options` map in
-`internal/configs/database.go` that the application reads. `lib/pq` defaults to
-`sslmode=require`, so a local PostgreSQL needs `DB_PARAMS=sslmode=disable` in
-`.env` or migrations will fail to connect while the application itself is fine.
+The `DB_*` settings are read and turned into a DSN by the same code the
+database connectors use, so the migrator and your application cannot name
+different databases. On Postgres, `sslmode` is `disable` unless `DB_SSLMODE`
+or `DB_PARAMS` says otherwise — set `DB_SSLMODE=require` wherever the database
+is not on the same machine.
 
 ### Never migrate through a connection pooler
 

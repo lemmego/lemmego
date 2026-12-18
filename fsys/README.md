@@ -53,6 +53,17 @@ disk, err := fsys.Open("s3", fsys.Settings{
 })
 ```
 
+In a Lemmego application, describe the disk in the fs provider's `Configure`
+hook instead; `s3.DiskFromEnv` reads `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_BUCKET` and `AWS_ENDPOINT`
+(or another prefix, such as `"R2"`) into an `fsys.Disk`:
+
+```go
+&fs.Provider{Configure: func(cfg *fs.Config, c *app.ConfigContext) {
+    cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
+}}
+```
+
 Or construct one directly, if you are not selecting it by name:
 
 ```go

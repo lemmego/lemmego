@@ -33,34 +33,50 @@ go get lemmego.org/mail
 ```
 
 ```go
-&mail.Provider{
-    From: mail.Address{Name: "Acme", Email: "hello@example.com"},
-}
+import (
+    "lemmego.org/mail"
+    _ "lemmego.org/mail/transports" // registers smtp, mailgun, postmark, resend, brevo
+)
+
+&mail.Provider{}
 ```
 
-**With no `Transport` set, mail is written to the log rather than sent.** That
-default is deliberate: the alternative is a framework that emails real people
-from somebody's laptop the first time a test fixture is seeded. It warns in
-production so the default cannot be the reason nothing arrives.
+The provider reads `mail.Config` from `MAIL_*` once, in the configure phase,
+and builds the transport `MAIL_MAILER` names:
 
-To actually send, pass a transport:
+| `MAIL_MAILER` | Reads |
+|---|---|
+| `log` — the default, unless `MAIL_HOST` is set | — |
+| `smtp` — the default when `MAIL_HOST` is set | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION`, `MAIL_EHLO_DOMAIN`, `MAIL_TIMEOUT` |
+| `mailgun` | `MAILGUN_DOMAIN`, `MAILGUN_SECRET`, `MAILGUN_ENDPOINT` |
+| `postmark` | `POSTMARK_TOKEN`, `POSTMARK_MESSAGE_STREAM` |
+| `resend` | `RESEND_KEY` |
+| `brevo` | `BREVO_API_KEY` |
+
+`MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME` (falling back to `APP_NAME`) are the
+default sender, `MAIL_TEMPLATES` the template directory and `MAIL_LOG_BODIES`
+whether the log transport writes bodies. A transport is available once its
+package is imported — `mail/transports` imports all five — and
+`mail.RegisterTransport(name, factory)` adds your own. A `MAIL_MAILER` nobody
+registered stops the boot with every other configuration problem.
+
+**With `MAIL_MAILER` unset and no `MAIL_HOST`, mail is written to the log
+rather than sent.** That default is deliberate: the alternative is a framework
+that emails real people from somebody's laptop the first time a test fixture
+is seeded. It warns in production so the default cannot be the reason nothing
+arrives.
+
+Decide something in code with a `Configure` hook, which runs after the
+environment is read:
 
 ```go
-&mail.Provider{
-    From: mail.Address{Name: "Acme", Email: "hello@example.com"},
-    Transport: smtp.New(smtp.Config{
-        Host:     config.MustEnv("MAIL_HOST", ""),
-        Port:     config.MustEnv("MAIL_PORT", 587),
-        Username: config.MustEnv("MAIL_USERNAME", ""),
-        Password: config.MustEnv("MAIL_PASSWORD", ""),
-    }),
-}
+&mail.Provider{Configure: func(cfg *mail.Config, c *app.ConfigContext) {
+    cfg.From = mail.Address{Name: "Acme", Email: "hello@example.com"}
+}}
 ```
 
-The provider does **not** build an SMTP transport from configuration on your
-behalf. `mail/smtp` imports `mail`, so `mail` cannot import it back — but the
-cycle is not the only reason: defaulting to a real relay means a misconfigured
-`MAIL_HOST` is discovered by whoever receives the mail.
+`Provider.Transport` replaces the configured transport outright — a test
+passes `mailtest.Recorder` — and `Provider.Renderer` the template renderer.
 
 ## `Send` on the request, `Queue` off it
 
@@ -68,6 +84,10 @@ cycle is not the only reason: defaulting to a real relay means a misconfigured
 mail.Send(ctx, mailable)    // delivers on the calling goroutine
 mail.Queue(ctx, mailable)   // hands it to tasker
 ```
+
+Both use the mailer of the application `ctx` belongs to — pass the context you
+were given, not `context.Background()`. `mail.From(ctx)` returns that
+`*mail.Mailer`.
 
 **Prefer `Queue` for anything triggered by a request.** An SMTP conversation
 is several round trips to someone else's server, and a relay having a slow
@@ -122,7 +142,8 @@ mail.NewRenderer("resources/mail")        // from disk; the default
 mail.FSRenderer(embedded, "mail")         // from an embed.FS
 ```
 
-Override the directory with `Provider.Templates` or `MAIL_TEMPLATES`.
+Override the directory with `MAIL_TEMPLATES`, or `cfg.Templates` in a
+`Configure` hook.
 
 **A plain-text alternative is generated from the HTML** when there is no
 `.gotxt` beside it, via `mail.TextFromHTML`. Both renderers — disk and

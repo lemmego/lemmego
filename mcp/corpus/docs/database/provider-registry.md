@@ -65,12 +65,13 @@ gpa.Register[*gparedis.Provider]("cache", redisClient)
 type DatabaseProvider struct{}
 
 func (p *DatabaseProvider) Provide(a *app.ProviderContext) error {
-    cfg := a.Config()
-    provider, err := gpagorm.NewProvider(gpa.Config{
-        Host:     cfg.String("database.host"),
-        Port:     cfg.Int("database.port"),
-        Database: cfg.String("database.name"),
-    })
+    // The application's default connection, from DB_* — the same one the
+    // connectors open.
+    conn, _, err := db.ConnectionFor(a, "")
+    if err != nil {
+        return err
+    }
+    provider, err := gpagorm.NewProvider(conn.GPA())
     if err != nil {
         return err
     }
@@ -78,6 +79,9 @@ func (p *DatabaseProvider) Provide(a *app.ProviderContext) error {
     return nil
 }
 ```
+
+`db.ConnectionFor` reads the `*db.Config` a connector resolved, so list a
+connector before this provider.
 
 ## Retrieval
 

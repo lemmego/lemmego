@@ -5,8 +5,9 @@ without binding a port.
 
 ```go
 func TestAProfileIsPublic(t *testing.T) {
+    t.Parallel()
     a := apptest.New(t,
-        apptest.WithConfig(configs.All()),
+        apptest.WithSettings(configs.New),
         apptest.WithProviders(bootstrap.LoadProviders()...),
         apptest.WithRoutes(bootstrap.LoadRoutes()...),
         apptest.WithScratchDB(),
@@ -42,13 +43,17 @@ go get lemmego.org/apptest
 
 | Option | Effect |
 |---|---|
-| `WithConfig(configs.All())` | The real configuration map |
+| `WithSettings(configs.New)` | The application's own settings, as `main` registers them |
+| `WithEnv(map)` | Environment variables for this App only; the process environment is not touched |
+| `Override(func(*T))` | Change a resolved configuration (`*app.Config`, `*cache.Config`, `*configs.Settings`…) after every hook |
 | `WithProviders(...)` | Pass `bootstrap.LoadProviders()...` for the real stack, or a subset to isolate one concern |
 | `WithRoutes(...)` | Pass `bootstrap.LoadRoutes()...` |
 | `WithMiddlewares(...)` | Application middleware |
 | `WithHTTPMiddlewares(...)` | `net/http`-level middleware |
 | `WithErrMap(...)` | So a test sees the statuses and pages the application really returns |
-| `WithScratchDB()` | A scratch database, migrated, then dropped |
+| `WithScratchDB()` | A scratch database on the configured Postgres or MySQL server, migrated, then dropped |
+| `WithScratchSQLite()` | A scratch SQLite file, migrated, then removed |
+| `WithScratchLibSQL()` | The configured libSQL server, migrated and emptied; keeps the test sequential |
 | `WithScratchDBNoMigrate()` | For testing the migrator itself |
 | `WithStrictSSR()` | A failed server-side render becomes a 500 |
 | `WithoutCSRFToken()` | Send unsafe requests with no token, to assert the protection exists |
@@ -56,8 +61,23 @@ go get lemmego.org/apptest
 | `WithProjectRoot(dir)` | Resolve the project's files against `dir` rather than the nearest `go.mod` |
 | `WithChdir()` | Also `t.Chdir` to the project root, for code that opens relative paths itself; keeps the test sequential |
 
-Without `WithConfig` the application gets only the minimum needed to boot,
-which is enough for routing tests and nothing else.
+Every module reads its configuration from the environment — `.env.test`
+under a test binary when there is one, else `.env` — so an App is configured
+as `cmd/app` would be on this machine. A test changes a setting for its own
+App with `WithEnv` or `Override`, never with `t.Setenv`:
+
+```go
+a := apptest.New(t,
+    apptest.WithSettings(configs.New),
+    apptest.WithEnv(map[string]string{"APP_ENV": "production", "MAIL_MAILER": "log"}),
+    apptest.Override(func(cfg *cache.Config) { cfg.DefaultTTL = time.Minute }),
+)
+```
+
+A key mapped to `""` in `WithEnv` is unset for this App. An `Override` that
+nothing resolves, and every configuration problem, fails the test at boot with
+the list `config:check` would print. `a.Ctx()` carries the App, so a model
+hook or job called directly reads this App's configuration through it.
 
 ## Requests
 
@@ -167,7 +187,8 @@ database by having the file, not by remembering a variable.
 
 ```ini
 # .env.test
-DB_CONNECTION=postgres
+DB_CONNECTION=pgsql
+DB_DRIVER=postgres
 DB_HOST=localhost
 DB_PORT=5432
 DB_USERNAME=you
@@ -181,14 +202,16 @@ one that supplied host, user, password and port but not options would let a
 managed URL's `sslmode=require` survive into a local server, and every test
 would die with `pq: SSL is not enabled on the server`.
 
-**It fails rather than skipping.** The previous version skipped when its
-variable was unset, so that `go test ./...` would not fail for somebody with
-no server running. The price was a suite reporting `ok` in 1.3 seconds having
-skipped 448 tests and run 7 — a pass indistinguishable from a real one except
-by the clock. A test that needs a database and has none has not passed.
+**It fails rather than skipping.** A skipped package and a passing one have
+the same exit code, so a suite that skipped its database tests would report
+`ok` having tested nothing. A test that needs a database and has none has not
+passed.
 
-Scratch databases are implemented for Postgres only. An application configured
-for another engine is told so, rather than being handed a connection error.
+`WithScratchDB()` serves Postgres and MySQL; `WithScratchSQLite()` gives a
+SQLite application a database file per test, and `WithScratchLibSQL()` uses
+the configured libSQL server. The scratch database is an override on the App's
+own `*db.Config` and is migrated with `migration.Migrate` for its own dialect,
+so a SQLite test and a Postgres test can run side by side in one binary.
 
 A scratch database per test costs more than a transaction rolled back at the
 end. It is also the only thing that tells you the truth about a migration, a
@@ -253,6 +276,12 @@ a renderer actually running.
 catches a test asserting on a string that only exists in a component — green
 with a renderer up, red without one.
 
+A test App boots with `APP_ENV=production` while `public/hot` exists. A
+deployed application refuses to (`inertia.ErrHotFileInProduction`); apptest
+sets `inertia.Config.AllowHotFile` on every App through an optional override,
+because a test's environment describes the behaviour under test rather than a
+deploy, and the developer's Vite dev server writes that file while it runs.
+
 ## A real connection, for a stream and an upgrade
 
 `Send` drives `httptest.NewRecorder`, which is the right thing for almost
@@ -304,8 +333,10 @@ queue; it finds the project's files through `app.Config.Root` instead of the
 working directory; and migrations render for the database being migrated
 rather than for `DB_DRIVER`. The package-level functions — `cache.Put`,
 `mail.Send`, `queue.Dispatch`, `notify.Send`, `i18n.FromContext`, observe's
-watchers — use the App on the context they are given, so pass
-`c.RequestContext()` in a handler and `a.Ctx()` in the test.
+watchers, `cache.Tags(ctx, …)`, `cache.NewLock(ctx, …)` — use the App on the
+context they are given, so pass `c.RequestContext()` in a handler and
+`a.Ctx()` in the test. A goroutine that outlives the request keeps it with
+`context.WithoutCancel(ctx)`.
 
 An App is booted `app.WithSharedProcess()`: its providers install a
 process-wide default only into an empty slot, and the logger leaves

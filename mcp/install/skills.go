@@ -159,7 +159,7 @@ var skillTemplates = map[string]skillTemplate{
 	"broadcast": {
 		name:        "lemmego-broadcast",
 		when:        "pushing events to a connected client, or securing a private channel",
-		description: "Realtime over SSE and WebSocket: why the two differ on origin checking, why AllowedOrigins is required, and what is deliberately not built.",
+		description: "Realtime over SSE and WebSocket: why the two differ on origin checking, why the origin allowlist is never empty, and what is deliberately not built.",
 	},
 	"media": {
 		name:        "lemmego-media",

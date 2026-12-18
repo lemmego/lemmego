@@ -18,6 +18,9 @@ c.Tags("posts", "featured").Put(ctx, "hero", hero, time.Hour)
 c.Tags("posts").Flush(ctx)
 ```
 
+From a context, `cache.Tags(ctx, "posts")` does the same on the cache of the
+application `ctx` belongs to; it returns nil when there is no cache.
+
 `Tags` returns a `*Cache`, so everything works on a tagged cache —
 including `Remember`:
 

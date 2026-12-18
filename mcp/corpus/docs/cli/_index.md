@@ -101,9 +101,8 @@ lemmego new api --non-interactive \
 ## Leaving a part out
 
 The database, cache and queue each have a **None**. Choosing it removes the
-dependency from `go.mod`, the provider from `bootstrap/providers.go`, the
-configuration file from `internal/configs/`, and the environment variables
-from `.env.example`. A project with all three set to none requires only
+dependency from `go.mod`, the provider from `bootstrap/providers.go`, and
+the environment variables from `.env.example`. A project with all three set to none requires only
 `lemmego.org`.
 
 Sessions and storage have a driver choice but no None. The HTTP server wraps
@@ -123,27 +122,37 @@ and then fail:
 ## Where generated code goes
 
 `lemmego gen` writes into the directories your project configures, not fixed
-ones. The paths live in `internal/configs/app.go`, and each has an environment
-variable:
+ones. They are `app.Config.Paths`, and each has an environment variable:
 
-| Config key | Env variable | Default |
+| `Paths` field | Env variable | Default |
 |---|---|---|
-| `app.model_path` | `MODEL_PATH` | `./internal/models` |
-| `app.handler_path` | `HANDLER_PATH` | `./internal/handlers` |
-| `app.input_path` | `INPUT_PATH` | `./internal/inputs` |
-| `app.migration_path` | `MIGRATION_PATH` | `./internal/migrations` |
-| `app.config_path` | `CONFIG_PATH` | `./internal/configs` |
-| `app.command_path` | `COMMAND_PATH` | `./internal/commands` |
-| `app.middleware_path` | `MIDDLEWARE_PATH` | `./internal/middleware` |
-| `app.route_path` | `ROUTE_PATH` | `./internal/routes` |
+| `ModelPath` | `MODEL_PATH` | `./internal/models` |
+| `HandlerPath` | `HANDLER_PATH` | `./internal/handlers` |
+| `InputPath` | `INPUT_PATH` | `./internal/inputs` |
+| `MigrationPath` | `MIGRATION_PATH` | `./internal/migrations` |
+| `ConfigPath` | `CONFIG_PATH` | `./internal/configs` |
+| `CommandPath` | `COMMAND_PATH` | `./internal/commands` |
+| `ServicePath` | `SERVICE_PATH` | `./internal/services` |
+| `MiddlewarePath` | `MIDDLEWARE_PATH` | `./internal/middleware` |
+| `RoutePath` | `ROUTE_PATH` | `./internal/routes` |
+| `AIAgentPath` | `AI_AGENT_PATH` | `./internal/ai/agents` |
+
+Set them in `.env`, or in code with `app.WithAppConfig`:
+
+```go
+app.WithAppConfig(func(cfg *app.Config, _ *app.ConfigContext) {
+    cfg.Paths.ModelPath = "./domain/models"
+})
+```
 
 Move models to `./domain/models` and the next generated model goes there. The
 directory is created if it does not exist.
 
-The CLI cannot read `internal/configs` itself — that is Go source only your
-project can execute — so it asks the project, which costs one build per
-generator run. Outside a project, or if the project does not compile, the
-defaults above are used and the CLI says so.
+The CLI cannot resolve your project's configuration itself — a hook is Go
+source only your project can execute — so it asks the project with
+`go run ./cmd/app config:paths`, which costs one build per generator run.
+Outside a project, or if the project does not compile, the defaults above are
+used and the CLI says so.
 
 `MIGRATIONS_DIR` still overrides the migration path, because `lemmego run
 migrate` reads it too and the two have to agree.
@@ -162,6 +171,18 @@ Runs the application via `go run ./cmd/app`.
 - Passes any additional args to the Go binary
 - Forwards stdin, stdout and stderr, so a command can prompt, read a pipe, or
   speak a protocol over stdio
+
+### `config:check`
+
+```shell
+lemmego run config:check      # or: go run ./cmd/app config:check
+```
+
+Reads every configuration — the framework's, your settings, each provider's —
+without opening a connection or starting a provider, and exits 1 with the list
+of every variable that is missing or cannot be read. Run it against each
+environment before you deploy. See
+[When configuration is read](/docs/configuration#when-configuration-is-read).
 
 ### `lemmego dev`
 

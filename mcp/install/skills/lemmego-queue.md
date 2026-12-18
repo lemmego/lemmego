@@ -73,16 +73,22 @@ and each fails the other's as an unregistered kind. Give every project its own
 prefix, and its own `CACHE_PREFIX` for the same reason.
 
 A dashboard is mounted automatically at `/tasker/` with a JSON API beneath it;
-`Config.RoutePrefix` moves it. In a project with authentication the scaffold
+`TASKER_ROUTE_PREFIX` moves it. In a project with authentication the scaffold
 gates it on an admin list read from `TASKER_ADMINS`, which is **empty by
 default** — that closes the dashboard rather than opening it, so an empty list
 is not a misconfiguration to fix by removing the gate.
 
 ## Configuration
 
-`&queue.Provider{}` with no config auto-configures from the application's
-config, and `.env` overrides that. Pass `Config` explicitly only when you need
-something the env cannot express.
+`&queue.Provider{}` reads `queue.Config` from `TASKER_*` once, before anything
+starts, and with no `TASKER_DSN` uses the application's own database (the
+resolved `*db.Config`). A value that cannot be read stops the boot. Decide
+something in code with `Configure: func(cfg *queue.Config, c
+*app.ConfigContext)`, which runs after the environment; there is no
+`Provider.Config` field. Precedence: defaults < `TASKER_*` < `Configure` <
+`apptest.Override`. `queue.Dispatch(ctx, job)` queues onto the application
+`ctx` belongs to — pass the request's or job's context, not
+`context.Background()`.
 
 ## Check first
 

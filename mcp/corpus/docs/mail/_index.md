@@ -44,60 +44,77 @@ return mail.Queue(c.RequestContext(), Welcome{User: user})
 ## Register the provider
 
 ```go
-&mail.Provider{
-    From: mail.Address{Name: "Example", Email: "hello@example.com"},
-}
+import (
+    "lemmego.org/mail"
+    _ "lemmego.org/mail/transports" // smtp, mailgun, postmark, resend, brevo
+)
+
+&mail.Provider{}
 ```
 
-{{< callout type="info" >}}
-**With no `Transport` set, mail is written to the log rather than sent.** This
-keeps a fresh checkout from emailing real people the first time a fixture is
-seeded. It warns in production, so an unset transport cannot quietly become
-the reason nothing arrives.
-{{< /callout >}}
-
-To actually send, pass a transport:
-
-```go
-&mail.Provider{
-    From: mail.Address{Name: "Example", Email: "hello@example.com"},
-    Transport: smtp.New(smtp.Config{
-        Host:     config.MustEnv("MAIL_HOST", ""),
-        Port:     config.MustEnv("MAIL_PORT", 587),
-        Username: config.MustEnv("MAIL_USERNAME", ""),
-        Password: config.MustEnv("MAIL_PASSWORD", ""),
-    }),
-}
-```
-
-The provider does not build an SMTP transport from configuration on your
-behalf. Pass one explicitly: a transport that defaults itself into existence
-means a misconfigured `MAIL_HOST` is discovered by whoever receives the mail.
-
-### In a generated project
-
-If you created your project with `lemmego new --modules mail`, you don't need
-to write that code — `internal/plugins/mail.go` picks the transport from
-`MAIL_MAILER`:
+The provider reads its configuration, `mail.Config`, from `MAIL_*` once,
+before anything starts, and builds the transport `MAIL_MAILER` names:
 
 | `MAIL_MAILER` | Transport | Reads |
 |---|---|---|
-| `log`, or empty with no `MAIL_HOST` | the [log transport](#the-log-transport) | — |
-| `smtp`, or empty with `MAIL_HOST` set | [SMTP](#smtp-configuration) | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION`, `MAIL_EHLO_DOMAIN` |
+| `log`, or unset with no `MAIL_HOST` | the [log transport](#the-log-transport) | — |
+| `smtp`, or unset with `MAIL_HOST` set | [SMTP](#smtp-configuration) | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION`, `MAIL_EHLO_DOMAIN`, `MAIL_TIMEOUT` |
 | `mailgun` | [Mailgun](#http-api-drivers) | `MAILGUN_DOMAIN`, `MAILGUN_SECRET`, `MAILGUN_ENDPOINT` |
 | `postmark` | [Postmark](#http-api-drivers) | `POSTMARK_TOKEN`, `POSTMARK_MESSAGE_STREAM` |
 | `resend` | [Resend](#http-api-drivers) | `RESEND_KEY` |
+| `brevo` | [Brevo](#http-api-drivers) | `BREVO_API_KEY` |
 
-Any other value stops the application at boot, so a typo cannot quietly log
-every password reset in production instead of sending it.
+The other settings:
 
-To send through [Brevo](#http-api-drivers)'s API, add a case to the `switch`
-in `mailTransport` in that file — the variable name is yours to choose:
+| Env variable | Default |
+|---|---|
+| `MAIL_FROM_ADDRESS` | — the sender of a message that names none |
+| `MAIL_FROM_NAME` | `APP_NAME` |
+| `MAIL_TEMPLATES` | `resources/mail` |
+| `MAIL_LOG_BODIES` | `true` outside production, `false` in it |
+
+A transport is available once its package is imported: the blank import of
+`lemmego.org/mail/transports` registers all five, and importing just one —
+`_ "lemmego.org/mail/smtp"` — keeps the others out of your binary. A
+`MAIL_MAILER` naming a transport nobody registered stops the boot with every
+other configuration problem, so a typo cannot quietly log every password reset
+in production instead of sending it.
+
+{{< callout type="info" >}}
+**With `MAIL_MAILER` unset and no `MAIL_HOST`, mail is written to the log
+rather than sent.** This keeps a fresh checkout from emailing real people the
+first time a fixture is seeded. It warns in production, so an unset transport
+cannot quietly become the reason nothing arrives.
+{{< /callout >}}
+
+To decide something in code, give the provider a `Configure` hook. It runs
+after the environment is read, so it has the last word:
 
 ```go
-case "brevo":
-    return brevo.New(brevo.Config{APIKey: config.MustEnv("BREVO_API_KEY", "")})
+&mail.Provider{Configure: func(cfg *mail.Config, c *app.ConfigContext) {
+    cfg.From = mail.Address{Name: "Example", Email: "hello@example.com"}
+}}
 ```
+
+`Provider.Transport` replaces the configured transport outright, whatever
+`MAIL_MAILER` says — a test passes `mailtest.Recorder` there — and
+`Provider.Renderer` replaces the template renderer.
+
+### A transport of your own
+
+Register it under a name, from an `init` in its package, and select it with
+`MAIL_MAILER`:
+
+```go
+func init() {
+    mail.RegisterTransport("sendgrid", func(cfg *mail.Config) (mail.Transport, error) {
+        return sendgrid.New(os.Getenv("SENDGRID_API_KEY")), nil
+    })
+}
+```
+
+The factory receives the resolved `*mail.Config`. `mail.Transports()` lists
+the names registered.
 
 ## Sending and queueing
 
@@ -105,6 +122,12 @@ case "brevo":
 mail.Send(ctx, mailable)    // delivers on the calling goroutine
 mail.Queue(ctx, mailable)   // hands it to tasker
 ```
+
+Both send through the mailer of the application `ctx` belongs to — a
+request's `c.RequestContext()`, a job's or a command's context, `a.Ctx()` in a
+test — so pass the context you were given rather than `context.Background()`.
+`mail.From(ctx)` returns that `*mail.Mailer` itself, or nil when there is
+none.
 
 **Prefer `Queue` for anything triggered by a request.** An SMTP conversation
 is several round trips to someone else's server, and a relay having a slow
@@ -155,7 +178,8 @@ mail.NewRenderer("resources/mail")        // from disk; the default
 mail.FSRenderer(embedded, "mail")         // from an embed.FS
 ```
 
-Override the directory with `Provider.Templates` or `MAIL_TEMPLATES`.
+Override the directory with `MAIL_TEMPLATES`, or `cfg.Templates` in a
+`Configure` hook.
 
 **A plain-text alternative is generated from the HTML** when there is no
 `.gotxt` beside it, via `mail.TextFromHTML`. It keeps link targets — a text part
@@ -269,8 +293,7 @@ that sent you there.
 `Timeout` bounds the whole conversation, because a relay having a slow minute
 must not hold a worker indefinitely.
 
-`LocalName` is the name your server gives in `EHLO` (`MAIL_EHLO_DOMAIN` in a
-generated project). Set it to your sending domain. Left empty it is
+`LocalName` is the name your server gives in `EHLO` (`MAIL_EHLO_DOMAIN`). Set it to your sending domain. Left empty it is
 `localhost`, and many spam filters score a public server calling itself
 localhost against you.
 

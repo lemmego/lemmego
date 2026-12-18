@@ -60,10 +60,10 @@ import (
 
 func LoadProviders() []app.Provider {
     return []app.Provider{
-        &logger.Provider{Options: log.Options{
+        &logger.Provider{
             // Log lines land under the request that produced them.
             Extra: []slog.Handler{observeslog.Handler()},
-        }},
+        },
         &ormconnector.Provider{},
 
         // After the connector, whose connection it borrows, and before
@@ -93,6 +93,20 @@ OBSERVE_ENABLED=true
 **It is off unless you say otherwise**, because the entries hold request
 headers, bound query parameters and every statement you ran.
 
+The provider reads `observeprovider.Config` once, in the configure phase, from
+`OBSERVE_ENABLED`, `OBSERVE_ROUTE_PREFIX`, `OBSERVE_PROFILE`, `OBSERVE_SAMPLE`,
+`OBSERVE_RETENTION`, `OBSERVE_EXPORT_URL`, `OBSERVE_EXPORT_TOKEN`,
+`OBSERVE_RELEASE`, `OBSERVE_IGNORE_PATHS`, `OBSERVE_RECORD_BODIES`,
+`OBSERVE_RECORD_DASHBOARD` and `OBSERVE_MAX_BODY_BYTES`; a value that cannot be
+read stops the boot. A `Configure` hook,
+`func(cfg *observeprovider.Config, c *app.ConfigContext)`, decides in code and
+runs after the environment. `Store`, `DashboardAuth`, `Sampler`, `Sinks` and
+`Options` stay on the provider.
+
+The published migration renders for the database the migrator is migrating,
+not for `DB_DRIVER`, so a test's scratch SQLite database gets SQLite's
+`DATETIME` even when the environment names Postgres.
+
 ## The watchers
 
 Requests and queries come from the provider and the driver wrapper. The rest
@@ -105,7 +119,7 @@ nothing and says nothing about it. `observe:last` prints which are active.
 | `http` | automatic, from the provider | |
 | `sqldriver` | `observe.Wrap(driver)`, below | |
 | `exception` | `observehttp.Recover()` **in place of** your recoverer | |
-| `slog` | `observeslog.Handler()` in `log.Options.Extra` | |
+| `slog` | `observeslog.Handler()` in the logger provider's `Extra` | |
 | `cache` | `observecache.Watch(cache, observe.Default())` | the cache |
 | `job` | `observejob.Watch(observe.Default())` | |
 | `mail` | `Transport: observemail.Watch(transport, observe.Default())` | the transport |
@@ -117,7 +131,13 @@ nothing and says nothing about it. `observe:last` prints which are active.
 | `event` | `observeevents.Watch(a, observe.Default(), "launch.published", …)` | api v0.10.0 |
 | `schedule` | `observeschedule.Watch(sched, observe.Default())` | tasker v0.2.0 |
 
-`observe.Default()` is nil until the provider has run, and `LoadProviders`
+`observe.Default()` is the process-wide recorder. In a provider of your own,
+prefer the application's: `rec, _ := app.Lookup[*observe.Recorder](a)` — in a
+test binary several applications share the process, and `Default()` belongs
+to whichever booted first. From a context, `observe.RecorderFor(ctx)` returns
+the recorder of the application `ctx` belongs to.
+
+The recorder does not exist until the provider has run, and `LoadProviders`
 builds its whole slice before any provider runs — so a watcher constructed
 inside that slice gets nil and silently records nothing. Attach them from a
 provider of your own, registered after the things they watch.

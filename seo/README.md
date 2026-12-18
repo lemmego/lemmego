@@ -48,24 +48,28 @@ go get lemmego.org/seo
 Two steps. Register the provider:
 
 ```go
-&seo.Provider{
-    Defaults: seo.Defaults{
-        BaseURL:  config.MustEnv("APP_URL", "http://localhost:8080"),
-        SiteName: "Acme",
-        NoIndex:  config.MustEnv("APP_ENV", "development") != "production",
-    },
-    Sitemap: &seo.Sitemap{
-        CacheTTL: time.Hour,
-        Robots: seo.Robots{
-            SitemapURL: baseURL + "/sitemap.xml",
-            Disallow:   []string{"/settings", "/api/"},
+// app.Lazy builds the provider once APP_URL has been read.
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    return &seo.Provider{
+        Sitemap: &seo.Sitemap{
+            CacheTTL: time.Hour,
+            Robots: seo.Robots{
+                SitemapURL: c.App().URL + "/sitemap.xml",
+                Disallow:   []string{"/settings", "/api/"},
+            },
         },
-    },
-    Sources: func(a app.App) []seo.Source {
-        return []seo.Source{profiles.NewSource(a), launches.NewSource(a)}
-    },
-}
+        Sources: func(a app.App) []seo.Source {
+            return []seo.Source{profiles.NewSource(a), launches.NewSource(a)}
+        },
+    }
+}),
 ```
+
+The defaults come from the application's configuration in the configure phase:
+`BaseURL` is `APP_URL`, `SiteName` is `APP_NAME`, and `NoIndex` is on unless
+`APP_ENV` is `production`. A non-empty field of `Provider.Defaults` replaces
+one, and `Provider.Configure` — `func(d *seo.Defaults, c *app.ConfigContext)` —
+has the last word. The result is published as `*seo.Defaults`.
 
 And add one line to the Inertia root template, **above** `{{ .inertiaHead }}`:
 

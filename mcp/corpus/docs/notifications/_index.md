@@ -64,6 +64,13 @@ the record, while `mail` and `broadcast` only announce that the record exists.
 notify.Send(ctx, user, Followed{ActorID: actor.ID, ActorHandle: actor.Handle})
 ```
 
+`Send` delivers through the notifier of the application `ctx` belongs to — a
+request's `c.RequestContext()`, a job's or a command's context, `a.Ctx()` in a
+test — so pass the context you were given rather than `context.Background()`.
+`notify.SendTo(ctx, recipients, n)` sends one notification to several people,
+and `notify.From(ctx)` returns the `*notify.Notifier` itself. With no notifier
+they return `notify.ErrNoNotifier`.
+
 {{< callout type="warning" >}}
 **Send after the transaction commits, never inside it.**
 
@@ -112,7 +119,7 @@ store, err := sqlstore.New(conn)
 &provider.Provider{
     Channels: []notify.Channel{
         database.New(store),
-        mail.New(lmail.MustGet(a)),
+        mail.New(app.Get[*lmail.Mailer](a)),
         broadcast.New(hubAdapter{hub}),
     },
 }

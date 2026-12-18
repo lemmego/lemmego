@@ -32,7 +32,7 @@ understand. It takes about half an hour.
 {{< card link="../installation" title="1. Installation" subtitle="Install the lemmego CLI" icon="terminal" >}}
 {{< card link="../quick-start" title="2. Quick start" subtitle="Create, run and hot-reload a project" icon="fire" >}}
 {{< card link="../project-structure" title="3. Project structure" subtitle="What each directory is for" icon="folder-tree" >}}
-{{< card link="../configuration" title="4. Configuration" subtitle="Config files, .env and defaults" icon="adjustments" >}}
+{{< card link="../configuration" title="4. Configuration" subtitle=".env, your settings and defaults" icon="adjustments" >}}
 {{< card link="../http" title="5. The HTTP layer" subtitle="Routing, middleware, requests, responses" icon="annotation" >}}
 {{< /cards >}}
 

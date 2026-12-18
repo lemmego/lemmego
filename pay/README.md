@@ -10,16 +10,22 @@ import (
     "lemmego.org/pay/stripe"
 )
 
-&pay.Provider{
-    Gateway: stripe.New(stripe.Config{
-        SecretKey: config.MustEnv("STRIPE_SECRET_KEY", ""),
-    }),
-    Store:   func(a app.App) pay.Store { return billing.NewStore(a) },
-    Secrets: []string{config.MustEnv("STRIPE_WEBHOOK_SECRET", "")},
-}
+// app.Lazy builds the provider in the configure phase, where the environment
+// can be read and a missing key is reported with every other problem.
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    env := c.Env()
+    return &pay.Provider{
+        Gateway: stripe.New(stripe.Config{SecretKey: env.Require("STRIPE_SECRET_KEY")}),
+        Store:   func(a app.App) pay.Store { return billing.NewStore(a) },
+        Secrets: []string{env.Require("STRIPE_WEBHOOK_SECRET")},
+    }
+}),
 
 r.Post("/webhooks/stripe", pay.WebhookHandler())
 ```
+
+`pay.From(ctx)` returns the `*pay.Billing` of the application a context
+belongs to — a request's, a job's, apptest's `a.Ctx()`.
 
 ## Gateways
 
@@ -36,10 +42,11 @@ Paddle:
 ```go
 import "lemmego.org/pay/paddle"
 
+// env is c.Env() inside the app.Lazy builder above.
 gateway := paddle.New(paddle.Config{
-    APIKey:   config.MustEnv("PADDLE_API_KEY", ""),
-    Secrets:  []string{config.MustEnv("PADDLE_WEBHOOK_SECRET", "")},
-    LiveMode: config.MustEnv("PADDLE_LIVE_MODE", false),
+    APIKey:   env.Require("PADDLE_API_KEY"),
+    Secrets:  []string{env.Require("PADDLE_WEBHOOK_SECRET")},
+    LiveMode: env.Bool("PADDLE_LIVE_MODE", false),
 })
 ```
 

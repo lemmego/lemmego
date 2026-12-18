@@ -18,10 +18,15 @@ origin check load-bearing:
 Default to SSE. Reach for the WebSocket when the client genuinely needs to send
 frames, not merely because it sounds more capable.
 
-## `AllowedOrigins` is required
+## The origin allowlist is never empty
 
-An unset allowlist is the difference between a private channel and a public
-one, so it **fails the boot** rather than defaulting. Entries are a URL
+`provider.Settings.AllowedOrigins` comes from `BROADCAST_ALLOWED_ORIGINS`
+(comma separated) and defaults to the application's `APP_URL`; a
+`Configure` hook on the provider, `func(s *provider.Settings, c
+*app.ConfigContext)`, sets it in code. An empty allowlist is the difference
+between a private channel and a public one, so it **fails the boot**. The
+redis bus is `BROADCAST_BUS=redis` and requires `BROADCAST_REDIS_PREFIX`.
+Entries are a URL
 (`https://app.example.com`) or a bare host (`app.example.com`) — a WebSocket
 handshake matches on host, so the scheme is stripped before it gets there.
 

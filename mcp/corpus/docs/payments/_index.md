@@ -13,16 +13,25 @@ webhook, and an optional reader for verified revenue. It ships a Stripe driver
 over `net/http` with no SDK.
 
 ```go
-&pay.Provider{
-    Gateway: stripe.New(stripe.Config{
-        SecretKey: config.MustEnv("STRIPE_SECRET_KEY", ""),
-    }),
-    Store:   func(a app.App) pay.Store { return billing.NewStore(a) },
-    Secrets: []string{config.MustEnv("STRIPE_WEBHOOK_SECRET", "")},
-}
+// app.Lazy builds the provider where the environment can be read, and a
+// missing key is reported with every other configuration problem.
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    env := c.Env()
+    return &pay.Provider{
+        Gateway: stripe.New(stripe.Config{SecretKey: env.Require("STRIPE_SECRET_KEY")}),
+        Store:   func(a app.App) pay.Store { return billing.NewStore(a) },
+        Secrets: []string{env.Require("STRIPE_WEBHOOK_SECRET")},
+    }
+}),
 
 r.Post("/webhooks/stripe", pay.WebhookHandler())
 ```
+
+`c.Env().Require` records a variable that is not set as a problem, so the
+application refuses to start with the whole list rather than taking payments
+with an empty key. From code holding a context — a handler's
+`c.RequestContext()`, a job's — `pay.From(ctx)` returns the application's
+`*pay.Billing`.
 
 ## Install
 
@@ -39,10 +48,11 @@ passes to Paddle.js:
 ```go
 import "lemmego.org/pay/paddle"
 
+// Inside the app.Lazy builder above, where env is c.Env().
 gateway := paddle.New(paddle.Config{
-    APIKey:   config.MustEnv("PADDLE_API_KEY", ""),
-    Secrets:  []string{config.MustEnv("PADDLE_WEBHOOK_SECRET", "")},
-    LiveMode: config.MustEnv("PADDLE_LIVE_MODE", false),
+    APIKey:   env.Require("PADDLE_API_KEY"),
+    Secrets:  []string{env.Require("PADDLE_WEBHOOK_SECRET")},
+    LiveMode: env.Bool("PADDLE_LIVE_MODE", false),
 })
 ```
 

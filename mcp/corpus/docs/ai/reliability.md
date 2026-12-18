@@ -162,11 +162,14 @@ use them, register the client and runtime from a provider of your own.
 ```go
 func AI() app.Provider {
     return app.ProviderFunc(func(c *app.ProviderContext) error {
-        openAI, err := openai.New(openai.Config{APIKey: config.MustEnv("OPENAI_API_KEY", "")})
+        // The keys are fields of your configs.Settings, read from .env with
+        // the rest of the application's configuration.
+        settings := app.Get[*configs.Settings](c)
+        openAI, err := openai.New(openai.Config{APIKey: settings.OpenAIKey})
         if err != nil {
             return err
         }
-        claude, err := anthropic.New(anthropic.Config{APIKey: config.MustEnv("ANTHROPIC_API_KEY", "")})
+        claude, err := anthropic.New(anthropic.Config{APIKey: settings.AnthropicKey})
         if err != nil {
             return err
         }

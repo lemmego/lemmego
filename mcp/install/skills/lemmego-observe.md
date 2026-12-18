@@ -60,6 +60,15 @@ Prefer the MCP tools over the dashboard when you are the one debugging:
 `observe-repeated-queries` is the one to reach for when a page is slow: the same
 statement with different bindings is the signature of a missing `With`.
 
+## Configuration and the recorder
+
+The provider reads `observeprovider.Config` from `OBSERVE_*` at boot (a bad
+value stops it), with a `Configure` hook for code. Wire watchers from a
+provider of your own with the application's recorder —
+`app.Lookup[*observe.Recorder](a)` — or `observe.RecorderFor(ctx)` from a
+context. `observe.Default()` is process-wide: in a test binary it belongs to
+whichever application booted first.
+
 ## The root is standard library only
 
 `observe.Wrap` works outside a Lemmego application, which is deliberate — so a

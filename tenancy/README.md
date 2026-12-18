@@ -348,6 +348,13 @@ travel to globex and the per-subdomain isolation this whole design assumes
 would be gone — in one configuration value, silently, with every test still
 passing.
 
+An application usually builds this provider inside one of its own, filling
+`DB`, `Registry` and `Config` in its `Provide`. Give that wrapper
+`Unwrap() app.Provider` returning the tenancy provider, or forward
+`LoadConfig` to it, so the configure phase still runs this check; without
+either, `Provide` still refuses the cookie, but only after the providers
+before it have started.
+
 ## Reading values back
 
 ```go

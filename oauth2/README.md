@@ -68,8 +68,7 @@ Then:
 
 ```bash
 lemmego run oauth:install                        # signing keys, and what to do next
-lemmego run publish --tags=oauth2-config,oauth2-migrations     # config and the migration
-# add "oauth": OAuth(), to All in internal/configs/configs.go
+lemmego run publish --tags=oauth2-migrations     # the migration
 go build ./...                                   # the migration must be compiled in
 lemmego run migrate up
 lemmego run oauth:client --name "My App" --redirect-uri https://app.example.com/cb
@@ -77,6 +76,20 @@ lemmego run oauth:client --name "My App" --redirect-uri https://app.example.com/
 
 The build is the step people miss: the migration was written by a running binary
 that does not contain it yet.
+
+There is no configuration file. The provider reads `oauth2.Config` from
+`OAUTH_*` once, before anything starts — `OAUTH_ISSUER` falling back to
+`APP_URL`, `OAUTH_ACCESS_TOKEN_TTL`, `OAUTH_REQUIRE_PKCE` and the rest — and a
+`Configure` hook decides what only code can say, such as the scopes:
+
+```go
+&oauth2.Provider{Configure: func(cfg *oauth2.Config, c *app.ConfigContext) {
+    cfg.Scopes = map[string]string{"orders:read": "See your orders"}
+}}
+```
+
+The hook changes a fully built configuration, so PKCE and refresh-token
+rotation stay on unless it turns them off.
 
 ### Commands
 
@@ -322,7 +335,7 @@ refresh token revoked without being spent — by `RevokeAuthorization`,
 `invalid_grant` with `this refresh token has been revoked` instead, so a
 disconnected client is not reported as a thief.
 
-`reuse_grace_period` (`Config.ReuseGracePeriod`, default `0s`, which keeps
+`OAUTH_REUSE_GRACE_PERIOD` (`Config.ReuseGracePeriod`, default `0s`, which keeps
 the behaviour above exactly) forgives a client that refreshes from two
 workers at once, or crashes before saving what a refresh returned (RFC 9700
 section 4.14.2). A spent token presented again no later than that after its
@@ -400,7 +413,7 @@ An in-memory `Store` ships for tests and for trying the server out.
 
 ## The migration is yours
 
-`lemmego publish --tags=migrations` writes a real migration into your
+`lemmego publish --tags=oauth2-migrations` writes a real migration into your
 configured migration path, with the schema spelled out as ordinary
 `migration.Create` calls — the same form as the `create_users_table` migration
 a scaffolded project already has.

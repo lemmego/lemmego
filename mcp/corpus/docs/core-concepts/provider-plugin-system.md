@@ -48,15 +48,46 @@ The `Provide` method receives a provider context for configuration, service regi
 type MyProvider struct{}
 
 func (p *MyProvider) Provide(a *app.ProviderContext) error {
-    cfg := a.Config()
-    svc := NewMyService(cfg)
+    settings := app.Get[*configs.Settings](a) // your application's settings
+    svc := NewMyService(a.Config().URL, settings.WeatherKey)
     return a.Register(svc)
 }
 ```
 
+`a.Config()` is the framework's typed `app.Config`; your settings and every
+module's configuration are in the container.
+
 ## Specialized Provider Interfaces
 
 Providers can optionally implement more specific interfaces:
+
+### ConfigLoader
+
+Resolves the provider's own configuration in the configure phase, before any
+provider's `Provide` runs:
+
+```go
+func (p *MyProvider) LoadConfig(c *app.ConfigContext) {
+    app.ResolveConfig(c, "weather", ConfigFromEnv, p.Configure)
+}
+```
+
+`Provide` then reads it with `app.RequireConfig[Config](a, "weather")`. See
+[Configuration for module authors](/docs/configuration#configuration-for-module-authors).
+
+### Wrapper
+
+A provider that wraps another — holding a module's provider and calling its
+`Provide` itself — returns it from `Unwrap`, so the configure phase resolves
+the wrapped module's configuration:
+
+```go
+func (p *tenantProvider) Unwrap() app.Provider { return p.inner }
+```
+
+Without `Unwrap`, or a `LoadConfig` that forwards to the wrapped provider, the
+module's configuration is never resolved and its `Provide` fails with
+`app.ErrConfigNotResolved`.
 
 ### RouteProvider
 
@@ -153,6 +184,11 @@ func LoadProviders() []app.Provider {
     }
 }
 ```
+
+A provider that needs an environment variable to be *constructed* is built in
+the configure phase with `app.Lazy`, and one that only belongs in some
+environments is kept with `app.When` — see
+[Providers that need the environment](/docs/configuration#providers-that-need-the-environment).
 
 ## Native app contributions
 

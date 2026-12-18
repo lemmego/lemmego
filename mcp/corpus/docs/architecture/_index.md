@@ -60,8 +60,7 @@ HTTP Request
 The application is configured through a chain of `With*` methods:
 
 ```go
-app.Configure().
-    WithConfig(configs.All()).
+app.Configure(app.WithSettings(configs.New)).
     WithRoutes(routes).
     WithProviders(providers).
     Run()
@@ -116,7 +115,8 @@ type Repository[T any] interface {
 The framework follows sensible defaults:
 - Route files in `internal/routes/`
 - Templates in `templates/` with `.page.gohtml` / `.layout.gohtml` / `.partial.gohtml` naming
-- Configuration auto-loaded from `internal/configs/` via `init()`
+- Each module reads its own configuration from the environment, and your
+  application's own settings live in `internal/configs/configs.go`
 - Auto-detection of frontend tooling (Templ, Vite, etc.)
 
 ### Error Handling via ErrMap

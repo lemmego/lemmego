@@ -22,12 +22,33 @@ go get lemmego.org/broadcast
 ```
 
 ```go
-&provider.Provider{
-    AllowedOrigins: []string{"https://example.com"},
-}
+&provider.Provider{}
 ```
 
-`AllowedOrigins` is required — see [Origins](#origins).
+The provider reads its settings, `provider.Settings`, from `BROADCAST_*` once,
+before anything starts:
+
+| Env variable | Field | Default |
+|---|---|---|
+| `BROADCAST_ALLOWED_ORIGINS` | `AllowedOrigins` | `APP_URL` |
+| `BROADCAST_BUS` | `Bus` | `memory` (or `redis`) |
+| `BROADCAST_REDIS_ADDR` | `Redis.Addr` | the shared `REDIS_HOST:REDIS_PORT` |
+| `BROADCAST_REDIS_PASSWORD` | `Redis.Password` | the shared `REDIS_PASSWORD` |
+| `BROADCAST_REDIS_DB` | `Redis.DB` | `2` |
+| `BROADCAST_REDIS_PREFIX` | `Redis.Prefix` | empty; required with the redis bus |
+| `BROADCAST_REDIS_POOL_SIZE` | `Redis.PoolSize` | the bus's default |
+
+The allowlist is never empty: with nothing set it is your application's own
+`APP_URL` — see [Origins](#origins). To decide in code, give the provider a
+`Configure` hook; it runs after the environment is read:
+
+```go
+&provider.Provider{
+    Configure: func(s *provider.Settings, c *app.ConfigContext) {
+        s.AllowedOrigins = []string{"https://example.com", "https://admin.example.com"}
+    },
+}
+```
 
 ## Publish an event
 
@@ -89,9 +110,7 @@ Register a pattern with a callback that decides whether this request may
 subscribe:
 
 ```go
-&provider.Provider{
-    AllowedOrigins: []string{"https://example.com"},
-}.
+(&provider.Provider{}).
 Channel("private-post.{id}", func(c app.Context, p provider.Params) error {
     user, ok := auth.UserAs[*models.User](c)
     if !ok {
@@ -154,8 +173,10 @@ protocols are not equally exposed:
   This module sends no CORS headers.
 
 {{< callout type="warning" >}}
-An unset `AllowedOrigins` is the difference between a private channel and a
-public one, so it is a boot error rather than a permissive default.
+An empty allowlist is the difference between a private channel and a public
+one, so it is a boot error rather than a permissive default. Unset, it is your
+`APP_URL`; set `BROADCAST_ALLOWED_ORIGINS` to name others, comma separated, or
+`*` to say deliberately that any origin may connect.
 
 Entries may be a full URL (`https://example.com`) or a bare host
 (`example.com`). A WebSocket handshake is matched against the host, so the
@@ -199,7 +220,16 @@ indistinguishable from a quiet one.
 The **in-process bus** is the default. A single binary with no Redis is a
 supported configuration.
 
-The **Redis bus** is for running more than one replica:
+The **Redis bus** is for running more than one replica. Select it with the
+environment:
+
+```env
+BROADCAST_BUS=redis
+BROADCAST_REDIS_PREFIX=myapp
+```
+
+or build one yourself and hand it to the provider, which overrides
+`BROADCAST_BUS`:
 
 ```go
 bus, err := redisbus.New(redisbus.Config{
@@ -210,10 +240,7 @@ if err != nil {
     return err
 }
 
-&provider.Provider{
-    AllowedOrigins: []string{"https://example.com"},
-    Bus:            bus,
-}
+&provider.Provider{Bus: bus}
 ```
 
 `Config` also takes `Client` (an existing `goredis.UniversalClient`),

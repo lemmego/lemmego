@@ -209,16 +209,32 @@ before adding a duplicate path.
 
 ## Configuration
 
-One file per area in `internal/configs`, each a function returning `config.M`
-(`func Mail() config.M`), composed by `All` in `configs.go` and handed to
-`app.WithConfig(configs.All())` in `cmd/app` and to
-`apptest.WithConfig(configs.All())` in tests. A new area is a new function
-plus one line in `All` — a function `All` does not call configures nothing.
+Every framework module reads its own environment variables (`DB_*`,
+`SESSION_*`, `CACHE_*`…), listed in `.env.example`. Do not write a
+configuration file for a module: set the variable, or change the module's
+configuration in its provider's `Configure` hook. The application's own
+variables are fields of `configs.Settings` in `internal/configs/configs.go`,
+read in `New(env *config.Env)` and registered with
+`app.WithSettings(configs.New)` in `cmd/app` and
+`apptest.WithSettings(configs.New)` in tests. A new variable is a field, a line
+in `New`, and a line in `.env.example`.
 
-There is no package-level configuration to read. Read the application's:
-`c.Config()` in a handler, `a.Config()` in a provider, and
-`config.FromContext(ctx)` in a model hook, a repository, a job or a command —
-every context the application hands out carries it.
+Everything is read once, before any provider starts, and boot fails with every
+missing or unreadable variable listed. An empty value is unset.
+
+Read it from the application you are in:
+
+| Where | The framework's | The app's settings | A module's |
+| --- | --- | --- | --- |
+| handler | `c.Config().URL` | `configs.From(c.RequestContext())` | `app.Lookup[*session.Config](c.App())` |
+| provider | `a.Config()` | `app.Lookup[*configs.Settings](a)` | `app.Lookup[*db.Config](a)` |
+| job, hook, command, repository | `app.ConfigFrom(ctx)` | `configs.From(ctx)` | `app.GetFrom[*cache.Config](ctx)` |
+
+A provider that needs a variable to be constructed goes in `app.Lazy`; one
+that belongs only outside production goes in `app.When`. A provider wrapping a
+module's provider implements `Unwrap() app.Provider`. Open a project file with
+`app.ConfigFrom(ctx).Path("resources/...")`, never a path relative to the
+working directory.
 
 ## Before you write any of it
 

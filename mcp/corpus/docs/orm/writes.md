@@ -121,15 +121,18 @@ can read the application's configuration from it:
 
 ```go
 func (u *User) BeforeCreate(ctx context.Context) error {
-    cfg, _ := config.FromContext(ctx)
-    u.IsTester = cfg.Bool("app.test_mode")
+    // Your own settings, from internal/configs; app.ConfigFrom(ctx) is the
+    // framework's app.Config.
+    u.IsTester = configs.From(ctx).TestMode
     return nil
 }
 ```
 
-`config.FromContext` returns an empty configuration and `false` for a context
-that carries none, such as `context.Background()`, so the read takes its
-default rather than panicking.
+`configs.From` and `app.ConfigFrom` panic on a context that carries no
+application, such as `context.Background()`, so a hook run from the wrong
+context fails at once rather than taking a default. If the hook can be called
+without one, use `app.LookupFrom[*configs.Settings](ctx)`, which reports
+absence instead.
 
 `BeforeCreate`, `AfterCreate`, `BeforeUpdate`, `AfterUpdate`, `BeforeDelete`, `AfterDelete`. The order is:
 

@@ -84,6 +84,44 @@ what a session is. `SkipPrefixes` are paths that never need a tenant — built
 assets, health checks — and skipping them avoids a transaction per request for
 something that reads no rows.
 
+### The session cookie must be host-only
+
+Leave `SESSION_DOMAIN` empty. A session cookie scoped to a parent domain is
+sent to every tenant subdomain, so one tenant's session would travel to
+another's. The provider checks this in the configure phase: a
+`SESSION_DOMAIN` that is set stops the boot, listed under `[tenancy]` with
+every other configuration problem, before any connection is opened.
+
+List the session provider before this one so the check sees its
+configuration.
+
+### Registering it from a provider of your own
+
+The registry and the ORM handle usually come from the container, so you will
+often build this provider inside one of your own and call its `Provide`. Give
+your wrapper an `Unwrap` method returning it, so the configure phase still
+runs the tenancy provider's checks:
+
+```go
+type tenantProvider struct{ inner *provider.Provider }
+
+func (p *tenantProvider) Unwrap() app.Provider { return p.inner }
+
+func (p *tenantProvider) Provide(pc *app.ProviderContext) error {
+    p.inner.DB = ormconnector.Get(pc.App)
+    p.inner.Registry = sqlstore.New(p.inner.DB.SQLDB(), sqlstore.Config{})
+    p.inner.Config = tenancy.Config{Hostnames: hostname.Config{
+        AppDomain: app.Get[*configs.Settings](pc).AppDomain,
+    }}
+    return p.inner.Provide(pc)
+}
+```
+
+Forwarding `LoadConfig` — `func (p *tenantProvider) LoadConfig(c
+*app.ConfigContext) { p.inner.LoadConfig(c) }` — does the same. Without
+either, the configure-phase check is skipped; `Provide` still refuses a
+parent-domain cookie, but only after the providers before it have started.
+
 ### Subdomains you serve yourself
 
 Your application's domain is split into **surfaces** — the faces a request
@@ -185,9 +223,12 @@ import (
     "lemmego.org/tenancy/customdomain/cloudflare"
 )
 
+// The token and zone are fields of your configs.Settings, read from
+// CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID.
+settings := configs.From(ctx)
 edge, err := cloudflare.New(cloudflare.Config{
-    APIToken: config.MustEnv("CLOUDFLARE_API_TOKEN", ""),
-    ZoneID:   config.MustEnv("CLOUDFLARE_ZONE_ID", ""),
+    APIToken: settings.CloudflareAPIToken,
+    ZoneID:   settings.CloudflareZoneID,
 })
 if err != nil {
     return err

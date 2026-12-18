@@ -21,88 +21,122 @@ application imports.
 
 ## Breaking changes
 
-### Framework v0.4.0 — configuration belongs to the application
+### Framework v0.4.0 — typed configuration, and applications that share a process
 
-There is no package-level configuration any more. An application keeps its own,
-built from the map you hand `app.WithConfig`, and everything reads it from the
-application: a provider from its `ProviderContext`, a handler from
-`c.Config()`, and anything holding only a `context.Context` — a model hook, a
-repository, a job, a command — from `config.FromContext(ctx)`. Two
-applications in one process, which is every test suite, no longer share one
-map, so a test can change a setting without leaking it into the next and tests
-can run side by side.
+Configuration is typed and belongs to the application. Every framework module
+reads its own environment variables into a typed `Config` once, at startup,
+before any provider opens a connection, and every variable that is missing or
+cannot be read is reported together. Your application's own settings are one
+typed struct, `configs.Settings`. There is no string-keyed configuration map
+any more, and nothing configuration-related is process-wide, so two
+applications in one process — every test suite — do not share settings, and
+route tests can run in parallel.
 
-**Removed, and what replaces each:**
+Read [Configuration](/docs/configuration) for the model this section moves you
+to. Then work through the steps below in order. If you tracked the framework's
+main branch before this release and adopted `configs.All()`,
+`config.FromContext`, `c.Config().String(...)` or `apptest.WithConfig(...)`,
+those are gone too, and the same rows apply to them.
 
-| Removed | Use instead |
-| --- | --- |
-| `config.Set(key, value)` in an `init()` | a function returning `config.M`, composed by `configs.All()` |
-| `config.GetAll()` | `configs.All()` in `main` and in tests; `a.Config().GetAll()` for a running application |
-| `config.Get(key, fallback)` | `c.Config().Get(...)` in a handler, `a.Config().Get(...)` in a provider, `config.FromContext(ctx)` elsewhere — each also has `String`, `Int`, `Bool`, `Duration`, `Section` and `Lookup` |
-| `config.GetInstance()` | `config.New(maps...)` for a configuration of your own |
-| `Configuration.SetConfigMap` returning a value | it returns nothing |
-| `inertia.SetStrictSSR` / `inertia.StrictSSR` | methods on `*inertia.Inertia`; apptest's `WithStrictSSR()` sets the App's own |
-| `utils.ConfigPath()` and the other path helpers, `app.ResolvedPaths()` | take the application's `config.Configuration` |
-| `fs.NewFileSystem()` | `fs.NewFileSystem(a.Config())` |
+#### Before you deploy
 
-`config.MustEnv`, `config.M` and its accessors, `config.Lookup` and the `.env`
-loading are unchanged: the environment is process-wide, and reading it is still
-how a configuration function fills itself in.
+Behaviour your production environment can notice, even when the code compiles:
 
-**New:** `config.FromContext(ctx) (config.Configuration, bool)` and
-`config.NewContext(ctx, cfg)`; `app.FromContext(ctx) (app.App, bool)` and
-`app.ContextWithApp(ctx, a)`; `c.Config()` on `app.Context`; typed readers on
-`config.Configuration`; `config.New(initial ...config.M)`; `config.M.Clone()`;
-`tasker.WithBaseContext` and `tasker.Config.BaseContext`. The application puts
-itself on every request's context, every queued job's, every command's
-(`cmd.Context()`), every event's from `Dispatch`, and the context
-`apptest.App.Ctx()` returns. `config.FromContext` on a context without one
-returns an empty configuration and `false`, never `nil`. `queue.Dispatch`
-queues onto the application its context belongs to.
+- **Run `go run ./cmd/app config:check` against each environment** —
+  production, staging, CI — before you deploy. It reads everything, opens
+  nothing, and exits 1 with the full list of problems.
+- **A value that cannot be read stops the boot.** Logging, mail, media,
+  Inertia, observe and i18n used to warn and fall back; a bad `LOG_LEVEL`,
+  `MAIL_PORT`, `MEDIA_MAX_BYTES`, `INERTIA_SSR` or `OBSERVE_SAMPLE` now
+  refuses to start. A module's parsing cannot be relaxed
+  from your application; fix the value.
+- **An empty value is unset.** `FOO=` gives `FOO`'s default. If you set a
+  variable to empty to turn a non-empty default off — `CACHE_PREFIX=`,
+  `MAIL_FROM_NAME=` — it no longer does; use a `Configure` hook.
+- **Every other value is literal.** `null` and `none` are strings, not unset:
+  `CACHE_PREFIX=null` is the prefix `null`.
+- **The database defaults to SQLite.** With neither `DB_CONNECTION` nor
+  `DB_DRIVER` set, the application opens `./storage/database.sqlite`. Make sure
+  production sets them; `config:check` cannot tell an intended SQLite from a
+  forgotten variable.
+- **The pool settings are applied.** The connectors ignored
+  `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS` and `DB_CONN_MAX_LIFETIME`; they, and
+  the new `DB_CONN_MAX_IDLE_TIME`, now size the pool. Check the values in your
+  environment are ones you want enforced. On Postgres the defaults are 100 open, 10 idle and a two-hour
+  lifetime.
+- **A `Configure` hook beats `MEDIA_DISK`.** The media disk set in code used to
+  lose to the environment; it now wins, as every hook does. `INERTIA_SSR` still
+  beats code, and server-side rendering is on unless `INERTIA_SSR=false`.
+- **Session defaults are the scaffold's:** a 120-minute lifetime, a cookie
+  named `lemmego_session`, the file driver. An application that never
+  configured sessions used a cookie named `session` and a 24-hour lifetime;
+  set `SESSION_COOKIE` and `SESSION_LIFETIME` to keep them, or everybody is
+  signed out once.
+- **`SESSION_LIFETIME`** takes a duration (`120m`) or bare minutes (`120`).
+  The queue's `TASKER_*_SEC` and `_HOURS` variables keep their units.
+- **The Vite hot file is still refused in production.** A deployed
+  application with `public/hot` does not boot; a test App does.
 
-**Action: your configuration files.** Each `init()` becomes a function, and a
-new `configs.go` composes them:
+#### Step 1: delete the module configuration files
+
+The framework's modules read their own variables, so
+`internal/configs/app.go`, `database.go`, `session.go`, `filesystems.go`,
+`cache.go`, `tasker.go`, `keyvalue.go`, `mail.go`, `search.go` and any config
+file you published from a module (`publish --tags=cache-config`,
+`queue-config`, `search-config`, `oauth2-config`) go, with the `config.Set`
+calls in their `init` functions. Those tags no longer exist.
+
+For each value one of those files set:
+
+- a value read from a variable with a default — `MustEnv("CACHE_TTL", 3600)` —
+  needs nothing: the module reads the same variable. Check the variable name
+  and default on the module's page;
+- a literal that differs from the module's default goes in `.env`, or in a
+  [`Configure` hook](/docs/configuration#changing-a-modules-configuration-in-code)
+  when it is a decision rather than a fact about the machine;
+- a key your own code read — `app.test_mode`, `app.domain` — becomes a field of
+  `configs.Settings` in step 2.
+
+`.env.example` is now the catalogue of every variable your project can set.
+Copy the lines for the modules you use from a freshly generated project
+(`lemmego new`).
+
+#### Step 2: your settings in `configs.Settings`
+
+Create `internal/configs/configs.go` with your application's settings, and
+turn every `config.MustEnv` your code relied on into a field:
 
 ```go
 // Before — internal/configs/app.go
 func init() {
     config.Set("app", config.M{
         "name":      config.MustEnv("APP_NAME", "Lemmego"),
+        "domain":    config.MustEnv("APP_DOMAIN", "localhost"),
         "test_mode": config.MustEnv("TEST_MODE", false),
     })
 }
 
-// Now — internal/configs/app.go
-func App() config.M {
-    return config.M{
-        "name":      config.MustEnv("APP_NAME", "Lemmego"),
-        "test_mode": config.MustEnv("TEST_MODE", false),
+// Now — internal/configs/configs.go
+type Settings struct {
+    AppDomain string
+    TestMode  bool
+}
+
+func New(env *config.Env) Settings {
+    return Settings{
+        AppDomain: env.String("APP_DOMAIN", "localhost"),
+        TestMode:  env.Bool("TEST_MODE", false),
     }
 }
 
-// Now — internal/configs/configs.go
-func All() config.M {
-    return config.M{
-        "app":         App(),
-        "session":     Session(),
-        "filesystems": Filesystems(),
-        "sql":         Database(),
-        "cache":       Cache(),
-        "tasker":      Tasker(),
-        "keyvalue":    KeyValue(),
-    }
-}
+func From(ctx context.Context) *Settings { return app.GetFrom[*Settings](ctx) }
 ```
 
-The key in `All` is the key the `init` passed to `config.Set`. A file that
-computed something before setting it (`settings := config.M{...}` then
-`config.Set("tasker", settings)`) returns `settings` instead. Forgetting a line
-in `All` is the mistake to look for: the function compiles and configures
-nothing. A config file published from a module (`lemmego run publish
---tags=...`) is now such a function too; add it to `All` the same way.
+`APP_NAME`, `APP_URL`, `APP_ENV` and the other `APP_*` variables are the
+framework's, in `app.Config`; do not copy them. A variable that must be set is
+`env.Require("STRIPE_SECRET_KEY")`, reported with every other problem.
 
-**Action: `cmd/app/main.go`.** Import the package for its `All` rather than for
-its side effects:
+#### Step 3: `main` and the provider list
 
 ```go
 // Before
@@ -111,98 +145,141 @@ webApp := app.Configure(app.WithConfig(config.GetAll()))
 
 // Now
 import "example.com/my-project/internal/configs"
-webApp := app.Configure(app.WithConfig(configs.All()))
+webApp := app.Configure(app.WithSettings(configs.New))
 ```
 
-**Action: tests.** Build each test's configuration the way `main` does. The
-blank import goes too:
+A provider built from an environment variable in `LoadProviders` reads it in
+the configure phase instead:
 
 ```go
 // Before
-import _ "example.com/my-project/internal/configs"
-a := apptest.New(t, apptest.WithConfig(config.GetAll()), ...)
-
-// Now
-import "example.com/my-project/internal/configs"
-a := apptest.New(t, apptest.WithConfig(configs.All()), ...)
-```
-
-A test that flipped a global setting changes its own map instead, and
-`apptest` never writes to the map it is given:
-
-```go
-// Before
-config.Set("app.test_mode", true)
-t.Cleanup(func() { config.Set("app.test_mode", false) })
-
-// Now
-cfg := configs.All()
-cfg["app"].(config.M)["test_mode"] = true
-a := apptest.New(t, apptest.WithConfig(cfg), ...)
-```
-
-**Action: reading a setting.** Read it from the application you are in:
-
-```go
-// Before — anywhere
-name, _ := config.Get("app.name", "Lemmego").(string)
-
-// Now — a handler, or a service given the app.Context
-name := c.Config().String("app.name", "Lemmego")
-
-// Now — a provider
-domain := pc.Config().String("app.domain", "localhost")
-```
-
-**Action: a model hook, a repository, a job.** These hold a
-`context.Context`, and the context carries the configuration:
-
-```go
-// Before
-func (u *User) BeforeCreate(ctx context.Context) error {
-    if testMode, _ := config.Get("app.test_mode", false).(bool); testMode {
-        u.IsTester = true
-    }
-    return nil
+if config.MustEnv("APP_ENV", "development") != "production" {
+    providers = append(providers, &lemmegomcp.Provider{})
 }
+&pay.Provider{Gateway: stripe.New(stripe.Config{SecretKey: config.MustEnv("STRIPE_SECRET_KEY", "")})}
 
 // Now
-func (u *User) BeforeCreate(ctx context.Context) error {
-    cfg, _ := config.FromContext(ctx)
-    u.IsTester = cfg.Bool("app.test_mode")
-    return nil
-}
-
-// A job
-func (j *Rollup) Handle(ctx context.Context) error {
-    cfg, _ := config.FromContext(ctx)
-    disk := cfg.String("filesystems.default", "local")
-    // ...
-}
+app.When(func(c *app.ConfigContext) bool { return !c.App().InProduction() }, &lemmegomcp.Provider{}),
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    return &pay.Provider{Gateway: stripe.New(stripe.Config{SecretKey: c.Env().String("STRIPE_SECRET_KEY", "")})}
+}),
 ```
 
-The context has to come from the application for this to work: pass
-`c.RequestContext()` from a handler, the `ctx` a job or a command was given,
-or `a.Ctx()` in a test — not a fresh `context.Background()`. A unit test that
-calls the hook directly hands it one:
+A module configured through a provider field moves to its `Configure` hook:
 
-```go
-// Before
-config.Set("app.test_mode", true)
-err := user.BeforeCreate(context.Background())
+| Before | Now |
+|---|---|
+| `&cache.Provider{Config: &cache.Config{...}}`, and the same `Config` field on the queue, search and OAuth2 providers | `Configure: func(cfg *cache.Config, c *app.ConfigContext) { ... }` |
+| `cache.DefaultConfig()`, `queue.DefaultConfig()`, `oauth2.DefaultConfig()` returning a pointer | they return a value |
+| `&logger.Provider{Options: log.Options{...}}` | `LOG_*`, or `Configure func(*logger.Config, …)`; `Console`, `Colour` and `Extra` stay fields |
+| `&mail.Provider{From: ..., Templates: ...}` | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`, `MAIL_TEMPLATES`, or `Configure func(*mail.Config, …)`; `MAIL_MAILER` names a transport registered by a blank import of `lemmego.org/mail/transports` |
+| `auth.Opts{JwtSecret, JwtExpiration, LoginRoute, HomeRoute, AppURL, DisableSession}` | `auth.Config`: `JWT_SECRET` (default `APP_KEY`), `JWT_EXPIRATION`, `AUTH_LOGIN_ROUTE`, `AUTH_HOME_ROUTE`, `AUTH_DISABLE_SESSION`, or `auth.Provider.Configure`; `Opts` keeps `JwtClaims`, `UserLoader` and the social sign-in fields |
+| the broadcast provider's `AllowedOrigins` | `BROADCAST_ALLOWED_ORIGINS` (default `APP_URL`), or `Configure func(*provider.Settings, …)` |
+| the observe provider's `Enabled`, `RoutePrefix`, `Retention`, `Profile`, `Source`, `IgnorePaths`, `RecordBodies`, `RecordDashboard`, `MaxBodyBytes` | `OBSERVE_*`, or `Configure func(*provider.Config, …)`; `Store`, `DashboardAuth`, `Sampler`, `Sinks` and `Options` stay |
+| the i18n provider's `Supported`, `Path`, `CookieName`, `QueryKey`, `CountryHeader` | `I18N_*`, or `Configure func(*provider.Config, …)` |
+| the media provider's `Disk`, `MaxPixels`, `MaxBytes`, `Quality` | `MEDIA_*`, or `Configure func(*provider.Config, …)` |
+| `inertia.WithSSR()` in the Inertia provider's `Options` | nothing: rendering is on by default; `INERTIA_SSR=false` turns it off |
+| `inertia.Config` (the option set) | renamed `inertia.Setup`; `inertia.Config` is the provider's configuration, `INERTIA_*` |
+| a connector's `Config gpa.Config` | `DB_*`, or `Configure func(*db.Config, …)`; `Connection` picks a named connection; `ormconnector.Connect` takes a `db.ConnectionConfig` |
+| `fs.NewFileSystem()` | `fs.NewFileSystem(cfg *fs.Config)`; an S3 disk is `s3.DiskFromEnv(c.Env(), "AWS")` in the fs provider's `Configure` |
+| `seo.Defaults` registered by value | `*seo.Defaults`, starting from `APP_URL`, `APP_NAME` and `APP_ENV` |
+| queue intervals in seconds and hours as `int` | `time.Duration` fields on `queue.Config`; `TASKER_WORKERS` takes `3` or `default=3,mail=2` |
 
-// Now
-cfg := config.New(config.M{"app": config.M{"test_mode": true}})
-err := user.BeforeCreate(config.NewContext(context.Background(), cfg))
-```
+#### Step 4: reading configuration at runtime
 
-A command reads `cmd.Context()` the same way. Code with no context at all —
-a package-level variable initialised from configuration, say — has to be
-handed its value, from a provider or from the caller, because there is no
-longer a configuration that exists outside an application.
+| Before | Now |
+|---|---|
+| `config.Get("app.name", "Lemmego")`, `a.Config().Get("app.url")` | `c.Config().Name`, `a.Config().URL` — `app.Config` is typed |
+| `config.Get("app.test_mode", false)` in a handler | `configs.From(c.RequestContext()).TestMode` |
+| `config.Get(...)` in a model hook, job or command | `app.ConfigFrom(ctx)`, `configs.From(ctx)`, or `app.GetFrom[*cache.Config](ctx)` for a module's |
+| `a.Config().Get("app.domain")` in a provider | `app.Lookup[*configs.Settings](pc)` |
+| `config.Get("session.cookie")` and other module keys | `app.Lookup[*session.Config](a)` |
+| `app.InProduction()`, `app.Env("production")` | `a.InProduction()`, `c.Config().InProduction()`, `c.Config().Env` |
+| `utils.ModelPath()` and the other path helpers, `app.ResolvedPaths()` | `a.Config().Paths.ModelPath` |
+| `os.ReadFile("resources/...")` relative to the working directory | `os.ReadFile(app.ConfigFrom(ctx).Path("resources/..."))` |
+
+`configs.From`, `app.GetFrom` and `app.ConfigFrom` panic on a context with no
+application on it. Pass the context you were given — `c.RequestContext()`, a
+job's or command's `ctx`, `a.Ctx()` in a test — not `context.Background()`.
+
+The package-level helpers that reach a service now take, or use, the
+application on the context:
+
+| Before | Now |
+|---|---|
+| `cache.Tags("users")` | `cache.Tags(ctx, "users")` |
+| `cache.NewLock("report", time.Minute)` | `cache.NewLock(ctx, "report", time.Minute)` |
+| `mail.Global()`, `notify.Global()`, `pay.Global()` in request code | `mail.From(ctx)`, `notify.From(ctx)`, `pay.From(ctx)` |
+| `observe.Default()` | `observe.RecorderFor(ctx)` |
+
+`cache.Put`, `mail.Send`, `queue.Dispatch`, `notify.Send` and
+`i18n.FromContext` keep their signatures and use the context's application
+first, falling back to the process default.
+
+#### Step 5: tests
+
+| Before | Now |
+|---|---|
+| `apptest.WithConfig(config.GetAll())` and the blank import of `internal/configs` | `apptest.WithSettings(configs.New)` |
+| `config.Set("app.test_mode", true)` | `apptest.WithEnv(map[string]string{"TEST_MODE": "true"})` or `apptest.Override(func(s *configs.Settings) { s.TestMode = true })` |
+| `t.Setenv("CACHE_DRIVER", "memory")` | `apptest.WithEnv(map[string]string{"CACHE_DRIVER": "memory"})` |
+| `config.Set(...)` before calling a hook or a job directly | `a.Ctx()` of an App booted with the settings you want |
+| `apptest.WithWorkingDir(dir)` | `apptest.WithProjectRoot(dir)` |
+| `apptest.WithoutChdir()` | nothing: `New` no longer changes the working directory; `apptest.WithChdir()` opts back in |
+| `os.ReadFile("../../public/...")` in a test | `os.ReadFile(a.App().Config().Path("public/..."))` |
+
+`New` finds the project root from `go.mod` once and gives every App
+`app.Config.Root`, migrates a scratch database for its own dialect rather than
+setting `DB_DRIVER`, and boots each App with `app.WithSharedProcess()`, so an
+App does not replace another's process-wide defaults. That makes `t.Parallel()`
+safe for route tests; see
+[Running tests in parallel](/docs/testing#running-tests-in-parallel) for what
+still keeps a test sequential.
+
+`apptest.Override` that nothing resolves, and any configuration problem, fails
+the test at boot.
+
+#### Other changes
+
+- **`req.BodyLimiter`** is `MaxBodyBytes(ctx context.Context) int64`, called
+  with the request's context, so an input's limit can be one of your settings:
+  `return configs.From(ctx).ReplayMaxBytes`. Add the parameter to every
+  implementation.
+- **A provider wrapping another** — holding a module's provider and calling its
+  `Provide` — implements `Unwrap() app.Provider` returning it, or forwards
+  `LoadConfig`. Otherwise the wrapped module's configuration is never resolved
+  and its `Provide` fails with `app.ErrConfigNotResolved`. A module provider of
+  your own reads its configuration with `app.RequireConfig[T](a, "name")`.
+- **Module authors** resolve a configuration with `app.ResolveConfig` in a
+  `LoadConfig(c *app.ConfigContext)` method; see
+  [Configuration for module authors](/docs/configuration#configuration-for-module-authors).
+- **`migration.Migrate(db, dialect)`** runs `Init` and `Up` as one step that
+  concurrent callers take turns at, and `migration.CreateFor`, `AlterFor` and
+  `DropFor` render for a named dialect. A migration of your own that reads
+  `DB_DRIVER` to choose its DDL reads `migration.GetMigrator().Dialect()`
+  instead. Observe's published migration does; a copy you published earlier
+  reads `DB_DRIVER` in `recordedAtPrecision`, which matters only to a test
+  migrating a scratch database of another dialect. Change your copy as the new
+  one is written if you have such a test; it has already run everywhere else.
+- **`inertia.SetStrictSSR` and `inertia.StrictSSR`** are methods on
+  `*inertia.Inertia`; `apptest.WithStrictSSR()` sets an App's own.
+- **`inertia.Config.AllowHotFile`** lets a production application boot with
+  `public/hot` present. Only apptest sets it.
+- **The MCP `config` tool** reports every resolved configuration keyed by its
+  type, such as `session.Config.Cookie.Name`, with secrets withheld.
+- **`config:check` and `config:paths`** run without starting any provider.
+
+**Removed:** `config.Configuration`, `config.M`, `config.New`,
+`config.NewContext`, `config.FromContext`, `config.MustEnv`, `config.Set`,
+`config.Get`, `config.GetAll`, `config.GetInstance`, `app.WithConfig`,
+`apptest.WithConfig`, `apptest.WithWorkingDir`, `apptest.WithoutChdir`,
+`app.InProduction`, `app.Env`, `app.ResolvedPaths`, `utils.ConfigPath` and the
+other path helpers, the package-level `inertia.SetStrictSSR` and
+`inertia.StrictSSR`, and the `ConfigStub`/`TagConfig` config publishables of
+cache, queue, search and OAuth2.
 
 **Also new in v0.4.0: `BCRYPT_ROUNDS`.** `utils.Bcrypt` called without a cost
-now reads it from `BCRYPT_ROUNDS` — 10 when unset, so nothing changes unless you
+reads it from `BCRYPT_ROUNDS` — 10 when unset, so nothing changes unless you
 set it, and clamped to 4..31 — and a test binary importing `apptest` sets it to
 4 when nothing else has, which makes password hashing in tests about 60 times
 cheaper. Existing hashes keep verifying. Check that `.env` does not set it if

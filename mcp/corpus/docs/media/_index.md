@@ -168,17 +168,38 @@ conversion whose URL you intend to construct rather than store.
 ## Register the provider
 
 ```go
-// bootstrap/providers.go
-&mediaprovider.Provider{Disk: "public"},
+// bootstrap/providers.go — after the fs provider
+&mediaprovider.Provider{},
 ```
 
-`MEDIA_DISK`, `MEDIA_MAX_PIXELS`, `MEDIA_MAX_BYTES` and `MEDIA_QUALITY`
-override it. An empty value means "use the default" rather than being taken as
-a decision, and an unparsable one is reported rather than panicking.
+The provider reads its configuration, `mediaprovider.Config`, once before
+anything starts:
 
-A disk that cannot be resolved **fails the boot**, rather than letting an
-application serve upload forms and discover at the first upload that it has
-nowhere to put the file.
+| Env variable | Field | Default |
+|---|---|---|
+| `MEDIA_DISK` | `Disk` | the application's default disk |
+| `MEDIA_MAX_PIXELS` | `MaxPixels` | `media.DefaultMaxPixels`; negative means no limit |
+| `MEDIA_MAX_BYTES` | `MaxBytes` | `media.DefaultMaxBytes`; negative means no limit |
+| `MEDIA_QUALITY` | `Quality` | `media.DefaultQuality` (1 to 100) |
+
+An empty value means "use the default" rather than being taken as a decision,
+and a value that cannot be read stops the boot with every other configuration
+problem.
+
+To decide in code, give the provider a `Configure` hook. It runs after the
+environment is read, so **a hook beats `MEDIA_DISK`**:
+
+```go
+&mediaprovider.Provider{
+    Configure: func(cfg *mediaprovider.Config, c *app.ConfigContext) {
+        cfg.Disk = "public"
+    },
+}
+```
+
+A disk that is not configured in the fs provider's disks **fails the boot**,
+rather than letting an application serve upload forms and discover at the
+first upload that it has nowhere to put the file.
 
 ## Testing
 

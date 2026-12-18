@@ -23,17 +23,20 @@ The `signedurl` package does this with three functions: `Sign` to make a link,
 ## Choose a key
 
 Signing needs a secret. Your project's `APP_KEY` is a good one — it is random,
-already in `.env`, and never sent to a browser:
+already in `.env`, and never sent to a browser. Read it from the application
+your code is running in: `c.Config().Key` in a handler, `a.Config().Key` where
+you hold the `app.App`, and from any context that carries the application — a
+request's `c.RequestContext()`, a job's or a command's:
 
 ```go
 import (
-    "strings"
+    "context"
 
-    "lemmego.org/config"
+    "lemmego.org/app"
 )
 
-func signingKey() []byte {
-    return []byte(strings.TrimSpace(config.MustEnv("APP_KEY", "")))
+func signingKey(ctx context.Context) []byte {
+    return []byte(app.ConfigFrom(ctx).Key)
 }
 ```
 
@@ -48,17 +51,18 @@ Pass `Sign` the full URL, the key and when the link should stop working:
 
 ```go
 import (
+    "context"
     "net/url"
     "time"
 
-    "lemmego.org/config"
+    "lemmego.org/app"
     "lemmego.org/signedurl"
 )
 
-func unsubscribeLink(subscriberID string) (string, error) {
-    base := config.MustEnv("APP_URL", "http://localhost:1490")
+func unsubscribeLink(ctx context.Context, subscriberID string) (string, error) {
+    base := app.ConfigFrom(ctx).URL
     link := base + "/newsletter/unsubscribe/" + url.PathEscape(subscriberID)
-    return signedurl.Sign(link, signingKey(), time.Now().Add(7*24*time.Hour))
+    return signedurl.Sign(link, signingKey(ctx), time.Now().Add(7*24*time.Hour))
 }
 ```
 
@@ -72,7 +76,7 @@ Use an absolute URL when the link goes into an email. Query parameters you
 include are kept and signed along with the path:
 
 ```go
-signedurl.Sign(base+"/reports/"+reportID+"/download?format=csv", signingKey(), time.Now().Add(15*time.Minute))
+signedurl.Sign(base+"/reports/"+reportID+"/download?format=csv", signingKey(ctx), time.Now().Add(15*time.Minute))
 ```
 
 Signing a URL that already has `expires` or `signature` parameters replaces
@@ -81,11 +85,14 @@ them, so you can re-sign a link to extend it.
 ## Protect a route
 
 Put `signedurl.Middleware` in front of the handler. It takes a function that
-returns the key, not the key itself, so a key loaded after your routes are
-registered is still picked up:
+returns the key, not the key itself; read the key from the application your
+routes are registered on:
 
 ```go
-r.Get("/newsletter/unsubscribe/{id}", signedurl.Middleware(signingKey), handlers.Unsubscribe)
+func Routes(a app.App) {
+    key := func() []byte { return []byte(a.Config().Key) }
+    a.Router().Get("/newsletter/unsubscribe/{id}", signedurl.Middleware(key), handlers.Unsubscribe)
+}
 ```
 
 A request whose link was altered, signed with another key, carries no
@@ -100,7 +107,7 @@ say:
 
 ```go
 func verifyEmail(c app.Context) error {
-    err := signedurl.Verify(c.Request(), signingKey(), time.Now())
+    err := signedurl.Verify(c.Request(), []byte(c.Config().Key), time.Now())
     switch {
     case errors.Is(err, signedurl.ErrExpired):
         return c.Redirect("/verify-email/resend")

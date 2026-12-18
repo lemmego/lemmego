@@ -27,8 +27,6 @@ go get lemmego.org/auth
 ```go
 // bootstrap/providers.go
 &auth.Provider{Opts: &auth.Opts{
-    JwtSecret:  config.MustEnv("JWT_SECRET", config.MustEnv("APP_KEY", "")),
-    HomeRoute:  "/",
     UserLoader: func(c app.Context, id string) (any, error) {
         return repos.User(c.App()).FindByID(c.RequestContext(), id)
     },
@@ -38,8 +36,34 @@ go get lemmego.org/auth
 List it **after** the session provider, because a session-backed sign-in needs
 the session store registered first.
 
+The provider reads `auth.Config` from the environment once, before anything
+starts:
+
+| Env variable | Field | Default |
+|---|---|---|
+| `JWT_SECRET` | `JwtSecret` | `APP_KEY` |
+| `JWT_EXPIRATION` | `JwtExpiration` | `24h` |
+| `AUTH_LOGIN_ROUTE` | `LoginRoute` | empty — `Protected` answers 401 |
+| `AUTH_HOME_ROUTE` | `HomeRoute` | `/home` |
+| `AUTH_DISABLE_SESSION` | `DisableSession` | `false` |
+| `APP_URL` | `AppURL` | — |
+
+Decide one in code with a `Configure` hook, which runs after the environment
+is read:
+
+```go
+&auth.Provider{
+    Configure: func(cfg *auth.Config, c *app.ConfigContext) { cfg.HomeRoute = "/" },
+    Opts:      &auth.Opts{UserLoader: loadUser},
+}
+```
+
+`Opts` keeps what only code can say: `UserLoader`, `JwtClaims`,
+`SocialProviders`, `SocialStore` and `LinkPolicy`. The JWT cookie takes its
+path, domain, `Secure`, `HttpOnly` and `SameSite` from `*session.Config`.
+
 `&auth.Provider{}` with no options is valid and takes the defaults: sessions
-on, no JWT. If you end up with neither a session nor a JWT secret, nothing can
+on, and a JWT signed with `APP_KEY`. If you end up with neither a session nor a JWT secret, nothing can
 authenticate — you get a warning at boot rather than a refusal, so that
 `lemmego run appkey` can still boot this provider stack to generate the key
 that fixes it. `Check` fails closed meanwhile, so no request is authenticated
@@ -154,17 +178,22 @@ import (
     "lemmego.org/auth/social/github"
 )
 
-gh, err := github.New(
-    config.MustEnv("GITHUB_CLIENT_ID", ""),
-    config.MustEnv("GITHUB_CLIENT_SECRET", ""),
-)
-
-&auth.Provider{Opts: &auth.Opts{
-    // … as above …
-    SocialProviders: []auth.SocialProvider{gh},
-    SocialStore:     func(a app.App) auth.SocialStore { return repos.Social(a) },
-    AppURL:          config.MustEnv("APP_URL", "http://localhost:8080"),
-}}
+// app.Lazy builds the provider where the environment can be read; Require
+// reports a missing variable with every other configuration problem.
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    gh, err := github.New(
+        c.Env().Require("GITHUB_CLIENT_ID"),
+        c.Env().Require("GITHUB_CLIENT_SECRET"),
+    )
+    if err != nil {
+        return app.ProviderFunc(func(*app.ProviderContext) error { return err })
+    }
+    return &auth.Provider{Opts: &auth.Opts{
+        // … as above …
+        SocialProviders: []auth.SocialProvider{gh},
+        SocialStore:     func(a app.App) auth.SocialStore { return repos.Social(a) },
+    }}
+}),
 ```
 
 `SocialStore` is a function rather than a value for the same reason
@@ -172,7 +201,7 @@ gh, err := github.New(
 exists, so a store that needs your database connection cannot be built where
 the options are written. It is called once, during `Provide`.
 
-`AppURL` is required, because a provider compares the redirect URI against
+`auth.Config.AppURL` — `APP_URL` — is required, because a provider compares the redirect URI against
 what you registered with it, exactly. Deriving it from the request's `Host`
 would mean a proxy that rewrites `Host` silently breaks every sign-in.
 

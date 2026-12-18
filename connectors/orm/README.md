@@ -24,8 +24,12 @@ db := a.Services().MustGet[*orm.DB]()          // or ormconnector.Get(a)
 users, err := db.Model[User]().Where(orm.Eq("active", true)).All(ctx)
 ```
 
-It reads the same `sql` configuration tree `gormconnector` reads, so swapping
-connectors needs no configuration changes.
+It reads the same `db.Config` — `DB_CONNECTION`, `DB_DRIVER`, `DB_URL`,
+`DB_HOST` and the rest, resolved once in the configure phase — that
+`gormconnector` and `bunconnector` read, so swapping connectors needs no
+configuration changes. The pool settings (`DB_MAX_OPEN_CONNS`,
+`DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`) are
+applied to the connection it opens.
 
 ### Running alongside GPA
 
@@ -41,8 +45,10 @@ written against `gpa.Repository[T]` keeps working while it migrates:
 | Field | Meaning |
 |---|---|
 | `UseGPA` | also register a `gpaorm` provider as the GPA default |
-| `Connection` | pick a named connection instead of the configured default |
-| `Config` | supply a `gpa.Config` directly, bypassing the config tree |
+| `Connection` | pick a named connection from `db.Config.Connections` instead of the default (`DB_CONNECTION`) |
+| `Configure` | `func(cfg *db.Config, c *app.ConfigContext)`: change the resolved database configuration in code, after `DB_*` is read |
+| `Driver` | the registered `database/sql` driver name to open, such as an observed wrapper; the dialect still comes from the configured driver |
+| `Options` | passed to `orm.Open` |
 
 ## Driver and DSN parity with migrations
 

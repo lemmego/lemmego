@@ -492,7 +492,6 @@ its hook sees every query and carries the model a read was scanned into.
 ```
 
 ```bash
-lemmego run publish --tags=search-config
 lemmego run search:import --batch 500
 lemmego run search:import --index posts --after key0004210   # resume
 lemmego run search:flush posts
@@ -500,10 +499,25 @@ lemmego run search:flush posts
 
 The engine is taken by **injection**, not by name alone, and that is forced
 rather than stylistic: the Postgres engine needs a `*sql.DB` that no
-configuration string can express. So `Engine`, `EngineFor` and `Config` are
-three ways in, in that order of priority, and the Postgres handle comes from
-the container because the engine searches the application's own tables and
-must use the application's own pool.
+configuration string can express. So `Engine`, `EngineFor` and the resolved
+`search.Config` are three ways in, in that order of priority, and the Postgres
+handle comes from the container because the engine searches the application's
+own tables and must use the application's own pool.
+
+The provider reads `search.Config` once, in the configure phase, from
+`SEARCH_ENGINE` (default `postgres`), `SEARCH_PREFIX`,
+`SEARCH_MEILISEARCH_URL`, `SEARCH_MEILISEARCH_KEY`, `SEARCH_TYPESENSE_URL`,
+`SEARCH_TYPESENSE_SEARCH_KEY` and `SEARCH_TYPESENSE_WRITE_KEY`. An engine
+nobody registered, or a prefix no index name can carry, stops the boot with
+every other configuration problem. What the environment cannot say — the
+Typesense collection schemas — goes in `Provider.Configure`,
+`func(cfg *search.Config, c *app.ConfigContext)`, which runs after it.
+
+A provider of your own that holds `*searchprovider.Provider` and calls its
+`Provide` must forward `LoadConfig` to it or implement
+`Unwrap() app.Provider` returning it. Otherwise `*search.Config` is never
+resolved, and the boot fails with `app.ErrConfigNotResolved` naming both
+fixes.
 
 A configured backend that cannot be reached **fails the boot**. There is no
 lenient mode: a cache that keeps nothing is slow but still correct, whereas a

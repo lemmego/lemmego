@@ -26,6 +26,10 @@ if !ran {
 }
 ```
 
+From a context, `cache.NewLock(ctx, "import:nightly", 10*time.Minute)` returns
+the same lock from the cache of the application `ctx` belongs to. With no
+cache it returns a lock that refuses to acquire.
+
 `Get` acquires, runs the callback, and releases — including if the callback
 panics, so a crash frees the lock rather than holding it until the TTL.
 

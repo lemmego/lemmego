@@ -50,6 +50,15 @@ MIGRATIONS_DIR="./cmd/migrations" # Optional
 ```
 
 The supported `DB_DRIVER` values are `sqlite`, `mysql` and `postgres`
+(and the aliases `libsql`, `sqlite3`, `mariadb`, `pgsql`, `postgresql`).
+
+Inside a migration run, `Create`, `Alter` and `Drop` render for the database
+the migrator is migrating — `GetMigrator().Dialect()`, or `RunningDialect()` —
+and only outside a run for `DB_DRIVER`. A migration that needs the dialect for
+a decision of its own reads it the same way rather than from the environment:
+a test harness migrating a scratch database per test with
+`migration.Migrate(db, dialect)` may be in a process whose `DB_DRIVER` names
+another database.
 
 ```go
 // projectroot/main.go

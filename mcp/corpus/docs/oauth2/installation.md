@@ -46,15 +46,18 @@ That generates the RSA keypair tokens are signed with, writes it to
 prints the remaining steps:
 
 ```bash
-lemmego run publish --tags=oauth2-config,oauth2-migrations
+lemmego run publish --tags=oauth2-migrations
 go build ./...
 lemmego run migrate up
 ```
 
+There is no configuration file to publish: the provider reads `OAUTH_*` from
+your `.env`, and the issuer defaults to `APP_URL`. See
+[Configuration](/docs/oauth2/configuration).
+
 {{< callout type="info" >}}
-The tags are namespaced. `--tags` selects what gets published, so a
-bare `migrations` would match every package that ships one, and `config`
-already means something to the queue and cache modules. Passing no tags at all
+The tag is namespaced. `--tags` selects what gets published, so a bare
+`migrations` would match every package that ships one. Passing no tags at all
 publishes everything every registered provider offers.
 {{< /callout >}}
 
@@ -106,7 +109,7 @@ Signing key: YvIdO6RXh5p8Dg--q_Tz8iEbUwTnmcWsdE9DrZgdiSU
 ```
 
 The two `/.well-known/` documents always live at the site root, whatever
-`route_prefix` is set to, because RFC 8414 requires it.
+`OAUTH_ROUTE_PREFIX` is set to, because RFC 8414 requires it.
 
 ## Deploying
 

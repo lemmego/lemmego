@@ -42,9 +42,9 @@ discovery script, and the extension reads entries from
 client needs `@inertiajs/*` 3.6 or newer, whose `dev` option defaults to Vite's
 dev mode.
 
-It is off in production. `INERTIA_DEVTOOLS_ENABLED` or
-`inertia.Provider{DevTools: inertia.DevToolsOptions{...}}` forces it either
-way, and outside development the entries are served only to whoever
+It is off in production. `INERTIA_DEVTOOLS_ENABLED`, or `cfg.DevTools` in the provider's
+`Configure: func(cfg *inertia.Config, c *app.ConfigContext)` hook, forces it
+either way, and outside development the entries are served only to whoever
 `DevToolsOptions.Authorize` allows — nobody when it is nil, because an entry
 holds request headers and props. Passwords, tokens, cookies and authorization
 headers are redacted before an entry is stored; `RedactKeys`, `RedactHeaders`

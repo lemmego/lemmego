@@ -39,15 +39,13 @@ A libSQL server is addressed by URL, so your `.env` has no `DB_HOST` or
 ```bash
 DB_DRIVER=libsql
 DB_URL=http://127.0.0.1:8080
-
-# The migrator finds the server here. Keep it in step with DB_URL.
-DATABASE_URL=http://127.0.0.1:8080
 ```
 
-You need both. Your application reads `DB_URL`; `lemmego run migrate` reads
-`DATABASE_URL` (or `DATABASE_URL_UNPOOLED`, which it checks first). The two
-disagree because the migrator builds a DSN from host-and-port style settings
-for every other driver, and a URL is not expressible that way.
+Your application and `lemmego run migrate` both read `DB_URL`. If
+`DATABASE_URL_UNPOOLED` or `DATABASE_URL` is set, the migrator uses that
+instead, so keep it pointing at the same server or leave it unset. A libSQL
+connection with no `DB_URL` stops the boot: a libSQL server is addressed by
+URL, not by host and database name.
 
 ## Run a server
 

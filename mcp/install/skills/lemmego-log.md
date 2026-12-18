@@ -30,7 +30,11 @@ reverts.
 | `null` | discards everything, for a test asserting on something else |
 
 A small closed set on purpose: the value comes from an environment variable,
-and a typo should name the valid options rather than quietly pick a default.
+and a typo stops the boot naming the valid options rather than quietly picking
+a default. `&logger.Provider{}` reads `logger.Config` from `LOG_*` once; decide
+in code with `Configure: func(cfg *logger.Config, c *app.ConfigContext)`, and
+pass what the environment cannot say as `Console`, `Colour` and `Extra` — there
+is no `Options` field.
 
 **`stack` is the production choice.** A container platform collects stdio, so
 a deployment whose only log is a file on an ephemeral filesystem has a log

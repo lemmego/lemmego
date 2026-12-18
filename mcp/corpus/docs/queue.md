@@ -76,12 +76,14 @@ func init() {
 ### Reading configuration in a job
 
 A job runs on a context carrying the application whose worker runs it, so it
-reads that application's settings — and reaches its services — from `ctx`:
+reads that application's configuration — and reaches its services — from
+`ctx`:
 
 ```go
 func (j *SendWelcomeEmail) Handle(ctx context.Context) error {
-    cfg, _ := config.FromContext(ctx)
-    from := cfg.String("mail.from", "hello@example.com")
+    appURL := app.ConfigFrom(ctx).URL               // the framework's app.Config
+    settings := configs.From(ctx)                    // your own configs.Settings
+    from := app.GetFrom[*mail.Config](ctx).From      // a module's configuration
 
     a, _ := app.FromContext(ctx)
     mailer := app.Get[*mail.Mailer](a)
@@ -150,27 +152,25 @@ Failed jobs appear on the dashboard with full error stack traces. Click "Retry" 
 
 ## Worker Pools
 
-Configure pools per queue:
+Set how many workers each queue runs with `TASKER_WORKERS` — a count for the
+default queue, or `queue=count` pairs:
+
+```env
+TASKER_WORKERS=default=3,email=5,images=10
+```
+
+or in code, with a `Configure` hook:
 
 ```go
 &queue.Provider{
-    Config: &queue.Config{
-        Workers: map[string]int{
-            "default": 3,
-            "email":   5,
-            "images":  10,
-        },
+    Configure: func(cfg *queue.Config, c *app.ConfigContext) {
+        cfg.Workers = map[string]int{"default": 3, "email": 5, "images": 10}
     },
 }
 ```
 
-Enable auto-scaling to dynamically adjust workers based on queue backlog:
-
-```go
-Config: &queue.Config{
-    EnableAutoscale: true,
-}
-```
+Enable auto-scaling to adjust workers to the queue's backlog with
+`TASKER_AUTOSCALE=true`, or `cfg.EnableAutoscale = true` in the same hook.
 
 The kind you register is the job's Go type as `%T` prints it —
 `*jobs.SendWelcomeEmail` here. A worker reads the kind off each queued job and
@@ -362,40 +362,54 @@ All endpoints are mounted under `/tasker/`, and every one of them is behind
 
 ## Configuration
 
-### Via provider options
+The provider reads its configuration, `queue.Config`, from `TASKER_*` once,
+before anything starts. A value that cannot be read stops the boot with every
+other problem, rather than falling back to a default.
+
+### Via .env
+
+```env
+TASKER_DRIVER=sql            # or redis
+TASKER_ROUTE_PREFIX=/jobs
+TASKER_TABLE_PREFIX=myapp_
+TASKER_QUEUE=default
+TASKER_MAX_ATTEMPTS=3
+TASKER_WORKERS=3             # or default=3,mail=2
+TASKER_HEARTBEAT_SEC=5       # a whole number of seconds, or a duration: 5s
+TASKER_REQUEUE_INTERVAL_SEC=30
+TASKER_REQUEUE_SEC=60
+TASKER_PRUNE_INTERVAL_HOURS=24
+TASKER_PRUNE_HOURS=168
+TASKER_AUTOSCALE=false
+```
+
+Each interval takes a whole number in the unit its name says, or a duration
+such as `90s`. An empty value is the same as an unset one and takes the
+default. `TASKER_ADMINS` is not the queue's: the scaffold keeps it in your
+`configs.Settings` and reads it in `DashboardAuth`.
+
+### Via a Configure hook
+
+A `Configure` hook runs after the environment is read, so it has the last word
+over `.env`:
 
 ```go
 &queue.Provider{
-    Config: &queue.Config{
-        Driver:             "sql",         // or "redis"
-        DSN:                "postgres://...",
-        DriverName:         "postgres",
-        TablePrefix:        "tasker_",
-        RoutePrefix:        "/tasker",
-        DefaultQueue:       "default",
-        DefaultMaxAttempts: 3,
-        Workers:            map[string]int{"default": 3},
+    Configure: func(cfg *queue.Config, c *app.ConfigContext) {
+        cfg.RoutePrefix = "/admin/jobs"
+        cfg.DefaultMaxAttempts = 5
     },
 }
 ```
 
-### Via .env
-
-A scaffolded project gets `internal/configs/tasker.go`, which reads these.
-Before the queue had a config file, every `TASKER_*` variable was ignored and
-the queue ran on its built-in defaults.
-
-```env
-TASKER_ROUTE_PREFIX=/jobs
-TASKER_ADMINS=ada@example.com,grace@example.com
-TASKER_TABLE_PREFIX=myapp_
-TASKER_QUEUE=default
-TASKER_MAX_ATTEMPTS=3
-TASKER_HEARTBEAT_SEC=5
-TASKER_REQUEUE_SEC=60
-TASKER_PRUNE_HOURS=168
-TASKER_AUTOSCALE=false
-```
+`queue.Config` has `Driver`, `DSN`, `DriverName`, `TablePrefix`,
+`RoutePrefix`, `MaxOpenConns`, `MaxIdleConns`, `ConnMaxLifetime`, `Redis`,
+`DefaultQueue`, `DefaultMaxAttempts`, `Workers`, `EnableAutoscale` and the
+supervisor's timings as `time.Duration`s: `HeartbeatInterval`,
+`RequeueInterval`, `RequeueTimeout`, `PruneInterval` and `PruneAfter`. Read the
+resolved value with `app.Lookup[*queue.Config](a)`, or
+`app.GetFrom[*queue.Config](ctx)` in a job. In a test, change it with
+`apptest.Override(func(cfg *queue.Config) { ... })`.
 
 ## Which database the queue uses
 

@@ -59,7 +59,7 @@ published module that already does it.
 | `search-docs` | Search the documentation site, returning the matching sections |
 | `list-modules` | Every published module, what it is for, and how to add the ones this project lacks |
 | `app-info` | Go version, environment, live database dialect, the driver chosen for each subsystem, every lemmego module and its resolved version |
-| `config` | Resolved configuration, **secrets withheld**; one key or the whole tree |
+| `config` | Every resolved configuration — `app.Config`, your settings, each module's — after `.env`, hooks and overrides, **secrets withheld**; one value such as `session.Config.Cookie.Name`, or all of them |
 | `list-routes` | Every registered route with method, resolved path, handler and middleware counts, and the package-qualified function that serves it, so you can go from a URL straight to its code; filterable by method or path. Routes mounted with `Handle` or `HandleFunc` are not listed |
 | `absolute-url` | A path turned absolute against the configured `APP_URL` |
 | `database-connections` | Which database is actually connected, the DSN with credentials withheld, live pool statistics |
@@ -134,19 +134,20 @@ Then register it **last** in `bootstrap/providers.go`:
 import lemmegomcp "lemmego.org/mcp"
 
 func LoadProviders() []app.Provider {
-    providers := []app.Provider{
+    return []app.Provider{
         // ...everything else...
-    }
 
-    // A development tool: it serves this application's configuration and
-    // database to whatever starts it.
-    if config.MustEnv("APP_ENV", "development") != "production" {
-        providers = append(providers, &lemmegomcp.Provider{})
+        // A development tool: it serves this application's configuration and
+        // database to whatever starts it.
+        app.When(func(c *app.ConfigContext) bool { return !c.App().InProduction() },
+            &lemmegomcp.Provider{}),
     }
-
-    return providers
 }
 ```
+
+`app.When` decides in the configure phase, from the application's own
+`APP_ENV`, so the condition is never read from a process environment the
+application does not use.
 
 Last, because it reports on everything the providers above it register — the
 routes, the connection, the session store, the health checks — and listed

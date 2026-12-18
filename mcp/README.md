@@ -89,10 +89,14 @@ To lift it:
 
 or `lemmego run mcp:serve --allow-writes`, which prints a warning to stderr.
 
-**Secrets are withheld.** Configuration goes through `RedactMap`, which denies
-by key pattern — `password`, `secret`, `token`, `key`, `credential`, `salt`,
-`dsn` and more — and walks nested maps, because
-`sql.connections.pgsql.password` is where a password actually lives.
+**Secrets are withheld.** The `config` tool reports every configuration the
+application resolved — `app.Config`, your `configs.Settings`, and each
+module's, keyed by type (`session.Config.Cookie.Name`, `db/dbconfig.Config`)
+— and withholds a value three ways: by its field's name, which is denied by
+pattern — `password`, `secret`, `token`, `key`, `credential`, `salt`, `dsn`
+and more; by a `secret:"true"` tag, which is how you mark a field of your own
+`configs.Settings`; and by a map key such as a disk's `Settings["secret"]`,
+which no tag can mark.
 
 It also **rewrites a credential found inside a value**, which is the case a
 key-based rule alone gets wrong: `DATABASE_URL` is the standard name for a
@@ -117,6 +121,13 @@ func LoadProviders() []app.Provider {
         &mcp.Provider{},
     }
 }
+```
+
+To leave it out of production, wrap it in `app.When`, which decides in the
+configure phase from the application's own `APP_ENV`:
+
+```go
+app.When(func(c *app.ConfigContext) bool { return !c.App().InProduction() }, &mcp.Provider{}),
 ```
 
 Then point your editor at `lemmego run mcp:serve`.

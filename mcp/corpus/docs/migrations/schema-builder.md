@@ -93,9 +93,12 @@ drop := migration.Drop("users").Build()
 `DROP TABLE IF EXISTS users`. It is not an error value, and
 `return migration.Drop("users")` does not compile.
 
-`CreateFor`, `AlterFor` and `DropFor` take a dialect instead of reading
-`DB_DRIVER`, which is how you render DDL for a database you are not connected
-to — and how these examples are tested.
+`Create`, `Alter` and `Drop` render for the database being migrated: inside a
+migration run, the migrator's dialect, and outside one, `DB_DRIVER`.
+`CreateFor`, `AlterFor` and `DropFor` take a dialect instead, which is how you
+render DDL for a database you are not connected to — and how these examples
+are tested. A migration that needs the dialect itself reads
+`migration.GetMigrator().Dialect()`.
 
 ## Columns
 

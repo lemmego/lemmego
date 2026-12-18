@@ -39,15 +39,42 @@ func LoadProviders() []app.Provider {
                 UserLoader: func(c app.Context, id string) (any, error) {
                     return repos.User(c.App()).FindByID(c.RequestContext(), id)
                 },
-                DisableSession: false,
-                JwtSecret:      config.MustEnv("JWT_SECRET", ""),
-                HomeRoute:      "/dashboard",
-                LoginRoute:     "/login",
             },
         },
     }
 }
 ```
+
+The rest of `auth.Config` comes from your `.env`, read once before anything
+starts:
+
+| Env variable | Default | Field |
+|---|---|---|
+| `JWT_SECRET` | `APP_KEY` | `JwtSecret` — signs and verifies the JWT |
+| `JWT_EXPIRATION` | `24h` | `JwtExpiration` — how long a minted JWT lives |
+| `AUTH_LOGIN_ROUTE` | empty | `LoginRoute` — where `Protected` sends a signed-out browser |
+| `AUTH_HOME_ROUTE` | `/home` | `HomeRoute` — where `Guest` sends a signed-in visitor |
+| `AUTH_DISABLE_SESSION` | `false` | `DisableSession` — authenticate by JWT alone |
+| `APP_URL` | — | `AppURL` — the base of a social provider's redirect URI |
+
+`lemmego new` always writes an `APP_KEY`, so the JWT has a secret even when you
+set no `JWT_SECRET`. To decide a value in code, use a `Configure` hook; it runs
+after the environment is read:
+
+```go
+&auth.Provider{
+    Configure: func(cfg *auth.Config, c *app.ConfigContext) {
+        cfg.LoginRoute = "/login"
+        cfg.HomeRoute = "/dashboard"
+    },
+    Opts: &auth.Opts{UserLoader: loadUser},
+}
+```
+
+`Opts` keeps only what code can say: `UserLoader`, `JwtClaims`,
+`SocialProviders`, `SocialStore` and `LinkPolicy`. The JWT cookie takes its
+path, domain, `Secure`, `HttpOnly` and `SameSite` from the session's
+configuration, so the two cookies agree.
 
 `UserLoader` takes an `app.Context` rather than a plain `context.Context`
 because `LoadProviders` runs before the service container is populated — there
@@ -204,11 +231,8 @@ A 401 is the right answer for an API client, but a person who follows a link
 to `/dashboard` while signed out should land on your login form, not an error
 page. Set `LoginRoute` and `Protected` does that for you:
 
-```go
-&auth.Opts{
-    UserLoader: loadUser,
-    LoginRoute: "/login",
-}
+```env
+AUTH_LOGIN_ROUTE=/login
 ```
 
 ```go
@@ -242,7 +266,7 @@ anything else, you get the fallback, so the login form cannot be turned into
 an open redirect.
 
 Leave `LoginRoute` empty and `Protected` answers 401 to every request. With
-`DisableSession: true` there is nowhere to remember the page: visitors are
+`DisableSession` set there is nowhere to remember the page: visitors are
 still redirected, and `Intended` returns the fallback.
 
 ## Logout
@@ -251,11 +275,12 @@ still redirected, and `Intended` returns the fallback.
 auth.Logout(c)
 ```
 
-This is worth reading closely if you have configured `DisableSession: true`.
+This is worth reading closely if you have set `DisableSession`
+(`AUTH_DISABLE_SESSION=true`).
 With no session there is nothing server-side to destroy, so logging out clears
 the cookie and nothing more: **a copy of the token taken beforehand remains
 valid until it expires.** There is no revocation. If that matters — and for a
-browser client it usually does — keep the session on. `JwtSecret` still works
+browser client it usually does — keep the session on. The JWT still works
 alongside it, so `/api/*` keeps accepting bearer tokens.
 
 ## What is in a JWT
@@ -274,13 +299,16 @@ escalation the moment it was the identity.
 
 ## Choosing your credentials
 
-```go
-&auth.Opts{DisableSession: false, JwtSecret: ""}      // session only
-&auth.Opts{DisableSession: false, JwtSecret: secret}  // both — the usual choice
-&auth.Opts{DisableSession: true,  JwtSecret: secret}  // token only, no revocation
+```env
+# Sessions and bearer tokens both — the default, and the usual choice
+AUTH_DISABLE_SESSION=false
+
+# A bearer token only, with no revocation
+AUTH_DISABLE_SESSION=true
 ```
 
-An application serving pages wants a session. An application serving only an
+Either way the JWT is signed with `JWT_SECRET`, or `APP_KEY` when that is not
+set. An application serving pages wants a session. An application serving only an
 API has no cookie jar to renew and can reasonably go token-only, as long as
 you have read the `Logout` note above.
 

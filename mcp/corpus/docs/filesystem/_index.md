@@ -156,43 +156,54 @@ show the number.
 
 ## Configuration
 
-Configuration is set in `internal/configs/filesystems.go`, which `All` puts
-under `"filesystems"`:
+The fs provider reads its configuration, `fs.Config`, once before anything
+starts. It holds the disks by name and which one is the default:
+
+| Env variable | Default | What it sets |
+|---|---|---|
+| `FILESYSTEM_DISK` | `local` | the disk `Disk()` opens |
+| `STORAGE_PATH` | `./storage` | where the two local disks live: `local` at `<path>/app/private` and `public` at `<path>/app/public` |
+
+Make `STORAGE_PATH` absolute in a deployment, so a binary started from another
+directory writes uploads to the same place.
+
+A cloud disk is added in the provider's `Configure` hook, where its driver
+package is imported anyway. `s3.DiskFromEnv` reads an S3-compatible disk from
+the variables with the prefix you name — with `"AWS"`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` (default `us-east-1`),
+`AWS_BUCKET` and `AWS_ENDPOINT`:
 
 ```go
-func Filesystems() config.M {
-    return config.M{
-        "default": config.MustEnv("FILESYSTEM_DISK", "local"),
-        "disks": config.M{
-            "local": config.M{
-                "driver": "local",
-                "root":   "storage/app",
-            },
-            "s3": config.M{
-                "driver": "s3",
-                "key":    config.MustEnv("AWS_ACCESS_KEY_ID", ""),
-                "secret": config.MustEnv("AWS_SECRET_ACCESS_KEY", ""),
-                "region": config.MustEnv("AWS_DEFAULT_REGION", "us-east-1"),
-                "bucket": config.MustEnv("AWS_BUCKET", ""),
-            },
-            "r2": config.M{
-                "driver": "s3",
-                "key":    config.MustEnv("R2_ACCESS_KEY_ID", ""),
-                "secret": config.MustEnv("R2_SECRET_ACCESS_KEY", ""),
-                "region": "auto",
-                "bucket": config.MustEnv("R2_BUCKET", ""),
-                "endpoint": config.MustEnv("R2_ENDPOINT", ""),
-            },
-        },
-    }
-}
+// bootstrap/providers.go
+import (
+    "lemmego.org/app"
+    "lemmego.org/fsys/s3"
+    "lemmego.org/providers/fs"
+)
+
+&fs.Provider{Configure: func(cfg *fs.Config, c *app.ConfigContext) {
+    cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
+    // Cloudflare R2: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_ENDPOINT
+    cfg.Disks["r2"] = s3.DiskFromEnv(c.Env(), "R2")
+}}
 ```
 
-## A cloud disk needs one blank import
+An endpoint switches the disk to path-style addressing, which MinIO and R2
+need. `gcs.DiskFromEnv(c.Env(), "GCS")` reads `GCS_PROJECT_ID`, `GCS_BUCKET`
+and `GCS_KEY_FILE` the same way. A disk is an `fsys.Disk{Driver, Settings}`,
+so you can also write one out by hand.
 
-Configuring the disk is not quite enough. A driver registers itself from an
-`init` in its own package, the way a `database/sql` driver does, so the one
-that serves your disk has to be imported somewhere:
+`FILESYSTEM_DISK` naming no configured disk, and a disk whose driver is not
+registered, stop the boot with every other configuration problem rather than
+failing at the first upload. Read the resolved value with
+`app.Lookup[*fs.Config](a)`.
+
+## A cloud disk needs its driver imported
+
+A driver registers itself from an `init` in its own package, the way a
+`database/sql` driver does, so the one that serves your disk has to be
+imported somewhere. Calling `s3.DiskFromEnv` imports it. If you describe the
+disk by hand as an `fsys.Disk{Driver: "s3", ...}`, add a blank import:
 
 ```go
 // bootstrap/providers.go
@@ -201,21 +212,16 @@ import (
 )
 ```
 
-`lemmego new --disk s3` writes that line for you. Adding an S3 disk by hand to
-a project that was generated with local storage does not, and the failure waits
-until the disk is first opened rather than appearing at compile time:
+`lemmego new --disk s3` writes the import and the `Configure` hook for you.
+Without the import, the boot stops with:
 
 ```text
-fsys: no driver "s3" is registered (have: [local memory]). A driver registers
-itself when its package is imported, so this usually means a missing blank
-import such as _ "lemmego.org/fsys/s3"
+disk "s3" uses driver "s3", which is not registered (have: local, memory); a
+driver registers itself when its package is imported, as _ "lemmego.org/fsys/s3"
 ```
 
-The arrangement exists because the alternative was worse. Serving S3 and GCS
-from the root package meant every application — and `fs` with it — linked
-both cloud SDKs whether or not it had ever seen a bucket. Measured on a trivial
-program, that was the difference between **58 packages and 691**. Local and
-memory are in the root and cost nothing, so they need no import.
+Local and memory are in the root package and need no import; S3 and GCS live
+in subpackages so an application links only the cloud SDK it uses.
 
 ## Providers
 

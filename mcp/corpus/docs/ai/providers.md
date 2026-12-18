@@ -34,18 +34,19 @@ import (
     "lemmego.org/ai/anthropic"
     "lemmego.org/ai/google"
     "lemmego.org/ai/openai"
-    "lemmego.org/config"
 )
 
-openAI, err := openai.New(openai.Config{APIKey: config.MustEnv("OPENAI_API_KEY", "")})
+// env is the application's *config.Env: c.Env() in an app.Lazy builder, as
+// on the overview page, where a missing key is reported at boot.
+openAI, err := openai.New(openai.Config{APIKey: env.Require("OPENAI_API_KEY")})
 if err != nil {
     return err
 }
-claude, err := anthropic.New(anthropic.Config{APIKey: config.MustEnv("ANTHROPIC_API_KEY", "")})
+claude, err := anthropic.New(anthropic.Config{APIKey: env.Require("ANTHROPIC_API_KEY")})
 if err != nil {
     return err
 }
-gemini, err := google.New(google.Config{APIKey: config.MustEnv("GOOGLE_AI_API_KEY", "")})
+gemini, err := google.New(google.Config{APIKey: env.Require("GOOGLE_AI_API_KEY")})
 if err != nil {
     return err
 }
@@ -80,7 +81,7 @@ through it. Leave either empty to use DeepSeek's own default.
 import "lemmego.org/ai/deepseek"
 
 ds, err := deepseek.New(deepseek.Config{
-    APIKey:          config.MustEnv("DEEPSEEK_API_KEY", ""),
+    APIKey:          env.Require("DEEPSEEK_API_KEY"),
     Thinking:        deepseek.ThinkingDisabled,
     ReasoningEffort: deepseek.ReasoningEffortHigh,
 })
@@ -164,18 +165,20 @@ missing:
 
 ```go
 func AI() app.Provider {
-    key := config.MustEnv("OPENAI_API_KEY", "")
-    if key == "" {
-        return nil
-    }
-    openAI, err := openai.New(openai.Config{APIKey: key})
-    if err != nil {
-        return app.ProviderFunc(func(*app.ProviderContext) error { return err })
-    }
-    return &aiprovider.Provider{
-        Default:   "openai",
-        Providers: map[string]ai.Provider{"openai": openAI},
-    }
+    return app.Lazy(func(c *app.ConfigContext) app.Provider {
+        key := c.Env().String("OPENAI_API_KEY", "")
+        if key == "" {
+            return nil // app.Lazy drops a nil provider
+        }
+        openAI, err := openai.New(openai.Config{APIKey: key})
+        if err != nil {
+            return app.ProviderFunc(func(*app.ProviderContext) error { return err })
+        }
+        return &aiprovider.Provider{
+            Default:   "openai",
+            Providers: map[string]ai.Provider{"openai": openAI},
+        }
+    })
 }
 ```
 

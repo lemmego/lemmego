@@ -27,15 +27,25 @@ go get lemmego.org/inertia
 
 ```go
 // bootstrap/providers.go
-&inertia.Provider{
-    Options: []inertia.Option{
-        inertia.WithSSR(),
-    },
-},
+&inertia.Provider{},
+```
+
+The provider reads `inertia.Config` once, in the configure phase:
+`INERTIA_SSR` (`SSR`, default on), `INERTIA_SSR_URL` (`SSRURL`) and
+`INERTIA_DEVTOOLS_ENABLED` (`DevTools`, on unless `APP_ENV` is `production`
+or `test`). `StrictSSR`, `RootTemplate` and `AllowHotFile` are decided in code,
+with a `Configure` hook that runs after the environment and after `Options`:
+
+```go
+&inertia.Provider{Configure: func(cfg *inertia.Config, c *app.ConfigContext) {
+    cfg.RootTemplate = "web/root.html"
+}}
 ```
 
 `RootTemplate` defaults to `resources/views/root.html`, which is where
-`lemmego new` puts it.
+`lemmego new` puts it, resolved against the application's root.
+`Options []inertia.Option` stays for what only code can say: versioning, the
+flash provider, Vite.
 
 ## Responding
 
@@ -114,15 +124,19 @@ server writes; in production they come from the build manifest.
 **A hot file in production is an error, not a fallback.** You get
 `ErrHotFileInProduction` at boot, because the alternative is every asset URL
 on your live site pointing at `localhost:5173` — a site that looks deployed
-and serves nothing.
+and serves nothing. `inertia.Config.AllowHotFile` skips the check; apptest
+sets it for every test App, so a test with `APP_ENV=production` boots while
+your dev server is running.
 
 Preloading is configurable: `WithoutPreloading`, `WithWaterfallPreload(n)`,
 `WithAggressivePreload`, and `WithIntegrity` for subresource integrity hashes.
 
 ## Server-side rendering
 
-`WithSSR()` renders the page in Node before sending it, so a crawler, a link
-preview and a reader with JavaScript disabled all get real markup.
+Server-side rendering is **on by default**: the page is rendered in Node
+before it is sent, so a crawler, a link preview and a reader with JavaScript
+disabled all get real markup. The options still exist for code that wants to
+say it:
 
 ```go
 inertia.WithSSR()                           // resolve the renderer automatically
@@ -130,8 +144,10 @@ inertia.WithSSRAt("http://127.0.0.1:13714") // or point at it
 inertia.WithoutSSR()                        // off, said out loud
 ```
 
-**`INERTIA_SSR` overrides all of them**, so you can turn rendering off for an
-afternoon without editing `LoadProviders` and remembering to put it back:
+**`INERTIA_SSR` overrides all of them**, because the resolved
+`inertia.Config.SSR` is applied after `Options`, so you can turn rendering off
+for an afternoon without editing `LoadProviders` and remembering to put it
+back:
 
 ```bash
 INERTIA_SSR=false   # off, whatever the code says
@@ -139,8 +155,8 @@ INERTIA_SSR=true    # on — for checking a page really does render server-side
 INERTIA_SSR=        # unset: the application decides
 ```
 
-An unset or empty value means "as configured", and a value that is not a
-boolean means the same plus a warning — it will not take your process down.
+An unset or empty value means "as configured". A value that is not a boolean
+stops the boot, listed with every other configuration problem.
 
 In development the renderer *is* the Vite dev server — `@inertiajs/vite`
 serves `/__inertia_ssr` — so you do not start a separate process. In
@@ -168,7 +184,8 @@ inertia.SSRFailures()   // cumulative fallbacks in this process
 
 Outside production a failed render answers **500 with the reason** instead,
 which is `StrictSSR` and is on by default. Turn it off with
-`WithStrictSSR(false)` if you need the degraded page locally.
+`cfg.StrictSSR = false` in a `Configure` hook if you need the degraded page
+locally. A test boot is lenient unless it asks for `apptest.WithStrictSSR()`.
 
 Two things follow for your page components:
 

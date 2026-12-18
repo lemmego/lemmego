@@ -38,7 +38,7 @@ user row instead of the principal.
 
 ## The migration is yours
 
-    lemmego publish --tags=migrations
+    lemmego publish --tags=oauth2-migrations
 
 That writes a real migration into the configured migration path, as ordinary
 `migration.Create` calls. The file is then **yours** to edit: add a column,

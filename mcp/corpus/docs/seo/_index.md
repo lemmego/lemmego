@@ -55,24 +55,40 @@ and nothing else.
 ## Register the provider
 
 ```go
-&seo.Provider{
-    Defaults: seo.Defaults{
-        BaseURL:  config.MustEnv("APP_URL", "http://localhost:1490"),
-        SiteName: "Example",
-        NoIndex:  config.MustEnv("APP_ENV", "development") != "production",
-    },
-    Sitemap: &seo.Sitemap{
-        CacheTTL: time.Hour,
-        Robots: seo.Robots{
-            SitemapURL: baseURL + "/sitemap.xml",
-            Disallow:   []string{"/settings", "/api/"},
+// app.Lazy builds the provider once the application's configuration is
+// read, so the sitemap's URL can come from APP_URL.
+app.Lazy(func(c *app.ConfigContext) app.Provider {
+    return &seo.Provider{
+        Defaults: seo.Defaults{SiteName: "Example"},
+        Sitemap: &seo.Sitemap{
+            CacheTTL: time.Hour,
+            Robots: seo.Robots{
+                SitemapURL: c.App().URL + "/sitemap.xml",
+                Disallow:   []string{"/settings", "/api/"},
+            },
         },
-    },
-    Sources: func(a app.App) []seo.Source {
-        return []seo.Source{profiles.NewSource(a), launches.NewSource(a)}
+        Sources: func(a app.App) []seo.Source {
+            return []seo.Source{profiles.NewSource(a), launches.NewSource(a)}
+        },
+    }
+}),
+```
+
+The defaults start from the application's own configuration: `BaseURL` is
+`APP_URL`, `SiteName` is `APP_NAME`, and `NoIndex` is on unless `APP_ENV` is
+`production`. A non-empty field of `Provider.Defaults` replaces one of those,
+and a `Configure` hook has the last word:
+
+```go
+&seo.Provider{
+    Configure: func(d *seo.Defaults, c *app.ConfigContext) {
+        d.TwitterSite = "@example"
     },
 }
 ```
+
+The result is published as `*seo.Defaults`; read it with
+`app.Lookup[*seo.Defaults](a)`.
 
 One line in the Inertia root template, **above** `{{ .inertiaHead }}`:
 

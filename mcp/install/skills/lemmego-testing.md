@@ -54,18 +54,38 @@ upgrade fails and an SSE handler blocks forever without them.
 
 ## Each test's configuration is its own
 
-Build it the way `cmd/app` does: `apptest.WithConfig(configs.All())`. There is
-no package-level configuration to set in one test and forget to reset — the
-App takes a copy, and everything it rewrites (the cache prefix, a scratch
-database's name) it rewrites in that copy. A test that needs a different
-setting changes the map before passing it:
+Register the settings the way `cmd/app` does:
+`apptest.WithSettings(configs.New)`. Every module reads its own variables, so
+there is no configuration map to pass. A test that needs a different setting
+says so for its own App only:
 
 ```go
-cfg := configs.All()
-cfg["app"].(config.M)["test_mode"] = true
-a := apptest.New(t, apptest.WithConfig(cfg))
+a := apptest.New(t,
+    apptest.WithSettings(configs.New),
+    apptest.WithEnv(map[string]string{"APP_ENV": "production"}),        // as if exported
+    apptest.Override(func(s *configs.Settings) { s.TestMode = true }), // after every hook
+)
 ```
 
-To exercise a model hook or a job directly, hand it a context carrying a
-configuration: `a.Ctx()` already does, or build one with
-`config.NewContext(ctx, config.New(config.M{...}))`.
+Never `t.Setenv` or `os.Setenv` a setting: `WithEnv` overlays the environment
+for one App without touching the process. An `Override` nothing resolves, and
+any configuration problem, fails the test at boot.
+
+To exercise a model hook or a job directly, hand it `a.Ctx()`; it carries the
+App, so `configs.From(ctx)` and `app.ConfigFrom(ctx)` work.
+
+## Parallel tests
+
+Route tests can call `t.Parallel()`: each App has its own configuration,
+scratch database, cache namespace, mailer and queue, finds project files
+through `app.Config.Root` (`a.App().Config().Path("public/...")`), and
+migrates for its own dialect rather than `DB_DRIVER`. Pass `c.RequestContext()`
+or `a.Ctx()` to the facades — `cache.Tags(ctx, …)`, `cache.NewLock(ctx, …)`,
+`mail.Send`, `queue.Dispatch` — never `context.Background()`.
+
+A test stays sequential when it changes something process-wide: `t.Setenv`,
+`WithChdir`/`t.Chdir` or a relative path read from the working directory,
+`cache.SetGlobal`/`ratelimit.TrustProxies`/`slog.SetDefault`, the migration
+registry, a faked clock, or rows shared on one server (`WithScratchLibSQL`).
+`WithProjectRoot(dir)` points an App at a fixture project without changing
+directory.

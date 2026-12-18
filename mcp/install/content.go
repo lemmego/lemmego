@@ -153,7 +153,10 @@ how to do something; use ` + "`module-api`" + ` for exact signatures.
 - **Configuration is typed and read once, before any provider starts.** A
   variable that is present and empty counts as unset, and every value that
   cannot be read is collected: boot fails with the whole list. Run
-  ` + "`go run ./cmd/app config:check`" + ` to see it without starting anything.
+  ` + "`go run ./cmd/app config:check`" + ` to see it without starting anything. A
+  provider that wraps a module's provider implements ` + "`Unwrap() app.Provider`" + `,
+  or the module's configuration is never resolved and boot fails with
+  ` + "`app.ErrConfigNotResolved`" + `.
 - **Write migrations with raw ` + "`tx.Exec`" + ` when the schema matters.** The schema
   builder has sharp edges on Postgres: multi-column index names carry no table
   prefix and collide, ` + "`Enum`" + ` emits no constraint at all, and ` + "`ForeignID`" + ` adds its

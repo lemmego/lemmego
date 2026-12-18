@@ -143,7 +143,7 @@ fallback.
   validation errors and flash messages — an application without one cannot
   render its own error pages.
 - **`--cache none` is not the null store.** It leaves the cache out of the
-  project entirely: no dependency, no provider, no config file. The cache
+  project entirely: no dependency, no provider, no `CACHE_*` lines. The cache
   module's `null` store is registered and configured and simply misses every
   read.
 - **Redis is derived, never declared.** The connection block is written
@@ -376,11 +376,12 @@ form` asks for the submit route and the fields.
 
 ### Where generated code goes
 
-Not from constants in the CLI. Your project's paths live in
-`internal/configs`, which is Go source (`configs.All` and the functions it
-composes) — only the project's own binary can evaluate it. So the CLI asks, by running
-`go run ./cmd/app config:paths` and reading one line of JSON, which is what
-makes an edited `app.go` actually move where a generated model lands.
+Not from constants in the CLI. Your project's paths are `app.Config.Paths`,
+read from `MODEL_PATH`, `HANDLER_PATH` and the rest, and changed in code with
+`app.WithAppConfig` — Go source only the project's own binary can evaluate.
+So the CLI asks, by running `go run ./cmd/app config:paths` and reading one
+line of JSON, which is what makes a `MODEL_PATH` in `.env` or a hook in `main`
+actually move where a generated model lands.
 
 That costs a compile, so the answer is cached for the rest of the run and
 bounded at 90 seconds. Outside a project, or when the project does not build,

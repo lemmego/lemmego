@@ -135,7 +135,7 @@ After scaffolding, your project will have this structure:
 ├── cmd/app/main.go     # Application entry point
 ├── internal/           
 │   ├── commands/       # CLI command implementations
-│   ├── configs/        # Configuration (auto-loaded)
+│   ├── configs/        # Your own settings (configs.go)
 │   ├── handlers/       # HTTP request handlers
 │   ├── inputs/         # Input validation structs
 │   ├── middleware/      # App-specific middleware

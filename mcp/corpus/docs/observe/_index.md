@@ -47,6 +47,10 @@ Don't skip the rebuild. The migration was written by a binary that does not
 contain it yet, so `migrate up` won't see it until you build again.
 {{< /callout >}}
 
+The published migration renders its table for the database the migrator is
+migrating, so the same file works on SQLite, MySQL and Postgres, and for a
+test's scratch database whatever `DB_DRIVER` says.
+
 Upgrading from an earlier version? Publish again — you'll get an `ALTER` for
 each column added since, and a republish only writes files that are missing.
 
@@ -64,10 +68,10 @@ import (
 
 func LoadProviders() []app.Provider {
     return []app.Provider{
-        &logger.Provider{Options: log.Options{
+        &logger.Provider{
             // Your log lines land under the request that produced them.
             Extra: []slog.Handler{observeslog.Handler()},
-        }},
+        },
         &ormconnector.Provider{},
         &observeprovider.Provider{
             DashboardAuth: func(c app.Context) bool {
@@ -212,9 +216,41 @@ OBSERVE_RECORD_DASHBOARD=true   # to see the dashboard's own requests after all
 ```
 
 An ignored request is recorded nowhere, and neither are its queries or log
-lines. Set the same things in code with the provider's `IgnorePaths`,
-`RecordBodies`, `RecordDashboard` and `MaxBodyBytes`; a field you set wins
-over the environment.
+lines.
+
+## Configuration
+
+The provider reads its configuration, `observeprovider.Config`, from
+`OBSERVE_*` once, before anything starts. A value that cannot be read stops
+the boot with every other configuration problem.
+
+| Env variable | Field | Default |
+|---|---|---|
+| `OBSERVE_ENABLED` | `Enabled` | `false` |
+| `OBSERVE_ROUTE_PREFIX` | `RoutePrefix` | `/observe` |
+| `OBSERVE_PROFILE` | `Profile` | `development` (or `production`) |
+| `OBSERVE_SAMPLE` | `Sample` | the profile's rate: `1` in development, `0.1` in production |
+| `OBSERVE_RETENTION` | `Retention` | `168` hours — hours, or a duration |
+| `OBSERVE_EXPORT_URL`, `OBSERVE_EXPORT_TOKEN` | `Export.URL`, `Export.Token` | empty |
+| `OBSERVE_RELEASE` | `Release` | empty |
+| `OBSERVE_IGNORE_PATHS` | `IgnorePaths` | empty |
+| `OBSERVE_RECORD_BODIES` | `RecordBodies` | `all` in development, `failed` in production |
+| `OBSERVE_RECORD_DASHBOARD` | `RecordDashboard` | `false` |
+| `OBSERVE_MAX_BODY_BYTES` | `MaxBodyBytes` | `65536` |
+
+To decide something in code, give the provider a `Configure` hook. It runs
+after the environment is read, so it has the last word:
+
+```go
+&observeprovider.Provider{
+    Configure: func(cfg *observeprovider.Config, c *app.ConfigContext) {
+        cfg.IgnorePaths = append(cfg.IgnorePaths, "/readyz")
+    },
+}
+```
+
+What the environment cannot say stays on the provider: `Store`,
+`DashboardAuth`, `Sampler`, `Sinks` and `Options`.
 
 ## Wire the rest of the watchers
 
@@ -226,23 +262,41 @@ watcher you don't wire records nothing and says nothing about it.
 | Watcher | Wire it |
 |---|---|
 | `exception` | `observehttp.Recover()` **in place of** your recoverer |
-| `slog` | `observeslog.Handler()` in `log.Options.Extra` |
-| `cache` | `observecache.Watch(cache, observe.Default())` |
-| `job` | `observejob.Watch(observe.Default())` |
-| `mail` | `Transport: observemail.Watch(transport, observe.Default())` |
+| `slog` | `observeslog.Handler()` in the logger provider's `Extra` |
+| `cache` | `observecache.Watch(cache, rec)` |
+| `job` | `observejob.Watch(rec)` |
+| `mail` | `Transport: observemail.Watch(transport, rec)` |
 | `notification` | `EventSink: observenotify.Sink()` on notify's provider |
 | `httpclient` | `&http.Client{Transport: observe.WrapTransport(nil)}` |
-| `authz` | `observeauthz.Watch(registry, observe.Default())` |
-| `view` | `observeview.Watch(observe.Default())` |
-| `event` | `observeevents.Watch(a, observe.Default(), "launch.published")` |
-| `schedule` | `observeschedule.Watch(sched, observe.Default())` |
+| `authz` | `observeauthz.Watch(registry, rec)` |
+| `view` | `observeview.Watch(rec)` |
+| `event` | `observeevents.Watch(a, rec, "launch.published")` |
+| `schedule` | `observeschedule.Watch(sched, rec)` |
 | `dump` | `observe.Dump(ctx, "label", value)` where you want it |
 
+`rec` is your application's recorder. Read it in a provider of your own,
+registered after the observe provider and the things it watches:
+
+```go
+func (p *watchers) Provide(a *app.ProviderContext) error {
+    rec, _ := app.Lookup[*observe.Recorder](a)
+    observecache.Watch(cache.FromApp(a), rec)
+    return nil
+}
+```
+
+From code holding only a context — a request's, a job's — use
+`observe.RecorderFor(ctx)`, which returns the recorder of the application
+`ctx` belongs to.
+
 {{< callout type="warning" >}}
-Attach watchers from a provider of your own, registered after the things they
-watch. `observe.Default()` is nil until the provider has run, and
-`LoadProviders` builds its whole slice first — so a watcher constructed inside
-that slice gets nil and silently records nothing.
+Attach watchers from a provider, not inside `LoadProviders`. The recorder does
+not exist until the observe provider has run, and `LoadProviders` builds its
+whole slice first — so a watcher constructed inside that slice gets nil and
+silently records nothing. A nil recorder records nothing rather than
+panicking. `observe.Default()` is the process-wide recorder; in a test
+binary, where several applications share the process, it belongs to
+whichever booted first, so prefer the application's own.
 {{< /callout >}}
 
 `observehttp.Recover()` **replaces** your recovering middleware rather than

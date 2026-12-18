@@ -123,12 +123,19 @@ are coming: an AI assistant connecting to an MCP server is the usual one.
 RFC 7591 lets such a client register itself. Turn it on with
 `Registration.Enabled`:
 
+```env
+OAUTH_REGISTRATION_ENABLED=true
+OAUTH_REGISTRATION_LIMIT=20      # per client IP …
+OAUTH_REGISTRATION_WINDOW=1h     # … in this window
+```
+
+or in the provider's `Configure` hook:
+
 ```go
-cfg := oauth2.DefaultConfig()
-cfg.Registration = oauth2.RegistrationConfig{
-    Enabled: true,
-    Limit:   20,        // per client IP …
-    Window:  time.Hour, // … in this window
+&oauth2.Provider{
+    Configure: func(cfg *oauth2.Config, c *app.ConfigContext) {
+        cfg.Registration.Enabled = true
+    },
 }
 ```
 

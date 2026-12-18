@@ -8,22 +8,40 @@ sidebar:
   open: true
 ---
 
-`lemmego run publish --tags=oauth2-config` writes `internal/configs/oauth.go`. Every
-value reads through `config.MustEnv`, so a deployment overrides it with an
-environment variable rather than by editing Go.
+The provider reads its configuration, `oauth2.Config`, from `OAUTH_*` once,
+before anything starts, so a deployment changes a setting with an environment
+variable rather than by editing Go. A value that cannot be read stops the
+boot with every other configuration problem.
+
+What only code can say — the consent screen's scopes, say — goes in a
+`Configure` hook. It runs after the environment is read and changes only the
+fields it sets, so the secure defaults stay on unless you turn them off:
+
+```go
+&oauth2.Provider{
+    Configure: func(cfg *oauth2.Config, c *app.ConfigContext) {
+        cfg.Scopes = map[string]string{"orders:read": "See your orders"}
+    },
+}
+```
+
+The result is published as `*oauth2.Config`; read it with
+`app.Lookup[*oauth2.Config](a)`. The tables below name each setting's field
+and environment variable.
 
 ## Endpoints and identity
 
-| Key | Variable | Default | |
+| Field | Variable | Default | |
 |---|---|---|---|
-| `route_prefix` | `OAUTH_ROUTE_PREFIX` | `/oauth` | Where the endpoints mount. The discovery document and the JWKS always stay at the root. |
-| `issuer` | `OAUTH_ISSUER` | `APP_URL` | The `iss` claim of every token. |
-| `login_route` | `OAUTH_LOGIN_ROUTE` | `/login` | Where a signed-out visitor to the consent screen is sent. |
+| `RoutePrefix` | `OAUTH_ROUTE_PREFIX` | `/oauth` | Where the endpoints mount. The discovery document and the JWKS always stay at the root. |
+| `Issuer` | `OAUTH_ISSUER` | `APP_URL` | The `iss` claim of every token. |
+| `Audience` | `OAUTH_AUDIENCE` | empty | The `aud` claim of every token. |
+| `LoginRoute` | `OAUTH_LOGIN_ROUTE` | `/login` | Where a signed-out visitor to the consent screen is sent. |
 
 ### One issuer per host
 
 An application serving several hosts as separate authorization servers sets
-`Provider.Issuer` rather than `issuer`. It names the issuer for each request,
+`Provider.Issuer` rather than `Config.Issuer`. It names the issuer for each request,
 or refuses the host:
 
 ```go
@@ -45,37 +63,37 @@ screen included — answers 404.
 
 ## Keys
 
-| Key | Variable | Default |
+| Field | Variable | Default |
 |---|---|---|
-| `keys.path` | `OAUTH_KEYS_PATH` | `./storage/oauth` |
-| `keys.length` | `OAUTH_KEY_LENGTH` | `2048` |
+| `KeysPath` | `OAUTH_KEYS_PATH` | `./storage/oauth` |
+| `KeyLength` | `OAUTH_KEY_LENGTH` | `2048` |
 
 2048 is also the floor: a smaller key is refused both when generating and when
 loading one generated elsewhere.
 
 ## Lifetimes
 
-| Key | Variable | Default |
+| Field | Variable | Default |
 |---|---|---|
-| `ttl.access_token` | `OAUTH_ACCESS_TOKEN_TTL` | `1h` |
-| `ttl.refresh_token` | `OAUTH_REFRESH_TOKEN_TTL` | `336h` (14 days) |
-| `ttl.auth_code` | `OAUTH_AUTH_CODE_TTL` | `60s` |
-| `ttl.device_code` | `OAUTH_DEVICE_CODE_TTL` | `600s` |
-| `ttl.personal_token` | `OAUTH_PERSONAL_TOKEN_TTL` | `8760h` (a year) |
+| `AccessTokenTTL` | `OAUTH_ACCESS_TOKEN_TTL` | `1h` |
+| `RefreshTokenTTL` | `OAUTH_REFRESH_TOKEN_TTL` | `336h` (14 days) |
+| `AuthCodeTTL` | `OAUTH_AUTH_CODE_TTL` | `60s` |
+| `DeviceCodeTTL` | `OAUTH_DEVICE_CODE_TTL` | `600s` |
+| `PersonalTokenTTL` | `OAUTH_PERSONAL_TOKEN_TTL` | `8760h` (a year) |
 
 These are durations and need a unit. A bare number is rejected with a message
 saying so rather than being guessed at as seconds.
 
 ## Security settings
 
-### `require_pkce` — default `true`
+### `RequirePKCE` (`OAUTH_REQUIRE_PKCE`) — default `true`
 
 PKCE is required of every client, not only public ones. RFC 9700 recommends
 it universally. A public client always requires it regardless of this setting,
 because its client id is not a secret and PKCE is the only thing binding an
 authorization code to the application that requested it.
 
-### `refresh_rotation` — default `true`
+### `RefreshRotation` (`OAUTH_REFRESH_ROTATION`) — default `true`
 
 Each refresh spends the presented token and issues a new one. Presenting a
 spent token revokes **everything** issued from the same authorization,
@@ -89,7 +107,7 @@ Turning rotation off leaves the refresh token valid indefinitely and is
 meaningfully weaker. It exists for clients that genuinely cannot store a new
 token.
 
-### `reuse_grace_period` — default `0s`
+### `ReuseGracePeriod` (`OAUTH_REUSE_GRACE_PERIOD`) — default `0s`
 
 How long after its rotation a spent refresh token, presented again, is
 answered rather than taken for theft — for a client that refreshes from two
@@ -111,7 +129,7 @@ revoked rather than spent is refused as revoked, whatever the period.
 Any non-zero value measurably weakens reuse detection, because a stolen token
 is usable for that long without triggering it. Keep it to seconds.
 
-### `revocation` — default `always`
+### `Revocation` (`OAUTH_REVOCATION`) — default `always`
 
 How much work each authenticated request does to find out whether a token has
 been revoked.
@@ -130,26 +148,26 @@ another only if you have decided that trade knowingly.
 like `always`, reading the row on every request.
 {{< /callout >}}
 
-### `management_routes` — default `true`
+### `ManagementRoutes` (`OAUTH_MANAGEMENT_ROUTES`) — default `true`
 
 Mounts the page at `{route_prefix}/clients` where a signed-in user registers
 and revokes their own clients. It lists only their own, so it needs no
 administrator role. Turn it off if the application registers clients another
 way or shows them in its own interface.
 
-### `loopback_localhost` — default `false`
+### `LoopbackLocalhost` (`OAUTH_LOOPBACK_LOCALHOST`) — default `false`
 
 Accepts `http://localhost` redirect URIs as loopback ones, on any port. Off,
 only `127.0.0.1` and `[::1]` are — see
 [Redirect URIs](/docs/oauth2/clients#redirect-uris) for why, and when to turn
 it on.
 
-### `device_flow` — default `true`
+### `OAUTH_DEVICE_FLOW` — default `true`
 
-`false` unmounts `{route_prefix}/device/code` and `{route_prefix}/device` and
+`false` (`DisableDeviceFlow: true` in Go) unmounts `{route_prefix}/device/code` and `{route_prefix}/device` and
 drops the device grant from the discovery document.
 
-### `skip_consent_for_first_party` — default `true`
+### `SkipConsentForFirstParty` (`OAUTH_SKIP_FIRST_PARTY_CONSENT`) — default `true`
 
 A client marked `--first-party` is one your own application owns, so there is
 nobody to ask.
@@ -161,15 +179,21 @@ registered is refused with `invalid_scope` rather than quietly dropped —
 silently dropping it would leave a client believing it has access it was never
 granted.
 
+Register them in the provider's `Configure` hook:
+
 ```go
-"scopes": config.M{
-    "orders:read":  "See your orders",
-    "orders:write": "Place orders on your behalf",
-    "profile":      "Read your profile",
-},
+&oauth2.Provider{
+    Configure: func(cfg *oauth2.Config, c *app.ConfigContext) {
+        cfg.Scopes = map[string]string{
+            "orders:read":  "See your orders",
+            "orders:write": "Place orders on your behalf",
+            "profile":      "Read your profile",
+        }
+    },
+}
 ```
 
-or from code, which suits scopes that come from somewhere other than
+or on the server, which suits scopes that come from somewhere other than
 configuration:
 
 ```go
@@ -183,8 +207,8 @@ sentence addressed to them.
 
 ### Default scopes
 
-```go
-"default_scopes": "orders:read profile", // or cfg.DefaultScopes in Go
+```env
+OAUTH_DEFAULT_SCOPES="orders:read profile"   # or cfg.DefaultScopes in Go
 ```
 
 What an authorization request asks for when it names no scope. Without it,
@@ -199,9 +223,9 @@ for everything makes the consent screen a lie.
 
 ## CORS
 
-| Key | Variable | Default |
+| Field | Variable | Default |
 |---|---|---|
-| `cors_origins` | `OAUTH_CORS_ORIGINS` | empty |
+| `CORSOrigins` | `OAUTH_CORS_ORIGINS` | empty |
 
 A comma-separated list of origins allowed to call `/oauth/token` and
 `/oauth/device/code` from a browser. Empty means none.
@@ -213,27 +237,27 @@ confidential clients and a browser is not one.
 
 ## Dynamic client registration
 
-Off by default. Set in Go, on `Config.Registration`, or under a
-`registration` key in the published configuration:
+Off by default. Set it with the environment, or on `Config.Registration` in a
+`Configure` hook:
 
-| Key | Default | |
-|---|---|---|
-| `registration.enabled` | `false` | Mounts `{route_prefix}/register` and advertises it. |
-| `registration.limit` | `20` | Registrations per client IP in each window. |
-| `registration.window` | `1h` | |
-| `registration.max_redirect_uris` | `5` | |
-| `registration.unused_client_ttl` | `24h` | How long a registered client that was never used survives a purge. |
-| `registration.allow_confidential` | `false` | Lets a registrant ask for a client secret. |
+| Field | Variable | Default | |
+|---|---|---|---|
+| `Registration.Enabled` | `OAUTH_REGISTRATION_ENABLED` | `false` | Mounts `{route_prefix}/register` and advertises it. |
+| `Registration.Limit` | `OAUTH_REGISTRATION_LIMIT` | `20` | Registrations per client IP in each window. |
+| `Registration.Window` | `OAUTH_REGISTRATION_WINDOW` | `1h` | |
+| `Registration.MaxRedirectURIs` | `OAUTH_REGISTRATION_MAX_REDIRECT_URIS` | `5` | |
+| `Registration.UnusedClientTTL` | `OAUTH_REGISTRATION_UNUSED_CLIENT_TTL` | `24h` | How long a registered client that was never used survives a purge. |
+| `Registration.AllowConfidential` | `OAUTH_REGISTRATION_ALLOW_CONFIDENTIAL` | `false` | Lets a registrant ask for a client secret. |
 
 [Clients](/docs/oauth2/clients#dynamic-registration) explains what the
 endpoint accepts and why.
 
 ## Housekeeping
 
-| Key | Variable | Default |
+| Field | Variable | Default |
 |---|---|---|
-| `prune_after_hours` | `OAUTH_PRUNE_AFTER_HOURS` | `168` (a week) |
-| `table_prefix` | `OAUTH_TABLE_PREFIX` | `oauth_` |
+| `PruneAfterHours` | `OAUTH_PRUNE_AFTER_HOURS` | `168` (a week) |
+| `TablePrefix` | `OAUTH_TABLE_PREFIX` | `oauth_` |
 
 ```bash
 lemmego run oauth:purge --dry-run   # look first

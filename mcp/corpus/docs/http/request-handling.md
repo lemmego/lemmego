@@ -241,10 +241,19 @@ The refusal is a 400 naming the field.
 takes larger bodies, such as a batch of recorded events, raises its own:
 
 ```go
-func (*ReplayBatchInput) MaxBodyBytes() int64 { return 20 << 20 }
+func (*ReplayBatchInput) MaxBodyBytes(ctx context.Context) int64 { return 20 << 20 }
 ```
 
-Every other input keeps the 1 MiB limit. Uploads are not affected: they
+`ctx` is the request's context, so the limit can be one of your settings
+rather than a constant:
+
+```go
+func (*ReplayBatchInput) MaxBodyBytes(ctx context.Context) int64 {
+    return configs.From(ctx).ReplayMaxBatchBytes
+}
+```
+
+Zero or less keeps the default. Every other input keeps the 1 MiB limit. Uploads are not affected: they
 travel as multipart, which streams to disk.
 
 ## Content-Type Detection

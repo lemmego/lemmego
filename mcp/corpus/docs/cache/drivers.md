@@ -78,7 +78,7 @@ one Redis database between its cache, its sessions and its queue, and emptying
 the database would log every user out and drop queued work. Set
 `allow_flush_db` only when the database holds nothing else.
 
-This is why `prefix` matters more here than anywhere else — it is what bounds a
+This is why `CACHE_PREFIX` matters more here than anywhere else — it is what bounds a
 flush.
 
 Counters use `INCRBY`, which preserves an existing key's expiry. A key it
@@ -87,7 +87,7 @@ creates has no expiry, matching Redis itself.
 ## null
 
 Keeps nothing. Reads always miss, so the cache-miss path runs on every request
-— useful in tests, and what `lenient` falls back to when the configured backend
+— useful in tests, and what `CACHE_LENIENT` falls back to when the configured backend
 cannot be reached.
 
 Its locks always "succeed" and therefore exclude nothing. That matches

@@ -39,7 +39,14 @@ scattered across handlers.
 
 Transports: `mail/smtp`, and HTTP APIs in `mail/resend`, `mail/postmark`,
 `mail/mailgun` and `mail/brevo` for hosts that block outbound SMTP or when you
-want the provider's own message id for delivery webhooks. Brevo reads tags from
+want the provider's own message id for delivery webhooks. Each registers
+itself when imported (`_ "lemmego.org/mail/transports"` imports all five;
+`mail.RegisterTransport` adds your own), and `MAIL_MAILER` selects one —
+`log` by default, `smtp` when `MAIL_HOST` is set. `&mail.Provider{}` reads
+`mail.Config` from `MAIL_*` once at boot; the sender is `MAIL_FROM_ADDRESS` /
+`MAIL_FROM_NAME`, or `cfg.From` in a `Configure` hook — there is no
+`Provider.From`. `mail.Send(ctx, …)`, `mail.Queue(ctx, …)` and
+`mail.From(ctx)` use the mailer of the application `ctx` belongs to. Brevo reads tags from
 the `X-Mailin-Tag` header, as its SMTP relay does, so a mailable that tags
 itself works over either.
 

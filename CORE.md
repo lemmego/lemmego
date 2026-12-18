@@ -89,38 +89,55 @@ thirty, and once your routes are registered there is no group left at all.
 
 ## Binding the HTTP server
 
-Set `app.host` and `app.port` in configuration to choose the listener address.
-An empty host listens on all interfaces; `net.JoinHostPort` formatting keeps
-IPv6 addresses valid.
+Set `APP_HOST` and `APP_PORT` to choose the listener address. An empty host
+listens on all interfaces, port `0` picks a free one, and `net.JoinHostPort`
+formatting keeps IPv6 addresses valid.
 
-```go
-// internal/configs/app.go
-func App() config.M {
-    return config.M{
-        "host": "127.0.0.1",
-        "port": 1490,
-    }
-}
+```ini
+# .env
+APP_HOST=127.0.0.1
+APP_PORT=1490
 ```
 
 ## Configuration belongs to the application
 
-There is no package-level configuration. `app.WithConfig(configs.All())` hands
-the application its map, and it keeps its own copy, so two applications in one
+Configuration is read from the environment once, when the application starts,
+before any provider runs — the *configure phase*. Every module reads its own
+variables into a typed configuration, your application's own settings are a
+typed `configs.Settings`, and every variable that is missing or cannot be read
+is reported together before anything is opened:
+
+```go
+webApp := app.Configure(app.WithSettings(configs.New))
+```
+
+`go run ./cmd/app config:check` runs the configure phase alone and exits 1
+when there are problems. An empty value is the same as an unset one.
+
+Each application keeps its own configuration, so two applications in one
 process — two tests — never see each other's settings. Read it from where you
 are:
 
-| Where | How |
-| --- | --- |
-| a provider | `a.Config()` on the `ProviderContext` |
-| a handler | `c.Config()` |
-| a model hook, a job, a command | `config.FromContext(ctx)` |
+| Where | The framework's | Your settings | A module's |
+| --- | --- | --- | --- |
+| a handler | `c.Config().URL` | `configs.From(c.RequestContext())` | `app.Lookup[*session.Config](c.App())` |
+| a provider | `a.Config()` | `app.Lookup[*configs.Settings](a)` | `app.Lookup[*db.Config](a)` |
+| a job, hook or command | `app.ConfigFrom(ctx)` | `configs.From(ctx)` | `app.GetFrom[*cache.Config](ctx)` |
 
 The application puts itself on every context it hands out — each request's,
 each job's, each command's (`cmd.Context()`), each dispatched event's, and
-`apptest.App.Ctx()` — so `app.FromContext(ctx)` finds the application and
-`config.FromContext(ctx)` its configuration. Outside an application,
-`config.FromContext` returns an empty configuration and `false`, never nil.
+`apptest.App.Ctx()` — so `app.FromContext(ctx)` finds the application.
+`app.GetFrom`, `app.ConfigFrom` and `configs.From` panic on a context with no
+application; `app.LookupFrom` reports absence instead.
+
+A module's configuration is changed in code with its provider's `Configure`
+hook. Precedence, lowest first: defaults, the environment, the `Configure`
+hook, `app.WithOverride`, then validation. A provider built from an
+environment variable is wrapped in `app.Lazy`, and one kept only in some
+environments in `app.When`. A provider that wraps a module's provider
+implements `Unwrap() app.Provider` so the module's configuration is resolved;
+a module's `Provide` reads its configuration with `app.RequireConfig`, which
+fails with `app.ErrConfigNotResolved` when nothing resolved it.
 
 ## The service container
 
@@ -219,7 +236,7 @@ that case.
 | Package | What it holds |
 |---|---|
 | `app` | the application, the router, `Context`, the container, health checks, events |
-| `config` | environment-based configuration; `MustEnv` and the `config.M` map |
+| `config` | reading the environment: `config.Env`, which collects every problem rather than panicking, and `Problems` |
 | `req` | binding and validating input — JSON, URL-encoded, multipart |
 | `res` | rendering templates |
 | `db` | connection management, plus the `Unique` and `Exists` validation rules |
@@ -233,11 +250,13 @@ that case.
 
 ### Two notes on `config`
 
-`config.MustEnv` treats a variable that is **present and empty** as a
-decision, and **panics** on a value it cannot parse. So a stray `FOO=` line in
-a production `.env` chooses the empty value rather than your default, and a
-typo in a number takes the process down before anything can log why. Read the
-variable directly where "absent" and "empty" should mean the same thing.
+**An empty value is unset.** A stray `FOO=` line in a production `.env` gives
+`FOO`'s default, so a non-empty default can only be turned off in code. Any
+other value is literal: `null` is the string `null`.
+
+**A value that cannot be parsed stops the boot**, with every other problem in
+the same report. Nothing falls back to a default with a warning; run
+`config:check` before you deploy.
 
 ### One note on events
 

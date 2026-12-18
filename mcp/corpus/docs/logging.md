@@ -103,11 +103,12 @@ Requires `lemmego/log` v0.3.0 and `lemmego/api` v0.13.0.
 
 ## Configuration
 
-Every variable has a working default, so the whole block can be left out. An
-empty value is treated as absent rather than as a choice — a stray
-`LOG_CHANNEL=` line does not quietly demote production to the console — and a
-value that cannot be read falls back to the default and says so once, through
-the logger it just configured.
+The provider reads its configuration, `logger.Config`, from `LOG_*` once,
+before anything starts. Every variable has a working default, so the whole
+block can be left out. An empty value is treated as absent rather than as a
+choice — a stray `LOG_CHANNEL=` line does not quietly demote production to the
+console — and a value that cannot be read stops the boot, listed with every
+other configuration problem.
 
 ```shell
 LOG_CHANNEL=console
@@ -118,19 +119,26 @@ LOG_MAX_SIZE=33554432            # rotate past 32 MiB
 LOG_MAX_FILES=7                  # keep this many rotated files
 LOG_SOURCE=true                  # add file:line to each record
 LOG_SPLIT_STREAMS=true           # warn+ to stderr, the rest to stdout
+LOG_QUIET=true                   # raise the console to warn (a command's default)
 ```
 
 `LOG_LEVEL` falls back to `APP_DEBUG`: with `APP_DEBUG=true` and no
 `LOG_LEVEL`, the level is debug.
 
-To fix something in code and leave the rest configurable, set the field and
-nothing else:
+To fix something in code and leave the rest configurable, use a `Configure`
+hook. It runs after the environment is read, so it has the last word:
 
 ```go
-&logger.Provider{Options: log.Options{Channel: log.ChannelStack}}
+&logger.Provider{Configure: func(cfg *logger.Config, c *app.ConfigContext) {
+    cfg.Channel = log.ChannelStack
+}}
 ```
 
-A zero field falls back to the environment, then to the default.
+`logger.Config` has `Channel`, `Level`, `Path`, `MaxSize`, `MaxFiles`, `Daily`,
+`Source`, `Quiet` and `SplitStreams`. What the environment cannot say goes on
+the provider itself: `Console` (the console's `io.Writer`, default
+`os.Stderr`), `Colour` (`*bool`; nil detects a terminal) and `Extra` (handlers
+that receive every record beside the channel's own).
 
 ## Rotation
 
@@ -164,7 +172,12 @@ any one test.
 A test that wants to assert on logging says so, and that wins:
 
 ```go
-&logger.Provider{Options: log.Options{Channel: log.ChannelConsole, Console: buffer}}
+&logger.Provider{
+    Console: buffer,
+    Configure: func(cfg *logger.Config, c *app.ConfigContext) {
+        cfg.Channel = log.ChannelConsole
+    },
+}
 ```
 
 ## Reaching the logger
@@ -214,10 +227,10 @@ and the log lines between them — reach for
 
 ```go
 // bootstrap/providers.go
-&logger.Provider{Options: log.Options{
+&logger.Provider{
     // Log lines land under the request that produced them.
     Extra: []slog.Handler{observeslog.Handler()},
-}},
+},
 &observeprovider.Provider{
     DashboardAuth: func(c app.Context) bool { return isStaff(c) },
 },

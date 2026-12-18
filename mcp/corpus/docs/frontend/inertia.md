@@ -40,16 +40,41 @@ import (
 
 func LoadProviders() []app.Provider {
     return []app.Provider{
-        &inertia.Provider{
-            Options: []inertia.Option{
-                inertia.WithSSR(),
-            },
-        },
+        &inertia.Provider{},
     }
 }
 ```
 
-The provider automatically configures default options: version from manifest file, and an in-memory flash provider.
+The provider automatically configures default options: version from manifest
+file, an in-memory flash provider, and server-side rendering, which is on
+unless you turn it off.
+
+### Configuration
+
+The provider reads its configuration, `inertia.Config`, from the environment
+once, before anything starts:
+
+| Env variable | Field | Default |
+|---|---|---|
+| `INERTIA_SSR` | `SSR` | `true` |
+| `INERTIA_SSR_URL` | `SSRURL` | empty — see [Which renderer answers](#which-renderer-answers) |
+| `INERTIA_DEVTOOLS_ENABLED` | `DevTools` | on unless `APP_ENV` is `production` or `test` |
+| — | `StrictSSR` | on outside production; see [When a render fails](#when-a-render-fails) |
+| — | `RootTemplate` | `resources/views/root.html` |
+| — | `AllowHotFile` | `false`; see [The hot file in production](#the-hot-file-in-production) |
+
+A `Configure` hook decides in code. It runs after the environment is read and
+after `Options`, so it has the last word over both:
+
+```go
+&inertia.Provider{
+    Configure: func(cfg *inertia.Config, c *app.ConfigContext) {
+        cfg.RootTemplate = "web/root.html"
+    },
+}
+```
+
+Read the resolved value with `app.Lookup[*inertia.Config](a)`.
 
 ### Options
 
@@ -308,15 +333,8 @@ rendering runs that page in Node first and sends the finished HTML, which is
 what a search engine reads and what a visitor sees before the bundle has
 loaded.
 
-Turn it on with one option:
-
-```go
-&inertia.Provider{
-    Options: []inertia.Option{
-        inertia.WithSSR(),
-    },
-}
-```
+It is on by default. Turn it off with `INERTIA_SSR=false`, or with
+`cfg.SSR = false` in the provider's `Configure` hook.
 
 ### Which renderer answers
 
@@ -328,8 +346,8 @@ using explains most of what you will see.
 | **The Vite dev server** | `/__inertia_ssr` on your Vite port | no | slow — it compiles on demand |
 | **The standalone renderer** | `node bootstrap/ssr/ssr.js` on `:13714` | `pnpm build:ssr` | fast |
 
-`WithSSR()` picks one for you: the Vite dev server when `./public/hot` exists,
-and the standalone renderer otherwise. That is the right default in
+With no `INERTIA_SSR_URL`, the provider picks one for you: the Vite dev server
+when `./public/hot` exists, and the standalone renderer otherwise. That is the right default in
 production, where there is no hot file.
 
 In development you want the standalone renderer, and `lemmego dev` sets that
@@ -345,14 +363,12 @@ From then on `dev` keeps it current: it runs `vite build --ssr --watch`
 beside the renderer, which rebuilds the bundle a few seconds after each
 component change, and runs the renderer under `node --watch`, which restarts it
 on the new bundle. The server-rendered HTML follows your code the way the
-browser does over HMR. (Before 0.3.29 it did not: the bundle stayed as it was
-built, and every page changed since rendered one version on the server and
-another in the browser, which React reports as a hydration error.)
+browser does over HMR.
 
 ### Choosing a renderer yourself
 
 Point renders anywhere with an environment variable, which beats both the
-hot file and whatever `LoadProviders` configured:
+hot file and whatever `Options` configured:
 
 ```shell
 INERTIA_SSR_URL=http://127.0.0.1:13714
@@ -366,8 +382,9 @@ afternoon:
 INERTIA_SSR=false
 ```
 
-In Go the same two ideas are `WithSSRURL(url)` and `WithSSR()` /
-`WithoutSSR()`; `WithSSRAt(url)` does both at once.
+In Go the same two ideas are `cfg.SSRURL` and `cfg.SSR` in a `Configure` hook,
+which wins over the options `WithSSRURL(url)`, `WithSSR()`, `WithoutSSR()`
+and `WithSSRAt(url)`.
 
 ### When a render fails
 
@@ -379,12 +396,27 @@ That strictness is why a browser global read during render — `window`,
 `document`, `localStorage` — shows up as an error rather than as a mysteriously
 empty page. Move that code into an effect.
 
+Set `cfg.StrictSSR` in a `Configure` hook to choose either behaviour in any
+environment. A test boot is lenient unless it asks for strictness with
+`apptest.WithStrictSSR()`; see [Testing](/docs/testing/).
+
 If you render through the Vite dev server, its first render after startup can
 take tens of seconds while it compiles your pages, and it answers "not ready"
 until then. Your application waits that out rather than reporting a failure,
 so the first page is slow and then fine. A render against the standalone
 renderer is bounded at three seconds, because it serves a bundle that was
 finished before it started.
+
+### The hot file in production
+
+`./public/hot` is written by the Vite dev server while it runs, and it points
+assets and server-side rendering at that server. A production application that
+finds one refuses to boot with `inertia.ErrHotFileInProduction`, rather than
+serving pages whose CSS and JavaScript point at a server that is not running.
+Delete the file — `lemmego build` does — and keep it in `.gitignore`.
+
+`apptest` sets `AllowHotFile` for every test App, so a test with
+`APP_ENV=production` boots while your dev server is running.
 
 ### Managing the standalone renderer yourself
 
@@ -497,15 +529,16 @@ under the visit that started them.
 ### Turning it on or off
 
 With nothing configured, recording is on in every environment except
-`production` and `test`, as read from `app.env`. Set
+`production` and `test`, as read from `APP_ENV`. Set
 `INERTIA_DEVTOOLS_ENABLED` to `true` or `false` to force it either way:
 
 ```shell
 INERTIA_DEVTOOLS_ENABLED=false
 ```
 
-You can also set it in code, which takes precedence over the variable.
-`DevToolsOptions` lets you skip paths you don't want recorded, too:
+You can also set it in code, with `cfg.DevTools` in a `Configure` hook, which
+takes precedence over the variable. `DevToolsOptions` lets you skip paths you
+don't want recorded, too:
 
 ```go
 import (
@@ -514,12 +547,13 @@ import (
 )
 
 func LoadProviders() []app.Provider {
-    on := true
     return []app.Provider{
         &inertia.Provider{
+            Configure: func(cfg *inertia.Config, c *app.ConfigContext) {
+                cfg.DevTools = true
+            },
             DevTools: inertia.DevToolsOptions{
-                Enabled: &on,
-                Except:  []string{"/health", "/webhooks/*"},
+                Except: []string{"/health", "/webhooks/*"},
             },
         },
     }
@@ -546,8 +580,8 @@ staging environment, decide who may read it:
 
 ```go
 &inertia.Provider{
+    Configure: func(cfg *inertia.Config, c *app.ConfigContext) { cfg.DevTools = true },
     DevTools: inertia.DevToolsOptions{
-        Enabled: &on,
         Authorize: func(c app.Context) bool {
             return isStaff(c) // your own check on the signed-in user
         },

@@ -27,17 +27,19 @@ import (
 	"lemmego.org/ai/openai"
 )
 
-openAI, err := openai.New(openai.Config{APIKey: config.MustEnv("OPENAI_API_KEY", "")})
+// env is the application's *config.Env — c.Env() in an app.Lazy builder —
+// so a missing key is reported at boot with every other configuration problem.
+openAI, err := openai.New(openai.Config{APIKey: env.Require("OPENAI_API_KEY")})
 if err != nil { return err }
-claude, err := anthropic.New(anthropic.Config{APIKey: config.MustEnv("ANTHROPIC_API_KEY", "")})
+claude, err := anthropic.New(anthropic.Config{APIKey: env.Require("ANTHROPIC_API_KEY")})
 if err != nil { return err }
 deepseekProvider, err := deepseek.New(deepseek.Config{
-	APIKey: config.MustEnv("DEEPSEEK_API_KEY", ""),
+	APIKey: env.Require("DEEPSEEK_API_KEY"),
 	Thinking: deepseek.ThinkingDisabled,
 	ReasoningEffort: deepseek.ReasoningEffortHigh,
 })
 if err != nil { return err }
-gemini, err := google.New(google.Config{APIKey: config.MustEnv("GOOGLE_AI_API_KEY", "")})
+gemini, err := google.New(google.Config{APIKey: env.Require("GOOGLE_AI_API_KEY")})
 if err != nil { return err }
 
 client, err := ai.NewClient("openai", map[string]ai.Provider{

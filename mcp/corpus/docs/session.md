@@ -33,25 +33,39 @@ connection. The other three can go anywhere.
 
 ## Configure it
 
-Settings live in `internal/configs/session.go`, which `All` puts under
-`"session"`:
+The provider reads its configuration, `session.Config`, from the environment
+once, before anything starts:
+
+| Env variable | Default | What it sets |
+|---|---|---|
+| `SESSION_DRIVER` | `file` | `memory`, `file`, `redis` or `database` |
+| `SESSION_LIFETIME` | `120` | how long a session lives: bare minutes (`120`) or a duration (`2h`) |
+| `SESSION_EXPIRE_ON_CLOSE` | `false` | a browser-session cookie, gone when the browser closes |
+| `SESSION_FILES` | `./storage/session` | the `file` driver's directory |
+| `SESSION_COOKIE` | `lemmego` | the cookie's name, followed by `_session` |
+| `SESSION_DOMAIN` | empty (host-only) | the cookie's domain |
+| `SESSION_PATH` | `/` | the cookie's path |
+| `SESSION_HTTP_ONLY` | `true` | hide the cookie from JavaScript |
+| `SESSION_SECURE_COOKIE` | `true` in production | send the cookie over HTTPS only |
+| `SESSION_SAME_SITE` | `lax` | `lax`, `strict` or `none` |
+
+A value that cannot be read — `SESSION_LIFETIME=2 hrs`, `SESSION_DRIVER=disk`
+— stops the boot with every other problem. An empty value is the same as an
+unset one.
+
+To decide something in code instead, give the provider a `Configure` hook. It
+runs after the environment is read, so it has the last word:
 
 ```go
-func Session() config.M {
-    return config.M{
-        "driver":    config.MustEnv("SESSION_DRIVER", "file"),
-        "lifetime":  config.MustEnv("SESSION_LIFETIME", 120), // minutes
-        "cookie":    config.MustEnv("SESSION_COOKIE", "lemmego_session"),
-        "domain":    config.MustEnv("SESSION_DOMAIN", ""),
-        "path":      "/",
-        "secure":    config.MustEnv("SESSION_SECURE", false),
-        "http_only": true,
-        "same_site": "lax",
-    }
-}
+&session.Provider{Configure: func(cfg *session.Config, c *app.ConfigContext) {
+    cfg.Cookie.SameSite = http.SameSiteStrictMode
+}}
 ```
 
-Set `SESSION_SECURE=true` in production so the cookie is only sent over HTTPS.
+The resolved `*session.Config` is what auth, CSRF protection and tenancy read
+the cookie's settings from. Read it yourself with
+`app.Lookup[*session.Config](a)`, or `app.GetFrom[*session.Config](ctx)` from
+a context.
 
 ## Read and write session data
 
@@ -99,48 +113,40 @@ tests.
 On a platform with no persistent volume and no Redis, `database` is the only
 durable option that costs nothing extra to run.
 
-Each driver below is the `"driver"` key of the map `Session()` returns —
-usually set through `SESSION_DRIVER` rather than in Go.
+Pick a driver with `SESSION_DRIVER`, or `cfg.Driver` in a `Configure` hook.
 
 ### memory
 
-```go
-"driver": "memory",
+```env
+SESSION_DRIVER=memory
 ```
 
 ### file
 
-```go
-"driver": "file",
+```env
+SESSION_DRIVER=file
 ```
 
-Sessions are written to `storage/session/`, with expired files cleaned up
-periodically. The directory must outlive the process — on a container
+Sessions are written to `SESSION_FILES` (`storage/session/` by default), with
+expired files cleaned up periodically. The directory must outlive the process — on a container
 platform that means a mounted volume.
 
 ### redis
 
-```go
-"driver": "redis",
+```env
+SESSION_DRIVER=redis
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
 ```
 
-and the shared Redis connection, under `"keyvalue"` in `All`:
-
-```go
-func KeyValue() config.M {
-    return config.M{
-        "connections": config.M{"redis": config.M{
-            "host": config.MustEnv("REDIS_HOST", "127.0.0.1"),
-            "port": 6379,
-        }},
-    }
-}
-```
+The session uses the application's shared Redis connection: `REDIS_URL`, or
+`REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` and `REDIS_DB`. The cache and the
+queue fall back to the same one.
 
 ### database
 
-```go
-"driver": "database",
+```env
+SESSION_DRIVER=database
 ```
 
 Sessions live in a `sessions` table in your own database. The driver takes its
@@ -245,7 +251,7 @@ browser before they sign in still holds a valid id afterwards, authenticated
 as them.
 
 {{< callout type="warning" >}}
-An application configured with `DisableSession: true` authenticates with JWT
+An application with `auth.Config.DisableSession` set (`AUTH_DISABLE_SESSION=true`) authenticates with JWT
 and has no session to fixate — but it also has nothing to revoke.
 `auth.Logout` clears the cookie, and a copy of the token taken beforehand
 stays valid until it expires. Server-side logout and the fixation defence are

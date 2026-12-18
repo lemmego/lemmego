@@ -21,9 +21,8 @@ JSON's limitation is type fidelity — a value decoded into `any` arrives as
 `float64` rather than `int`. Decoding into a concrete type, which the generic
 API does, avoids it entirely.
 
-```go
-// internal/configs/cache.go, in the map Cache() returns
-"codec": config.MustEnv("CACHE_CODEC", "gob"),
+```env
+CACHE_CODEC=gob
 ```
 
 ## The generic methods
@@ -35,7 +34,7 @@ token, found, err := c.PullAs[string](ctx, "one-time")
 posts, err := c.RememberAs(ctx, "recent", time.Hour, build)
 ```
 
-The `...As` suffix follows `session.GetAs` and `config.LookupAs`: a typed
+The `...As` suffix follows `session.GetAs`: a typed
 variant of a method that also exists untyped. The package-level functions take
 the plain names — `cache.Get[T]`, `cache.Remember[T]` — matching `Services().MustGet[T]`.
 

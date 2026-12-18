@@ -35,22 +35,47 @@ package; there is nothing to register.
 
 Register your application with the provider first. It gives you a client id
 and a client secret, and asks for your callback URL. Then describe it with a
-`client.Config`:
+`client.Config`. Keep the credentials in your application's settings, so they
+are read from `.env` with the rest of its configuration:
+
+```go
+// internal/configs/configs.go
+type Settings struct {
+    JiraClientID     string
+    JiraClientSecret string `secret:"true"`
+}
+
+func New(env *config.Env) Settings {
+    return Settings{
+        JiraClientID:     env.String("JIRA_CLIENT_ID", ""),
+        JiraClientSecret: env.String("JIRA_CLIENT_SECRET", ""),
+    }
+}
+```
+
+and build the `client.Config` from the application a context belongs to:
 
 ```go
 import (
-    "lemmego.org/config"
+    "context"
+
+    "lemmego.org/app"
     "lemmego.org/oauth2/client"
+
+    "example.com/my-project/internal/configs"
 )
 
-var Jira = &client.Config{
-    ClientID:     config.MustEnv("JIRA_CLIENT_ID", ""),
-    ClientSecret: config.MustEnv("JIRA_CLIENT_SECRET", ""),
-    AuthURL:      "https://auth.atlassian.com/authorize",
-    TokenURL:     "https://auth.atlassian.com/oauth/token",
-    RedirectURL:  config.MustEnv("APP_URL", "http://localhost:1490") + "/integrations/jira/callback",
-    Scopes:       []string{"read:jira-work", "write:jira-work", "offline_access"},
-    AuthParams:   map[string]string{"audience": "api.atlassian.com", "prompt": "consent"},
+func Jira(ctx context.Context) *client.Config {
+    settings := configs.From(ctx)
+    return &client.Config{
+        ClientID:     settings.JiraClientID,
+        ClientSecret: settings.JiraClientSecret,
+        AuthURL:      "https://auth.atlassian.com/authorize",
+        TokenURL:     "https://auth.atlassian.com/oauth/token",
+        RedirectURL:  app.ConfigFrom(ctx).URL + "/integrations/jira/callback",
+        Scopes:       []string{"read:jira-work", "write:jira-work", "offline_access"},
+        AuthParams:   map[string]string{"audience": "api.atlassian.com", "prompt": "consent"},
+    }
 }
 ```
 
@@ -77,19 +102,18 @@ type connectState struct {
     UserID      string `json:"u"`
 }
 
-func stateKey() []byte {
-    return []byte(strings.TrimSpace(config.MustEnv("APP_KEY", "")))
-}
+// stateKey signs the state with the application's APP_KEY.
+func stateKey(c app.Context) []byte { return []byte(c.Config().Key) }
 
 func ConnectJira(c app.Context) error {
-    state, err := client.NewState(stateKey(), connectState{
+    state, err := client.NewState(stateKey(c), connectState{
         WorkspaceID: currentWorkspaceID(c),
         UserID:      currentUserID(c),
     }, 10*time.Minute)
     if err != nil {
         return err
     }
-    return c.Redirect(Jira.AuthorizeURL(state))
+    return c.Redirect(Jira(c.RequestContext()).AuthorizeURL(state))
 }
 ```
 
@@ -110,14 +134,14 @@ in the query string. Check the state, then exchange the code:
 ```go
 func JiraCallback(c app.Context) error {
     var state connectState
-    if err := client.ReadState(stateKey(), c.Query("state"), &state); err != nil {
+    if err := client.ReadState(stateKey(c), c.Query("state"), &state); err != nil {
         return c.Forbidden(err)
     }
     if c.Query("error") != "" {
         return c.Redirect("/settings/integrations?jira=denied")
     }
 
-    token, err := Jira.Exchange(c.RequestContext(), c.Query("code"))
+    token, err := Jira(c.RequestContext()).Exchange(c.RequestContext(), c.Query("code"))
     if err != nil {
         return c.BadRequest(err)
     }
@@ -188,7 +212,7 @@ Whenever you need to call the provider, ask the config for a token:
 ```go
 func ListJiraProjects(ctx context.Context, workspaceID, cloudID string) (*http.Response, error) {
     store := &IntegrationStore{WorkspaceID: workspaceID, Provider: "jira"}
-    accessToken, err := Jira.AccessToken(ctx, store)
+    accessToken, err := Jira(ctx).AccessToken(ctx, store)
     if client.IsNoToken(err) || errors.Is(err, client.ErrNoRefreshToken) {
         return nil, errors.New("jira is not connected; ask the user to connect it again")
     }
@@ -235,7 +259,7 @@ lock](/docs/cache/locks) on a shared Redis is the usual way to build it:
 
 ```go
 func (s *IntegrationStore) Lock(ctx context.Context) (func(), error) {
-    lock := cache.NewLock("oauth-refresh:"+s.Provider+":"+s.WorkspaceID, 30*time.Second)
+    lock := cache.NewLock(ctx, "oauth-refresh:"+s.Provider+":"+s.WorkspaceID, 30*time.Second)
     acquired, err := lock.Block(ctx, 10*time.Second)
     if err != nil {
         return nil, err

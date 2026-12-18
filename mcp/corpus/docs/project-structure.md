@@ -47,11 +47,8 @@ my-project/
 │   ├── commands/                # CLI command implementations
 │   │   └── appkey.go            # Generate APP_KEY
 │   │
-│   ├── configs/                 # Configuration (auto-loaded via init())
-│   │   ├── app.go               # App name, port, env
-│   │   ├── database.go          # SQL & Redis connections
-│   │   ├── filesystems.go       # Storage disks
-│   │   └── session.go           # Session settings
+│   ├── configs/                 # Your application's own settings
+│   │   └── configs.go           # Settings, New(env) and From(ctx)
 │   │
 │   ├── handlers/                # HTTP controllers
 │   │   └── task_handler.go      # Example CRUD handler
@@ -115,7 +112,7 @@ my-project/
 ```go
 // cmd/app/main.go
 func main() {
-    webApp := app.Configure(app.WithConfig(configs.All()))
+    webApp := app.Configure(app.WithSettings(configs.New))
     webApp.WithRoutes(bootstrap.LoadRoutes()).
         WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).
         WithMiddlewares(bootstrap.LoadMiddlewares()).
@@ -126,20 +123,22 @@ func main() {
 }
 ```
 
-### Configuration as Functions
+### Configuration from the environment
 
-Each file in `internal/configs` is a function returning `config.M`, and
-`configs.All()` composes them. `main.go` hands the result to the application,
-and a test passes the same call to `apptest.WithConfig` — the configuration
-belongs to the application, so there is nothing global to load:
+Every framework module reads its own environment variables — `DB_*`,
+`SESSION_*`, `CACHE_*` — so there is no configuration file per module.
+`internal/configs/configs.go` holds only your application's own settings, as a
+typed `Settings` struct that `main.go` registers and a test registers the same
+way with `apptest.WithSettings`:
 
 ```go
 // Assuming go.mod declares: module example.com/my-project
 import "example.com/my-project/internal/configs"
 
-webApp := app.Configure(app.WithConfig(configs.All()))
+webApp := app.Configure(app.WithSettings(configs.New))
 ```
 
+`.env.example`, at the project root, lists every variable the project can set.
 See [Configuration](/docs/configuration/).
 
 ### Convention-Based Routing
@@ -161,7 +160,7 @@ func LoadRoutes() []app.RouteCallback {
 |-----------|---------|---------------|
 | `bootstrap/` | App initialization wiring | Yes |
 | `internal/commands/` | CLI command implementations | Via generators |
-| `internal/configs/` | Environment-based configuration | Run `lemmego new` |
+| `internal/configs/` | Your application's own settings | Run `lemmego new` |
 | `internal/handlers/` | HTTP request handlers | Via `lemmego g handlers` |
 | `internal/inputs/` | Input validation structs | Via `lemmego g input` |
 | `internal/models/` | Domain models with hooks | Via `lemmego g model` |
@@ -171,7 +170,8 @@ func LoadRoutes() []app.RouteCallback {
 
 ## Next steps
 
-- [Configuration](/docs/configuration) — what lives in `internal/configs/`.
+- [Configuration](/docs/configuration) — the environment, and what lives in
+  `internal/configs/`.
 - [CLI & generators](/docs/cli/) — the commands that write into these
   directories.
 - [Application bootstrap](/docs/core-concepts/application-bootstrap) — what

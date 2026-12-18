@@ -31,15 +31,40 @@ go get lemmego.org/i18n
 ```
 
 Register the provider in `bootstrap/providers.go`, **before** your Inertia
-provider:
+provider, and list your locales in `.env`:
+
+```go
+&i18nprovider.Provider{}
+```
+
+```env
+I18N_LOCALES=en,fr
+```
+
+The first locale is both the default and the fallback. The provider reads its
+configuration, `i18nprovider.Config`, once before anything starts:
+
+| Env variable | Field | Default |
+|---|---|---|
+| `I18N_LOCALES` | `Supported` | `en` |
+| `I18N_PATH` | `Path` | `resources/lang` |
+| `I18N_COOKIE` | `CookieName` | `locale`; `-` writes no cookie |
+| `I18N_QUERY_KEY` | `QueryKey` | empty — `?lang=` is off |
+| `I18N_COUNTRY_HEADER` | `CountryHeader` | `CF-IPCountry` |
+
+To decide in code instead, give the provider a `Configure` hook. It runs after
+the environment is read, so it has the last word:
 
 ```go
 &i18nprovider.Provider{
-    Supported: []string{"en", "fr"},
+    Configure: func(cfg *i18nprovider.Config, c *app.ConfigContext) {
+        cfg.Supported = []string{"en", "fr"}
+    },
 }
 ```
 
-The first locale is both the default and the fallback. Create the catalogue:
+What the environment cannot say stays on the provider: `FS`, `Root`,
+`Catalog`, `Mount`, `UserLocale` and `CountryLocales`. Create the catalogue:
 
 ```
 resources/lang/
@@ -168,7 +193,7 @@ Resolved for you, in this order, first match winning:
 |---|---|
 | `provider.Prefer(c, "fr")` from a handler | always |
 | the reader's stored preference | setting `UserLocale` |
-| `?lang=fr` | setting `QueryKey: "lang"` |
+| `?lang=fr` | setting `I18N_QUERY_KEY=lang` |
 | a `locale` cookie | always |
 | the visitor's country | setting `CountryLocales` |
 | `Accept-Language` | always |
@@ -186,8 +211,7 @@ when it runs, and asking later is what makes the answer right.
 
 ```go
 &i18nprovider.Provider{
-    Supported: []string{"en", "fr"},
-    QueryKey:  "lang",
+    // With I18N_LOCALES=en,fr and I18N_QUERY_KEY=lang in .env.
     UserLocale: func(c app.Context) (string, bool) {
         user, ok := auth.UserAs[*models.User](c)
         if !ok || user.Locale == "" {
@@ -214,18 +238,18 @@ Map country codes to locales:
 
 ```go
 &i18nprovider.Provider{
-    Supported:      []string{"en", "de", "pt-BR"},
+    // With I18N_LOCALES=en,de,pt-BR in .env.
     CountryLocales: map[string]string{"DE": "de", "AT": "de", "BR": "pt-BR"},
 }
 ```
 
 The code is read from the `CF-IPCountry` header, which Cloudflare sets. Behind
-a different proxy, name its header in `CountryHeader`. The value is matched
+a different proxy, name its header in `I18N_COUNTRY_HEADER`. The value is matched
 case-insensitively against the map's upper-case keys.
 
 The country only decides for somebody who has not chosen: `?lang=`, the
 cookie and a stored preference all win over it. A country you haven't mapped,
-or one mapped to a locale that isn't in `Supported`, falls through to
+or one mapped to a locale that isn't supported, falls through to
 `Accept-Language`. With no `CountryLocales`, the header is never read.
 
 {{< callout type="warning" >}}
@@ -262,7 +286,7 @@ func UpdateLocale(c app.Context) error {
 }
 ```
 
-`Remember` writes the `locale` cookie (or the one named in `CookieName`) for a
+`Remember` writes the `locale` cookie (or the one named in `I18N_COOKIE`) for a
 year, and switches this request too if nothing on it has been translated yet.
 Don't worry if something already has — a shared Inertia prop usually has —
 the cookie is still written, and the next request is in the new language.
@@ -271,7 +295,7 @@ It checks the locale against `Supported` first. One you don't support is
 refused with `*i18n.UnsupportedLocaleError`, which carries the supported
 list, and nothing is written. Otherwise the supported locale it matches is
 stored, in your spelling of it, so `pt-br` from a form is remembered as
-`pt-BR`. With `CookieName: "-"` no cookie is written. If no i18n provider is
+`pt-BR`. With `I18N_COOKIE=-` no cookie is written. If no i18n provider is
 registered, `Remember` returns an error.
 
 If you store the choice on the user's record as well, read it back through
@@ -393,8 +417,7 @@ A module ships its own messages under a namespace. Mount it once:
 
 ```go
 &i18nprovider.Provider{
-    Supported: []string{"en", "fr"},
-    Mount:     map[string]fs.FS{"authz": authz.Catalogue()},
+    Mount: map[string]fs.FS{"authz": authz.Catalogue()},
 }
 ```
 

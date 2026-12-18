@@ -55,26 +55,28 @@ import (
     "lemmego.org/ai/openai"
     aiprovider "lemmego.org/ai/provider"
     "lemmego.org/app"
-    "lemmego.org/config"
 )
 
 func AI() app.Provider {
-    openAI, err := openai.New(openai.Config{
-        APIKey: config.MustEnv("OPENAI_API_KEY", ""),
+    // app.Lazy builds the provider once the environment can be read.
+    return app.Lazy(func(c *app.ConfigContext) app.Provider {
+        openAI, err := openai.New(openai.Config{
+            APIKey: c.Env().Require("OPENAI_API_KEY"),
+        })
+        if err != nil {
+            return app.ProviderFunc(func(*app.ProviderContext) error { return err })
+        }
+        return &aiprovider.Provider{
+            Default:   "openai",
+            Providers: map[string]ai.Provider{"openai": openAI},
+        }
     })
-    if err != nil {
-        return app.ProviderFunc(func(*app.ProviderContext) error { return err })
-    }
-    return &aiprovider.Provider{
-        Default:   "openai",
-        Providers: map[string]ai.Provider{"openai": openAI},
-    }
 }
 ```
 
-Then add `AI()` to the list `LoadProviders` returns. An adapter refuses to
-start without an API key, so returning the error from a `ProviderFunc` stops
-your application at boot with that message rather than on the first request.
+Then add `AI()` to the list `LoadProviders` returns. `Require` reports an
+unset `OPENAI_API_KEY` with every other configuration problem, so your
+application stops at boot rather than on the first request.
 
 ## Your first request
 

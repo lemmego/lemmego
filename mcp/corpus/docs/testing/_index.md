@@ -15,8 +15,9 @@ reassembled approximation of it.
 
 ```go
 func TestAProfileIsPublic(t *testing.T) {
+    t.Parallel()
     a := apptest.New(t,
-        apptest.WithConfig(configs.All()),
+        apptest.WithSettings(configs.New),
         apptest.WithProviders(bootstrap.LoadProviders()...),
         apptest.WithRoutes(bootstrap.LoadRoutes()...),
         apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
@@ -50,43 +51,74 @@ application cannot boot.
 
 | Option | Effect |
 |---|---|
-| `WithConfig(configs.All())` | The real configuration map |
+| `WithSettings(configs.New)` | Your application's settings, as `main` registers them |
+| `WithEnv(map)` | Environment variables for this App only |
+| `Override(func(*T))` | Change a resolved configuration for this App |
 | `WithProviders(...)` | `bootstrap.LoadProviders()...` for the real stack, or a subset to isolate one concern |
 | `WithRoutes(...)` | `bootstrap.LoadRoutes()...` |
 | `WithMiddlewares(...)` | Application middleware |
 | `WithHTTPMiddlewares(...)` | `net/http`-level middleware |
 | `WithErrMap(...)` | So a test sees the statuses and pages the application really returns |
-| `WithScratchDB()` | A scratch database, migrated, then dropped |
+| `WithScratchDB()` | A scratch database on your Postgres or MySQL server, migrated, then dropped |
+| `WithScratchSQLite()` | A scratch SQLite file, migrated, then removed |
+| `WithScratchLibSQL()` | Your libSQL server, migrated and emptied |
 | `WithScratchDBNoMigrate()` | For testing the migrator itself |
 | `WithStrictSSR()` | A failed server-side render becomes a 500 |
 | `WithoutCSRFToken()` | Send unsafe requests with no token, to assert the protection exists |
 | `WithSharedCache()` | Opt out of per-App cache isolation, keeping your configured prefix and directory |
-| `WithWorkingDir(dir)` / `WithoutChdir()` | Override the chdir to the project root |
+| `WithProjectRoot(dir)` | Find the project's files under `dir` rather than beside the nearest `go.mod` |
+| `WithChdir()` | Also change the working directory to the project root, for code that opens relative paths itself; keeps the test sequential |
 
-Without `WithConfig` the application gets only the minimum needed to boot,
-which is enough for routing tests and nothing else.
+Every module reads its configuration from the environment, so an App booted
+with nothing but providers is configured exactly as `cmd/app` would be on
+this machine — from `.env.test` when there is one, else `.env`.
 
 ## Each test's configuration is its own
 
-The App boots from a copy of the map `WithConfig` is given, and never writes to
-that map: the cache prefix and a scratch database's name are rewritten in the
-copy. There is no process-wide configuration, so a test that needs a different
-setting changes the map it passes, and nothing leaks into the next test:
+A test changes a setting for its own App and nothing else. `WithEnv` sets
+environment variables for this App only — the process environment is neither
+read for those keys nor written, so two Apps in one test binary each see their
+own:
 
 ```go
-cfg := configs.All()
-cfg["app"].(config.M)["test_mode"] = true
-a := apptest.New(t, apptest.WithConfig(cfg))
+a := apptest.New(t,
+    apptest.WithSettings(configs.New),
+    apptest.WithEnv(map[string]string{
+        "APP_ENV":    "production",
+        "TRIAL_DAYS": "30",
+    }),
+)
 ```
 
-`a.Ctx()` carries the booted application, as a request's context does, so a
-fixture created with it runs model hooks that read this App's configuration
-through `config.FromContext`. To call a hook or a job's `Handle` directly with
-a configuration of your own, put one on a context:
+A key mapped to `""` is unset for this App, whatever the machine exports.
+
+`Override` changes a configuration after the environment and every
+`Configure` hook — the last word, for a value that is not an environment
+variable:
 
 ```go
-ctx := config.NewContext(context.Background(),
-    config.New(config.M{"app": config.M{"test_mode": true}}))
+a := apptest.New(t,
+    apptest.Override(func(cfg *app.Config) { cfg.URL = "https://acme.test" }),
+    apptest.Override(func(s *configs.Settings) { s.TaskerAdmins = []string{"grace@example.com"} }),
+)
+```
+
+An override that nothing resolves fails the test at boot, which is how a
+misspelled type or a missing provider shows up. Configuration problems fail
+the test too, with the same list `config:check` prints.
+
+`a.Ctx()` carries the booted App, as a request's context does, so a fixture
+created with it runs model hooks that read this App's configuration through
+`configs.From(ctx)` or `app.ConfigFrom(ctx)`. To call a hook or a job's
+`Handle` directly, hand it that context. An App with no providers boots in
+moments, so it is the simplest way to get one:
+
+```go
+a := apptest.New(t,
+    apptest.WithSettings(configs.New),
+    apptest.WithEnv(map[string]string{"TRIAL_DAYS": "30"}),
+)
+err := user.BeforeCreate(a.Ctx())
 ```
 
 ## Requests
@@ -241,13 +273,14 @@ security, which is Postgres's, so it stays Postgres-only.
 
 You do not need to import a driver for this. [Configuration](/docs/configuration)
 explains that your application registers the SQL driver it configured, and
-`apptest` is the one deliberate exception: it opens `postgres` and `mysql` by
-name itself, as the implementation of this helper, so it carries `lib/pq` and
-`go-sql-driver/mysql` for you. A harness
-links into test binaries only, so the weight costs nobody — and the alternative
-was worse than it sounds. Until it did, a missing driver was read as "no
-postgres reachable" and the scratch-database tests **skipped**, reporting green
-while testing nothing.
+`apptest` is the one exception: it opens `postgres` and `mysql` by name itself,
+as the implementation of this helper, so it carries `lib/pq` and
+`go-sql-driver/mysql` for you. A harness links into test binaries only, so the
+weight costs nobody.
+
+The scratch database is migrated for its own dialect, whatever `DB_DRIVER`
+says, so a SQLite test and a Postgres test can run side by side in one
+binary.
 
 {{< callout type="warning" >}}
 **It fails rather than skipping** when that server is unreachable. Skipping
@@ -311,6 +344,11 @@ whether the code works.
 
 Opt in with `WithStrictSSR()` when you want to assert on rendering, and pair
 it with `AssertServerRendered`. It needs a renderer actually running.
+
+A test App also boots with `APP_ENV=production` while `npm run dev` is running.
+A deployed application refuses to start when it finds the Vite dev server's
+`public/hot` file; a test App does not, because its environment describes the
+behaviour under test rather than a deploy.
 
 {{< callout type="info" >}}
 **Run your suite both ways.** Moving `public/hot` aside for a full run catches
@@ -391,17 +429,42 @@ if _, err := db.Model[models.Post]().Create(a.Ctx(), &post); err != nil {
 
 It is not `a.Get[T]()`, because `a.Get(path)` starts a GET request.
 
+## Running tests in parallel
+
+Route tests can call `t.Parallel()`. Every App has its own configuration,
+scratch database, cache namespace, mailer and queue, and finds the project's
+files through `app.Config.Root` rather than the working directory, so two Apps
+side by side do not see each other.
+
+The package-level functions — `cache.Put`, `cache.Tags(ctx, …)`,
+`cache.NewLock(ctx, …)`, `mail.Send`, `queue.Dispatch`, `notify.Send`,
+`i18n.FromContext`, `observe.RecorderFor` — use the application on the context
+you give them. Pass `c.RequestContext()` in a handler and `a.Ctx()` in a test.
+A goroutine that outlives the request keeps the application with
+`context.WithoutCancel(ctx)` rather than starting from
+`context.Background()`.
+
+Some state is one per process, and a test that changes it stays sequential:
+
+- the process environment — `t.Setenv` and `os.Setenv`; use `WithEnv`;
+- the working directory — `WithChdir`, `t.Chdir`, or code opening a relative
+  path;
+- a process-wide default the test installs itself: `cache.SetGlobal`,
+  `tasker.SetGlobal`, `mail.SetGlobal`, `ratelimit.TrustProxies`,
+  `slog.SetDefault`, the migration registry;
+- the clock, if the test fakes it;
+- rows shared on one server — `WithScratchLibSQL` empties the server it is
+  given, and so does a fixed database name or an external service.
+
+A call whose context carries no application — `context.Background()`, or
+`gpa.MustGet` — reaches whichever App filled the process default first, so it
+is not parallel-safe either. `BCRYPT_ROUNDS`, the `.env` file that was loaded,
+and `APP_KEY` encryption are read once per process.
+
 ## Limitations
 
-No parallel-safe containers, no HTTP recording, no snapshot testing. Model
-factories belong next to your models rather than here.
-
-Configuration no longer stops two tests running side by side, but two things
-`New` does still do: it changes the working directory to the project root
-with `t.Chdir` (pass `WithoutChdir()` when the test already runs from there),
-and the scratch-database options set `DB_DRIVER` with `t.Setenv`, because the
-migration builder reads its dialect from the environment. Both refuse to run
-inside a parallel test.
+No HTTP recording, no snapshot testing. Model factories belong next to your
+models rather than here.
 
 ## Running a suite
 

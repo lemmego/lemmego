@@ -104,8 +104,8 @@ cannot work without a database should say so with a message naming the fix:
 conn, ok := db.Resolve(a)
 if !ok {
     return errors.New("widgets: this application has no database; " +
-        "configure a connection in internal/configs/database.go and add a " +
-        "connector to bootstrap/providers.go")
+        "set DB_CONNECTION and DB_DRIVER in .env and add a connector to " +
+        "bootstrap/providers.go")
 }
 ```
 

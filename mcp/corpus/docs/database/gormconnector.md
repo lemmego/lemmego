@@ -31,43 +31,64 @@ func LoadProviders() []app.Provider {
 
 ## Configuration
 
-The connector reads from your application configuration (set in `internal/configs/database.go`):
+The connector reads the application's database configuration, `db.Config`,
+from `DB_*` once, before anything starts:
 
-```go
-// internal/configs/database.go — All puts it under "sql"
-func Database() config.M {
-    return config.M{
-        "default": "sqlite",
-        "connections": config.M{
-            "sqlite": config.M{
-                "driver":   "sqlite",
-                "database": "storage/database.sqlite",
-            },
-        },
-    }
-}
+```env
+DB_CONNECTION=sqlite
+DB_DRIVER=sqlite
+DB_DATABASE=storage/database.sqlite
 ```
 
-### WithGPAConfig
+`DB_CONNECTION` names the connection and `DB_DRIVER` its driver; with neither
+set, both are `sqlite`. `DB_URL` gives a whole DSN instead of the fields,
+`DB_PARAMS` adds driver parameters (`sslmode=require&connect_timeout=5`), and
+`DB_SSLMODE` sets Postgres's `sslmode`. A value that cannot be read stops the
+boot with every other configuration problem.
+
+To change something in code, give the connector a `Configure` hook. It runs
+after the environment is read; the result is published as `*db.Config`, which
+the queue, `apptest` and every other connector read too:
 
 ```go
 &gormconnector.Provider{
-    UseGPA: true,
-    WithGPAConfig: func(cfg *gpa.Config) {
-        cfg.MaxOpenConns = 50
+    Configure: func(cfg *db.Config, c *app.ConfigContext) {
+        conn := cfg.Connections[cfg.Default]
+        conn.MaxOpenConns = 50
+        cfg.Connections[cfg.Default] = conn
     },
 }
 ```
 
-### WithGORMConfig
+`Connection` opens a connection other than the default, such as a second one
+added in the hook with `db.ConnectionFromEnv(c.Env(), "ANALYTICS_DB")`, which
+reads `ANALYTICS_DB_DRIVER`, `ANALYTICS_DB_HOST` and the rest.
+
+## Connection Pooling
+
+The pool settings are applied to the connection the connector opens:
+
+```env
+DB_MAX_OPEN_CONNS=25
+DB_MAX_IDLE_CONNS=10
+DB_CONN_MAX_LIFETIME=5m
+DB_CONN_MAX_IDLE_TIME=1m
+```
+
+Zero, or unset, leaves `database/sql`'s own default — except on Postgres,
+where an unset pool is 100 open and 10 idle connections, recycled every two
+hours. In code, they are `MaxOpenConns`, `MaxIdleConns`, `ConnMaxLifetime` and
+`ConnMaxIdleTime` on the `db.ConnectionConfig`.
+
+## GORM options
+
+`WithGORMConfig` passes a `*gorm.Config` to GORM:
 
 ```go
-&gormconnector.Provider{
-    WithGORMConfig: func(cfg *gorm.Config) {
-        cfg.SkipDefaultTransaction = true
-        cfg.PrepareStmt = true
-    },
-}
+(&gormconnector.Provider{}).WithGORMConfig(&gorm.Config{
+    SkipDefaultTransaction: true,
+    PrepareStmt:            true,
+})
 ```
 
 ## Without GPA

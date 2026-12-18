@@ -219,7 +219,41 @@ all of them.
 
 ## Choosing an engine
 
-An engine is selected from configuration and built once:
+In an application, the search provider reads its configuration,
+`search.Config`, from the environment once, before anything starts:
+
+| Env variable | Default |
+|---|---|
+| `SEARCH_ENGINE` | `postgres` (or `meilisearch`, `typesense`, or any registered engine) |
+| `SEARCH_PREFIX` | empty |
+| `SEARCH_MEILISEARCH_URL`, `SEARCH_MEILISEARCH_KEY` | `http://127.0.0.1:7700`, empty |
+| `SEARCH_TYPESENSE_URL`, `SEARCH_TYPESENSE_SEARCH_KEY`, `SEARCH_TYPESENSE_WRITE_KEY` | `http://127.0.0.1:8108`, empty, empty |
+
+An engine nobody registered, or a prefix no index name can carry, stops the
+boot with every other configuration problem. What the environment cannot say —
+Typesense's collection schemas, say — goes in a `Configure` hook, which runs
+after the environment is read:
+
+```go
+&searchprovider.Provider{
+    Configure: func(cfg *search.Config, c *app.ConfigContext) {
+        cfg.Typesense.Collections = map[string]json.RawMessage{"posts": postsSchema}
+    },
+}
+```
+
+The result is published as `*search.Config`; read it with
+`app.Lookup[*search.Config](a)`.
+
+{{< callout type="warning" >}}
+**A provider that wraps the search provider** — one of your own that holds a
+`*searchprovider.Provider` and calls its `Provide` — must either forward
+`LoadConfig` to it or implement `Unwrap() app.Provider` returning it.
+Otherwise the configuration is never resolved and the boot stops with
+`search: configuration was never resolved`, naming both fixes.
+{{< /callout >}}
+
+Outside an application, build an engine from a `search.Config` yourself:
 
 ```go
 engine, err := search.Build(ctx, &search.Config{

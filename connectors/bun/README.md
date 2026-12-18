@@ -12,6 +12,11 @@ The bunconnector plugin for the Lemmego framework. Provides database connectivit
 &bunconnector.Provider{UseGPA: false}
 ```
 
+The connection is read from `DB_*` (`db.Config`) in the configure phase, with
+its pool settings applied. `Connection` picks a named connection, and
+`Configure: func(cfg *db.Config, c *app.ConfigContext)` changes the
+configuration in code.
+
 #### CLI Commands
 
 - `bun:model` — Generate a Bun model with `bun:` struct tags

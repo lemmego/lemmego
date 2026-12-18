@@ -35,6 +35,11 @@ Set the site name, the fallback description and the default image once, and a
 page supplies only what differs. A page that sets nothing still emits a
 complete head rather than a partial one.
 
+The provider resolves `*seo.Defaults` at boot from the application's own
+configuration — `BaseURL` from `APP_URL`, `SiteName` from `APP_NAME`, `NoIndex`
+outside production — then non-empty fields of `Provider.Defaults`, then
+`Provider.Configure`. Do not read `APP_URL` yourself to fill them.
+
 ## JSON-LD without a schema.org model
 
     seo.JSONLD(map[string]any{

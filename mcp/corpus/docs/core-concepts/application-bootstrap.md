@@ -26,7 +26,7 @@ before `Run` starts listening:
 
 ```go
 func main() {
-    webApp := app.Configure(app.WithConfig(configs.All()))
+    webApp := app.Configure(app.WithSettings(configs.New))
 
     webApp.
         WithRoutes(bootstrap.LoadRoutes()).
@@ -43,18 +43,26 @@ The `app.Configure()` function creates a new `AppEngine` instance using function
 
 ```go
 app.Configure(
-    app.WithConfig(config.M{...}),
+    app.WithSettings(configs.New),
     app.WithRoutes([]RouteCallback{...}),
     app.WithProviders([]Provider{...}),
 )
 ```
 
+`app.WithSettings` registers your application's own settings. The other
+configuration options — `app.WithEnv`, `app.WithAppConfig` and
+`app.WithOverride` — are described in [Configuration](/docs/configuration).
+
 ## Boot Order
 
 When `Run()` is called, the framework initializes in this order:
 
-1. **Configuration** — the application keeps its own copy of the map
-   `configs.All()` returned; nothing is set process-wide
+1. **Configuration** — the *configure phase*: the framework's `app.Config`
+   from `APP_*`, your `configs.Settings`, then each provider's configuration
+   in list order (`app.Lazy` and `app.When` providers are built here). Nothing
+   is opened or dialled, and if any variable is missing or unreadable the
+   application stops with the whole list before step 2. `config:check` runs
+   this step alone.
 2. **Commands** — CLI commands are registered
 3. **Events** — Middleware, routes, commands, and services events fire
 4. **HTTP Middleware** — Global `net/http` middleware wraps the router

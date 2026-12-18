@@ -28,6 +28,15 @@ a user lookup needs a tenant (the users table is scoped), and authorising needs
 the user that lookup produces. Resolve the host first, authorise after, with
 nothing bound in between.
 
+## A provider wrapping tenancy must say so
+
+The tenancy provider refuses `SESSION_DOMAIN` (a parent-domain cookie reaches
+every tenant) in the configure phase. An application usually builds the
+provider inside one of its own, in `Provide`; give that wrapper
+`Unwrap() app.Provider` returning the tenancy provider (or forward
+`LoadConfig`), or the configure-phase check never runs. List the session
+provider before it.
+
 ## Two checks to run at boot, in every environment
 
     rls.AssertNotPrivileged(ctx, db)   // package function

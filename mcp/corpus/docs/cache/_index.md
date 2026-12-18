@@ -60,11 +60,39 @@ func LoadProviders() []app.Provider {
 }
 ```
 
-and publish the config file:
+## Configure it
 
-```shell
-lemmego publish --tags=config
+The provider reads its configuration, `cache.Config`, from the environment
+once, before anything starts:
+
+| Env variable | Default |
+|---|---|
+| `CACHE_DRIVER` | `file` (`memory`, `file`, `redis` or `null`) |
+| `CACHE_PREFIX` | `lemmego_cache:` |
+| `CACHE_TTL` | `3600` — seconds, or a duration such as `1h` |
+| `CACHE_CODEC` | `json` (or `gob`) |
+| `CACHE_EVENTS` | `false` |
+| `CACHE_LENIENT` | `false` |
+| `CACHE_FILE_PATH` | `storage/framework/cache` |
+| `CACHE_REDIS_ADDR` | the shared `REDIS_HOST:REDIS_PORT` |
+| `CACHE_REDIS_PASSWORD`, `CACHE_REDIS_DB`, `CACHE_REDIS_POOL_SIZE`, `CACHE_REDIS_ALLOW_FLUSHDB` | the shared password, `1`, the driver's default, `false` |
+
+A value that cannot be read stops the boot with every other configuration
+problem. An empty value is the same as an unset one.
+
+To decide something in code, give the provider a `Configure` hook. It runs
+after the environment is read, so it has the last word:
+
+```go
+&cache.Provider{Configure: func(cfg *cache.Config, c *app.ConfigContext) {
+    cfg.Prefix = "shop:"
+}}
 ```
+
+Read the resolved value with `app.Lookup[*cache.Config](a)`. In a test,
+change it with `apptest.Override(func(cfg *cache.Config) { ... })`; each
+`apptest` App gets its own isolated cache unless it asks for
+`apptest.WithSharedCache()`.
 
 ## Two layers
 
@@ -155,8 +183,11 @@ the store's lock — see [Locks](/docs/cache/locks).
 
 ## Package-level functions
 
-The same operations exist as package functions, working on the cache the
-provider installed:
+The same operations exist as package functions. Each takes a context first and
+works on the cache of the application that context belongs to — a request's
+`c.RequestContext()`, a job's or a command's context, or `a.Ctx()` in a test —
+so two applications in one process, such as two tests running in parallel,
+never share one:
 
 ```go
 cache.Put(ctx, "key", value, time.Hour)
@@ -164,33 +195,29 @@ value, found, err := cache.Get[models.User](ctx, "key")
 cache.Remember(ctx, "key", ttl, build)
 cache.Forget(ctx, "key")
 cache.Flush(ctx)
+
+tagged := cache.Tags(ctx, "posts")                  // see Tags
+lock := cache.NewLock(ctx, "import", time.Minute)   // see Locks
+c := cache.From(ctx)                                // the *cache.Cache itself
 ```
 
-They return `cache.ErrNotInitialized` when no cache is configured, rather than
-panicking, so an application that has not set one up fails the call and not the
-process.
+Pass the context you were given, not `context.Background()`: a context with no
+application falls back to the process-wide cache, which in a test belongs to
+whichever application installed it first. The functions return
+`cache.ErrNotInitialized` when there is no cache, rather than panicking, so an
+application that has not set one up fails the call and not the process.
 
 Use `cache.FromApp(a)` to resolve the cache from the container instead. It is
 spelled `FromApp` rather than `Get`, which belongs to the generic function
 above.
 
-## Configuration
-
-`internal/configs/cache.go`:
-
-| Key | Default | |
-|---|---|---|
-| `driver` | `file` | `memory`, `file`, `redis`, `null` |
-| `prefix` | `lemmego_cache:` | Namespaces keys, and bounds what a flush removes |
-| `ttl` | `3600` | Seconds |
-| `codec` | `json` | `json` or `gob` |
-| `events` | `false` | Publish events on the app's event emitter |
-| `lenient` | `false` | Serve without a cache rather than failing to boot |
+## When the backend is down
 
 An unreachable backend fails the boot by default, so a wrong Redis address
-stops a deployment rather than quietly degrading it. `lenient` turns that into
-a warning and a cache that keeps nothing — every read misses, which is slower
-but still serving.
+stops a deployment rather than quietly degrading it. `CACHE_LENIENT=true`
+turns that into a warning and a cache that keeps nothing — every read misses,
+which is slower but still serving. The other settings are in
+[Configure it](#configure-it).
 
 ## Commands
 

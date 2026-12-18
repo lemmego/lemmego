@@ -10,9 +10,7 @@ that is not asking: a notification badge, a live count, a job finishing.
 
 ```go
 // bootstrap/providers.go
-bc := &provider.Provider{
-    AllowedOrigins: []string{config.MustEnv("APP_URL", "http://localhost:8080")},
-}
+bc := &provider.Provider{}
 bc.Channel("private-post.{id}", func(c app.Context, p provider.Params) error {
     user, ok := auth.UserAs[*models.User](c)
     if !ok {
@@ -109,10 +107,20 @@ equally exposed:
 - **An event stream *is* subject to CORS**, so it is same-origin by default
   and this module sends no CORS headers at all.
 
-`AllowedOrigins` is **required** — an unset allowlist is the difference
-between a private channel and a public one, so it fails the boot rather than
-defaulting to something. Write entries as a URL
-(`https://app.example.com`) or as a bare host (`app.example.com`); a WebSocket
+The allowlist is `provider.Settings.AllowedOrigins`, read from
+`BROADCAST_ALLOWED_ORIGINS` (comma separated) and defaulting to the
+application's `APP_URL`. It is never empty — an empty allowlist is the
+difference between a private channel and a public one, so it fails the boot.
+`*` says deliberately that any origin may connect. Set it in code with a
+`Configure` hook:
+
+```go
+&provider.Provider{Configure: func(s *provider.Settings, c *app.ConfigContext) {
+    s.AllowedOrigins = []string{"https://app.example.com"}
+}}
+```
+
+Write entries as a URL (`https://app.example.com`) or as a bare host (`app.example.com`); a WebSocket
 handshake is matched against the host, so the scheme is stripped before it
 gets there.
 
@@ -162,13 +170,17 @@ a quiet channel unless something says so.
 The **in-process bus is the default**, and a single binary with no Redis is a
 supported mode rather than a degraded one.
 
-The **Redis bus** is for more than one replica. It reads with `Receive` rather
+The **Redis bus** is for more than one replica: set `BROADCAST_BUS=redis`
+and `BROADCAST_REDIS_PREFIX`, with `BROADCAST_REDIS_ADDR` (default the shared
+`REDIS_*` connection), `BROADCAST_REDIS_PASSWORD`, `BROADCAST_REDIS_DB`
+(default 2) and `BROADCAST_REDIS_POOL_SIZE`, or hand the provider a bus of
+your own with `Bus` or `BusFor`, which override `BROADCAST_BUS`. It reads with `Receive` rather
 than ranging over `Channel`, because `Channel` reconnects on its own and never
 closes: events published while the connection was down are gone, and a
 subscriber left open would receive nothing with no way to know. A
 re-subscription is reported as a gap for the same reason.
 
-`Prefix` is required, because pub/sub ignores the selected database — two
+`BROADCAST_REDIS_PREFIX` is required, because pub/sub ignores the selected database — two
 applications sharing one Redis with no prefix deliver each other's events.
 
 The bus never borrows your cache's Redis client. go-redis dedicates a

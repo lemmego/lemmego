@@ -33,6 +33,13 @@ application.
 ## Locks are atomic, with owner tokens
 
     lock := c.Lock("import", time.Minute)
+    lock := cache.NewLock(ctx, "import", time.Minute) // from a context
+
+The package functions — `cache.Remember`, `cache.Tags(ctx, …)`,
+`cache.NewLock(ctx, …)`, `cache.From(ctx)` — take the context first and use
+the cache of the application it belongs to. Pass the request's or job's
+context; `context.Background()` falls back to the process-wide cache, which in
+a test binary is another application's.
 
 Process-, host- or cluster-wide depending on the store — a memory store cannot
 give you a cluster lock, so the guarantee follows the driver. The **owner

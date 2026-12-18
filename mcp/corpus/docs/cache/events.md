@@ -56,12 +56,12 @@ request that happened to read the cache.
 
 ## On the application emitter
 
-Setting `events: true` also publishes them on the application's event emitter,
-for listeners registered with `a.On`:
+Setting `CACHE_EVENTS=true` (`cfg.Events` in a `Configure` hook) also
+publishes them on the application's event emitter, for listeners registered
+with `a.On`:
 
-```go
-// internal/configs/cache.go, in the map Cache() returns
-"events": config.MustEnv("CACHE_EVENTS", true),
+```env
+CACHE_EVENTS=true
 ```
 
 It is off by default because dispatch is synchronous either way, and because
