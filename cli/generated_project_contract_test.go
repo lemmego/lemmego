@@ -318,8 +318,9 @@ func readGenerated(t *testing.T, dir, name string) string {
 
 // With sessions disabled, an empty JWT secret meant auth.Check() could verify
 // nothing and returned success: the protected area admitted anonymous visitors
-// and the login page redirected everyone away. The provider must fall back to
-// APP_KEY, which `lemmego new` always populates.
+// and the login page redirected everyone away. The auth module now falls back
+// to APP_KEY itself (auth.Config.JwtSecret), so the scaffold must not set a
+// secret of its own that could be empty.
 func TestScaffoldAuthHasAJwtSecretFallback(t *testing.T) {
 	dir := scaffoldForContract(t, ProjectConfig{
 		ModuleName: "example.com/auth", Preset: PresetRESTAPI,
@@ -327,11 +328,11 @@ func TestScaffoldAuthHasAJwtSecretFallback(t *testing.T) {
 	})
 
 	providers := readGenerated(t, dir, "bootstrap/providers.go")
-	if !strings.Contains(providers, `config.MustEnv("JWT_SECRET", config.MustEnv("APP_KEY", ""))`) {
-		t.Error("the auth provider must fall back to APP_KEY; an empty secret leaves protected routes open")
+	if strings.Contains(providers, "JwtSecret") || strings.Contains(providers, `"JWT_SECRET"`) {
+		t.Error("the scaffold sets the JWT secret itself; auth.Config reads JWT_SECRET and falls back to APP_KEY")
 	}
-	if strings.Contains(providers, `config.MustEnv("JWT_SECRET", "")`) {
-		t.Error("JWT_SECRET must not default to an empty string")
+	if !strings.Contains(providers, "cfg.DisableSession = true") {
+		t.Error("the REST API preset no longer turns sessions off")
 	}
 }
 

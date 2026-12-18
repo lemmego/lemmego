@@ -302,6 +302,11 @@ func TestScaffoldAlwaysImportsMigrations(t *testing.T) {
 	}
 }
 
+// The JWT secret is auth.Config's, read from JWT_SECRET with APP_KEY — which
+// `lemmego new` always populates — as the fallback. A secret written into the
+// project, or an empty one, leaves auth unable to verify anything, which
+// reads as success: protected routes open up and the login page becomes
+// unreachable.
 func TestScaffoldAuthReadsJWTSecretFromEnvironment(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfg := ProjectConfig{Preset: PresetRESTAPI, ORM: OrmGORM, EnableAuth: true}
@@ -309,14 +314,8 @@ func TestScaffoldAuthReadsJWTSecretFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	providers := readScaffoldFile(t, tmpDir, "bootstrap/providers.go")
-	if !strings.Contains(providers, `config.MustEnv("JWT_SECRET"`) || strings.Contains(providers, "a-long-long-secret") {
-		t.Fatalf("JWT secret is not environment-backed: %s", providers)
-	}
-	// An empty fallback leaves auth unable to verify anything, which reads as
-	// success: protected routes open up and the login page becomes
-	// unreachable. APP_KEY is always populated by `lemmego new`.
-	if !strings.Contains(providers, `config.MustEnv("APP_KEY", "")`) {
-		t.Fatalf("the JWT secret must fall back to APP_KEY: %s", providers)
+	if strings.Contains(providers, "JwtSecret") || strings.Contains(providers, "a-long-long-secret") {
+		t.Fatalf("the scaffold sets a JWT secret instead of leaving it to auth.Config: %s", providers)
 	}
 }
 

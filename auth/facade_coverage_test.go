@@ -32,10 +32,11 @@ func (c *facadeContext) InternalServerError(err ...error) error {
 }
 
 func TestAuthenticationFacadeFunctionsUseTheRegisteredAuth(t *testing.T) {
-	provider := (&Provider{}).WithConfig(&Opts{
-		DisableSession: true,
-		JwtSecret:      "facade-test-secret",
-		HomeRoute:      "/home",
+	provider := (&Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.DisableSession = true
+		cfg.JwtSecret = "facade-test-secret"
+		cfg.HomeRoute = "/home"
+	}}).WithConfig(&Opts{
 		UserLoader: func(_ app.Context, id string) (any, error) {
 			if id != "42" {
 				return nil, ErrUserNotFound

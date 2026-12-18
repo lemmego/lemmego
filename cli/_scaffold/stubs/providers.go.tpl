@@ -31,11 +31,10 @@ import (
 	// s3 disk itself is read from AWS_* in fs.Provider's Configure hook below.
 	"lemmego.org/fsys/s3"
 	{{- end}}
-	{{- if and .UseMCP (not .EnableAuth)}}
+	{{- if or .UseMCP (and .HasQueue .EnableAuth)}}
 	"lemmego.org/config"
 	{{- end}}
 	{{- if .EnableAuth}}
-	"lemmego.org/config"
 	"lemmego.org/auth"
 	{{- if .HasQueue}}
 	"github.com/lemmego/lemmego/internal/models"
@@ -191,6 +190,17 @@ func LoadProviders() []app.Provider {
 		{{- end}}
 		{{- if .EnableAuth}}
 		&auth.Provider{
+			// The JWT secret is JWT_SECRET, falling back to APP_KEY, and
+			// the rest of auth.Config — JWT_EXPIRATION, AUTH_LOGIN_ROUTE,
+			// AUTH_HOME_ROUTE — is read from .env too.
+			{{- if ne .Preset "mvc"}}
+			Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+				// An API has no cookie jar to renew, so there is no session
+				// to keep. Note that a bearer token cannot be revoked before
+				// it expires.
+				cfg.DisableSession = true
+			},
+			{{- end}}
 			Opts: &auth.Opts{
 				// A credential carries an id, never a copy of the user. This
 				// is the one place that turns that id back into a row, so
@@ -215,18 +225,6 @@ func LoadProviders() []app.Provider {
 					return repos.User(c.App()).FindByID(c.RequestContext(), id)
 					{{- end}}
 				},
-				{{- if eq .Preset "mvc"}}
-				// A browser client gets a session: logging out actually
-				// revokes, because the server holds the record. JwtSecret is
-				// still set, so /api/* keeps taking bearer tokens.
-				DisableSession: false,
-				{{- else}}
-				// An API has no cookie jar to renew, so there is no session
-				// to keep. Note that a bearer token cannot be revoked before
-				// it expires.
-				DisableSession: true,
-				{{- end}}
-				JwtSecret: config.MustEnv("JWT_SECRET", config.MustEnv("APP_KEY", "")),
 			},
 		},
 		{{- end}}

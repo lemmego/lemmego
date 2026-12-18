@@ -34,9 +34,9 @@ var people = map[string]*user{
 }
 
 func authProvider() *auth.Provider {
-	return &auth.Provider{Opts: &auth.Opts{
-		DisableSession: true,
-		JwtSecret:      "authz-test",
+	return &auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+		cfg.DisableSession, cfg.JwtSecret = true, "authz-test"
+	}, Opts: &auth.Opts{
 		UserLoader: func(c app.Context, id string) (any, error) {
 			if person, ok := people[id]; ok {
 				return person, nil

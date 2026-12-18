@@ -165,7 +165,7 @@ func TestTheJWTCookieTakesTheSessionCookieSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := app.Configure(app.WithEnv(tc.env), app.WithProviders([]app.Provider{
 				&sessionprovider.Provider{},
-				(&Provider{}).WithConfig(&Opts{JwtSecret: "cookie-test-secret"}),
+				&Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.JwtSecret = "cookie-test-secret" }},
 			}))
 			if err := a.Boot(); err != nil {
 				t.Fatal(err)

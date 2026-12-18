@@ -420,8 +420,7 @@ func TestProvidersWithoutAStoreAreRefusedAtBoot(t *testing.T) {
 	a := New()
 	err := a.wireSocial(nil, &Opts{
 		SocialProviders: []SocialProvider{&fakeProvider{name: "github"}},
-		AppURL:          "https://productshore.test",
-	})
+	}, "https://productshore.test")
 	if err == nil {
 		t.Fatal("a provider with no store was accepted, so nothing could " +
 			"resolve who is signing in")
@@ -436,7 +435,7 @@ func TestProvidersWithoutAnAppURLAreRefusedAtBoot(t *testing.T) {
 	err := a.wireSocial(nil, &Opts{
 		SocialProviders: []SocialProvider{&fakeProvider{name: "github"}},
 		SocialStore:     func(app.App) SocialStore { return newFakeStore() },
-	})
+	}, "")
 	if err == nil {
 		t.Fatal("a provider with no AppURL was accepted")
 	}
@@ -453,8 +452,7 @@ func TestTwoProvidersWithOneNameAreRefused(t *testing.T) {
 			&fakeProvider{name: "github"},
 		},
 		SocialStore: func(app.App) SocialStore { return newFakeStore() },
-		AppURL:      "https://productshore.test",
-	})
+	}, "https://productshore.test")
 	if err == nil {
 		t.Fatal("two providers claiming one name were accepted, so one of " +
 			"them is silently unreachable")
@@ -463,7 +461,7 @@ func TestTwoProvidersWithOneNameAreRefused(t *testing.T) {
 
 func TestNoProvidersIsNotAnError(t *testing.T) {
 	a := New()
-	if err := a.wireSocial(nil, &Opts{}); err != nil {
+	if err := a.wireSocial(nil, &Opts{}, ""); err != nil {
 		t.Fatalf("an application with no social sign-in failed to boot: %v", err)
 	}
 	if len(a.SocialProviders()) != 0 {
@@ -502,8 +500,7 @@ func TestTheSocialStoreIsResolvedFromTheContainer(t *testing.T) {
 			called++
 			return store
 		},
-		AppURL: "https://productshore.test",
-	})
+	}, "https://productshore.test")
 	if err != nil {
 		t.Fatalf("wireSocial: %v", err)
 	}
@@ -522,8 +519,7 @@ func TestAStoreFactoryThatReturnsNothingIsRefused(t *testing.T) {
 	err := a.wireSocial(nil, &Opts{
 		SocialProviders: []SocialProvider{&fakeProvider{name: "github"}},
 		SocialStore:     func(app.App) SocialStore { return nil },
-		AppURL:          "https://productshore.test",
-	})
+	}, "https://productshore.test")
 	if err == nil {
 		t.Fatal("a factory returning nothing was accepted")
 	}

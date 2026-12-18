@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/auth"
+	"lemmego.org/config"
 )
 
 // A harness has to be tested against the framework it harnesses, or it tests
@@ -91,9 +91,9 @@ func TestActingAsResolvesThroughTheApplicationsLoader(t *testing.T) {
 
 	loaded := 0
 	a := New(t,
-		WithProviders(&auth.Provider{Opts: &auth.Opts{
-			DisableSession: true,
-			JwtSecret:      "test-secret",
+		WithProviders(&auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+			cfg.DisableSession, cfg.JwtSecret = true, "test-secret"
+		}, Opts: &auth.Opts{
 			UserLoader: func(c app.Context, id string) (any, error) {
 				loaded++
 				if id != "42" {
@@ -127,9 +127,9 @@ func TestActingAsResolvesThroughTheApplicationsLoader(t *testing.T) {
 // it. If this ever passes, the harness is authenticating by accident.
 func TestRequestsAreAnonymousByDefault(t *testing.T) {
 	a := New(t,
-		WithProviders(&auth.Provider{Opts: &auth.Opts{
-			DisableSession: true,
-			JwtSecret:      "test-secret",
+		WithProviders(&auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+			cfg.DisableSession, cfg.JwtSecret = true, "test-secret"
+		}, Opts: &auth.Opts{
 			UserLoader: func(c app.Context, id string) (any, error) {
 				return nil, auth.ErrUserNotFound
 			},
@@ -148,9 +148,9 @@ func TestRequestsAreAnonymousByDefault(t *testing.T) {
 // harness establishes a subject, it does not vouch for one.
 func TestActingAsAnUnknownUserIsRefused(t *testing.T) {
 	a := New(t,
-		WithProviders(&auth.Provider{Opts: &auth.Opts{
-			DisableSession: true,
-			JwtSecret:      "test-secret",
+		WithProviders(&auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+			cfg.DisableSession, cfg.JwtSecret = true, "test-secret"
+		}, Opts: &auth.Opts{
 			UserLoader: func(c app.Context, id string) (any, error) {
 				return nil, auth.ErrUserNotFound
 			},

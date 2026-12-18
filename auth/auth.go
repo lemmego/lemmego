@@ -22,18 +22,15 @@ var (
 	ErrMissingUserID       = errors.New("auth: the user has no identifier")
 )
 
+// Opts is what only code can say about authentication: how an id becomes a
+// user, the claims a JWT carries, and social sign-in. What a deployment
+// decides — the JWT secret and lifetime, the login and home routes, the
+// application's URL, whether sessions take part — is *auth.Config, read from
+// the environment and changed with the provider's Configure hook.
 type Opts struct {
-	DisableSession bool
-	JwtSecret      string
-	JwtClaims      jwt.MapClaims
-	JwtExpiration  time.Duration
-	HomeRoute      string
-
-	// LoginRoute is where Protected sends a browser that is not signed in,
-	// remembering the page it asked for (see Intended). Empty keeps the 401
-	// for every request. A request that wants JSON always gets the 401: a
-	// script following a redirect to a login page reads HTML it cannot use.
-	LoginRoute string
+	// JwtClaims are added to every JWT this provider mints. "sub" is
+	// ignored: it identifies the user and is always the user's id.
+	JwtClaims jwt.MapClaims
 
 	// UserLoader turns the id a verified credential carries into the
 	// application's own user. Without it nothing can authenticate: see
@@ -59,16 +56,17 @@ type Opts struct {
 	// already has an account. The zero value is LinkVerifiedOnly, which is
 	// the only one of the three that is safe on its own.
 	LinkPolicy LinkPolicy
-
-	// AppURL is where this application is reachable, used to build a
-	// provider's redirect URI. Required when SocialProviders is not empty,
-	// because the redirect URI has to match what was registered with the
-	// provider exactly — deriving it from the request's Host would mean a
-	// proxy that rewrites Host silently breaks every sign-in.
-	AppURL string
 }
 
 type Provider struct {
+	// Configure changes the auth configuration after it is read from the
+	// environment and before it is validated:
+	//
+	//	&auth.Provider{Configure: func(cfg *auth.Config, c *app.ConfigContext) {
+	//	    cfg.DisableSession = true
+	//	}}
+	Configure func(cfg *Config, c *app.ConfigContext)
+
 	Opts *Opts
 }
 
@@ -117,19 +115,20 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 	if ap.Opts == nil {
 		ap.Opts = &Opts{}
 	}
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return errors.New("auth: no *auth.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
 
 	var sess *session.Session
-	var jwtSecret string
-	if !ap.Opts.DisableSession {
+	if !cfg.DisableSession {
 		var err error
 		sess, err = a.Services().Require[*session.Session]()
 		if err != nil {
 			return fmt.Errorf("auth: add the session provider before auth in LoadProviders or set DisableSession: %w", err)
 		}
 	}
-	if ap.Opts.JwtSecret != "" {
-		jwtSecret = ap.Opts.JwtSecret
-	}
+	jwtSecret := cfg.JwtSecret
 
 	// Warn rather than refuse. Failing here would be circular: `lemmego run
 	// appkey` boots this same provider stack to generate APP_KEY, which is
@@ -138,7 +137,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 	// closed, so no request is authenticated in this state.
 	if sess == nil && jwtSecret == "" {
 		slog.Warn("auth: sessions are disabled and no JWT secret is set, so no request can be authenticated; " +
-			"set JwtSecret (commonly from JWT_SECRET, falling back to APP_KEY) or leave sessions enabled")
+			"set JWT_SECRET or APP_KEY, or leave sessions enabled")
 	}
 
 	// A credential now carries an id, so something has to turn that id back
@@ -162,22 +161,18 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 		sess:           sess,
 		userLoader:     ap.Opts.UserLoader,
 		jwtSecret:      []byte(jwtSecret),
-		homeRoute:      "/home",
+		homeRoute:      cfg.HomeRoute,
+		loginRoute:     cfg.LoginRoute,
 		cookiePath:     "/",
 		cookieDomain:   "",
 		cookieSecure:   a.InProduction(),
 		cookieHTTPOnly: true,
 		cookieSameSite: http.SameSiteLaxMode,
-		jwtExpiration:  24 * time.Hour,
+		jwtExpiration:  cfg.JwtExpiration,
 		jwtClaims:      ap.Opts.JwtClaims,
 	}
-
-	if ap.Opts.HomeRoute != "" {
-		auth.homeRoute = ap.Opts.HomeRoute
-	}
-	auth.loginRoute = ap.Opts.LoginRoute
-	if ap.Opts.JwtExpiration > 0 {
-		auth.jwtExpiration = ap.Opts.JwtExpiration
+	if auth.homeRoute == "" {
+		auth.homeRoute = "/home"
 	}
 
 	// The JWT cookie is issued beside the session cookie and takes its
@@ -194,7 +189,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 		}
 	}
 
-	if err := auth.wireSocial(a, ap.Opts); err != nil {
+	if err := auth.wireSocial(a, ap.Opts, cfg.AppURL); err != nil {
 		return err
 	}
 
@@ -211,7 +206,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 // application did not state would have to be guessed from a request's Host —
 // which a proxy rewrites, so every sign-in would break in production and
 // work locally.
-func (a *Auth) wireSocial(app_ app.App, opts *Opts) error {
+func (a *Auth) wireSocial(app_ app.App, opts *Opts, appURL string) error {
 	if len(opts.SocialProviders) == 0 {
 		return nil
 	}
@@ -220,7 +215,7 @@ func (a *Auth) wireSocial(app_ app.App, opts *Opts) error {
 			"SocialStore, so nothing could resolve who is signing in",
 			len(opts.SocialProviders))
 	}
-	if opts.AppURL == "" {
+	if appURL == "" {
 		return errors.New("auth: social providers need AppURL, because a " +
 			"provider's redirect URI must match what was registered with it " +
 			"exactly and cannot be derived from a request a proxy may have " +
@@ -249,7 +244,7 @@ func (a *Auth) wireSocial(app_ app.App, opts *Opts) error {
 	}
 	a.socialStore = store
 	a.linkPolicy = opts.LinkPolicy
-	a.appURL = opts.AppURL
+	a.appURL = appURL
 	return nil
 }
 

@@ -42,9 +42,9 @@ func boot(t *testing.T, set rbac.Set, loaded bool) *apptest.App {
 	t.Helper()
 	return apptest.New(t,
 		apptest.WithProviders(
-			&auth.Provider{Opts: &auth.Opts{
-				DisableSession: true,
-				JwtSecret:      "rbacauthz-test",
+			&auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+				cfg.DisableSession, cfg.JwtSecret = true, "rbacauthz-test"
+			}, Opts: &auth.Opts{
 				UserLoader: func(c app.Context, id string) (any, error) {
 					return &user{ID: id}, nil
 				},
@@ -187,9 +187,9 @@ func TestAnUndeclaredAbilityIsRefusedEvenForTheSystemRole(t *testing.T) {
 func TestSkippingTheSystemRoleLeavesTheGates(t *testing.T) {
 	a := apptest.New(t,
 		apptest.WithProviders(
-			&auth.Provider{Opts: &auth.Opts{
-				DisableSession: true,
-				JwtSecret:      "rbacauthz-test",
+			&auth.Provider{Configure: func(cfg *auth.Config, _ *app.ConfigContext) {
+				cfg.DisableSession, cfg.JwtSecret = true, "rbacauthz-test"
+			}, Opts: &auth.Opts{
 				UserLoader: func(c app.Context, id string) (any, error) {
 					return &user{ID: id}, nil
 				},
