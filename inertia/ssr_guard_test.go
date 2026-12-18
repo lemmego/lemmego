@@ -31,12 +31,18 @@ func guardedInertia(ssr bool) *Inertia {
 	return &Inertia{cfg: &Config{SSREnabled: ssr}}
 }
 
+// lenientInertia is guardedInertia(true) as a production application has
+// it: a fallback is served rather than failed.
+func lenientInertia() *Inertia {
+	i := guardedInertia(true)
+	i.SetStrictSSR(false)
+	return i
+}
+
 // TestAFallbackIsAHardFailureInStrictMode is the behaviour this file exists
 // for. A render that falls back answers 200 with an empty container, which is
 // a blank page that every status-code check in the stack calls healthy.
 func TestAFallbackIsAHardFailureInStrictMode(t *testing.T) {
-	SetStrictSSR(true)
-	t.Cleanup(func() { SetStrictSSR(true) })
 
 	before := SSRFailures()
 	recorder := httptest.NewRecorder()
@@ -62,14 +68,12 @@ func TestAFallbackIsAHardFailureInStrictMode(t *testing.T) {
 // for a real visitor — a page that hydrates a moment later beats a 500, and
 // an SSR process falling over should not take the site down.
 func TestAFallbackIsServedInProductionMode(t *testing.T) {
-	SetStrictSSR(false)
-	t.Cleanup(func() { SetStrictSSR(true) })
 
 	before := SSRFailures()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/@ada", nil)
 
-	err := guardedInertia(true).guardedRender(recorder, request, "Profiles/Show",
+	err := lenientInertia().guardedRender(recorder, request, "Profiles/Show",
 		renderStub(fallbackDocument))
 	if err != nil {
 		t.Fatalf("production mode refused to serve the fallback: %v", err)
@@ -84,7 +88,6 @@ func TestAFallbackIsServedInProductionMode(t *testing.T) {
 }
 
 func TestAServerRenderedDocumentPassesThrough(t *testing.T) {
-	SetStrictSSR(true)
 	before := SSRFailures()
 
 	recorder := httptest.NewRecorder()
@@ -109,7 +112,6 @@ func TestAServerRenderedDocumentPassesThrough(t *testing.T) {
 // TestAnInertiaXHRIsNotGuarded. An Inertia visit gets JSON, which has no
 // marker to look for — guarding it would fail every client-side navigation.
 func TestAnInertiaXHRIsNotGuarded(t *testing.T) {
-	SetStrictSSR(true)
 	before := SSRFailures()
 
 	recorder := httptest.NewRecorder()
@@ -130,7 +132,6 @@ func TestAnInertiaXHRIsNotGuarded(t *testing.T) {
 
 // TestWithSSRDisabledNothingIsGuarded. There is nothing to fall back from.
 func TestWithSSRDisabledNothingIsGuarded(t *testing.T) {
-	SetStrictSSR(true)
 	before := SSRFailures()
 
 	recorder := httptest.NewRecorder()
@@ -152,7 +153,6 @@ func TestWithSSRDisabledNothingIsGuarded(t *testing.T) {
 // different thing from gonertia falling back, and the caller's error path
 // already owns it.
 func TestARenderErrorIsPassedThroughUntouched(t *testing.T) {
-	SetStrictSSR(true)
 	before := SSRFailures()
 
 	boom := errors.New("the root template does not parse")
@@ -172,7 +172,6 @@ func TestARenderErrorIsPassedThroughUntouched(t *testing.T) {
 // TestTheStatusCodeSurvivesBuffering: a handler that set 404 before rendering
 // must still answer 404, not 200.
 func TestTheStatusCodeSurvivesBuffering(t *testing.T) {
-	SetStrictSSR(true)
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/@nobody", nil)
@@ -235,8 +234,6 @@ func warmingRenderer(coldAttempts int) (func(http.ResponseWriter) error, *int) {
 // no marker through no fault of its own and got a 500. One retry turns that
 // into one slow page.
 func TestAWarmingRendererIsRetriedRatherThanFailed(t *testing.T) {
-	SetStrictSSR(true)
-	t.Cleanup(func() { SetStrictSSR(true) })
 
 	before := SSRFailures()
 	recorder := httptest.NewRecorder()
@@ -264,8 +261,6 @@ func TestAWarmingRendererIsRetriedRatherThanFailed(t *testing.T) {
 // TestARendererThatStaysBrokenStillFails, so the retry has not turned the
 // guard off.
 func TestARendererThatStaysBrokenStillFails(t *testing.T) {
-	SetStrictSSR(true)
-	t.Cleanup(func() { SetStrictSSR(true) })
 
 	before := SSRFailures()
 	recorder := httptest.NewRecorder()
@@ -291,14 +286,12 @@ func TestARendererThatStaysBrokenStillFails(t *testing.T) {
 // TestProductionDoesNotRetry, because the fallback is already going out and
 // making a real visitor wait for a second attempt is the wrong trade.
 func TestProductionDoesNotRetry(t *testing.T) {
-	SetStrictSSR(false)
-	t.Cleanup(func() { SetStrictSSR(true) })
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/@ada", nil)
 
 	render, attempts := warmingRenderer(1)
-	if err := guardedInertia(true).guardedRender(recorder, request, "Profiles/Show", render); err != nil {
+	if err := lenientInertia().guardedRender(recorder, request, "Profiles/Show", render); err != nil {
 		t.Fatalf("err = %v, want the fallback to be served", err)
 	}
 	if *attempts != 1 {

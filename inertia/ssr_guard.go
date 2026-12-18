@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
 
 // ServerRenderedMarker is what a server-rendered document contains.
@@ -73,15 +72,18 @@ var ErrSSRFellBack = errors.New(
 //
 // So outside production a failed render is a 500 with the reason in it, and
 // in production it is the fallback plus an error-level log and a counter.
-var strictSSR atomic.Bool
+//
+// It belongs to the Inertia instance — one per application — because the
+// application's environment decides it, and two applications in one process
+// need not share one.
 
-func init() { strictSSR.Store(true) }
+// SetStrictSSR turns the hard failure on or off for this instance. Provider
+// calls it from the application's environment; a test may override it.
+func (i *Inertia) SetStrictSSR(strict bool) { i.lenient.Store(!strict) }
 
-// SetStrictSSR turns the hard failure on or off. Provider calls it.
-func SetStrictSSR(strict bool) { strictSSR.Store(strict) }
-
-// StrictSSR reports whether a fallback is currently a hard failure.
-func StrictSSR() bool { return strictSSR.Load() }
+// StrictSSR reports whether a fallback is a hard failure for this instance.
+// An instance nobody set is strict.
+func (i *Inertia) StrictSSR() bool { return !i.lenient.Load() }
 
 // captureWriter buffers a response so it can be inspected before it is sent.
 //
@@ -179,7 +181,7 @@ func (i *Inertia) guardedRender(real http.ResponseWriter, r *http.Request, compo
 	// The failure is not counted when the retry succeeds, because a warmup is
 	// not a fallback: inflating the counter would make the health check and
 	// SSRFailures() report a problem that resolved itself.
-	if StrictSSR() {
+	if i.StrictSSR() {
 		retry := newCaptureWriter(real)
 		if err := render(retry); err == nil && retry.serverRendered() {
 			slog.Warn("inertia: a page rendered only on the second attempt, which "+
@@ -196,10 +198,10 @@ func (i *Inertia) guardedRender(real http.ResponseWriter, r *http.Request, compo
 	slog.Error("inertia: a page fell back to client rendering, so its document is empty",
 		"component", component,
 		"path", r.URL.Path,
-		"strict", StrictSSR(),
+		"strict", i.StrictSSR(),
 		"failures", SSRFailures())
 
-	if StrictSSR() {
+	if i.StrictSSR() {
 		// Nothing was written, so this is still a clean 500.
 		return ErrSSRFellBack
 	}

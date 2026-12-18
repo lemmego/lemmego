@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/romsar/gonertia/v3"
@@ -349,7 +350,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if inertia.cfg.StrictSSR != nil {
 		strict = *inertia.cfg.StrictSSR
 	}
-	SetStrictSSR(strict)
+	inertia.SetStrictSSR(strict)
 	if inertia.cfg.SSREnabled && !strict {
 		slog.Info("inertia: a failed server-side render will serve a client-rendered page rather than an error",
 			"strict", false)
@@ -572,6 +573,12 @@ type Inertia struct {
 	// alternative is re-resolving them, which would report on a different
 	// endpoint from the one actually in use.
 	cfg *Config
+
+	// lenient is whether a failed server-side render serves the fallback
+	// rather than failing. Per instance, because it is decided from the
+	// application's environment, and two applications in one process — two
+	// tests — may be in different ones. See StrictSSR.
+	lenient atomic.Bool
 }
 
 // InertiaResponse implements the Renderer interface so it can be passed to
