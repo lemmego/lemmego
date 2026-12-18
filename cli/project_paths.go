@@ -13,8 +13,8 @@ import (
 // projectPaths is where this project puts generated code.
 //
 // The values come from the project itself rather than from constants here. A
-// project's paths live in internal/configs, which is Go source with an init
-// function — only the project's own binary can evaluate it, so the CLI asks
+// project's paths live in internal/configs, which is Go source evaluated by
+// the project's own binary (configs.All) — only it can, so the CLI asks
 // instead of guessing. That is what makes MODEL_PATH, or an edited app.go,
 // actually move where a generated model lands.
 type projectPaths struct {

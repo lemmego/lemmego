@@ -14,8 +14,9 @@ import (
 //
 // This file exists exactly when something needs it, which is what stops a
 // project selecting a Redis driver while the connection it reads is absent.
-func init() {
-	config.Set("keyvalue", config.M{
+// KeyValue is the configuration All puts under "keyvalue".
+func KeyValue() config.M {
+	return config.M{
 		"connections": config.M{
 			"redis": config.M{
 				"host":     config.MustEnv("REDIS_HOST", "localhost"),
@@ -23,7 +24,7 @@ func init() {
 				"password": config.MustEnv("REDIS_PASSWORD", ""),
 			},
 		},
-	})
+	}
 }
 
 // redisAddr is the shared host:port the cache and the queue default to. The

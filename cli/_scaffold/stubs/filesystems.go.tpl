@@ -4,7 +4,8 @@ import (
 	"lemmego.org/config"
 )
 
-func init() {
+// Filesystems is the configuration All puts under "filesystems".
+func Filesystems() config.M {
 	// Two local disks, split by whether what is on them may be served.
 	//
 	//	storage/
@@ -29,7 +30,7 @@ func init() {
 	// resolved at boot for exactly that reason.
 	root := config.MustEnv("STORAGE_PATH", "./storage")
 
-	config.Set("filesystems", config.M{
+	return config.M{
 		"default": config.MustEnv("FILESYSTEM_DISK", "local"),
 		"disks": config.M{
 			// Not served. The right default, because a mistake fails closed.
@@ -57,5 +58,5 @@ func init() {
 			},
 {{- end}}
 		},
-	})
+	}
 }

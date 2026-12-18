@@ -377,8 +377,8 @@ form` asks for the submit route and the fields.
 ### Where generated code goes
 
 Not from constants in the CLI. Your project's paths live in
-`internal/configs`, which is Go source with an `init` function — only the
-project's own binary can evaluate it. So the CLI asks, by running
+`internal/configs`, which is Go source (`configs.All` and the functions it
+composes) — only the project's own binary can evaluate it. So the CLI asks, by running
 `go run ./cmd/app config:paths` and reading one line of JSON, which is what
 makes an edited `app.go` actually move where a generated model lands.
 

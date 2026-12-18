@@ -2,8 +2,9 @@ package configs
 
 import "lemmego.org/config"
 
-func init() {
-	config.Set("app", config.M{
+// App is the configuration All puts under "app".
+func App() config.M {
+	return config.M{
 		"name":            config.MustEnv("APP_NAME", "Lemmego"),
 		"host":            config.MustEnv("APP_HOST", ""),
 		"port":            config.MustEnv("APP_PORT", 1490),
@@ -19,5 +20,5 @@ func init() {
 		"model_path":      config.MustEnv("MODEL_PATH", "./internal/models"),
 		"route_path":      config.MustEnv("ROUTE_PATH", "./internal/routes"),
 		"ai_agent_path":   config.MustEnv("AI_AGENT_PATH", "./internal/ai/agents"),
-	})
+	}
 }

@@ -5,10 +5,9 @@ import (
 	"os"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/res"
 	"github.com/lemmego/lemmego/bootstrap"
-	_ "github.com/lemmego/lemmego/internal/configs"
+	"github.com/lemmego/lemmego/internal/configs"
 	_ "github.com/lemmego/lemmego/internal/migrations"
 )
 
@@ -27,7 +26,10 @@ func main() {
 		}
 	}
 
-	webApp := app.Configure(app.WithConfig(config.GetAll()))
+	// The configuration belongs to this application: configs.All reads the
+	// environment and returns a map the application keeps a copy of. Nothing
+	// is set globally, so a test builds its own with the same call.
+	webApp := app.Configure(app.WithConfig(configs.All()))
 
 	webApp.WithRoutes(bootstrap.LoadRoutes()).
 		WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).

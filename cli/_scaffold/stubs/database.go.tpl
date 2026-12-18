@@ -8,8 +8,9 @@ import (
 	"lemmego.org/config"
 )
 
-func init() {
-	config.Set("sql", config.M{
+// Database is the configuration All puts under "sql".
+func Database() config.M {
+	return config.M{
 		"default": config.MustEnv("DB_CONNECTION", "{{.SQLDriver.ConnectionName}}"),
 		"connections": config.M{
 			{{- if eq .SQLDriver "sqlite"}}
@@ -85,5 +86,5 @@ func init() {
 			},
 			{{- end}}
 		},
-	})
+	}
 }

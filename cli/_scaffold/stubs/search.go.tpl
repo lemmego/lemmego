@@ -6,8 +6,9 @@ package configs
 
 import "lemmego.org/config"
 
-func init() {
-	config.Set("search", config.M{
+// Search is the configuration All puts under "search".
+func Search() config.M {
+	return config.M{
 		// postgres searches the tsvector columns this application already
 		// has, and needs nothing else running. meilisearch keeps its own
 		// index and has to be reachable at boot — a configured engine that
@@ -30,5 +31,5 @@ func init() {
 			// needs.
 			"key": config.MustEnv("SEARCH_MEILISEARCH_KEY", ""),
 		},
-	})
+	}
 }

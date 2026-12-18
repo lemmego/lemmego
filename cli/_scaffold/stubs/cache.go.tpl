@@ -6,8 +6,9 @@ package configs
 
 import "lemmego.org/config"
 
-func init() {
-	config.Set("cache", config.M{
+// Cache is the configuration All puts under "cache".
+func Cache() config.M {
+	return config.M{
 		// file keeps the cache on disk, so the CLI and the server share it.
 		// memory is faster but private to one process, which leaves
 		// `lemmego run cache:clear` unable to reach the server's cache.
@@ -47,5 +48,5 @@ func init() {
 			},
 			{{- end}}
 		},
-	})
+	}
 }

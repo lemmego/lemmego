@@ -7,7 +7,8 @@ import (
 	"lemmego.org/config"
 )
 
-func init() {
+// Tasker is the configuration All puts under "tasker".
+func Tasker() config.M {
 	settings := config.M{
 		"driver": config.MustEnv("TASKER_DRIVER", "{{.QueueDriver}}"),
 		{{- if eq .QueueDriver "sql"}}
@@ -49,5 +50,5 @@ func init() {
 		settings["dsn"] = dsn
 	}
 
-	config.Set("tasker", settings)
+	return settings
 }

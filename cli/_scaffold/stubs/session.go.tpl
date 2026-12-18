@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-func init() {
-	config.Set("session", config.M{
+// Session is the configuration All puts under "session".
+func Session() config.M {
+	return config.M{
 		"driver": config.MustEnv("SESSION_DRIVER", "{{.SessionDriver}}"),
 		"lifetime": config.MustEnv("SESSION_LIFETIME", time.Minute*120),
 		"expire_on_close": false,
@@ -20,5 +21,5 @@ func init() {
 		"domain":    config.MustEnv("SESSION_DOMAIN", ""),
 		"path":      config.MustEnv("SESSION_PATH", "/"),
 		"same_site": config.MustEnv("SESSION_SAME_SITE", http.SameSiteLaxMode),
-	})
+	}
 }

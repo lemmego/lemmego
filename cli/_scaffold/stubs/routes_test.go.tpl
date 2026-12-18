@@ -4,11 +4,10 @@ import (
 	"os"
 	"testing"
 
-	"lemmego.org/config"
 	"lemmego.org/apptest"
 
 	"{{.ModuleName}}/bootstrap"
-	_ "{{.ModuleName}}/internal/configs"
+	"{{.ModuleName}}/internal/configs"
 )
 
 // The application under test is the application that ships.
@@ -54,7 +53,9 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 // databases are created on it and dropped when each test ends.
 func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 	a := apptest.New(t,
-		apptest.WithConfig(config.GetAll()),
+		// A configuration of this test's own, built the way cmd/app builds
+		// one. Each test gets a fresh map, so tests can run in parallel.
+		apptest.WithConfig(configs.All()),
 		apptest.WithProviders(bootstrap.LoadProviders()...),
 		apptest.WithRoutes(bootstrap.LoadRoutes()...),
 		// What cmd/app wires besides: without these CSRF, the request

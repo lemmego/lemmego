@@ -348,6 +348,7 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 		"bootstrap/routes.go":                "routes_bootstrap.go.tpl",
 		"bootstrap/middleware.go":            "middleware.go.tpl",
 		"internal/plugins/linked_plugins.go": "linked_plugins.go.tpl",
+		"internal/configs/configs.go":        "configs.go.tpl",
 		"internal/configs/session.go":        "session.go.tpl",
 		"internal/configs/filesystems.go":    "filesystems.go.tpl",
 		"internal/routes/api.go":             "api.go.tpl",
