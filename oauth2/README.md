@@ -172,8 +172,8 @@ r.Group("/api").UseBefore(oauth2Provider.Protect("orders:read"))
 `Protect` sets both the `*Principal` and auth's own user key, so a handler
 already written against `auth.AuthUser` keeps working against a bearer token
 unchanged — and `auth` never learns this package exists, which keeps the
-dependency pointing one way. Supply `UserResolver` to have it hand over a
-real user row instead of the principal.
+dependency pointing one way. The user row itself is loaded by auth's own
+user loader, the same as for a session.
 
 `ProtectWith` takes `ProtectOptions`: `Scopes`; `Audience`, which checks
 tokens with `VerifyFor` so one issued for another resource is refused;

@@ -16,10 +16,53 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.3.34`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.3.35`; Go compiles only the packages your
 application imports.
 
 ## Additive changes
+
+### Framework v0.3.35 — an authorization server a remote MCP client can use
+
+- **One issuer per host.** `Provider.Issuer` names the issuer from the
+  request, so one process can be the authorization server of many hosts (a
+  workspace per subdomain, say). A token from one issuer is refused by
+  another, and a host the resolver doesn't know has no OAuth endpoints at all.
+- **Resource indicators (RFC 8707).** A `resource` parameter becomes the
+  token's `aud`; `Server.VerifyFor` and `ProtectWith{Audience}` accept only
+  tokens issued for that resource.
+- **Dynamic client registration (RFC 7591)** at `{prefix}/register`, off
+  until `Registration.Enabled`: public clients only, rate limited per address,
+  bound to the issuer they registered on, and pruned by `Server.Prune` when
+  never used.
+- **Protected resource metadata (RFC 9728)** through
+  `Provider.ProtectedResourceHandler`, and challenges that carry
+  `resource_metadata` and `scope`; a 403 for a missing scope now has a
+  `WWW-Authenticate` header too.
+- **`LoopbackLocalhost`** accepts `http://localhost` on any port as a loopback
+  redirect, `iss` rides on every authorization response (RFC 9207),
+  `DefaultScopes` apply when none are asked for, and `DisableDeviceFlow`
+  unmounts the device flow.
+- **`Provider.Owner` and `Provider.ConsentPage`.** Owner tells a signed-in
+  user who may not authorize (403) from one who must sign in, and the login
+  redirect remembers the authorize URL for `auth.Intended`. ConsentPage renders
+  the screen your own way, Inertia included.
+- **Personal access tokens for a resource, and connected apps.**
+  `IssuePersonalAccessToken`, `PersonalAccessTokens`,
+  `RevokePersonalAccessToken`, `Authorizations` and `RevokeAuthorization`.
+
+**Action for an existing oauth2 database:** the new columns and an index are
+not added for you, because the published migration is your project's own.
+
+```sql
+ALTER TABLE oauth_clients        ADD COLUMN dynamic BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE oauth_clients        ADD COLUMN issuer VARCHAR(255) NULL;
+ALTER TABLE oauth_auth_codes     ADD COLUMN resource TEXT NULL;
+ALTER TABLE oauth_access_tokens  ADD COLUMN audience TEXT NULL;
+ALTER TABLE oauth_refresh_tokens ADD COLUMN audience TEXT NULL;
+CREATE INDEX oauth_refresh_tokens_user_id_index ON oauth_refresh_tokens (user_id);
+```
+
+A custom `oauth2.Store` also needs `RefreshTokensForUser`.
 
 ### Framework v0.3.34 — a bulk statement no longer costs you its neighbours' entries
 
