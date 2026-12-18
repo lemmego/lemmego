@@ -8,15 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"lemmego.org/config"
+	"lemmego.org/app"
 	"lemmego.org/cache"
 	_ "lemmego.org/cache/store/file"
+	_ "lemmego.org/cache/store/memory"
 )
 
 // The leak this file exists to prevent.
 //
 // Isolating by prefix alone is not enough: the file store gives each prefix a
-// subtree under cache.stores.file.path, which defaults to
+// subtree under CACHE_FILE_PATH, which defaults to
 // storage/framework/cache — inside the project. One directory per App, kept
 // forever. A real application reached 15,244 of them, 80,691 files and 315MB,
 // over eight days of test runs.
@@ -25,11 +26,10 @@ import (
 // the configuration: a test that only checked the config key would pass
 // against a store that ignored it.
 func TestAFileCacheWritesInsideTheTestsOwnDirectory(t *testing.T) {
-	a := New(t, WithProviders(&cache.Provider{}), WithConfig(config.M{
-		"cache": config.M{
-			"driver": "file",
-			"prefix": "unset_by_the_test:",
-		},
+	a := New(t, WithProviders(&cache.Provider{}), WithEnv(map[string]string{
+		"CACHE_DRIVER":    "file",
+		"CACHE_PREFIX":    "unset_by_the_test:",
+		"CACHE_FILE_PATH": "",
 	}))
 
 	c := cache.FromApp(a.App())
@@ -62,7 +62,7 @@ func TestAFileCacheWritesInsideTheTestsOwnDirectory(t *testing.T) {
 // Asserted by location rather than by deleting and re-checking, because
 // t.TempDir's own cleanup runs after this test returns.
 func TestTheCacheDirectoryIsTheTestsTempDir(t *testing.T) {
-	a := New(t, WithConfig(config.M{"cache": config.M{"driver": "file"}}))
+	a := New(t, WithProviders(&cache.Provider{}), WithEnv(map[string]string{"CACHE_DRIVER": "file"}))
 
 	dir := a.CacheDir()
 	if dir == "" {
@@ -78,18 +78,22 @@ func TestTheCacheDirectoryIsTheTestsTempDir(t *testing.T) {
 		t.Errorf("cache directory %q does not exist: %v", dir, err)
 	}
 
-	// In the configuration the App's application booted with, which is the
-	// one its cache provider reads.
-	if got := a.App().Config().String("cache.stores.file.path"); got != dir {
-		t.Errorf("cache.stores.file.path = %q, want %q", got, dir)
+	// In the configuration the App's application resolved, which is the one
+	// its cache provider built the store from.
+	cfg := app.Get[*cache.Config](a.App())
+	if cfg.File.Path != dir {
+		t.Errorf("File.Path = %q, want %q", cfg.File.Path, dir)
+	}
+	if cfg.Prefix != a.CachePrefix() || !strings.HasPrefix(cfg.Prefix, "apptest_") {
+		t.Errorf("Prefix = %q, want this App's own %q", cfg.Prefix, a.CachePrefix())
 	}
 }
 
 // Two Apps must not share a directory, or one test's flush empties another's
 // cache.
 func TestEachAppGetsItsOwnCacheDirectory(t *testing.T) {
-	first := New(t, WithConfig(config.M{"cache": config.M{"driver": "file"}})).CacheDir()
-	second := New(t, WithConfig(config.M{"cache": config.M{"driver": "file"}})).CacheDir()
+	first := New(t, WithProviders(&cache.Provider{}), WithEnv(map[string]string{"CACHE_DRIVER": "file"})).CacheDir()
+	second := New(t, WithProviders(&cache.Provider{}), WithEnv(map[string]string{"CACHE_DRIVER": "file"})).CacheDir()
 
 	if first == "" || second == "" {
 		t.Fatal("an App got no cache directory")
@@ -102,41 +106,32 @@ func TestEachAppGetsItsOwnCacheDirectory(t *testing.T) {
 // WithSharedCache means "leave my cache alone", and that has to include where
 // it lives — a test using it is deliberately looking at what another process
 // wrote.
-//
-// Asserted against the configuration map this test owns, not against the
-// package-level singleton: every test in this binary shares that singleton, so
-// reading it here reports whatever the previous test set.
 func TestWithSharedCacheLeavesTheDirectoryAlone(t *testing.T) {
-	cfg := config.M{
-		"cache": config.M{
-			"driver": "file",
-			"prefix": "chosen_by_the_project:",
-			"stores": config.M{"file": config.M{"path": "chosen/by/the/project"}},
-		},
-	}
-
-	a := New(t, WithSharedCache(), WithConfig(cfg))
+	a := New(t, WithSharedCache(), WithProviders(&cache.Provider{}), WithEnv(map[string]string{
+		"CACHE_DRIVER":    "memory",
+		"CACHE_PREFIX":    "chosen_by_the_project:",
+		"CACHE_FILE_PATH": "chosen/by/the/project",
+	}))
 
 	if got := a.CacheDir(); got != "" {
 		t.Errorf("CacheDir() = %q, want empty under WithSharedCache", got)
 	}
-
-	block := cfg["cache"].(config.M)
-	if got := block["stores"].(config.M)["file"].(config.M)["path"]; got != "chosen/by/the/project" {
-		t.Errorf("the configured path became %v, so WithSharedCache rewrote it anyway", got)
+	cfg := app.Get[*cache.Config](a.App())
+	if cfg.File.Path != "chosen/by/the/project" {
+		t.Errorf("the configured path became %q, so WithSharedCache rewrote it anyway", cfg.File.Path)
 	}
-	if got := block["prefix"]; got != "chosen_by_the_project:" {
-		t.Errorf("the configured prefix became %v", got)
+	if cfg.Prefix != "chosen_by_the_project:" {
+		t.Errorf("the configured prefix became %q", cfg.Prefix)
 	}
 }
 
-// An App with no cache configuration has nothing to isolate, and must not
-// acquire a cache block by being tested.
-func TestNoCacheConfigurationMeansNoCacheDirectory(t *testing.T) {
+// An App with no cache provider has nothing to isolate, and the override
+// that would isolate it is not a problem for being unused.
+func TestNoCacheProviderMeansNoCacheDirectory(t *testing.T) {
 	a := New(t)
 
 	if got := a.CacheDir(); got != "" {
-		t.Errorf("CacheDir() = %q, want empty with no cache configuration", got)
+		t.Errorf("CacheDir() = %q, want empty with no cache provider", got)
 	}
 }
 

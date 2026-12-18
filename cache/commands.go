@@ -98,7 +98,8 @@ func resolveForCommand(a app.App) (*Cache, *Config, error) {
 	}
 	cfg, ok := app.Lookup[*Config](a)
 	if !ok {
-		cfg = DefaultConfig()
+		defaults := DefaultConfig()
+		cfg = &defaults
 	}
 	return c, cfg, nil
 }

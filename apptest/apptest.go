@@ -262,7 +262,7 @@ func New(t *testing.T, opts ...Option) *App {
 	a.jar = jar
 
 	if !o.sharedCache {
-		a.isolateCache(o)
+		o.appOpts = append(o.appOpts, a.cacheOverride())
 	}
 
 	// Mutually exclusive rather than last-one-wins: an application has one

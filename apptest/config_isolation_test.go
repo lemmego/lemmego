@@ -156,20 +156,19 @@ func TestAppsWithDifferentConfigurationsRunInParallel(t *testing.T) {
 }
 
 // The map handed to WithConfig is the caller's and is never written to: the
-// App rewrites its own copy. A suite that builds configs.All() once and
-// passes it to every test must not see one test's rewrite in the next.
+// App fills in its own copy. A suite that builds configs.All() once and
+// passes it to every test must not see one test's additions in the next.
 func TestWithConfigLeavesTheCallersMapAlone(t *testing.T) {
 	shared := config.M{
-		"app":   config.M{"name": "shared"},
-		"cache": config.M{"driver": "memory", "prefix": "original:"},
+		"session": config.M{"driver": "memory"},
 	}
 
 	a := New(t, WithConfig(shared), WithoutChdir())
 
-	if got := shared["cache"].(config.M)["prefix"]; got != "original:" {
-		t.Errorf("the caller's cache.prefix was rewritten to %v", got)
+	if _, ok := shared["app"]; ok {
+		t.Errorf("the caller's map was given an app block: %v", shared)
 	}
-	if got := a.App().Config().String("cache.prefix"); got == "original:" || got == "" {
-		t.Errorf("the App's own cache.prefix = %q, want an isolated prefix", got)
+	if got := a.App().Config().String("app.name"); got != "apptest" {
+		t.Errorf("the App's own app.name = %q, want the default it filled in", got)
 	}
 }

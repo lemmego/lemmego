@@ -15,13 +15,13 @@ import (
 	"lemmego.org/config"
 )
 
-// The provider is configured explicitly rather than through a config map, so
-// the test does not depend on the shape of a project's cache config file.
+// The provider is configured in code rather than through CACHE_*, so the test
+// does not depend on what the environment running it says.
 func cacheProvider() app.Provider {
-	return &cache.Provider{Config: &cache.Config{
-		Driver: "memory",
-		Prefix: "ratelimit_test:",
-		Codec:  "json",
+	return &cache.Provider{Configure: func(cfg *cache.Config, _ *app.ConfigContext) {
+		cfg.Driver = "memory"
+		cfg.Prefix = "ratelimit_test:"
+		cfg.Codec = "json"
 	}}
 }
 

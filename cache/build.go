@@ -66,7 +66,8 @@ func lookupDriver(name string) (Factory, bool) {
 // nothing: every read then misses, which is slow but still serving.
 func Build(ctx context.Context, cfg *Config) (Store, error) {
 	if cfg == nil {
-		cfg = DefaultConfig()
+		defaults := DefaultConfig()
+		cfg = &defaults
 	}
 	if err := cfg.normalizeAndValidate(); err != nil {
 		return nil, err
