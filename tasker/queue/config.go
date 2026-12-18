@@ -3,312 +3,359 @@ package queue
 import (
 	"fmt"
 	"log/slog"
-	"net"
-	"net/url"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	mysql "github.com/go-sql-driver/mysql"
 	"lemmego.org/config"
+	"lemmego.org/db"
 )
 
+// Config is how the queue stores its jobs and runs its workers. The provider
+// resolves it in the configure phase from TASKER_* and publishes it as
+// *queue.Config.
 type Config struct {
-	Driver          string
-	DSN             string
-	DriverName      string
-	TablePrefix     string
-	RoutePrefix     string
+	// Driver is where jobs are kept: sql (the default) or redis.
+	// TASKER_DRIVER. A SQL driver's name — postgres, mysql, sqlite — means
+	// sql on that driver.
+	Driver string
+	// DSN is TASKER_DSN: a database of the queue's own. Empty, the default,
+	// means the application's database — the connection the connector
+	// opened is shared, and when there is none the DSN is derived from
+	// *db.Config.
+	DSN string `secret:"true"`
+	// DriverName is the SQL driver, TASKER_SQL_DRIVER: sqlite, postgres or
+	// mysql. Empty takes the application connection's, or reads it off DSN.
+	DriverName string
+	// TablePrefix is TASKER_TABLE_PREFIX, default tasker_.
+	TablePrefix string
+	// RoutePrefix is where the dashboard is mounted: TASKER_ROUTE_PREFIX,
+	// default /tasker.
+	RoutePrefix string
+	// The pool the queue opens for a database of its own:
+	// TASKER_MAX_OPEN_CONNS (25), TASKER_MAX_IDLE_CONNS (10) and
+	// TASKER_CONN_MAX_LIFETIME_SEC (0, no limit). Unused when the
+	// application's connection is shared.
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
 
-	RedisAddr     string
-	RedisPass     string
-	RedisDB       int
-	RedisPoolSize int
-	RedisPrefix   string
+	// Redis is the redis driver's connection.
+	Redis RedisConfig
 
-	DefaultQueue       string
+	// DefaultQueue is TASKER_QUEUE, default "default".
+	DefaultQueue string
+	// DefaultMaxAttempts is TASKER_MAX_ATTEMPTS, default 3.
 	DefaultMaxAttempts int
 
-	Workers         map[string]int
+	// Workers is how many workers each queue runs: TASKER_WORKERS, either a
+	// count for DefaultQueue ("3", the default) or queue=count pairs
+	// ("default=3,mail=2").
+	Workers map[string]int
+	// EnableAutoscale is TASKER_AUTOSCALE, default false.
 	EnableAutoscale bool
 
-	HeartbeatInterval int
-	RequeueInterval   int
-	RequeueTimeout    int
-	PruneInterval     int
-	PruneAfterHours   int
+	// The supervisor's timings: TASKER_HEARTBEAT_SEC (5s),
+	// TASKER_REQUEUE_INTERVAL_SEC (30s), TASKER_REQUEUE_SEC (60s, how long
+	// a job may go without a heartbeat before it is requeued),
+	// TASKER_PRUNE_INTERVAL_HOURS (24h) and TASKER_PRUNE_HOURS (168h, how
+	// long a finished job is kept). Each takes a whole number in its unit or
+	// a duration ("90s").
+	HeartbeatInterval time.Duration
+	RequeueInterval   time.Duration
+	RequeueTimeout    time.Duration
+	PruneInterval     time.Duration
+	PruneAfter        time.Duration
 
-	// dsnExplicit records that DSN was configured rather than derived from
-	// the application's sql block. Set by autoFillDatabase.
+	// dsnExplicit records, on the copy the provider runs with, that DSN was
+	// configured rather than derived from the application's database. Only
+	// an explicit DSN keeps the queue off the application's connection.
 	dsnExplicit bool
+	// dsnErr is why a DSN could not be derived; it matters only when there
+	// is no connection to share.
+	dsnErr error
 }
 
-func DefaultConfig() *Config {
-	return &Config{
+// RedisConfig is the redis driver's connection.
+type RedisConfig struct {
+	// Addr is TASKER_REDIS_ADDR, falling back to the shared REDIS_*
+	// connection (localhost:6379 when that says nothing either).
+	Addr string
+	// Password is TASKER_REDIS_PASSWORD; with TASKER_REDIS_ADDR unset too,
+	// the shared REDIS_PASSWORD.
+	Password string `secret:"true"`
+	// DB is TASKER_REDIS_DB; with TASKER_REDIS_ADDR unset too, the shared
+	// REDIS_DB (default 0).
+	DB int
+	// PoolSize is TASKER_REDIS_POOL_SIZE; zero leaves the client's default.
+	PoolSize int
+	// Prefix is TASKER_REDIS_PREFIX, default "tasker:".
+	Prefix string
+}
+
+// DefaultConfig is a SQL queue on the application's database with three
+// workers on the default queue.
+func DefaultConfig() Config {
+	return Config{
 		Driver:             "sql",
 		TablePrefix:        "tasker_",
 		RoutePrefix:        "/tasker",
 		MaxOpenConns:       25,
 		MaxIdleConns:       10,
-		RedisAddr:          "localhost:6379",
-		RedisPrefix:        "tasker:",
+		Redis:              RedisConfig{Addr: "localhost:6379", Prefix: "tasker:"},
 		DefaultQueue:       "default",
 		DefaultMaxAttempts: 3,
-		HeartbeatInterval:  5,
-		RequeueInterval:    30,
-		RequeueTimeout:     60,
-		PruneInterval:      24,
-		PruneAfterHours:    168,
 		Workers:            map[string]int{"default": 3},
+		HeartbeatInterval:  5 * time.Second,
+		RequeueInterval:    30 * time.Second,
+		RequeueTimeout:     60 * time.Second,
+		PruneInterval:      24 * time.Hour,
+		PruneAfter:         168 * time.Hour,
 	}
 }
 
-// ApplyOverrides applies every present key, including false and zero values.
-func (cfg *Config) ApplyOverrides(c config.M) {
-	if c == nil {
-		return
-	}
-	applyString(c, "driver", &cfg.Driver)
-	applyString(c, "dsn", &cfg.DSN)
-	applyString(c, "driver_name", &cfg.DriverName)
-	applyString(c, "table_prefix", &cfg.TablePrefix)
-	applyString(c, "route_prefix", &cfg.RoutePrefix)
-	applyInt(c, "max_open_conns", &cfg.MaxOpenConns)
-	applyInt(c, "max_idle_conns", &cfg.MaxIdleConns)
-	applyDuration(c, "conn_max_lifetime", &cfg.ConnMaxLifetime)
-	applyString(c, "redis_addr", &cfg.RedisAddr)
-	applyString(c, "redis_password", &cfg.RedisPass)
-	applyInt(c, "redis_db", &cfg.RedisDB)
-	applyInt(c, "redis_pool_size", &cfg.RedisPoolSize)
-	applyString(c, "redis_prefix", &cfg.RedisPrefix)
-	applyString(c, "queue", &cfg.DefaultQueue)
-	applyInt(c, "max_attempts", &cfg.DefaultMaxAttempts)
-	applyInt(c, "heartbeat_interval", &cfg.HeartbeatInterval)
-	applyInt(c, "requeue_interval", &cfg.RequeueInterval)
-	applyInt(c, "requeue_timeout", &cfg.RequeueTimeout)
-	applyInt(c, "prune_interval", &cfg.PruneInterval)
-	applyInt(c, "prune_after_hours", &cfg.PruneAfterHours)
-	if v, ok := c["autoscale"].(bool); ok {
-		cfg.EnableAutoscale = v
-	}
-	if workers, ok := workerConfig(c["workers"]); ok {
-		cfg.Workers = workers
-	}
-}
-
-func applyString(c config.M, key string, dst *string) {
-	if v, ok := c[key].(string); ok {
-		*dst = v
-	}
-}
-
-func applyInt(c config.M, key string, dst *int) {
-	if v, ok := c[key].(int); ok {
-		*dst = v
-	}
-}
-
-func applyDuration(c config.M, key string, dst *time.Duration) {
-	if v, ok := c[key].(time.Duration); ok {
-		*dst = v
-	}
-}
-
-func workerConfig(value any) (map[string]int, bool) {
-	workers := make(map[string]int)
-	switch value := value.(type) {
-	case map[string]int:
-		for name, count := range value {
-			workers[name] = count
-		}
-	case config.M:
-		for name, raw := range value {
-			count, ok := raw.(int)
-			if !ok {
-				return nil, false
-			}
-			workers[name] = count
-		}
-	case map[string]any:
-		for name, raw := range value {
-			count, ok := raw.(int)
-			if !ok {
-				return nil, false
-			}
-			workers[name] = count
-		}
-	default:
-		return nil, false
-	}
-	return workers, true
-}
-
-// applyExplicit overlays non-zero fields from the public provider Config.
-// Maps are copied so resolving configuration never mutates caller-owned data.
-func (cfg *Config) applyExplicit(explicit *Config) {
-	if explicit == nil {
-		return
-	}
-	if explicit.Driver != "" {
-		cfg.Driver = explicit.Driver
-	}
-	if explicit.DSN != "" {
-		cfg.DSN = explicit.DSN
-	}
-	if explicit.DriverName != "" {
-		cfg.DriverName = explicit.DriverName
-	}
-	if explicit.TablePrefix != "" {
-		cfg.TablePrefix = explicit.TablePrefix
-	}
-	if explicit.RoutePrefix != "" {
-		cfg.RoutePrefix = explicit.RoutePrefix
-	}
-	if explicit.MaxOpenConns != 0 {
-		cfg.MaxOpenConns = explicit.MaxOpenConns
-	}
-	if explicit.MaxIdleConns != 0 {
-		cfg.MaxIdleConns = explicit.MaxIdleConns
-	}
-	if explicit.ConnMaxLifetime != 0 {
-		cfg.ConnMaxLifetime = explicit.ConnMaxLifetime
-	}
-	if explicit.RedisAddr != "" {
-		cfg.RedisAddr = explicit.RedisAddr
-	}
-	if explicit.RedisPass != "" {
-		cfg.RedisPass = explicit.RedisPass
-	}
-	if explicit.RedisDB != 0 {
-		cfg.RedisDB = explicit.RedisDB
-	}
-	if explicit.RedisPoolSize != 0 {
-		cfg.RedisPoolSize = explicit.RedisPoolSize
-	}
-	if explicit.RedisPrefix != "" {
-		cfg.RedisPrefix = explicit.RedisPrefix
-	}
-	if explicit.DefaultQueue != "" {
-		cfg.DefaultQueue = explicit.DefaultQueue
-	}
-	if explicit.DefaultMaxAttempts != 0 {
-		cfg.DefaultMaxAttempts = explicit.DefaultMaxAttempts
-	}
-	if explicit.Workers != nil {
-		cfg.Workers, _ = workerConfig(explicit.Workers)
-	}
-	cfg.EnableAutoscale = explicit.EnableAutoscale
-	if explicit.HeartbeatInterval != 0 {
-		cfg.HeartbeatInterval = explicit.HeartbeatInterval
-	}
-	if explicit.RequeueInterval != 0 {
-		cfg.RequeueInterval = explicit.RequeueInterval
-	}
-	if explicit.RequeueTimeout != 0 {
-		cfg.RequeueTimeout = explicit.RequeueTimeout
-	}
-	if explicit.PruneInterval != 0 {
-		cfg.PruneInterval = explicit.PruneInterval
-	}
-	if explicit.PruneAfterHours != 0 {
-		cfg.PruneAfterHours = explicit.PruneAfterHours
-	}
-}
-
-func resolveConfig(explicit *Config, taskerConfig, sqlConfig config.M, sharedRedis ...config.M) (*Config, error) {
+// ConfigFromEnv reads the queue configuration from TASKER_DRIVER,
+// TASKER_DSN, TASKER_SQL_DRIVER, TASKER_ROUTE_PREFIX, TASKER_TABLE_PREFIX,
+// TASKER_MAX_OPEN_CONNS, TASKER_MAX_IDLE_CONNS,
+// TASKER_CONN_MAX_LIFETIME_SEC, TASKER_REDIS_ADDR, TASKER_REDIS_PASSWORD,
+// TASKER_REDIS_DB, TASKER_REDIS_POOL_SIZE, TASKER_REDIS_PREFIX,
+// TASKER_QUEUE, TASKER_MAX_ATTEMPTS, TASKER_WORKERS, TASKER_HEARTBEAT_SEC,
+// TASKER_REQUEUE_INTERVAL_SEC, TASKER_REQUEUE_SEC,
+// TASKER_PRUNE_INTERVAL_HOURS, TASKER_PRUNE_HOURS and TASKER_AUTOSCALE,
+// starting from DefaultConfig.
+//
+// An application usually has one Redis, so with TASKER_REDIS_ADDR unset the
+// queue uses the shared REDIS_* connection (config.SharedRedis).
+func ConfigFromEnv(env *config.Env) Config {
 	cfg := DefaultConfig()
+	cfg.Driver = strings.ToLower(env.String("TASKER_DRIVER", cfg.Driver))
+	cfg.DSN = env.String("TASKER_DSN", cfg.DSN)
+	cfg.DriverName = env.String("TASKER_SQL_DRIVER", cfg.DriverName)
+	cfg.RoutePrefix = env.String("TASKER_ROUTE_PREFIX", cfg.RoutePrefix)
+	cfg.TablePrefix = env.String("TASKER_TABLE_PREFIX", cfg.TablePrefix)
+	cfg.MaxOpenConns = env.Int("TASKER_MAX_OPEN_CONNS", cfg.MaxOpenConns)
+	cfg.MaxIdleConns = env.Int("TASKER_MAX_IDLE_CONNS", cfg.MaxIdleConns)
+	cfg.ConnMaxLifetime = env.Value("TASKER_CONN_MAX_LIFETIME_SEC", cfg.ConnMaxLifetime, config.Seconds)
 
-	// Weaker than anything written under tasker, which is applied below.
-	for _, shared := range sharedRedis {
-		cfg.applySharedRedis(shared)
+	if addr, ok := env.Lookup("TASKER_REDIS_ADDR"); ok {
+		cfg.Redis.Addr = addr
+	} else {
+		shared := config.SharedRedis(env)
+		cfg.Redis.Addr = shared.Addr()
+		cfg.Redis.Password = shared.Password
+		cfg.Redis.DB = shared.DB
 	}
-	// Apply once to select the requested connection, then again so queue-specific
-	// settings retain priority over inherited database pool settings.
-	cfg.ApplyOverrides(taskerConfig)
-	cfg.applyExplicit(explicit)
-	if err := cfg.autoFillDatabase(sqlConfig); err != nil {
-		return nil, err
-	}
-	cfg.ApplyOverrides(taskerConfig)
-	cfg.applyExplicit(explicit)
-	if rawWorkers, exists := taskerConfig["workers"]; exists {
-		if _, ok := workerConfig(rawWorkers); !ok {
-			return nil, fmt.Errorf("tasker: workers must map queue names to integer counts")
-		}
-	}
-	if err := cfg.normalizeAndValidate(); err != nil {
-		return nil, err
-	}
-	return cfg, nil
+	cfg.Redis.Password = env.String("TASKER_REDIS_PASSWORD", cfg.Redis.Password)
+	cfg.Redis.DB = env.Int("TASKER_REDIS_DB", cfg.Redis.DB)
+	cfg.Redis.PoolSize = env.Int("TASKER_REDIS_POOL_SIZE", cfg.Redis.PoolSize)
+	cfg.Redis.Prefix = env.String("TASKER_REDIS_PREFIX", cfg.Redis.Prefix)
+
+	cfg.DefaultQueue = env.String("TASKER_QUEUE", cfg.DefaultQueue)
+	cfg.DefaultMaxAttempts = env.Int("TASKER_MAX_ATTEMPTS", cfg.DefaultMaxAttempts)
+	cfg.Workers = env.Value("TASKER_WORKERS", map[string]int{cfg.DefaultQueue: 3}, func(s string) (map[string]int, error) {
+		return parseWorkers(s, cfg.DefaultQueue)
+	})
+	cfg.EnableAutoscale = env.Bool("TASKER_AUTOSCALE", cfg.EnableAutoscale)
+
+	cfg.HeartbeatInterval = env.Value("TASKER_HEARTBEAT_SEC", cfg.HeartbeatInterval, config.Seconds)
+	cfg.RequeueInterval = env.Value("TASKER_REQUEUE_INTERVAL_SEC", cfg.RequeueInterval, config.Seconds)
+	cfg.RequeueTimeout = env.Value("TASKER_REQUEUE_SEC", cfg.RequeueTimeout, config.Seconds)
+	cfg.PruneInterval = env.Value("TASKER_PRUNE_INTERVAL_HOURS", cfg.PruneInterval, config.Hours)
+	cfg.PruneAfter = env.Value("TASKER_PRUNE_HOURS", cfg.PruneAfter, config.Hours)
+	return cfg
 }
 
-func (cfg *Config) autoFillDatabase(sqlConfig config.M) error {
-	cfg.Driver = strings.ToLower(strings.TrimSpace(cfg.Driver))
-	if cfg.Driver == "redis" || cfg.DSN != "" {
-		// A DSN that is already set was given by the application, not
-		// derived here. That distinction is what lets the provider tell
-		// "run against this specific database" from "run wherever the
-		// application runs", and only the latter borrows its pool.
-		cfg.dsnExplicit = cfg.DSN != ""
+// parseWorkers reads TASKER_WORKERS: a count for the default queue, or
+// queue=count pairs separated by commas.
+func parseWorkers(s, defaultQueue string) (map[string]int, error) {
+	const reason = `not a worker count; use a whole number ("3") or queue=count pairs ("default=3,mail=2")`
+	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+		return map[string]int{defaultQueue: n}, nil
+	}
+	workers := map[string]int{}
+	for _, pair := range strings.Split(s, ",") {
+		name, count, ok := strings.Cut(pair, "=")
+		name = strings.TrimSpace(name)
+		n, err := strconv.Atoi(strings.TrimSpace(count))
+		if !ok || name == "" || err != nil {
+			return nil, fmt.Errorf("%s", reason)
+		}
+		workers[name] = n
+	}
+	return workers, nil
+}
+
+var tablePrefixPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Validate reports a queue configuration the provider could not run with.
+func (c *Config) Validate() error {
+	n := c.normalized()
+	var problems config.Problems
+	add := func(key, value, reason string) {
+		problems = append(problems, config.Problem{Key: key, Value: value, Reason: reason})
+	}
+
+	switch {
+	case !strings.HasPrefix(n.RoutePrefix, "/") || strings.ContainsAny(n.RoutePrefix, "?#"):
+		add("TASKER_ROUTE_PREFIX", c.RoutePrefix, `must be an absolute URL path, such as "/tasker"`)
+	case n.RoutePrefix == "/":
+		add("TASKER_ROUTE_PREFIX", c.RoutePrefix, "cannot be the root path")
+	}
+	if n.TablePrefix != "" && !tablePrefixPattern.MatchString(n.TablePrefix) {
+		add("TASKER_TABLE_PREFIX", n.TablePrefix, "use only letters, digits and underscores, not starting with a digit")
+	}
+	if n.DefaultQueue == "" {
+		add("TASKER_QUEUE", "", "the queue needs a default queue name")
+	}
+	if n.DefaultMaxAttempts < 1 {
+		add("TASKER_MAX_ATTEMPTS", strconv.Itoa(n.DefaultMaxAttempts), "must be at least 1")
+	}
+	for _, name := range slices.Sorted(maps.Keys(n.Workers)) {
+		if strings.TrimSpace(name) == "" || n.Workers[name] < 1 {
+			add("TASKER_WORKERS", fmt.Sprintf("%s=%d", name, n.Workers[name]), "every queue needs a name and at least one worker")
+		}
+	}
+	for _, timing := range []struct {
+		key   string
+		value time.Duration
+	}{
+		{"TASKER_HEARTBEAT_SEC", n.HeartbeatInterval},
+		{"TASKER_REQUEUE_INTERVAL_SEC", n.RequeueInterval},
+		{"TASKER_REQUEUE_SEC", n.RequeueTimeout},
+		{"TASKER_PRUNE_INTERVAL_HOURS", n.PruneInterval},
+		{"TASKER_PRUNE_HOURS", n.PruneAfter},
+	} {
+		if timing.value <= 0 {
+			add(timing.key, timing.value.String(), "must be longer than zero")
+		}
+	}
+
+	if n.Driver == "redis" {
+		if n.Redis.Addr == "" {
+			add("TASKER_REDIS_ADDR", "", "the redis driver needs an address")
+		}
+		if n.Redis.DB < 0 {
+			add("TASKER_REDIS_DB", strconv.Itoa(n.Redis.DB), "must not be negative")
+		}
+		if n.Redis.PoolSize < 0 {
+			add("TASKER_REDIS_POOL_SIZE", strconv.Itoa(n.Redis.PoolSize), "must not be negative")
+		}
+	} else {
+		switch {
+		case n.DriverName != "" && !supportedSQLDriver(n.DriverName):
+			key := "TASKER_SQL_DRIVER"
+			if c.Driver != "sql" && c.Driver != "" {
+				key = "TASKER_DRIVER"
+			}
+			add(key, n.DriverName, "not a driver the queue supports; use sql or redis, or a SQL driver: sqlite, postgres or mysql")
+		case n.DriverName == "" && n.DSN != "":
+			add("TASKER_SQL_DRIVER", "", "required with TASKER_DSN when the driver cannot be read off the DSN: sqlite, postgres or mysql")
+		}
+		if n.MaxOpenConns < 0 || n.MaxIdleConns < 0 || n.ConnMaxLifetime < 0 {
+			add("TASKER_MAX_OPEN_CONNS", strconv.Itoa(n.MaxOpenConns), "the pool settings must not be negative")
+		} else if n.MaxOpenConns > 0 && n.MaxIdleConns > n.MaxOpenConns {
+			add("TASKER_MAX_IDLE_CONNS", strconv.Itoa(n.MaxIdleConns), "must not exceed TASKER_MAX_OPEN_CONNS")
+		}
+	}
+	if len(problems) == 0 {
 		return nil
 	}
+	return problems
+}
 
-	requestedDriver := cfg.DriverName
-	if cfg.Driver != "" && cfg.Driver != "sql" {
-		requestedDriver = cfg.Driver
+// normalized is c with its spellings settled: Driver is sql or redis (a SQL
+// driver's name moving to DriverName), DriverName is canonical, and
+// RoutePrefix is a clean path. The resolved configuration is left as it was
+// written.
+func (c *Config) normalized() Config {
+	n := *c
+	n.Workers = maps.Clone(c.Workers)
+	n.Driver = strings.ToLower(strings.TrimSpace(n.Driver))
+	if n.Driver != "redis" {
+		if n.Driver != "sql" && n.Driver != "" {
+			n.DriverName = n.Driver
+		}
+		n.Driver = "sql"
+		n.DriverName = canonicalSQLDriver(n.DriverName)
+		if n.DriverName == "" {
+			n.DriverName = inferSQLDriver(n.DSN)
+		}
 	}
-	connections, _ := asConfigMap(sqlConfig["connections"])
-	connectionName := stringValue(sqlConfig["default"])
-	if requestedDriver != "" {
-		for name, raw := range connections {
-			connection, ok := asConfigMap(raw)
-			if ok && canonicalSQLDriver(connection.String("driver", name)) == canonicalSQLDriver(requestedDriver) {
-				connectionName = name
+	prefix := strings.TrimSpace(n.RoutePrefix)
+	if prefix == "" {
+		prefix = "/tasker"
+	}
+	if strings.HasPrefix(prefix, "/") && !strings.ContainsAny(prefix, "?#") {
+		prefix = path.Clean(prefix)
+	}
+	n.RoutePrefix = prefix
+	return n
+}
+
+// effective is the configuration the provider runs with: normalized, and
+// for a SQL queue with no DSN of its own, the DSN of the application's
+// database from dbCfg — the connection DriverName asks for, or the default
+// one — built with ConnectionConfig.DSN, the same builder the connector and
+// `migrate` use. With no database configured at all, the queue keeps its jobs
+// in ./storage/database.sqlite.
+func (c *Config) effective(dbCfg *db.Config) Config {
+	n := c.normalized()
+	if n.Driver == "redis" {
+		return n
+	}
+	if n.DSN != "" {
+		n.dsnExplicit = true
+		return n
+	}
+	if dbCfg == nil || len(dbCfg.Connections) == 0 {
+		if n.DriverName == "" {
+			n.DriverName = "sqlite"
+		}
+		if n.DriverName == "sqlite" {
+			n.DSN = "./storage/database.sqlite"
+		} else {
+			n.dsnErr = fmt.Errorf("tasker: no database is configured for the %s queue; set TASKER_DSN", n.DriverName)
+		}
+		return n
+	}
+
+	name := dbCfg.Default
+	if n.DriverName != "" {
+		for _, candidate := range slices.Sorted(maps.Keys(dbCfg.Connections)) {
+			if canonicalSQLDriver(dbCfg.Connections[candidate].Driver) == n.DriverName {
+				name = candidate
 				break
 			}
 		}
 	}
-	connection, ok := asConfigMap(connections[connectionName])
+	conn, ok := dbCfg.Connections[name]
 	if !ok {
-		if len(connections) != 0 {
-			return fmt.Errorf("tasker: SQL connection %q is not configured", connectionName)
-		}
-		cfg.Driver = "sql"
-		cfg.DriverName = "sqlite"
-		cfg.DSN = "./storage/database.sqlite"
-		return nil
+		n.dsnErr = fmt.Errorf("tasker: SQL connection %q is not configured", name)
+		return n
 	}
+	if n.DriverName == "" {
+		n.DriverName = canonicalSQLDriver(conn.Driver)
+	}
+	dsn, err := conn.DSN()
+	if err != nil {
+		n.dsnErr = fmt.Errorf("tasker: the %q connection has no DSN the queue can open (%v); set TASKER_DSN", name, err)
+		return n
+	}
+	n.DSN = dsn
+	warnIfEphemeral(dsn)
+	return n
+}
 
-	driverName := canonicalSQLDriver(connection.String("driver", connectionName))
-	if driverName == "" {
-		driverName = canonicalSQLDriver(requestedDriver)
+func supportedSQLDriver(name string) bool {
+	switch name {
+	case "sqlite", "postgres", "mysql":
+		return true
 	}
-	cfg.Driver = "sql"
-	cfg.DriverName = driverName
-	if rawURL := connection.String("url", ""); rawURL != "" {
-		cfg.DSN = rawURL
-		warnIfEphemeral(cfg.DSN)
-	} else {
-		switch driverName {
-		case "sqlite":
-			cfg.DSN = connection.String("database", "./storage/database.sqlite")
-		case "postgres":
-			cfg.DSN = postgresDSN(connection)
-		case "mysql":
-			cfg.DSN = mysqlDSN(connection)
-		default:
-			return fmt.Errorf("tasker: unsupported SQL driver %q", driverName)
-		}
-	}
-	applyInt(connection, "max_open_conns", &cfg.MaxOpenConns)
-	applyInt(connection, "max_idle_conns", &cfg.MaxIdleConns)
-	applyDuration(connection, "conn_max_lifetime", &cfg.ConnMaxLifetime)
-	return nil
+	return false
 }
 
 func inferSQLDriver(dsn string) string {
@@ -323,55 +370,6 @@ func inferSQLDriver(dsn string) string {
 	default:
 		return ""
 	}
-}
-
-func asConfigMap(value any) (config.M, bool) {
-	switch value := value.(type) {
-	case config.M:
-		return value, true
-	case map[string]any:
-		return config.M(value), true
-	default:
-		return nil, false
-	}
-}
-
-func stringValue(value any) string {
-	valueString, _ := value.(string)
-	return valueString
-}
-
-func postgresDSN(connection config.M) string {
-	host := connection.String("host", "localhost")
-	port := connection.Int("port", 5432)
-	dsn := &url.URL{
-		Scheme: "postgres",
-		Host:   net.JoinHostPort(host, strconv.Itoa(port)),
-		Path:   connection.String("database", ""),
-	}
-	user := connection.String("user", "")
-	password := connection.String("password", "")
-	if password != "" {
-		dsn.User = url.UserPassword(user, password)
-	} else if user != "" {
-		dsn.User = url.User(user)
-	}
-	query := dsn.Query()
-	query.Set("sslmode", connection.String("sslmode", "disable"))
-	dsn.RawQuery = query.Encode()
-	return dsn.String()
-}
-
-func mysqlDSN(connection config.M) string {
-	dsn := mysql.Config{
-		User:      connection.String("user", ""),
-		Passwd:    connection.String("password", ""),
-		Net:       "tcp",
-		Addr:      net.JoinHostPort(connection.String("host", "localhost"), strconv.Itoa(connection.Int("port", 3306))),
-		DBName:    connection.String("database", ""),
-		ParseTime: true,
-	}
-	return dsn.FormatDSN()
 }
 
 func canonicalSQLDriver(driver string) string {
@@ -396,75 +394,6 @@ func canonicalSQLDriver(driver string) string {
 	}
 }
 
-var tablePrefixPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-func (cfg *Config) normalizeAndValidate() error {
-	cfg.Driver = strings.ToLower(strings.TrimSpace(cfg.Driver))
-	if cfg.Driver != "redis" {
-		if cfg.Driver != "sql" {
-			cfg.DriverName = cfg.Driver
-			cfg.Driver = "sql"
-		}
-		cfg.DriverName = canonicalSQLDriver(cfg.DriverName)
-		if cfg.DriverName == "" {
-			cfg.DriverName = inferSQLDriver(cfg.DSN)
-		}
-	}
-
-	prefix := strings.TrimSpace(cfg.RoutePrefix)
-	if prefix == "" {
-		prefix = "/tasker"
-	}
-	if !strings.HasPrefix(prefix, "/") || strings.ContainsAny(prefix, "?#") {
-		return fmt.Errorf("tasker: route_prefix must be an absolute URL path")
-	}
-	cfg.RoutePrefix = path.Clean(prefix)
-	if cfg.RoutePrefix == "/" {
-		return fmt.Errorf("tasker: route_prefix cannot be the root path")
-	}
-
-	if cfg.TablePrefix != "" && !tablePrefixPattern.MatchString(cfg.TablePrefix) {
-		return fmt.Errorf("tasker: table_prefix must contain only letters, digits, and underscores and cannot start with a digit")
-	}
-	if cfg.DefaultQueue == "" {
-		return fmt.Errorf("tasker: queue cannot be empty")
-	}
-	if cfg.DefaultMaxAttempts < 1 {
-		return fmt.Errorf("tasker: max_attempts must be at least 1")
-	}
-	for name, count := range cfg.Workers {
-		if strings.TrimSpace(name) == "" || count < 1 {
-			return fmt.Errorf("tasker: worker queues must have a name and at least one worker")
-		}
-	}
-	if cfg.HeartbeatInterval < 1 || cfg.RequeueInterval < 1 || cfg.RequeueTimeout < 1 || cfg.PruneInterval < 1 || cfg.PruneAfterHours < 1 {
-		return fmt.Errorf("tasker: supervisor intervals must be positive")
-	}
-
-	if cfg.Driver == "redis" {
-		if cfg.RedisAddr == "" {
-			return fmt.Errorf("tasker: redis_addr cannot be empty")
-		}
-		if cfg.RedisDB < 0 || cfg.RedisPoolSize < 0 {
-			return fmt.Errorf("tasker: Redis database and pool size cannot be negative")
-		}
-		return nil
-	}
-	if cfg.DriverName != "sqlite" && cfg.DriverName != "postgres" && cfg.DriverName != "mysql" {
-		return fmt.Errorf("tasker: unsupported SQL driver %q", cfg.DriverName)
-	}
-	if strings.TrimSpace(cfg.DSN) == "" {
-		return fmt.Errorf("tasker: dsn cannot be empty for SQL driver %q", cfg.DriverName)
-	}
-	if cfg.MaxOpenConns < 0 || cfg.MaxIdleConns < 0 || cfg.ConnMaxLifetime < 0 {
-		return fmt.Errorf("tasker: SQL pool settings cannot be negative")
-	}
-	if cfg.MaxOpenConns > 0 && cfg.MaxIdleConns > cfg.MaxOpenConns {
-		return fmt.Errorf("tasker: max_idle_conns cannot exceed max_open_conns")
-	}
-	return nil
-}
-
 // warnIfEphemeral reports a SQL DSN that does not outlive the process.
 //
 // A queue on an in-memory database accepts jobs and loses every one of them on
@@ -478,26 +407,4 @@ func warnIfEphemeral(dsn string) {
 	}
 	slog.Warn("tasker: the configured database is in memory, so queued jobs will not survive a restart",
 		"dsn", dsn)
-}
-
-// applySharedRedis takes the address and password from the application's shared
-// Redis connection, so one configured Redis serves the queue too.
-//
-// It runs before the tasker settings, so tasker.redis_addr still overrides it.
-// The shared block spells the address as separate host and port, matching what
-// the session provider reads.
-func (c *Config) applySharedRedis(shared config.M) {
-	if shared == nil {
-		return
-	}
-
-	host := shared.String("host")
-	if host == "" {
-		return
-	}
-	c.RedisAddr = net.JoinHostPort(host, strconv.Itoa(shared.Int("port", 6379)))
-
-	if password := shared.String("password"); password != "" {
-		c.RedisPass = password
-	}
 }

@@ -41,13 +41,11 @@ func init() {
 // bootQueueApp boots an application named name with a queue of its own.
 func bootQueueApp(t *testing.T, name string) app.AppEngine {
 	t.Helper()
-	provider := &Provider{Config: &Config{
-		Driver:       "sqlite",
-		DriverName:   "sqlite",
-		DSN:          filepath.Join(t.TempDir(), "queue.db"),
-		TablePrefix:  "probe_",
-		Workers:      map[string]int{"default": 1},
-		DefaultQueue: "default",
+	dsn := filepath.Join(t.TempDir(), "queue.db")
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", dsn
+		cfg.TablePrefix = "probe_"
+		cfg.Workers, cfg.DefaultQueue = map[string]int{"default": 1}, "default"
 	}}
 	engine := app.Configure(
 		app.WithConfig(config.M{"app": config.M{"name": name}}),

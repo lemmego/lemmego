@@ -17,6 +17,13 @@ func (f *fakeConn) SQLDB() *sql.DB      { return f.pool }
 func (f *fakeConn) Dialect() db.Dialect { return f.dialect }
 func (f *fakeConn) Name() string        { return "primary" }
 
+// effectiveDefault is the configuration a provider with nothing configured
+// runs with, absent a database configuration.
+func effectiveDefault() Config {
+	cfg := DefaultConfig()
+	return cfg.effective(nil)
+}
+
 func sqliteConn(t *testing.T) *fakeConn {
 	t.Helper()
 	pool, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "app.sqlite"))
@@ -33,9 +40,9 @@ func sqliteConn(t *testing.T) *fakeConn {
 // application has a connection and nothing says otherwise, share it.
 func TestBorrowsTheApplicationConnection(t *testing.T) {
 	conn := sqliteConn(t)
-	cfg := DefaultConfig()
+	cfg := effectiveDefault()
 
-	borrow, err := shouldBorrow(cfg, conn)
+	borrow, err := shouldBorrow(&cfg, conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +50,7 @@ func TestBorrowsTheApplicationConnection(t *testing.T) {
 		t.Fatal("the queue did not borrow the application's connection")
 	}
 
-	driver, err := createDriver(cfg, conn)
+	driver, err := createDriver(&cfg, conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +70,9 @@ func TestBorrowsTheApplicationConnection(t *testing.T) {
 func TestAnExplicitDSNIsNotOverriddenByTheSeam(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.DSN = filepath.Join(t.TempDir(), "queue-only.sqlite")
-	cfg.dsnExplicit = true
+	effective := cfg.effective(nil)
 
-	borrow, err := shouldBorrow(cfg, sqliteConn(t))
+	borrow, err := shouldBorrow(&effective, sqliteConn(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,8 +86,9 @@ func TestAnExplicitDSNIsNotOverriddenByTheSeam(t *testing.T) {
 func TestADialectDisagreementIsRefused(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Driver = "postgres"
+	effective := cfg.effective(nil)
 
-	_, err := shouldBorrow(cfg, sqliteConn(t))
+	_, err := shouldBorrow(&effective, sqliteConn(t))
 	if err == nil {
 		t.Fatal("a postgres queue silently accepted a sqlite connection")
 	}
@@ -89,7 +97,8 @@ func TestADialectDisagreementIsRefused(t *testing.T) {
 // A project scaffolded without a database is ordinary. The queue must fall
 // back to its own DSN rather than dereference a connection that is not there.
 func TestNoConnectionFallsBackToItsOwnDSN(t *testing.T) {
-	borrow, err := shouldBorrow(DefaultConfig(), nil)
+	cfg := effectiveDefault()
+	borrow, err := shouldBorrow(&cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,14 +9,10 @@ import (
 )
 
 func TestProviderBootsOwnSQLiteDriverAndShutdownIsIdempotent(t *testing.T) {
-	provider := &Provider{Config: &Config{
-		Driver:       "sqlite",
-		DriverName:   "sqlite",
-		DSN:          ":memory:",
-		TablePrefix:  "test_tasker_",
-		RoutePrefix:  "/jobs",
-		Workers:      map[string]int{"default": 1},
-		DefaultQueue: "default",
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", ":memory:"
+		cfg.TablePrefix, cfg.RoutePrefix = "test_tasker_", "/jobs"
+		cfg.Workers, cfg.DefaultQueue = map[string]int{"default": 1}, "default"
 	}}
 	engine := app.Configure(app.WithProviders([]app.Provider{provider}))
 	if err := engine.Boot(); err != nil {
@@ -52,12 +48,9 @@ type facadeQueueJob struct {
 func (*facadeQueueJob) Handle(context.Context) error { return nil }
 
 func TestFacadeDispatchesQueriesAndCancelsJobs(t *testing.T) {
-	provider := &Provider{Config: &Config{
-		Driver:       "sqlite",
-		DriverName:   "sqlite",
-		DSN:          ":memory:",
-		TablePrefix:  "facade_tasker_",
-		DefaultQueue: "default",
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", ":memory:"
+		cfg.TablePrefix, cfg.DefaultQueue = "facade_tasker_", "default"
 	}}
 	engine := app.Configure(app.WithProviders([]app.Provider{provider}))
 	if err := engine.Boot(); err != nil {

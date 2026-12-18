@@ -25,8 +25,10 @@ func (j *countingJob) Handle(context.Context) error {
 func bootWithSchedule(t *testing.T, jobs []scheduler.ScheduledJob) app.AppEngine {
 	t.Helper()
 	provider := &Provider{
-		Config: &Config{Driver: "sqlite", DriverName: "sqlite", DSN: ":memory:", TablePrefix: "test_run_",
-			Workers: map[string]int{"default": 1}, DefaultQueue: "default"},
+		Configure: func(cfg *Config, _ *app.ConfigContext) {
+			cfg.Driver, cfg.DriverName, cfg.DSN, cfg.TablePrefix = "sqlite", "sqlite", ":memory:", "test_run_"
+			cfg.Workers, cfg.DefaultQueue = map[string]int{"default": 1}, "default"
+		},
 		Schedule: func(app.App) []scheduler.ScheduledJob { return jobs },
 	}
 	engine := app.Configure(app.WithProviders([]app.Provider{provider}))

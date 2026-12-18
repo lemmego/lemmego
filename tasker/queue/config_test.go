@@ -1,157 +1,231 @@
 package queue
 
 import (
-	"net/url"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	mysql "github.com/go-sql-driver/mysql"
+	"lemmego.org/app"
 	"lemmego.org/config"
+	"lemmego.org/db"
 )
 
-func TestResolveConfigUsesDefaults(t *testing.T) {
-	cfg, err := resolveConfig(nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
+func problemKeys(t *testing.T, err error) map[string]config.Problem {
+	t.Helper()
+	keys := map[string]config.Problem{}
+	if err == nil {
+		return keys
 	}
-	if cfg.Driver != "sql" || cfg.DriverName != "sqlite" || cfg.DSN != "./storage/database.sqlite" {
-		t.Fatalf("unexpected SQL defaults: %#v", cfg)
+	var problems config.Problems
+	if !errors.As(err, &problems) {
+		t.Fatalf("error = %T %v, want config.Problems", err, err)
 	}
-	if cfg.RoutePrefix != "/tasker" || cfg.RedisAddr != "localhost:6379" {
-		t.Fatalf("unexpected defaults: %#v", cfg)
+	for _, p := range problems {
+		keys[p.Key] = p
+	}
+	return keys
+}
+
+func TestConfigFromEnvDefaults(t *testing.T) {
+	env := config.MapEnv(nil)
+	cfg := ConfigFromEnv(env)
+	if ps := problemKeys(t, env.Err()); len(ps) != 0 {
+		t.Fatalf("problems: %v", ps)
+	}
+	if want := DefaultConfig(); !reflect.DeepEqual(cfg, want) {
+		t.Errorf("config = %+v\nwant     %+v", cfg, want)
+	}
+	if cfg.Driver != "sql" || cfg.DSN != "" || cfg.RoutePrefix != "/tasker" || cfg.Redis.Addr != "localhost:6379" {
+		t.Errorf("defaults = %+v", cfg)
+	}
+	if cfg.HeartbeatInterval != 5*time.Second || cfg.PruneAfter != 168*time.Hour || cfg.Workers["default"] != 3 {
+		t.Errorf("default timings and workers = %+v", cfg)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
 	}
 }
 
-func TestResolveConfigAppliesAppThenExplicitConfig(t *testing.T) {
-	taskerConfig := config.M{
-		"route_prefix":      "/from-app/",
-		"max_open_conns":    40,
-		"autoscale":         true,
-		"redis_db":          0,
-		"workers":           config.M{"mail": 2},
-		"requeue_interval":  12,
-		"prune_interval":    6,
-		"conn_max_lifetime": time.Minute,
+// Every variable keeps its old name and reaches its field, the intervals in
+// the unit their names give.
+func TestConfigFromEnvReadsEveryVariable(t *testing.T) {
+	env := config.MapEnv(map[string]string{
+		"TASKER_DRIVER":                "redis",
+		"TASKER_DSN":                   "postgres://queue@db.internal/jobs",
+		"TASKER_SQL_DRIVER":            "postgres",
+		"TASKER_ROUTE_PREFIX":          "/admin/jobs",
+		"TASKER_TABLE_PREFIX":          "jobs_",
+		"TASKER_MAX_OPEN_CONNS":        "40",
+		"TASKER_MAX_IDLE_CONNS":        "4",
+		"TASKER_CONN_MAX_LIFETIME_SEC": "90",
+		"TASKER_REDIS_ADDR":            "queue.internal:6391",
+		"TASKER_REDIS_PASSWORD":        "hunter2",
+		"TASKER_REDIS_DB":              "2",
+		"TASKER_REDIS_POOL_SIZE":       "8",
+		"TASKER_REDIS_PREFIX":          "jobs:",
+		"TASKER_QUEUE":                 "mail",
+		"TASKER_MAX_ATTEMPTS":          "7",
+		"TASKER_WORKERS":               "mail=2, reports=1",
+		"TASKER_AUTOSCALE":             "true",
+		"TASKER_HEARTBEAT_SEC":         "2",
+		"TASKER_REQUEUE_INTERVAL_SEC":  "12",
+		"TASKER_REQUEUE_SEC":           "45",
+		"TASKER_PRUNE_INTERVAL_HOURS":  "6",
+		"TASKER_PRUNE_HOURS":           "48",
+	})
+	cfg := ConfigFromEnv(env)
+	if ps := problemKeys(t, env.Err()); len(ps) != 0 {
+		t.Fatalf("problems: %v", ps)
 	}
-	explicit := &Config{RoutePrefix: "/explicit/", MaxOpenConns: 50}
-	cfg, err := resolveConfig(explicit, taskerConfig, nil)
-	if err != nil {
-		t.Fatal(err)
+	want := Config{
+		Driver: "redis", DSN: "postgres://queue@db.internal/jobs", DriverName: "postgres",
+		TablePrefix: "jobs_", RoutePrefix: "/admin/jobs", MaxOpenConns: 40, MaxIdleConns: 4, ConnMaxLifetime: 90 * time.Second,
+		Redis:        RedisConfig{Addr: "queue.internal:6391", Password: "hunter2", DB: 2, PoolSize: 8, Prefix: "jobs:"},
+		DefaultQueue: "mail", DefaultMaxAttempts: 7, Workers: map[string]int{"mail": 2, "reports": 1}, EnableAutoscale: true,
+		HeartbeatInterval: 2 * time.Second, RequeueInterval: 12 * time.Second, RequeueTimeout: 45 * time.Second,
+		PruneInterval: 6 * time.Hour, PruneAfter: 48 * time.Hour,
 	}
-	if cfg.RoutePrefix != "/explicit" || cfg.MaxOpenConns != 50 {
-		t.Fatalf("explicit config did not win: %#v", cfg)
-	}
-	if cfg.EnableAutoscale || cfg.Workers["mail"] != 2 || cfg.RequeueInterval != 12 || cfg.PruneInterval != 6 {
-		t.Fatalf("app config was not applied: %#v", cfg)
-	}
-	if cfg.ConnMaxLifetime != time.Minute {
-		t.Fatalf("duration override was not applied: %s", cfg.ConnMaxLifetime)
-	}
-}
-
-func TestResolveConfigBuildsPostgresDSN(t *testing.T) {
-	sqlConfig := config.M{
-		"default": "pgsql",
-		"connections": config.M{
-			"pgsql": config.M{
-				"driver": "postgres", "host": "db.internal", "port": 5433,
-				"database": "queue db", "user": "queue@user", "password": "p:a/ss", "sslmode": "require",
-			},
-		},
-	}
-	cfg, err := resolveConfig(nil, nil, sqlConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := url.Parse(cfg.DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	password, _ := parsed.User.Password()
-	if cfg.DriverName != "postgres" || parsed.Host != "db.internal:5433" || parsed.User.Username() != "queue@user" || password != "p:a/ss" || parsed.Query().Get("sslmode") != "require" {
-		t.Fatalf("unexpected PostgreSQL DSN %q", cfg.DSN)
+	if !reflect.DeepEqual(cfg, want) {
+		t.Errorf("config = %+v\nwant     %+v", cfg, want)
 	}
 }
 
-func TestResolveConfigBuildsMySQLDSN(t *testing.T) {
-	sqlConfig := config.M{
-		"default": "mysql",
-		"connections": config.M{
-			"mysql": config.M{
-				"driver": "mysql", "host": "mysql.internal", "port": 3307,
-				"database": "queue_db", "user": "queue", "password": "secret",
-			},
-		},
+// A bare TASKER_WORKERS is the default queue's count, whatever that queue is
+// called — not a queue literally named "default" nobody dispatches to.
+func TestABareWorkerCountIsTheDefaultQueues(t *testing.T) {
+	if got := ConfigFromEnv(config.MapEnv(map[string]string{"TASKER_QUEUE": "jobs", "TASKER_WORKERS": "4"})).Workers; !reflect.DeepEqual(got, map[string]int{"jobs": 4}) {
+		t.Errorf("workers = %v, want jobs=4", got)
 	}
-	cfg, err := resolveConfig(nil, nil, sqlConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := mysql.ParseDSN(cfg.DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.DriverName != "mysql" || parsed.User != "queue" || parsed.Passwd != "secret" || parsed.Addr != "mysql.internal:3307" || parsed.DBName != "queue_db" || !parsed.ParseTime {
-		t.Fatalf("unexpected MySQL config: %#v", cfg)
+	if got := ConfigFromEnv(config.MapEnv(map[string]string{"TASKER_QUEUE": "jobs"})).Workers; !reflect.DeepEqual(got, map[string]int{"jobs": 3}) {
+		t.Errorf("workers = %v, want jobs=3", got)
 	}
 }
 
-func TestResolveConfigInheritsConnectionPoolWithQueueOverride(t *testing.T) {
-	sqlConfig := config.M{
-		"default": "sqlite",
-		"connections": config.M{
-			"sqlite": config.M{
-				"driver": "sqlite", "database": "queue.sqlite",
-				"max_open_conns": 80, "max_idle_conns": 20, "conn_max_lifetime": 2 * time.Hour,
-			},
-		},
+// Unreadable values are problems against their own keys, and the build
+// carries on with the defaults.
+func TestUnreadableValuesAreProblems(t *testing.T) {
+	env := config.MapEnv(map[string]string{
+		"TASKER_HEARTBEAT_SEC":         "5 secs",
+		"TASKER_PRUNE_HOURS":           "a week",
+		"TASKER_CONN_MAX_LIFETIME_SEC": "-5",
+		"TASKER_WORKERS":               "lots",
+		"TASKER_AUTOSCALE":             "maybe",
+		"TASKER_MAX_ATTEMPTS":          "x",
+	})
+	cfg := ConfigFromEnv(env)
+	ps := problemKeys(t, env.Err())
+	for _, key := range []string{"TASKER_HEARTBEAT_SEC", "TASKER_PRUNE_HOURS", "TASKER_CONN_MAX_LIFETIME_SEC", "TASKER_WORKERS", "TASKER_AUTOSCALE", "TASKER_MAX_ATTEMPTS"} {
+		if _, ok := ps[key]; !ok {
+			t.Errorf("no problem for %s; got %v", key, ps)
+		}
 	}
-	cfg, err := resolveConfig(nil, config.M{"max_open_conns": 30}, sqlConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MaxOpenConns != 30 || cfg.MaxIdleConns != 20 || cfg.ConnMaxLifetime != 2*time.Hour {
-		t.Fatalf("unexpected inherited pool config: %#v", cfg)
-	}
-}
-
-func TestResolveConfigNormalizesSQLAliasesAndSQLiteURL(t *testing.T) {
-	sqlConfig := config.M{
-		"default": "sqlite",
-		"connections": config.M{
-			"sqlite": config.M{"driver": "sqlite3", "url": "file:queue.sqlite?cache=shared"},
-		},
-	}
-	cfg, err := resolveConfig(nil, nil, sqlConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.DriverName != "sqlite" || cfg.DSN != "file:queue.sqlite?cache=shared" {
-		t.Fatalf("unexpected SQLite config: %#v", cfg)
+	if cfg.HeartbeatInterval != 5*time.Second || cfg.PruneAfter != 168*time.Hour || cfg.Workers["default"] != 3 {
+		t.Errorf("unreadable values left %+v, want the defaults", cfg)
 	}
 }
 
-func TestResolveConfigValidation(t *testing.T) {
-	tests := []struct {
-		name   string
-		config config.M
-		want   string
+func TestValidateReportsWhatTheQueueCannotRunWith(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*Config)
+		key  string
 	}{
-		{name: "route", config: config.M{"route_prefix": "jobs"}, want: "absolute URL path"},
-		{name: "table prefix", config: config.M{"table_prefix": "jobs;drop"}, want: "table_prefix"},
-		{name: "attempts", config: config.M{"max_attempts": 0}, want: "max_attempts"},
-		{name: "workers", config: config.M{"workers": config.M{"default": 0}}, want: "worker queues"},
-		{name: "worker type", config: config.M{"workers": config.M{"default": "three"}}, want: "workers must map"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := resolveConfig(nil, test.config, nil)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("expected error containing %q, got %v", test.want, err)
+		{"relative route", func(c *Config) { c.RoutePrefix = "jobs" }, "TASKER_ROUTE_PREFIX"},
+		{"root route", func(c *Config) { c.RoutePrefix = "/" }, "TASKER_ROUTE_PREFIX"},
+		{"table prefix", func(c *Config) { c.TablePrefix = "jobs;drop" }, "TASKER_TABLE_PREFIX"},
+		{"empty queue", func(c *Config) { c.DefaultQueue = "" }, "TASKER_QUEUE"},
+		{"attempts", func(c *Config) { c.DefaultMaxAttempts = 0 }, "TASKER_MAX_ATTEMPTS"},
+		{"zero workers", func(c *Config) { c.Workers = map[string]int{"default": 0} }, "TASKER_WORKERS"},
+		{"blank worker name", func(c *Config) { c.Workers = map[string]int{" ": 1} }, "TASKER_WORKERS"},
+		{"interval", func(c *Config) { c.RequeueInterval = 0 }, "TASKER_REQUEUE_INTERVAL_SEC"},
+		{"empty redis address", func(c *Config) { c.Driver, c.Redis.Addr = "redis", "" }, "TASKER_REDIS_ADDR"},
+		{"negative redis database", func(c *Config) { c.Driver, c.Redis.DB = "redis", -1 }, "TASKER_REDIS_DB"},
+		{"unsupported SQL driver", func(c *Config) { c.DriverName = "oracle" }, "TASKER_SQL_DRIVER"},
+		{"unsupported driver", func(c *Config) { c.Driver = "oracle" }, "TASKER_DRIVER"},
+		{"a DSN of no known driver", func(c *Config) { c.DSN = "opaque-dsn" }, "TASKER_SQL_DRIVER"},
+		{"negative pool", func(c *Config) { c.MaxOpenConns = -1 }, "TASKER_MAX_OPEN_CONNS"},
+		{"idle pool too large", func(c *Config) { c.MaxOpenConns, c.MaxIdleConns = 1, 2 }, "TASKER_MAX_IDLE_CONNS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			tc.set(&cfg)
+			if _, ok := problemKeys(t, cfg.Validate())[tc.key]; !ok {
+				t.Fatalf("Validate() = %v, want a %s problem", cfg.Validate(), tc.key)
 			}
 		})
+	}
+}
+
+// A SQL driver's name in TASKER_DRIVER means sql on that driver, and the
+// dashboard's prefix is cleaned.
+func TestNormalizedSettlesTheSpellings(t *testing.T) {
+	cfg := ConfigFromEnv(config.MapEnv(map[string]string{"TASKER_DRIVER": "SQLite3", "TASKER_ROUTE_PREFIX": "/from-app/"}))
+	n := cfg.normalized()
+	if n.Driver != "sql" || n.DriverName != "sqlite" || n.RoutePrefix != "/from-app" {
+		t.Errorf("normalized = driver %q, driver name %q, route %q", n.Driver, n.DriverName, n.RoutePrefix)
+	}
+	if cfg.Driver != "sqlite3" {
+		t.Errorf("normalizing changed the resolved configuration: %q", cfg.Driver)
+	}
+}
+
+// With no TASKER_DSN the queue runs on the application's database: its DSN is
+// the default connection's, built by the same ConnectionConfig.DSN the
+// connector and migrate use.
+func TestTheDSNIsDerivedFromTheApplicationsDatabase(t *testing.T) {
+	conn := db.ConnectionConfig{Driver: "postgres", Host: "db.internal", Port: 5433, Database: "app", Username: "app", Password: "secret",
+		Params: map[string]string{"sslmode": "require"}}
+	dbCfg := &db.Config{Default: "pgsql", Connections: map[string]db.ConnectionConfig{"pgsql": conn}}
+
+	cfg := DefaultConfig()
+	got := cfg.effective(dbCfg)
+	want, err := conn.DSN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DSN != want || got.DriverName != "postgres" || got.dsnExplicit {
+		t.Errorf("effective = DSN %q driver %q explicit %v, want DSN %q on postgres, derived", got.DSN, got.DriverName, got.dsnExplicit, want)
+	}
+}
+
+// TASKER_SQL_DRIVER picks the connection on that driver when the application
+// has several.
+func TestTheRequestedDriverPicksTheConnection(t *testing.T) {
+	dbCfg := &db.Config{Default: "default", Connections: map[string]db.ConnectionConfig{
+		"default": {Driver: "sqlite", Database: "default.db"},
+		"primary": {Driver: "postgresql", Host: "db.internal", Database: "primary", Username: "app"},
+	}}
+	cfg := DefaultConfig()
+	cfg.DriverName = "postgres"
+	got := cfg.effective(dbCfg)
+	if got.DriverName != "postgres" || !strings.Contains(got.DSN, "dbname=primary") {
+		t.Errorf("effective = %q on %q, want the primary connection", got.DSN, got.DriverName)
+	}
+
+	missing := DefaultConfig()
+	if got := missing.effective(&db.Config{Default: "missing", Connections: dbCfg.Connections}); got.dsnErr == nil {
+		t.Error("a default connection that is not configured was accepted")
+	}
+}
+
+// An explicit DSN is the queue's own database, and nothing derives over it.
+func TestAnExplicitDSNIsKept(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.DSN = "file:queue.sqlite?cache=shared"
+	got := cfg.effective(&db.Config{Default: "sqlite", Connections: map[string]db.ConnectionConfig{"sqlite": {Driver: "sqlite", Database: "app.db"}}})
+	if got.DSN != "file:queue.sqlite?cache=shared" || got.DriverName != "sqlite" || !got.dsnExplicit {
+		t.Errorf("effective = %+v", got)
+	}
+}
+
+// With no database configured at all, the queue keeps its jobs where a
+// scaffolded SQLite project keeps its data.
+func TestNoDatabaseMeansTheDefaultSQLiteFile(t *testing.T) {
+	cfg := effectiveDefault()
+	if cfg.DSN != "./storage/database.sqlite" || cfg.DriverName != "sqlite" || cfg.dsnExplicit {
+		t.Errorf("effective = %+v", cfg)
 	}
 }
 
@@ -195,105 +269,74 @@ func TestInferSQLDriverRecognizesSupportedDSNForms(t *testing.T) {
 	}
 }
 
-func TestWorkerConfigAcceptsSupportedMapShapesAndRejectsBadEntries(t *testing.T) {
-	for _, value := range []any{
-		map[string]int{"default": 2},
-		config.M{"mail": 3},
-		map[string]any{"reports": 4},
-	} {
-		workers, ok := workerConfig(value)
-		if !ok || len(workers) != 1 {
-			t.Errorf("workerConfig(%T) = %#v, %v", value, workers, ok)
-		}
+// An application usually has one Redis. Before this, the queue read
+// tasker.redis_addr, the cache read cache.stores.redis.addr and the session
+// read keyvalue.connections.redis — three settings for one server, with three
+// different defaults.
+func TestTheSharedRedisConnectionIsTheFallback(t *testing.T) {
+	cfg := ConfigFromEnv(config.MapEnv(map[string]string{
+		"TASKER_DRIVER": "redis", "REDIS_HOST": "10.0.0.7", "REDIS_PORT": "6380", "REDIS_PASSWORD": "hunter2", "REDIS_DB": "3",
+	}))
+	if cfg.Redis.Addr != "10.0.0.7:6380" || cfg.Redis.Password != "hunter2" || cfg.Redis.DB != 3 {
+		t.Errorf("redis = %+v, want the shared connection", cfg.Redis)
 	}
-	for _, value := range []any{
-		"not a map",
-		config.M{"mail": "three"},
-		map[string]any{"reports": int64(4)},
-	} {
-		if workers, ok := workerConfig(value); ok || workers != nil {
-			t.Errorf("workerConfig(%T) = %#v, %v; want rejection", value, workers, ok)
-		}
+
+	own := ConfigFromEnv(config.MapEnv(map[string]string{
+		"TASKER_DRIVER": "redis", "REDIS_HOST": "10.0.0.7", "REDIS_PASSWORD": "hunter2", "TASKER_REDIS_ADDR": "queue-only:6391",
+	}))
+	if own.Redis.Addr != "queue-only:6391" || own.Redis.Password != "" {
+		t.Errorf("redis = %+v, want the queue's own address and no shared password", own.Redis)
 	}
 }
 
-func TestApplyExplicitCopiesAllNonZeroProviderSettings(t *testing.T) {
-	cfg := DefaultConfig()
-	explicit := &Config{
-		Driver: "redis", DSN: "redis://queue", DriverName: "pgx",
-		TablePrefix: "jobs_", RoutePrefix: "/jobs", MaxOpenConns: 41, MaxIdleConns: 12,
-		ConnMaxLifetime: time.Minute, RedisAddr: "redis.internal:6380", RedisPass: "secret",
-		RedisDB: 2, RedisPoolSize: 8, RedisPrefix: "jobs:", DefaultQueue: "mail",
-		DefaultMaxAttempts: 7, Workers: map[string]int{"mail": 4}, EnableAutoscale: true,
-		HeartbeatInterval: 2, RequeueInterval: 3, RequeueTimeout: 4, PruneInterval: 5,
-		PruneAfterHours: 6,
-	}
-	cfg.applyExplicit(explicit)
-	if !reflect.DeepEqual(cfg, explicit) {
-		t.Fatalf("applyExplicit() = %#v, want %#v", cfg, explicit)
-	}
-}
-
-func TestAutoFillDatabaseSelectsAndRejectsConnections(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.DriverName = "postgres"
-	connections := config.M{
-		"default": config.M{"driver": "sqlite", "database": "default.db"},
-		"primary": config.M{"driver": "postgresql", "database": "primary", "host": "db.internal"},
-	}
-	if err := cfg.autoFillDatabase(config.M{"default": "default", "connections": connections}); err != nil {
+// defaults < env < Configure < overrides.
+func TestConfigureHookPrecedence(t *testing.T) {
+	var seen string
+	queue := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		seen = cfg.DefaultQueue
+		cfg.DefaultQueue = "from-hook"
+		cfg.TablePrefix = "from_hook_"
+		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", ":memory:"
+	}}
+	a := app.Configure(
+		app.WithEnv(map[string]string{"TASKER_QUEUE": "from-env", "TASKER_TABLE_PREFIX": "", "TASKER_DSN": ""}),
+		app.WithOverride(func(cfg *Config) { cfg.DefaultQueue = "from-override" }),
+	)
+	a.WithProviders([]app.Provider{queue})
+	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.DriverName != "postgres" || !strings.Contains(cfg.DSN, "/primary") {
-		t.Fatalf("driver selection ignored DriverName: %#v", cfg)
-	}
+	t.Cleanup(func() { _ = a.Shutdown(t.Context()) })
 
-	missing := DefaultConfig()
-	if err := missing.autoFillDatabase(config.M{"default": "missing", "connections": connections}); err == nil {
-		t.Fatal("missing default connection was accepted")
+	if seen != "from-env" {
+		t.Errorf("the hook saw queue %q, want the environment's", seen)
 	}
-
-	unsupported := DefaultConfig()
-	if err := unsupported.autoFillDatabase(config.M{
-		"default": "oracle", "connections": config.M{"oracle": config.M{"driver": "oracle"}},
-	}); err == nil {
-		t.Fatal("unsupported SQL driver was accepted")
-	}
-
-	redis := DefaultConfig()
-	redis.Driver = " REDIS "
-	redis.DSN = "redis://explicit"
-	if err := redis.autoFillDatabase(nil); err != nil || redis.Driver != "redis" || !redis.dsnExplicit {
-		t.Fatalf("explicit Redis config = %#v, %v", redis, err)
+	if cfg := app.Get[*Config](a); cfg.DefaultQueue != "from-override" || cfg.TablePrefix != "from_hook_" {
+		t.Errorf("resolved = %+v", cfg)
 	}
 }
 
-func TestNormalizeAndValidateRejectsInvalidRedisAndSQLSettings(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		set  func(*Config)
-	}{
-		{name: "root route", set: func(c *Config) { c.Driver, c.RoutePrefix = "redis", "/" }},
-		{name: "empty queue", set: func(c *Config) { c.Driver, c.DefaultQueue = "redis", "" }},
-		{name: "blank worker name", set: func(c *Config) { c.Driver, c.Workers = "redis", map[string]int{" ": 1} }},
-		{name: "zero workers", set: func(c *Config) { c.Driver, c.Workers = "redis", map[string]int{"default": 0} }},
-		{name: "nonpositive intervals", set: func(c *Config) { c.Driver, c.RequeueInterval = "redis", 0 }},
-		{name: "empty Redis address", set: func(c *Config) { c.Driver, c.RedisAddr = "redis", "" }},
-		{name: "negative Redis database", set: func(c *Config) { c.Driver, c.RedisDB = "redis", -1 }},
-		{name: "negative Redis pool", set: func(c *Config) { c.Driver, c.RedisPoolSize = "redis", -1 }},
-		{name: "unsupported SQL driver", set: func(c *Config) { c.Driver, c.DriverName, c.DSN = "sql", "oracle", "db" }},
-		{name: "empty DSN", set: func(c *Config) { c.Driver, c.DriverName, c.DSN = "sql", "sqlite", "" }},
-		{name: "negative pool", set: func(c *Config) { c.Driver, c.DriverName, c.DSN, c.MaxOpenConns = "sql", "sqlite", "db", -1 }},
-		{name: "idle pool too large", set: func(c *Config) {
-			c.Driver, c.DriverName, c.DSN, c.MaxOpenConns, c.MaxIdleConns = "sql", "sqlite", "db", 1, 2
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := DefaultConfig()
-			tc.set(cfg)
-			if err := cfg.normalizeAndValidate(); err == nil {
-				t.Fatal("invalid configuration was accepted")
-			}
-		})
+// The old Config field was merged field by field, and EnableAutoscale was
+// copied whatever it said — so setting any one field on the provider turned
+// TASKER_AUTOSCALE=true off. A Configure hook changes only what it sets, and
+// the supervisor gets what was resolved.
+func TestAConfigureHookLeavesAutoscaleAlone(t *testing.T) {
+	queue := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
+		cfg.RoutePrefix = "/jobs"
+		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", ":memory:"
+	}}
+	a := app.Configure(app.WithEnv(map[string]string{"TASKER_AUTOSCALE": "true", "TASKER_HEARTBEAT_SEC": "2"}))
+	a.WithProviders([]app.Provider{queue})
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Shutdown(t.Context()) })
+
+	sup := supervisorConfig(app.Get[*Config](a))
+	if !sup.EnableAutoscale {
+		t.Error("TASKER_AUTOSCALE=true did not reach the supervisor once a Configure hook was set")
+	}
+	if sup.HeartbeatInterval != 2*time.Second {
+		t.Errorf("heartbeat = %v, want TASKER_HEARTBEAT_SEC's 2s", sup.HeartbeatInterval)
 	}
 }

@@ -8,12 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/cmd"
@@ -25,7 +23,15 @@ import (
 )
 
 type Provider struct {
-	Config *Config
+	// Configure changes the queue configuration after it is read from
+	// TASKER_* and before it is validated:
+	//
+	//	&queue.Provider{Configure: func(cfg *queue.Config, c *app.ConfigContext) {
+	//	    cfg.Workers = map[string]int{"default": 3, "mail": 2}
+	//	}}
+	//
+	// The result is published as *queue.Config.
+	Configure func(cfg *Config, c *app.ConfigContext)
 
 	// DashboardAuth decides whether a request may use the management
 	// dashboard. Return true to let it through, false to answer 401.
@@ -87,27 +93,23 @@ type Provider struct {
 	shutdownErr  error
 }
 
+// LoadConfig resolves the application's *queue.Config in the configure
+// phase.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	app.ResolveConfig(c, "queue", ConfigFromEnv, p.Configure)
+}
+
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	taskerCfg, _ := a.Config().Get("tasker").(config.M)
-	appCfg, _ := a.Config().Get("sql").(config.M)
-	// The application's connections now resolve as *db.Config, which is what
-	// the connector opened — and what apptest points at a scratch database.
-	// TODO(typed config, queue commit): read *db.Config directly and derive
-	// the DSN with ConnectionConfig.DSN; this rebuilds the old sql block so
-	// the derivation below is unchanged until then.
-	if dbCfg, ok := app.Lookup[*db.Config](a); ok && dbCfg != nil {
-		appCfg = sqlBlockFrom(dbCfg)
+	resolved, ok := app.Lookup[*Config](a)
+	if !ok || resolved == nil {
+		return fmt.Errorf("queue: no *queue.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
 	}
-
-	// An application usually has one Redis. Reading the shared connection
-	// block means a project that configured Redis once does not have to
-	// repeat the address under tasker, while tasker.redis_addr still wins.
-	sharedRedis, _ := a.Config().Get("keyvalue.connections.redis").(config.M)
-
-	cfg, err := resolveConfig(p.Config, taskerCfg, appCfg, sharedRedis)
-	if err != nil {
-		return err
-	}
+	// The application's connections resolve as *db.Config, which is what the
+	// connector opened — and what apptest points at a scratch database — so
+	// a DSN derived from it names the application's database.
+	dbCfg, _ := app.Lookup[*db.Config](a)
+	effective := resolved.effective(dbCfg)
+	cfg := &effective
 
 	// Borrow the application's connection when there is one and no DSN was
 	// configured to point somewhere else. Before this, the queue re-derived
@@ -151,40 +153,13 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	p.driver = d
 	p.mu.Unlock()
 
-	if err := a.Register(cfg); err != nil {
-		return err
-	}
 	if err := a.Register(mgr); err != nil {
 		return err
 	}
 	tasker.SetGlobal(mgr)
 
 	if !a.RunningInConsole() {
-		supCfg := supervisor.DefaultConfig()
-		supCfg.Queues = make(map[tasker.QueueName]supervisor.QueueConfig)
-		for name, count := range cfg.Workers {
-			supCfg.Queues[tasker.QueueName(name)] = supervisor.QueueConfig{
-				MaxWorkers: count,
-				MinWorkers: 1,
-			}
-		}
-		supCfg.EnableAutoscale = cfg.EnableAutoscale
-		if cfg.HeartbeatInterval > 0 {
-			supCfg.HeartbeatInterval = time.Duration(cfg.HeartbeatInterval) * time.Second
-		}
-		if cfg.RequeueTimeout > 0 {
-			supCfg.RequeueTimeout = time.Duration(cfg.RequeueTimeout) * time.Second
-		}
-		if cfg.RequeueInterval > 0 {
-			supCfg.RequeueInterval = time.Duration(cfg.RequeueInterval) * time.Second
-		}
-		if cfg.PruneAfterHours > 0 {
-			supCfg.PruneAfter = time.Duration(cfg.PruneAfterHours) * time.Hour
-		}
-		if cfg.PruneInterval > 0 {
-			supCfg.PruneInterval = time.Duration(cfg.PruneInterval) * time.Hour
-		}
-
+		supCfg := supervisorConfig(cfg)
 		sup := supervisor.New(mgr, supCfg)
 		if err := a.Register(sup); err != nil {
 			return err
@@ -247,19 +222,6 @@ func (p *Provider) AddRoutes() app.RouteCallback {
 			return
 		}
 		a.Router().Handle(routePattern(cfg.RoutePrefix), srv)
-	}
-}
-
-func (p *Provider) AddPublishables() []*app.Publishable {
-	return []*app.Publishable{
-		{
-			FilePath: "internal/configs/tasker.go",
-			Content:  []byte(ConfigStub),
-			// Namespaced, because --tags is a real selector: a bare
-			// "config" collides with every other package that publishes
-			// one, so asking for this module's meant getting all of them.
-			Tag: TagConfig,
-		},
 	}
 }
 
@@ -328,9 +290,49 @@ func (p *Provider) dashboardGuard(a app.App) func(http.Handler) http.Handler {
 	}
 }
 
+// supervisorConfig is the supervisor's configuration for cfg's workers and
+// timings.
+func supervisorConfig(cfg *Config) supervisor.Config {
+	supCfg := supervisor.DefaultConfig()
+	supCfg.Queues = make(map[tasker.QueueName]supervisor.QueueConfig)
+	for name, count := range cfg.Workers {
+		supCfg.Queues[tasker.QueueName(name)] = supervisor.QueueConfig{
+			MaxWorkers: count,
+			MinWorkers: 1,
+		}
+	}
+	supCfg.EnableAutoscale = cfg.EnableAutoscale
+	if cfg.HeartbeatInterval > 0 {
+		supCfg.HeartbeatInterval = cfg.HeartbeatInterval
+	}
+	if cfg.RequeueTimeout > 0 {
+		supCfg.RequeueTimeout = cfg.RequeueTimeout
+	}
+	if cfg.RequeueInterval > 0 {
+		supCfg.RequeueInterval = cfg.RequeueInterval
+	}
+	if cfg.PruneAfter > 0 {
+		supCfg.PruneAfter = cfg.PruneAfter
+	}
+	if cfg.PruneInterval > 0 {
+		supCfg.PruneInterval = cfg.PruneInterval
+	}
+	return supCfg
+}
+
 func createDriver(cfg *Config, conn db.Connection) (tasker.Driver, error) {
 	switch cfg.Driver {
 	case "sql", "postgres", "mysql", "sqlite", "sqlite3":
+		borrow, err := shouldBorrow(cfg, conn)
+		if err != nil {
+			return nil, err
+		}
+		if !borrow && cfg.DSN == "" {
+			if cfg.dsnErr != nil {
+				return nil, cfg.dsnErr
+			}
+			return nil, fmt.Errorf("tasker: no DSN for the %s queue; set TASKER_DSN", cfg.DriverName)
+		}
 		settings := sqldriver.Config{
 			DSN:             cfg.DSN,
 			DriverName:      cfg.DriverName,
@@ -339,20 +341,18 @@ func createDriver(cfg *Config, conn db.Connection) (tasker.Driver, error) {
 			ConnMaxLifetime: cfg.ConnMaxLifetime,
 			TablePrefix:     cfg.TablePrefix,
 		}
-		if borrow, err := shouldBorrow(cfg, conn); err != nil {
-			return nil, err
-		} else if borrow {
+		if borrow {
 			settings.DB = conn.SQLDB()
 			settings.Dialect = string(conn.Dialect())
 		}
 		return sqldriver.NewDriver(settings)
 	case "redis":
 		return redisdriver.NewDriver(redisdriver.Config{
-			Addr:      cfg.RedisAddr,
-			Password:  cfg.RedisPass,
-			DB:        cfg.RedisDB,
-			PoolSize:  cfg.RedisPoolSize,
-			KeyPrefix: cfg.RedisPrefix,
+			Addr:      cfg.Redis.Addr,
+			Password:  cfg.Redis.Password,
+			DB:        cfg.Redis.DB,
+			PoolSize:  cfg.Redis.PoolSize,
+			KeyPrefix: cfg.Redis.Prefix,
 		})
 	default:
 		return nil, fmt.Errorf("unsupported tasker driver: %s", cfg.Driver)
@@ -392,7 +392,7 @@ func shouldBorrow(cfg *Config, conn db.Connection) (bool, error) {
 	if wanted != conn.Dialect() {
 		return false, fmt.Errorf(
 			"tasker: configured for %s but the application's database is %s; "+
-				"set TASKER_DSN to give the queue its own database, or drop tasker.driver to share the application's",
+				"set TASKER_DSN to give the queue its own database, or unset TASKER_DRIVER and TASKER_SQL_DRIVER to share the application's",
 			wanted, conn.Dialect())
 	}
 	return true, nil
@@ -404,7 +404,7 @@ func shouldBorrow(cfg *Config, conn db.Connection) (bool, error) {
 // precisely because nothing ever said.
 func logDriverSource(cfg *Config, conn db.Connection) {
 	if cfg.Driver == "redis" {
-		slog.Info("tasker: using redis", "addr", cfg.RedisAddr)
+		slog.Info("tasker: using redis", "addr", cfg.Redis.Addr)
 		return
 	}
 	if borrow, err := shouldBorrow(cfg, conn); err == nil && borrow {
@@ -423,39 +423,4 @@ func redactDSN(dsn string) string {
 		return "***@" + dsn[at+1:]
 	}
 	return dsn
-}
-
-// TagConfig is what `lemmego publish --tags` selects this module's
-// configuration on.
-const TagConfig = "queue-config"
-
-// sqlBlockFrom renders cfg as the sql configuration block the queue's DSN
-// derivation reads. Transitional: see Provide.
-func sqlBlockFrom(cfg *db.Config) config.M {
-	connections := config.M{}
-	for name, conn := range cfg.Connections {
-		block := config.M{
-			"driver":   conn.Driver,
-			"url":      conn.URL,
-			"host":     conn.Host,
-			"port":     conn.Port,
-			"database": conn.Database,
-			"user":     conn.Username,
-			"password": conn.Password,
-		}
-		if mode := conn.Params["sslmode"]; mode != "" {
-			block["sslmode"] = mode
-		}
-		if conn.MaxOpenConns > 0 {
-			block["max_open_conns"] = conn.MaxOpenConns
-		}
-		if conn.MaxIdleConns > 0 {
-			block["max_idle_conns"] = conn.MaxIdleConns
-		}
-		if conn.ConnMaxLifetime > 0 {
-			block["conn_max_lifetime"] = conn.ConnMaxLifetime
-		}
-		connections[name] = block
-	}
-	return config.M{"default": cfg.Default, "connections": connections}
 }
