@@ -47,3 +47,38 @@ func TestAnInertiaVisitIsServedWhenTheRootRedirects(t *testing.T) {
 		t.Fatal("the page carries no version, so the manifest was not versioned and this test proves nothing")
 	}
 }
+
+// A test boot is lenient about a failed server-side render however the
+// application's environment would decide, and WithStrictSSR makes it strict
+// again — through the App's own *inertia.Config, which is also what its
+// Inertia instance was built from.
+func TestATestBootIsLenientAboutSSRUnlessAsked(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "resources", "views"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "public", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "public", "build", "manifest.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "resources", "views", "root.html"), []byte(`<html><body>{{ .inertia }}</body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Development, where the application would be strict.
+	env := WithEnv(map[string]string{"APP_ENV": "development", "INERTIA_SSR": "", "INERTIA_SSR_URL": ""})
+
+	lenient := New(t, WithWorkingDir(dir), env, WithProviders(&inertia.Provider{}))
+	if cfg := app.Get[*inertia.Config](lenient.App()); cfg.StrictSSR || inertia.Get(lenient.App()).StrictSSR() {
+		t.Errorf("a test boot is strict (config %v, instance %v), want lenient", cfg.StrictSSR, inertia.Get(lenient.App()).StrictSSR())
+	}
+
+	strict := New(t, WithWorkingDir(dir), env, WithStrictSSR(), WithProviders(&inertia.Provider{}))
+	if cfg := app.Get[*inertia.Config](strict.App()); !cfg.StrictSSR || !inertia.Get(strict.App()).StrictSSR() {
+		t.Errorf("WithStrictSSR left the boot lenient (config %v, instance %v)", cfg.StrictSSR, inertia.Get(strict.App()).StrictSSR())
+	}
+}

@@ -28,7 +28,8 @@ func TestNewInertiaCompatibilityWrapperReturnsNilOnError(t *testing.T) {
 }
 
 func TestProviderReturnsInitializationError(t *testing.T) {
-	p := &Provider{RootTemplate: filepath.Join(t.TempDir(), "missing.html")}
+	missing := filepath.Join(t.TempDir(), "missing.html")
+	p := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RootTemplate = missing }}
 	if err := app.Configure(app.WithProviders([]app.Provider{p})).Boot(); err == nil {
 		t.Fatal("Provider.Provide() error = nil, want initialization error")
 	}
@@ -41,7 +42,7 @@ func TestSetupViteMissingConfig(t *testing.T) {
 }
 
 func TestWithViteOptions(t *testing.T) {
-	cfg := Config{}
+	cfg := Setup{}
 	WithVite(
 		WithBuildManifest("manifest.json"),
 		WithWaterfallPreload(7),

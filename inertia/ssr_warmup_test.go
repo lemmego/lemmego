@@ -235,7 +235,7 @@ func TestAChosenRendererBeatsTheHotFile(t *testing.T) {
 // somebody who turned it off, which is why WithSSRURL exists beside
 // WithSSRAt.
 func TestNamingARendererDoesNotEnableRendering(t *testing.T) {
-	cfg := &Config{}
+	cfg := &Setup{}
 	WithSSRURL("http://127.0.0.1:13714").Apply(cfg)
 
 	if cfg.SSRURL != "http://127.0.0.1:13714" {
@@ -246,7 +246,7 @@ func TestNamingARendererDoesNotEnableRendering(t *testing.T) {
 	}
 
 	// WithSSRAt is the one that means both.
-	both := &Config{}
+	both := &Setup{}
 	WithSSRAt("http://127.0.0.1:13714").Apply(both)
 	if !both.SSREnabled {
 		t.Error("WithSSRAt did not enable rendering")

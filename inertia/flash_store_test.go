@@ -210,5 +210,5 @@ func middlewareForFlashTest(t *testing.T) (*Inertia, FlashProvider) {
 	if err != nil {
 		t.Fatalf("gonertia.NewFromFile: %v", err)
 	}
-	return &Inertia{inner: gi, cfg: &Config{}}, store
+	return &Inertia{inner: gi, cfg: &Setup{}}, store
 }

@@ -21,10 +21,16 @@ import (
 var afterFlush func()
 
 // bootDevTools boots an application with the Inertia provider and a few
-// routes, in the given environment, and returns its handler.
-func bootDevTools(t *testing.T, env string, opts DevToolsOptions) http.Handler {
+// routes, in the given environment and with extra variables set, and returns
+// its handler. Server-side rendering is off: there is no renderer here.
+func bootDevTools(t *testing.T, env string, opts DevToolsOptions, extra ...map[string]string) http.Handler {
 	t.Helper()
-	t.Setenv(EnvDevTools, "")
+	vars := map[string]string{"APP_NAME": "devtools", "APP_ENV": env, EnvDevTools: "", EnvSSR: "false", EnvSSRURL: ""}
+	for _, more := range extra {
+		for key, value := range more {
+			vars[key] = value
+		}
+	}
 	// The provider versions assets from ./public/build/manifest.json.
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -38,8 +44,8 @@ func bootDevTools(t *testing.T, env string, opts DevToolsOptions) http.Handler {
 	if err := os.WriteFile(root, []byte("<!doctype html><html><body>{{ .inertia }}</body></html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	provider := &Provider{RootTemplate: root, DevTools: opts}
-	a := app.Configure(app.WithConfig(config.M{"app": config.M{"name": "devtools", "env": env}}),
+	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RootTemplate = root }, DevTools: opts}
+	a := app.Configure(app.WithEnv(vars),
 		app.WithProviders([]app.Provider{provider}),
 		app.WithRoutes([]app.RouteCallback{func(a app.App) {
 			a.Router().Get("/dashboard", func(c app.Context) error {
@@ -325,7 +331,6 @@ func TestDevToolsIsOffInProductionByDefault(t *testing.T) {
 // Turned on outside development, entries are served only to whoever
 // Authorize allows, and to nobody without it.
 func TestDevToolsEndpointsNeedAuthorizationOutsideDevelopment(t *testing.T) {
-	on := true
 	for _, tc := range []struct {
 		name      string
 		authorize func(app.Context) bool
@@ -335,7 +340,7 @@ func TestDevToolsEndpointsNeedAuthorizationOutsideDevelopment(t *testing.T) {
 		{"refused", func(app.Context) bool { return false }, http.StatusForbidden},
 		{"allowed", func(app.Context) bool { return true }, http.StatusOK},
 	} {
-		h := bootDevTools(t, "production", DevToolsOptions{Enabled: &on, Authorize: tc.authorize})
+		h := bootDevTools(t, "production", DevToolsOptions{Authorize: tc.authorize}, map[string]string{EnvDevTools: "true"})
 		id := serve(h, httptest.NewRequest(http.MethodGet, "/api/ping", nil)).Header().Get(HeaderDevToolsID)
 		if id == "" {
 			t.Fatalf("%s: forced on, nothing was recorded", tc.name)
@@ -418,29 +423,26 @@ func TestDevToolsStoreLimitsEachTabAndExpires(t *testing.T) {
 	}
 }
 
+// DevTools is on in development and off in production and under test, and
+// INERTIA_DEVTOOLS_ENABLED says otherwise either way.
 func TestDevToolsEnabled(t *testing.T) {
-	on, off := true, false
-	t.Setenv(EnvDevTools, "")
-	if !devToolsEnabled(DevToolsOptions{}, "development") || !devToolsEnabled(DevToolsOptions{}, "local") {
+	on := func(vars map[string]string) bool { return ConfigFromEnv(config.MapEnv(vars)).DevTools }
+	if !on(map[string]string{"APP_ENV": "development"}) || !on(map[string]string{"APP_ENV": "local"}) || !on(nil) {
 		t.Error("off in development")
 	}
-	if devToolsEnabled(DevToolsOptions{}, "production") || devToolsEnabled(DevToolsOptions{}, "test") {
+	if on(map[string]string{"APP_ENV": "production"}) || on(map[string]string{"APP_ENV": "test"}) {
 		t.Error("on in production or test")
 	}
-	if devToolsEnabled(DevToolsOptions{Enabled: &off}, "development") || !devToolsEnabled(DevToolsOptions{Enabled: &on}, "production") {
-		t.Error("Enabled did not win")
-	}
-	t.Setenv(EnvDevTools, "true")
-	if !devToolsEnabled(DevToolsOptions{}, "production") {
+	if !on(map[string]string{"APP_ENV": "production", EnvDevTools: "true"}) {
 		t.Error("INERTIA_DEVTOOLS_ENABLED=true did not turn it on")
 	}
-	t.Setenv(EnvDevTools, "false")
-	if devToolsEnabled(DevToolsOptions{}, "development") {
+	if on(map[string]string{"APP_ENV": "development", EnvDevTools: "false"}) {
 		t.Error("INERTIA_DEVTOOLS_ENABLED=false did not turn it off")
 	}
-	t.Setenv(EnvDevTools, "yes please")
-	if !devToolsEnabled(DevToolsOptions{}, "development") {
-		t.Error("an unreadable value did not fall back to the environment")
+	env := config.MapEnv(map[string]string{EnvDevTools: "yes please"})
+	ConfigFromEnv(env)
+	if env.Err() == nil {
+		t.Error("an unreadable INERTIA_DEVTOOLS_ENABLED is not a problem")
 	}
 }
 

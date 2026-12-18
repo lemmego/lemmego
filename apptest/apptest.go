@@ -264,6 +264,12 @@ func New(t *testing.T, opts ...Option) *App {
 	if !o.sharedCache {
 		o.appOpts = append(o.appOpts, a.cacheOverride())
 	}
+	// A test boot is lenient about a failed server-side render unless the
+	// test asks otherwise — see WithStrictSSR. An override on this App's own
+	// *inertia.Config, so one lenient test cannot relax another, and optional,
+	// so an application without Inertia has nothing to consume it.
+	strictSSR := o.strictSSR
+	o.appOpts = append(o.appOpts, app.WithOptionalOverride(func(cfg *inertia.Config) { cfg.StrictSSR = strictSSR }))
 
 	// Mutually exclusive rather than last-one-wins: an application has one
 	// configured connection, so asking for both scratch kinds is a mistake in
@@ -323,13 +329,6 @@ func New(t *testing.T, opts ...Option) *App {
 		}
 	})
 	a.handler = engine.Handler()
-
-	// After the providers have run, because inertia.Provider decides
-	// strictness from app.env and a test boot overrides that decision. On
-	// this App's own Inertia, so one lenient test cannot relax another.
-	if in, ok := app.Lookup[*inertia.Inertia](engine); ok && in != nil {
-		in.SetStrictSSR(o.strictSSR)
-	}
 
 	return a
 }

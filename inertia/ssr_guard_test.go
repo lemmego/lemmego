@@ -4,9 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
+
+	"lemmego.org/config"
 )
 
 // renderStub stands in for gonertia's render: it writes whatever a broken or
@@ -28,7 +29,7 @@ const (
 )
 
 func guardedInertia(ssr bool) *Inertia {
-	return &Inertia{cfg: &Config{SSREnabled: ssr}}
+	return &Inertia{cfg: &Setup{SSREnabled: ssr}}
 }
 
 // lenientInertia is guardedInertia(true) as a production application has
@@ -305,7 +306,7 @@ func TestProductionDoesNotRetry(t *testing.T) {
 // TestWithoutSSRBeatsWithSSR, because the override is implemented by
 // appending an option and the last one has to win.
 func TestWithoutSSRBeatsWithSSR(t *testing.T) {
-	cfg := &Config{}
+	cfg := &Setup{}
 	WithSSR().Apply(cfg)
 	WithoutSSR().Apply(cfg)
 	if cfg.SSREnabled {
@@ -313,7 +314,7 @@ func TestWithoutSSRBeatsWithSSR(t *testing.T) {
 			"override cannot turn it off")
 	}
 
-	cfg = &Config{}
+	cfg = &Setup{}
 	WithoutSSR().Apply(cfg)
 	WithSSR().Apply(cfg)
 	if !cfg.SSREnabled {
@@ -323,39 +324,28 @@ func TestWithoutSSRBeatsWithSSR(t *testing.T) {
 
 // TestINERTIA_SSRIsReadSafely.
 //
-// Read directly rather than through config.MustEnv, which treats
-// present-and-empty as a decision and panics on an unparsable value. A stray
-// `INERTIA_SSR=` line must mean the same as no line at all, and a typo must
-// not take the process down before anything can log why.
+// A stray `INERTIA_SSR=` line means the same as no line at all — rendering on,
+// the default — and a typo is a boot problem rather than a guess.
 func TestINERTIA_SSRIsReadSafely(t *testing.T) {
 	for _, tc := range []struct {
 		raw         string
 		wantEnabled bool
-		wantSet     bool
+		wantProblem bool
 	}{
-		{"", false, false},
-		{"   ", false, false},
-		{"nonsense", false, false},
-		{"true", true, true},
-		{"1", true, true},
-		{"false", false, true},
-		{"0", false, true},
-		{" TRUE ", true, true},
+		{"", true, false},
+		{"   ", true, false},
+		{"nonsense", true, true},
+		{"true", true, false},
+		{"1", true, false},
+		{"false", false, false},
+		{"0", false, false},
+		{" TRUE ", true, false},
 	} {
-		t.Setenv(EnvSSR, tc.raw)
-		enabled, set := ssrFromEnv()
-		if set != tc.wantSet || enabled != tc.wantEnabled {
-			t.Errorf("INERTIA_SSR=%q gave (enabled=%v set=%v), want (%v %v)",
-				tc.raw, enabled, set, tc.wantEnabled, tc.wantSet)
+		env := config.MapEnv(map[string]string{EnvSSR: tc.raw})
+		cfg := ConfigFromEnv(env)
+		if cfg.SSR != tc.wantEnabled || (env.Err() != nil) != tc.wantProblem {
+			t.Errorf("INERTIA_SSR=%q gave (enabled=%v problems=%v), want (%v, a problem: %v)",
+				tc.raw, cfg.SSR, env.Err(), tc.wantEnabled, tc.wantProblem)
 		}
-	}
-}
-
-// TestAnUnsetINERTIA_SSRSaysNothing, so the application's own configuration
-// is what decides.
-func TestAnUnsetINERTIA_SSRSaysNothing(t *testing.T) {
-	os.Unsetenv(EnvSSR)
-	if _, set := ssrFromEnv(); set {
-		t.Error("an unset INERTIA_SSR claimed to have an opinion")
 	}
 }

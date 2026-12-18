@@ -19,6 +19,7 @@ import (
 
 	"github.com/romsar/gonertia/v3"
 	"lemmego.org/app"
+	"lemmego.org/config"
 )
 
 const ViteHotPath = "./public/hot"
@@ -54,12 +55,13 @@ type FlashProvider interface {
 }
 
 // ---------------------------------------------------------------------------
-// Config — internal configuration model
+// Setup — the options an Inertia instance is built from
 // ---------------------------------------------------------------------------
 
-// Config captures all user-facing inertia options before being translated
-// into gonertia options internally.
-type Config struct {
+// Setup collects the Options an Inertia instance is built with before they
+// are translated into gonertia options. It is not the application's
+// configuration: that is Config, which the provider reads from INERTIA_*.
+type Setup struct {
 	Version         string
 	VersionFromFile string
 	VersionFS       any // io/fs.FS
@@ -94,26 +96,26 @@ type Config struct {
 // Option configures the Inertia instance. Users pass these to NewInertia
 // (or Provider). The implementation never exposes gonertia to the caller.
 type Option interface {
-	Apply(*Config)
+	Apply(*Setup)
 }
 
 type withVersion string
 
-func (v withVersion) Apply(c *Config) { c.Version = string(v) }
+func (v withVersion) Apply(c *Setup) { c.Version = string(v) }
 
 // WithVersion sets the asset version by an arbitrary string.
 func WithVersion(v string) Option { return withVersion(v) }
 
 type withVersionFromFile string
 
-func (v withVersionFromFile) Apply(c *Config) { c.VersionFromFile = string(v) }
+func (v withVersionFromFile) Apply(c *Setup) { c.VersionFromFile = string(v) }
 
 // WithVersionFromFile sets the asset version from a file's checksum.
 func WithVersionFromFile(path string) Option { return withVersionFromFile(path) }
 
 type withSSREnabled struct{}
 
-func (s withSSREnabled) Apply(c *Config) { c.SSREnabled = true }
+func (s withSSREnabled) Apply(c *Setup) { c.SSREnabled = true }
 
 // WithSSR enables server-side rendering with auto-detection.
 // In development mode, the Vite dev server URL is auto-detected from the
@@ -126,7 +128,7 @@ func WithSSR() Option { return withSSREnabled{} }
 
 type withSSRDisabled struct{}
 
-func (withSSRDisabled) Apply(c *Config) { c.SSREnabled = false }
+func (withSSRDisabled) Apply(c *Setup) { c.SSREnabled = false }
 
 // WithoutSSR turns server-side rendering off.
 //
@@ -140,7 +142,7 @@ func WithoutSSR() Option { return withSSRDisabled{} }
 
 type withStrictSSR struct{ strict bool }
 
-func (s withStrictSSR) Apply(c *Config) { c.StrictSSR = &s.strict }
+func (s withStrictSSR) Apply(c *Setup) { c.StrictSSR = &s.strict }
 
 // WithStrictSSR decides what a failed server-side render does.
 //
@@ -151,7 +153,7 @@ func WithStrictSSR(strict bool) Option { return withStrictSSR{strict: strict} }
 
 type withSSRProbeComponent string
 
-func (p withSSRProbeComponent) Apply(c *Config) { c.SSRProbeComponent = string(p) }
+func (p withSSRProbeComponent) Apply(c *Setup) { c.SSRProbeComponent = string(p) }
 
 // WithSSRProbeComponent names a page CheckSSR renders to probe the renderer.
 //
@@ -166,14 +168,14 @@ func WithSSRProbeComponent(component string) Option {
 
 type withSSR struct{ url string }
 
-func (s withSSR) Apply(c *Config) { c.SSREnabled = true; c.SSRURL = s.url }
+func (s withSSR) Apply(c *Setup) { c.SSREnabled = true; c.SSRURL = s.url }
 
 // WithSSRAt enables server-side rendering at a custom URL.
 func WithSSRAt(url string) Option { return withSSR{url: url} }
 
 type withSSRURL struct{ url string }
 
-func (s withSSRURL) Apply(c *Config) { c.SSRURL = s.url }
+func (s withSSRURL) Apply(c *Setup) { c.SSRURL = s.url }
 
 // WithSSRURL says *where* the renderer is without saying whether rendering is
 // on, which WithSSRAt conflates.
@@ -189,21 +191,21 @@ func WithSSRURL(url string) Option { return withSSRURL{url: url} }
 
 type withFlashProvider struct{ p FlashProvider }
 
-func (f withFlashProvider) Apply(c *Config) { c.FlashProvider = f.p }
+func (f withFlashProvider) Apply(c *Setup) { c.FlashProvider = f.p }
 
 // WithFlashProvider sets a custom flash data provider.
 func WithFlashProvider(p FlashProvider) Option { return withFlashProvider{p: p} }
 
 type withContainerID string
 
-func (id withContainerID) Apply(c *Config) { c.ContainerID = string(id) }
+func (id withContainerID) Apply(c *Setup) { c.ContainerID = string(id) }
 
 // WithContainerID sets the root container element id (default "app").
 func WithContainerID(id string) Option { return withContainerID(id) }
 
 type withEncryptHistory bool
 
-func (e withEncryptHistory) Apply(c *Config) { c.EncryptHistory = bool(e) }
+func (e withEncryptHistory) Apply(c *Setup) { c.EncryptHistory = bool(e) }
 
 // WithEncryptHistory enables global history encryption.
 func WithEncryptHistory() Option { return withEncryptHistory(true) }
@@ -213,7 +215,7 @@ type withVersionFromFileFS struct {
 	path string
 }
 
-func (v withVersionFromFileFS) Apply(c *Config) {
+func (v withVersionFromFileFS) Apply(c *Setup) {
 	c.VersionFS = v.fs
 	c.VersionFSPath = v.path
 }
@@ -226,21 +228,21 @@ func WithVersionFromFileFS(fs any, path string) Option {
 
 type withJSONMarshaller struct{ m JSONMarshaller }
 
-func (j withJSONMarshaller) Apply(c *Config) { c.JSONMarshaller = j.m }
+func (j withJSONMarshaller) Apply(c *Setup) { c.JSONMarshaller = j.m }
 
 // WithJSONMarshaller sets a custom JSON marshaller for Inertia page data.
 func WithJSONMarshaller(m JSONMarshaller) Option { return withJSONMarshaller{m: m} }
 
 type withLogger struct{ l Logger }
 
-func (lg withLogger) Apply(c *Config) { c.Logger = lg.l }
+func (lg withLogger) Apply(c *Setup) { c.Logger = lg.l }
 
 // WithLogger sets a custom logger for the Inertia instance.
 func WithLogger(l Logger) Option { return withLogger{l: l} }
 
 type withSSRHTTPClient struct{ client *http.Client }
 
-func (s withSSRHTTPClient) Apply(c *Config) { c.SSRHTTPClient = s.client }
+func (s withSSRHTTPClient) Apply(c *Setup) { c.SSRHTTPClient = s.client }
 
 // WithSSRHTTPClient sets a custom HTTP client for SSR requests.
 //
@@ -253,7 +255,7 @@ func WithSSRHTTPClient(client *http.Client) Option { return withSSRHTTPClient{cl
 
 type withSSRTimeout struct{ d time.Duration }
 
-func (s withSSRTimeout) Apply(c *Config) { c.SSRTimeout = s.d }
+func (s withSSRTimeout) Apply(c *Setup) { c.SSRTimeout = s.d }
 
 // WithSSRTimeout bounds one server-side render, whichever renderer answers it.
 //
@@ -266,7 +268,7 @@ func WithSSRTimeout(d time.Duration) Option { return withSSRTimeout{d: d} }
 
 type withVite struct{ opts []ViteOption }
 
-func (v withVite) Apply(c *Config) {
+func (v withVite) Apply(c *Setup) {
 	c.ViteEnabled = true
 	cfg := defaultViteConfig()
 	for _, opt := range v.opts {
@@ -286,72 +288,75 @@ func WithVite(opts ...ViteOption) Option { return withVite{opts: opts} }
 
 // Provider implements app.Provider and bootstraps the Inertia instance.
 type Provider struct {
-	// RootTemplate is the path to the root HTML template file.
-	// Defaults to InertiaRootTemplatePath if empty.
-	RootTemplate string
+	// Configure changes the configuration after it is read from INERTIA_*
+	// and before it is validated:
+	//
+	//	&inertia.Provider{Configure: func(cfg *inertia.Config, c *app.ConfigContext) {
+	//	    cfg.RootTemplate = "web/root.html"
+	//	}}
+	//
+	// The result is published as *inertia.Config. Server-side rendering, the
+	// renderer's address, strictness and DevTools are decided there, after
+	// Options: a WithSSR, WithoutSSR, WithSSRURL or WithStrictSSR in Options
+	// is overridden by it.
+	Configure func(cfg *Config, c *app.ConfigContext)
 
-	// DevTools configures the Inertia DevTools recorder, which is on in
-	// development and off in production. See DevToolsOptions.
+	// DevTools configures the Inertia DevTools recorder, which Config.DevTools
+	// turns on. See DevToolsOptions.
 	DevTools DevToolsOptions
-	// Options applied during initialization.
+	// Options applied during initialization, for what only code can say.
 	Options []Option
 }
 
+// LoadConfig resolves the application's *inertia.Config in the configure
+// phase, with the defaults for its APP_ENV.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	appEnv := c.App().Env
+	app.ResolveConfig(c, "inertia", func(env *config.Env) Config { return configFromEnv(env, appEnv) }, p.Configure)
+}
+
 func (p *Provider) Provide(a *app.ProviderContext) error {
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return fmt.Errorf("inertia: no *inertia.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
+
 	// Before anything reads the hot file. A production process that finds one
 	// points both its assets and its renderer at a dev server that is not
 	// running, and says nothing about it.
-	if err := guardHotFile(a.Config().Get("app.env") == "production"); err != nil {
+	if err := guardHotFile(a.InProduction()); err != nil {
 		return err
 	}
 
-	root := p.RootTemplate
-	if root == "" {
-		root = InertiaRootTemplatePath
-	}
-
-	opts := make([]Option, 0, len(p.Options)+2)
+	opts := make([]Option, 0, len(p.Options)+4)
 	opts = append(opts,
 		WithVersionFromFile(InertiaManifestPath),
 		WithFlashProvider(defaultFlashProvider(a)),
 	)
 	opts = append(opts, p.Options...)
 
-	// Before the on/off override, so INERTIA_SSR=false still wins over an
-	// address. Naming a renderer is not the same as asking for one.
-	if addr := ssrURLFromEnv(); addr != "" {
-		opts = append(opts, WithSSRURL(addr))
-		slog.Info("inertia: renders are pinned to the renderer named in the environment",
-			"INERTIA_SSR_URL", addr)
+	// After Options, so the configuration — INERTIA_SSR_URL, INERTIA_SSR, a
+	// Configure hook — beats whatever Options said. Turning rendering off for
+	// an afternoon should not mean editing Go and remembering to put it back.
+	// The address first, so turning rendering off still wins over it: naming
+	// a renderer is not the same as asking for one.
+	if cfg.SSRURL != "" {
+		opts = append(opts, WithSSRURL(cfg.SSRURL))
+		slog.Info("inertia: renders are pinned to the configured renderer", "INERTIA_SSR_URL", cfg.SSRURL)
+	}
+	if cfg.SSR {
+		opts = append(opts, WithSSR())
+	} else {
+		opts = append(opts, WithoutSSR())
 	}
 
-	// Last, so the environment beats whatever LoadProviders said. Turning
-	// rendering off for an afternoon should not mean editing Go and
-	// remembering to put it back.
-	if override, set := ssrFromEnv(); set {
-		if override {
-			opts = append(opts, WithSSR())
-		} else {
-			opts = append(opts, WithoutSSR())
-		}
-		slog.Info("inertia: server-side rendering was set from the environment",
-			"INERTIA_SSR", override)
-	}
-
-	inertia, err := NewInertiaWithError(a, root, opts...)
+	inertia, err := NewInertiaWithError(a, cfg.RootTemplate, opts...)
 	if err != nil {
 		return err
 	}
 
-	// Strict outside production unless the application said otherwise. Set
-	// here rather than inside NewInertia because this is the one place that
-	// knows the environment.
-	strict := ssrStrictFromEnv(configString(a, "app.env"))
-	if inertia.cfg.StrictSSR != nil {
-		strict = *inertia.cfg.StrictSSR
-	}
-	inertia.SetStrictSSR(strict)
-	if inertia.cfg.SSREnabled && !strict {
+	inertia.SetStrictSSR(cfg.StrictSSR)
+	if cfg.SSR && !cfg.StrictSSR {
 		slog.Info("inertia: a failed server-side render will serve a client-rendered page rather than an error",
 			"strict", false)
 	}
@@ -361,19 +366,11 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 	// Before the Inertia middleware, so the recorder sees the response it
 	// produces and times the whole request.
-	if env := configString(a, "app.env"); devToolsEnabled(p.DevTools, env) {
-		newDevTools(p.DevTools, env).install(a)
+	if cfg.DevTools {
+		newDevTools(p.DevTools, a.AppConfig().Env).install(a)
 	}
 	a.Router().Use(inertia.Middleware)
 	return nil
-}
-
-// configString reads a config value as a string, tolerating its absence.
-func configString(a app.App, key string) string {
-	if value, ok := a.Config().Get(key).(string); ok {
-		return value
-	}
-	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +569,7 @@ type Inertia struct {
 	// cfg is kept so CheckSSR can reach the render URL and HTTP client. The
 	// alternative is re-resolving them, which would report on a different
 	// endpoint from the one actually in use.
-	cfg *Config
+	cfg *Setup
 
 	// lenient is whether a failed server-side render serves the fallback
 	// rather than failing. Per instance, because it is decided from the
@@ -604,17 +601,18 @@ func NewInertia(a app.App, rootTemplatePath string, opts ...Option) *Inertia {
 }
 
 // NewInertiaWithError creates a new Inertia instance and returns any setup
-// error. User-supplied Options are collected into a Config, then translated
-// into gonertia options internally.
+// error. User-supplied Options are collected into a Setup, then translated
+// into gonertia options. It is not the application configuration: that is Config, read
+// from INERTIA_* by the provider.
 func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*Inertia, error) {
-	cfg := &Config{
+	cfg := &Setup{
 		ContainerID: "app",
 	}
 	for _, opt := range opts {
 		opt.Apply(cfg)
 	}
 
-	// Translate Config → gonertia.Option
+	// Translate Setup → gonertia.Option
 	var gOpts []gonertia.Option
 
 	// Whether the address was *chosen* rather than discovered, captured
@@ -722,7 +720,13 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 		setupLegacyVite(gi)
 	}
 
-	gi.ShareTemplateData("env", a.Config().Get("app.env"))
+	var env string
+	if a != nil {
+		if appCfg := a.AppConfig(); appCfg != nil {
+			env = appCfg.Env
+		}
+	}
+	gi.ShareTemplateData("env", env)
 
 	return &Inertia{inner: gi, cfg: cfg}, nil
 }

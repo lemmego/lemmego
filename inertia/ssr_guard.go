@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 )
 
@@ -216,35 +214,4 @@ func (i *Inertia) guardedRender(real http.ResponseWriter, r *http.Request, compo
 // that teaches you nothing.
 func ssrStrictFromEnv(env string) bool {
 	return !strings.EqualFold(strings.TrimSpace(env), "production")
-}
-
-// ssrFromEnv reads INERTIA_SSR, reporting whether it said anything.
-//
-// Read directly rather than through config.MustEnv, which treats a variable
-// that is present and empty as a decision and panics on a value it cannot
-// parse. A stray `INERTIA_SSR=` line would otherwise mean something different
-// from an absent one, and a typo would take the process down before anything
-// could log why. Absent and empty both mean "whatever the application
-// configured"; an unreadable value means the same, plus a complaint.
-// ssrURLFromEnv reads INERTIA_SSR_URL.
-//
-// Read directly rather than through config.MustEnv, for the reason below: a
-// stray `INERTIA_SSR_URL=` line must mean the same as an absent one.
-func ssrURLFromEnv() string {
-	return strings.TrimSpace(os.Getenv(EnvSSRURL))
-}
-
-func ssrFromEnv() (enabled bool, set bool) {
-	raw := strings.TrimSpace(os.Getenv(EnvSSR))
-	if raw == "" {
-		return false, false
-	}
-	value, err := strconv.ParseBool(raw)
-	if err != nil {
-		slog.Warn("inertia: INERTIA_SSR could not be read as a boolean, so "+
-			"server-side rendering stays as the application configured it",
-			"value", raw)
-		return false, false
-	}
-	return value, true
 }

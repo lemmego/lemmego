@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 const preloadManifest = `{
@@ -121,8 +120,8 @@ func TestAPageNamesTheBuildWhereViteLooksAndPreloadsItsOwnCode(t *testing.T) {
 	if err := os.WriteFile(root, []byte(template), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := app.Configure(app.WithConfig(config.M{"app": config.M{"name": "preload", "env": "test"}}),
-		app.WithProviders([]app.Provider{&Provider{RootTemplate: root}}),
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "preload", "APP_ENV": "test", EnvSSR: "false", EnvSSRURL: ""}),
+		app.WithProviders([]app.Provider{&Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RootTemplate = root }}}),
 		app.WithRoutes([]app.RouteCallback{func(a app.App) {
 			a.Router().Get("/dashboard", func(c app.Context) error {
 				return Get(c.App()).Respond(c, "Dashboard", map[string]any{})

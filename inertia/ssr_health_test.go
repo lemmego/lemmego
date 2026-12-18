@@ -43,7 +43,7 @@ func TestCheckSSRRequiresARenderedBody(t *testing.T) {
 	}))
 	defer empty.Close()
 
-	i := &Inertia{cfg: &Config{SSREnabled: true, SSRURL: empty.URL}}
+	i := &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: empty.URL}}
 	health := i.CheckSSR(context.Background())
 	if health.OK {
 		t.Error("a server answering an empty body was reported healthy")
@@ -61,7 +61,7 @@ func TestCheckSSRRequiresARenderedBody(t *testing.T) {
 	}))
 	defer working.Close()
 
-	i = &Inertia{cfg: &Config{SSREnabled: true, SSRURL: working.URL}}
+	i = &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: working.URL}}
 	if health := i.CheckSSR(context.Background()); !health.OK {
 		t.Errorf("a working render server was reported unhealthy: %s", health.Err)
 	}
@@ -69,7 +69,7 @@ func TestCheckSSRRequiresARenderedBody(t *testing.T) {
 
 func TestCheckSSRReportsADeadEndpoint(t *testing.T) {
 	// A port nothing is listening on.
-	i := &Inertia{cfg: &Config{SSREnabled: true, SSRURL: "http://127.0.0.1:1"}}
+	i := &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: "http://127.0.0.1:1"}}
 	health := i.CheckSSR(context.Background())
 	if health.OK {
 		t.Error("a dead endpoint was reported healthy")
@@ -80,7 +80,7 @@ func TestCheckSSRReportsADeadEndpoint(t *testing.T) {
 }
 
 func TestCheckSSRWhenDisabled(t *testing.T) {
-	i := &Inertia{cfg: &Config{SSREnabled: false}}
+	i := &Inertia{cfg: &Setup{SSREnabled: false}}
 	health := i.CheckSSR(context.Background())
 	if health.Enabled {
 		t.Error("reported enabled when it is not")
@@ -91,7 +91,7 @@ func TestCheckSSRWhenDisabled(t *testing.T) {
 }
 
 func TestCheckSSRReportsAnUnresolvableURL(t *testing.T) {
-	i := &Inertia{cfg: &Config{SSREnabled: true, SSRURL: ""}}
+	i := &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: ""}}
 	health := i.CheckSSR(context.Background())
 	if health.OK {
 		t.Error("reported OK with no render URL")
@@ -145,7 +145,7 @@ func ssrServer(t *testing.T, status int, body string) *Inertia {
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(server.Close)
-	return &Inertia{cfg: &Config{SSREnabled: true, SSRURL: server.URL}}
+	return &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: server.URL}}
 }
 
 // TestAShallowProbeAcceptsARefusal is the regression for a check that could
@@ -252,7 +252,7 @@ func TestAMissingEndpointIsReportedAsConfiguration(t *testing.T) {
 	}))
 	defer server.Close()
 
-	renderer := &Inertia{cfg: &Config{SSREnabled: true, SSRURL: server.URL}}
+	renderer := &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: server.URL}}
 	health := renderer.CheckSSR(context.Background())
 	if health.OK {
 		t.Fatal("a 404 was reported healthy")
@@ -264,7 +264,7 @@ func TestAMissingEndpointIsReportedAsConfiguration(t *testing.T) {
 
 func TestAnUnreachableRendererIsReported(t *testing.T) {
 	// A port nothing is listening on.
-	renderer := &Inertia{cfg: &Config{SSREnabled: true, SSRURL: "http://127.0.0.1:1"}}
+	renderer := &Inertia{cfg: &Setup{SSREnabled: true, SSRURL: "http://127.0.0.1:1"}}
 	health := renderer.CheckSSR(context.Background())
 	if health.OK {
 		t.Fatal("an unreachable renderer was reported healthy")
@@ -275,7 +275,7 @@ func TestAnUnreachableRendererIsReported(t *testing.T) {
 }
 
 func TestSSRDisabledIsNotAFailure(t *testing.T) {
-	renderer := &Inertia{cfg: &Config{SSREnabled: false}}
+	renderer := &Inertia{cfg: &Setup{SSREnabled: false}}
 	health := renderer.CheckSSR(context.Background())
 	if health.Enabled {
 		t.Error("reported enabled")

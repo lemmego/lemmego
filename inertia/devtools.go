@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ import (
 //     GET /_inertia/devtools/entries a tab's history.
 //
 // It is on in development and off in production unless INERTIA_DEVTOOLS_ENABLED
-// or DevToolsOptions.Enabled says otherwise. An entry holds request and
+// or a Configure hook setting Config.DevTools says otherwise. An entry holds request and
 // response headers and the page's props, so sensitive keys and headers are
 // redacted before it is stored, and outside development the read endpoints
 // answer only to whoever DevToolsOptions.Authorize allows.
@@ -52,15 +51,10 @@ const (
 // served from the root.
 const devToolsEntriesPath = "/_inertia/devtools/entries"
 
-// DevToolsOptions configures the Inertia DevTools recorder. The zero value is
-// the protocol's defaults: on in development, off in production, Laravel's
-// redaction lists, 100 entries per browser tab kept for a day.
+// DevToolsOptions configures the Inertia DevTools recorder, which
+// Config.DevTools turns on. The zero value is the protocol's defaults:
+// Laravel's redaction lists, 100 entries per browser tab kept for a day.
 type DevToolsOptions struct {
-	// Enabled forces the recorder on or off. Nil leaves it to
-	// INERTIA_DEVTOOLS_ENABLED, and then to the environment: on unless
-	// app.env is production or test.
-	Enabled *bool
-
 	// Authorize decides who may read entries outside development, from the
 	// signed-in user on the context. Nil refuses everybody there, so turning
 	// the recorder on in a shared environment does not publish its entries.
@@ -105,23 +99,6 @@ type devTools struct {
 	redactHeaders map[string]bool
 	store         *devToolsStore
 	now           func() time.Time
-}
-
-// devToolsEnabled reports whether the recorder runs, from the options, the
-// environment variable and the application's environment, in that order.
-func devToolsEnabled(opts DevToolsOptions, env string) bool {
-	if opts.Enabled != nil {
-		return *opts.Enabled
-	}
-	if raw := strings.TrimSpace(os.Getenv(EnvDevTools)); raw != "" {
-		value, err := strconv.ParseBool(raw)
-		if err == nil {
-			return value
-		}
-		slog.Warn("inertia: INERTIA_DEVTOOLS_ENABLED could not be read as a boolean, so DevTools follows the environment",
-			"value", raw)
-	}
-	return isDevelopmentEnv(env)
 }
 
 // isDevelopmentEnv is every environment but production and test. Tests are

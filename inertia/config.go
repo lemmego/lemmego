@@ -1,0 +1,81 @@
+package inertia
+
+import (
+	"net/url"
+
+	"lemmego.org/config"
+)
+
+// Config is how the application renders Inertia pages. The provider resolves
+// it in the configure phase from INERTIA_* and publishes it as
+// *inertia.Config.
+type Config struct {
+	// SSR renders pages on the server: INERTIA_SSR, default on. Off for the
+	// afternoon you want to work on a page without a renderer in the way.
+	SSR bool
+
+	// SSRURL pins renders to a particular renderer, overriding what Options
+	// said and what the Vite hot file advertises: INERTIA_SSR_URL. It does
+	// not turn rendering on; SSR decides that. See EnvSSRURL.
+	SSRURL string
+
+	// DevTools records requests for the Inertia DevTools extension:
+	// INERTIA_DEVTOOLS_ENABLED, default on unless APP_ENV is production or
+	// test.
+	DevTools bool
+
+	// StrictSSR makes a failed server-side render a 500 rather than a
+	// client-rendered fallback: on outside production, where a fallback is a
+	// bug to see, and off in production, where it is a degraded page and a
+	// loud log. apptest turns it off for a test unless the test asks for it.
+	StrictSSR bool
+
+	// RootTemplate is the root HTML template, default
+	// resources/views/root.html.
+	RootTemplate string
+}
+
+// DefaultConfig is the configuration of an application in development.
+func DefaultConfig() Config { return defaultsFor("development") }
+
+func defaultsFor(appEnv string) Config {
+	return Config{
+		SSR:          true,
+		DevTools:     isDevelopmentEnv(appEnv),
+		StrictSSR:    ssrStrictFromEnv(appEnv),
+		RootTemplate: InertiaRootTemplatePath,
+	}
+}
+
+// ConfigFromEnv reads INERTIA_SSR, INERTIA_SSR_URL and
+// INERTIA_DEVTOOLS_ENABLED over the defaults for APP_ENV. The provider reads
+// the same variables over the defaults for the application's own APP_ENV.
+func ConfigFromEnv(env *config.Env) Config {
+	return configFromEnv(env, env.String("APP_ENV", "development"))
+}
+
+func configFromEnv(env *config.Env, appEnv string) Config {
+	cfg := defaultsFor(appEnv)
+	cfg.SSR = env.Bool(EnvSSR, cfg.SSR)
+	cfg.SSRURL = env.String(EnvSSRURL, cfg.SSRURL)
+	cfg.DevTools = env.Bool(EnvDevTools, cfg.DevTools)
+	return cfg
+}
+
+// Validate reports a configuration the provider cannot build pages from.
+func (c *Config) Validate() error {
+	var problems config.Problems
+	if c.RootTemplate == "" {
+		problems = append(problems, config.Problem{Reason: "inertia needs a root template; Config.RootTemplate is empty"})
+	}
+	if c.SSRURL != "" {
+		if u, err := url.Parse(c.SSRURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			problems = append(problems, config.Problem{Key: EnvSSRURL, Value: c.SSRURL,
+				Reason: `not an absolute http(s) URL; use, for example, "http://127.0.0.1:13714"`})
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return problems
+}

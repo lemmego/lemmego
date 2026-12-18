@@ -10,8 +10,6 @@ import (
 	"time"
 
 	gonertia "github.com/romsar/gonertia/v3"
-	"lemmego.org/app"
-	"lemmego.org/config"
 )
 
 func TestPropTypesAndConversion(t *testing.T) {
@@ -73,7 +71,7 @@ func TestAllInertiaOptionsApplyTheirConfiguration(t *testing.T) {
 	logger := coverageLogger{}
 	provider := NewFlash()
 
-	cfg := Config{}
+	cfg := Setup{}
 	options := []Option{
 		WithVersion("v1"), WithVersionFromFile("manifest.json"), WithSSR(), WithoutSSR(),
 		WithStrictSSR(false), WithSSRProbeComponent("Health"), WithSSRAt("http://renderer"),
@@ -92,13 +90,6 @@ func TestAllInertiaOptionsApplyTheirConfiguration(t *testing.T) {
 		cfg.JSONMarshaller != marshaller || cfg.Logger != logger || cfg.SSRHTTPClient != client ||
 		cfg.SSRTimeout != 3*time.Second || !cfg.ViteEnabled || cfg.ViteCfg == nil {
 		t.Fatalf("options did not populate config: %#v", cfg)
-	}
-
-	if got := configString(app.Configure(app.WithConfig(config.M{"inertia": config.M{"version": "asset-v2"}})), "inertia.version"); got != "asset-v2" {
-		t.Fatalf("configString() = %q", got)
-	}
-	if got := configString(app.Configure(), "inertia.version"); got != "" {
-		t.Fatalf("missing configString() = %q", got)
 	}
 }
 
