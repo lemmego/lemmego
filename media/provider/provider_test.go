@@ -31,7 +31,7 @@ func TestStoreForHandlesCustomStoreOutcomes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &Provider{StoreFor: func(_ app.App) (media.Store, error) { return tt.storeFor() }}
-			got, err := p.store(nil)
+			got, err := p.store(nil, "")
 			if tt.wantErr != "" {
 				if err == nil || err.Error() != tt.wantErr {
 					t.Fatalf("store error = %v, want %q", err, tt.wantErr)
@@ -42,21 +42,5 @@ func TestStoreForHandlesCustomStoreOutcomes(t *testing.T) {
 				t.Fatalf("store = %v, %v; want non-nil store", got, err)
 			}
 		})
-	}
-}
-
-func TestEnvIntUsesFallbackAndParsesOverrides(t *testing.T) {
-	const key = "LEMMEGO_TEST_MEDIA_SETTING"
-	t.Setenv(key, "")
-	if got := envInt(key, 42); got != 42 {
-		t.Errorf("empty value = %d, want fallback 42", got)
-	}
-	t.Setenv(key, "73")
-	if got := envInt(key, 42); got != 73 {
-		t.Errorf("valid value = %d, want 73", got)
-	}
-	t.Setenv(key, "not-an-integer")
-	if got := envInt(key, 42); got != 42 {
-		t.Errorf("invalid value = %d, want fallback 42", got)
 	}
 }

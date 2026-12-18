@@ -179,16 +179,27 @@ ends a request whose client has gone — and that is all `ctx` promises here.
 
 ```go
 // bootstrap/providers.go
-&mediaprovider.Provider{Disk: "public"},
+&mediaprovider.Provider{},
 ```
 
-`MEDIA_DISK`, `MEDIA_MAX_PIXELS`, `MEDIA_MAX_BYTES` and `MEDIA_QUALITY`
-override it. They are read directly rather than through `config.MustEnv`,
-which treats a variable that is *present and empty* as a decision and panics
-on a value it cannot parse — so a stray `MEDIA_QUALITY=` line would be a
-choice and a typo would take the process down before anything could log why.
-Absent and empty both mean "use the default", and an unreadable value means
-the same plus a complaint.
+`MEDIA_DISK` (default: the application's default disk), `MEDIA_MAX_PIXELS`,
+`MEDIA_MAX_BYTES` and `MEDIA_QUALITY` resolve as `*mediaprovider.Config` in the
+configure phase. Absent and empty both mean "use the default", and a value
+that cannot be read, a quality outside 1–100 or a disk the application does
+not have fails the boot with the rest of the configuration.
+
+A `Configure` hook changes them in code, and **what it sets beats the
+environment** — the other way round from the `Disk` field it replaces, which
+`MEDIA_DISK` overrode. A hook that wants the variable to keep the last word
+checks for it:
+
+```go
+&mediaprovider.Provider{Configure: func(cfg *mediaprovider.Config, c *app.ConfigContext) {
+    if !c.Env().Has("MEDIA_DISK") {
+        cfg.Disk = "public"
+    }
+}},
+```
 
 A disk that cannot be resolved **fails the boot**, rather than letting an
 application serve upload forms and discover at the first upload that it has

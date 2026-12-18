@@ -10,22 +10,31 @@ package provider
 import (
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
-	"strconv"
 
 	"lemmego.org/app"
+	"lemmego.org/config"
+	"lemmego.org/fs"
 	"lemmego.org/fsys"
 
 	"lemmego.org/media"
 )
 
 // Provider builds a [media.Manager] over one of the application's disks and
-// registers it in the container.
+// registers it in the container. The disk and the limits are
+// *provider.Config, read from MEDIA_*.
 type Provider struct {
-	// Disk names the filesystem renditions are written to. Empty takes the
-	// application's default disk, which is what MEDIA_DISK overrides.
-	Disk string
+	// Configure changes the configuration after it is read from MEDIA_* and
+	// before it is validated:
+	//
+	//	&mediaprovider.Provider{Configure: func(cfg *mediaprovider.Config, c *app.ConfigContext) {
+	//	    cfg.Disk = "public"
+	//	}}
+	//
+	// What a hook sets beats the environment. That is the other way round
+	// from the Disk, MaxPixels, MaxBytes and Quality fields this replaces,
+	// which MEDIA_DISK and the rest overrode: a hook that wants MEDIA_DISK to
+	// win sets the disk only when c.Env().Has("MEDIA_DISK") is false.
+	Configure func(cfg *Config, c *app.ConfigContext)
 
 	// StoreFor replaces the disk lookup entirely, for an application whose
 	// media lives somewhere its FileSystem does not describe. It is a
@@ -33,12 +42,6 @@ type Provider struct {
 	// container is populated — the mistake auth.Opts.SocialStore shipped as
 	// a value and had to correct a release later.
 	StoreFor func(a app.App) (media.Store, error)
-
-	// These mirror [media.Options] and are overridden by MEDIA_MAX_PIXELS,
-	// MEDIA_MAX_BYTES and MEDIA_QUALITY. Zero takes the package default.
-	MaxPixels int
-	MaxBytes  int64
-	Quality   int
 }
 
 var (
@@ -52,22 +55,41 @@ var (
 	_ media.Store = (fsys.FS)(nil)
 )
 
+// LoadConfig resolves the application's *provider.Config in the configure
+// phase, and refuses a disk the application's *fs.Config does not have.
+func (p *Provider) LoadConfig(c *app.ConfigContext) {
+	cfg := app.ResolveConfig(c, "media", ConfigFromEnv, p.Configure)
+	if p.StoreFor != nil || cfg.Disk == "" {
+		return
+	}
+	if disks, ok := app.ConfigOf[fs.Config](c); ok {
+		if _, ok := disks.Disks[cfg.Disk]; !ok {
+			c.Problem("media", config.Problem{Key: "MEDIA_DISK", Value: cfg.Disk,
+				Reason: "names no configured disk; renditions would have nowhere to go"})
+		}
+	}
+}
+
 // Provide registers the manager.
 //
 // A disk that cannot be resolved fails the boot. The alternative is an
 // application that serves upload forms and discovers at the first upload that
 // it has nowhere to put the file — and by then somebody has typed a post.
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	store, err := p.store(a)
+	cfg, ok := app.Lookup[*Config](a)
+	if !ok || cfg == nil {
+		return errors.New("media: no *provider.Config was resolved; register the provider with the application's providers so its LoadConfig runs")
+	}
+	store, err := p.store(a, cfg.Disk)
 	if err != nil {
 		return err
 	}
 
 	manager, err := media.New(media.Options{
 		Store:     store,
-		MaxPixels: envInt("MEDIA_MAX_PIXELS", p.MaxPixels),
-		MaxBytes:  int64(envInt("MEDIA_MAX_BYTES", int(p.MaxBytes))),
-		Quality:   envInt("MEDIA_QUALITY", p.Quality),
+		MaxPixels: cfg.MaxPixels,
+		MaxBytes:  cfg.MaxBytes,
+		Quality:   cfg.Quality,
 	})
 	if err != nil {
 		return err
@@ -79,7 +101,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	return nil
 }
 
-func (p *Provider) store(a app.App) (media.Store, error) {
+func (p *Provider) store(a app.App, name string) (media.Store, error) {
 	if p.StoreFor != nil {
 		store, err := p.StoreFor(a)
 		if err != nil {
@@ -98,11 +120,6 @@ func (p *Provider) store(a app.App) (media.Store, error) {
 			"before this provider, or set StoreFor")
 	}
 
-	name := p.Disk
-	if fromEnv := os.Getenv("MEDIA_DISK"); fromEnv != "" {
-		name = fromEnv
-	}
-
 	var disk media.Store
 	var err error
 	if name == "" {
@@ -117,28 +134,4 @@ func (p *Provider) store(a app.App) (media.Store, error) {
 		return nil, fmt.Errorf("media: resolving the %q disk: %w", name, err)
 	}
 	return disk, nil
-}
-
-// envInt reads an integer setting, falling back to the value already given.
-//
-// Deliberately not config.MustEnv, for the two reasons this project has now
-// found three times: MustEnv treats a variable that is *present and empty* as
-// a decision, so a stray "MEDIA_QUALITY=" line in a production .env would be
-// read as a choice; and it panics on a value it cannot parse, so a typo takes
-// the process down before anything can log why.
-//
-// Absent and empty both mean "use the default" here, and an unparseable value
-// means the same plus a complaint.
-func envInt(name string, fallback int) int {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return fallback
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil {
-		slog.Warn("media: a setting could not be read and the default was used",
-			"variable", name, "value", raw, "error", err)
-		return fallback
-	}
-	return value
 }

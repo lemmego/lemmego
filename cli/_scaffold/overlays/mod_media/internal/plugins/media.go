@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"lemmego.org/app"
-	"lemmego.org/config"
 	mediaprovider "lemmego.org/media/provider"
 )
 
@@ -28,9 +27,14 @@ import (
 //     re-encoding one yields a still poster frame.
 func Media() app.Provider {
 	return &mediaprovider.Provider{
-		// public is served at /storage/, which is what an <img> needs. Put
-		// anything that should not be readable by whoever has the URL on the
-		// default disk instead, which is not served at all.
-		Disk: config.MustEnv("MEDIA_DISK", "public"),
+		Configure: func(cfg *mediaprovider.Config, c *app.ConfigContext) {
+			// public is served at /storage/, which is what an <img> needs.
+			// Put anything that should not be readable by whoever has the
+			// URL on the default disk instead, which is not served at all.
+			// Only when MEDIA_DISK says nothing, so it still decides.
+			if !c.Env().Has("MEDIA_DISK") {
+				cfg.Disk = "public"
+			}
+		},
 	}
 }
