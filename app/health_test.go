@@ -170,3 +170,16 @@ func TestRegisterDefaultHealthChecksReportMissingServices(t *testing.T) {
 		t.Fatalf("default checks without providers = %+v", status.Checks)
 	}
 }
+
+// The envelope names the application and its environment from the typed
+// configuration the configure phase resolved: APP_NAME and APP_ENV.
+func TestCheckReportsTheResolvedNameAndEnvironment(t *testing.T) {
+	a := Configure(WithEnv(map[string]string{"APP_NAME": "acme", "APP_ENV": "staging"}))
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	status := a.GetHealthChecker().Check(context.Background())
+	if status.Version != "acme" || status.Env != "staging" {
+		t.Errorf("envelope = version %q env %q, want acme and staging", status.Version, status.Env)
+	}
+}

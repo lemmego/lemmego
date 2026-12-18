@@ -183,22 +183,16 @@ func (h *HealthChecker) Check(ctx context.Context) *HealthStatus {
 		Checks:    results,
 	}
 
-	// Add version and environment if available.
-	//
-	// The configuration is checked for nil as well as the application.
-	// App.Config() returns an interface, and an application built without
-	// one returns a nil interface — on which Get panics, inside Check and so
-	// outside the protection runCheck gives a failing check. A monitoring
-	// endpoint that can take the process down is a worse liability than no
-	// monitoring endpoint.
+	// Add version and environment if available, from the configuration the
+	// configure phase resolved and registered. Looked up rather than resolved
+	// here: a health endpoint must not be what runs the configure phase, and
+	// an application built without one — or a checker with no application —
+	// has nothing to report and must not panic trying, since this runs
+	// outside the protection runCheck gives a failing check.
 	if h.app != nil {
-		if cfg := h.app.Config(); cfg != nil {
-			if name := cfg.Get("app.name"); name != nil {
-				healthStatus.Version = fmt.Sprintf("%v", name)
-			}
-			if env := cfg.Get("app.env"); env != nil {
-				healthStatus.Env = fmt.Sprintf("%v", env)
-			}
+		if cfg, ok := Lookup[*Config](h.app); ok && cfg != nil {
+			healthStatus.Version = cfg.Name
+			healthStatus.Env = cfg.Env
 		}
 	}
 
