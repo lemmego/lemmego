@@ -254,6 +254,9 @@ type Options struct {
 	appConfigHooks []func(*Config, *ConfigContext)
 	settings       []func(*ConfigContext)
 	overrides      []*override
+
+	// Set by WithSharedProcess. See process.go.
+	sharedProcess bool
 }
 
 // OptFunc is a function that modifies Options during application configuration.

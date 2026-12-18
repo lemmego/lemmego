@@ -1,8 +1,10 @@
 package pay
 
 import (
+	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"lemmego.org/app"
 )
@@ -45,6 +47,18 @@ type Provider struct {
 	// a flag that can disagree with the key in use eventually does, and the
 	// failure is a test-mode event granting a real subscription.
 	Livemode *bool
+
+	// installed is the Billing Provide made the process-wide one.
+	installed atomic.Pointer[Billing]
+}
+
+// Shutdown removes the process-wide Billing if it is the one this provider
+// installed, so a later application in the process can install its own.
+func (p *Provider) Shutdown(context.Context) error {
+	if b := p.installed.Swap(nil); b != nil {
+		global.CompareAndSwap(b, nil)
+	}
+	return nil
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
@@ -56,7 +70,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(billing); err != nil {
 			return err
 		}
-		SetGlobal(billing)
+		p.installGlobal(a, billing)
 		return nil
 	}
 
@@ -91,8 +105,22 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(billing); err != nil {
 		return err
 	}
-	SetGlobal(billing)
+	p.installGlobal(a, billing)
 	return nil
+}
+
+// installGlobal makes billing the process-wide one; an application that
+// shares its process (apptest) only fills an empty slot. See
+// app.WithSharedProcess.
+func (p *Provider) installGlobal(a app.App, billing *Billing) {
+	if !app.SharesProcess(a) {
+		SetGlobal(billing)
+		p.installed.Store(billing)
+		return
+	}
+	if global.CompareAndSwap(nil, billing) {
+		p.installed.Store(billing)
+	}
 }
 
 func (p *Provider) store(a app.App) Store {

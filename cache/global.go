@@ -7,8 +7,9 @@ var (
 	global   *Cache
 )
 
-// SetGlobal installs the cache the package-level functions use. The Provider
-// calls it at boot; tests call it with nil to tear it down.
+// SetGlobal installs the process-wide cache the package-level functions fall
+// back to when their context carries no application. The Provider calls it at
+// boot; tests call it with nil to tear it down.
 func SetGlobal(c *Cache) {
 	globalMu.Lock()
 	global = c
@@ -20,4 +21,16 @@ func Global() *Cache {
 	globalMu.RLock()
 	defer globalMu.RUnlock()
 	return global
+}
+
+// swapGlobal installs c only if the installed cache is old, reporting whether
+// it did.
+func swapGlobal(old, c *Cache) bool {
+	globalMu.Lock()
+	defer globalMu.Unlock()
+	if global != old {
+		return false
+	}
+	global = c
+	return true
 }

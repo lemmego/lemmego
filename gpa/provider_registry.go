@@ -55,6 +55,27 @@ func (r *ProviderRegistry) RegisterDefault(provider Provider) {
 	r.Register("default", provider)
 }
 
+// RegisterIfAbsent registers provider under instanceName only if its type
+// has no instance by that name, reporting whether it did — atomically, so
+// two applications booting in one process (two tests in parallel) cannot
+// both conclude the slot is free.
+func (r *ProviderRegistry) RegisterIfAbsent(instanceName string, provider Provider) bool {
+	providerType := provider.ProviderInfo().Name
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	if _, taken := r.providers[providerType][instanceName]; taken {
+		return false
+	}
+	if r.providers[providerType] == nil {
+		r.providers[providerType] = make(map[string]Provider)
+	}
+	r.providers[providerType][instanceName] = provider
+	typeMapMutex.Lock()
+	typeToProviderName[reflect.TypeOf(provider)] = providerType
+	typeMapMutex.Unlock()
+	return true
+}
+
 // Get retrieves a provider by type and instance name
 func (r *ProviderRegistry) Get(providerType string, instanceName ...string) (Provider, error) {
 	name := "default"
@@ -232,6 +253,15 @@ func Register[T Provider](instanceName string, provider T) {
 // Usage: gpa.RegisterDefault[*gpagorm.Provider](provider)
 func RegisterDefault[T Provider](provider T) {
 	Registry().RegisterDefault(provider)
+}
+
+// RegisterDefaultIfAbsent registers provider as the default for its type
+// only if there is none, reporting whether it did. A connector booting an
+// application that shares its process uses it, so one application's default
+// is not replaced by another's; that application's own code reaches its
+// provider through its container (app.GetFrom) rather than through MustGet.
+func RegisterDefaultIfAbsent[T Provider](provider T) bool {
+	return Registry().RegisterIfAbsent("default", provider)
 }
 
 // getProviderTypeFromGeneric extracts the provider type name from the generic type T

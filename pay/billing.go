@@ -1,11 +1,13 @@
 package pay
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"lemmego.org/app"
@@ -296,20 +298,39 @@ func WebhookHandler() app.Handler {
 // ---------------------------------------------------------------------------
 // Package facade
 
-var global *Billing
+var global atomic.Pointer[Billing]
 
-// SetGlobal installs the Billing the package functions use. Provider calls it.
-func SetGlobal(b *Billing) { global = b }
+// SetGlobal installs the process-wide Billing, the fallback for an
+// application that has none of its own. Provider calls it.
+func SetGlobal(b *Billing) { global.Store(b) }
 
-// Global returns the installed Billing, so a test can save and restore it.
-func Global() *Billing { return global }
+// Global returns the installed process-wide Billing, so a test can save and
+// restore it.
+func Global() *Billing { return global.Load() }
 
-// Get returns the application's Billing.
+// Get returns the application's Billing, or the process-wide one when the
+// application has none.
 func Get(a app.App) (*Billing, bool) {
 	if b, ok := app.Lookup[*Billing](a); ok && b != nil {
 		return b, true
 	}
-	return global, global != nil
+	b := Global()
+	return b, b != nil
+}
+
+// From returns the Billing of the application ctx carries — a request's, a
+// job's, apptest's — or the process-wide one when it carries none. It is the
+// form to use where only a context is at hand, because it keeps two
+// applications in one process, such as two tests in parallel, apart.
+func From(ctx context.Context) (*Billing, bool) {
+	if ctx != nil {
+		if a, ok := app.FromContext(ctx); ok {
+			b, ok := app.Lookup[*Billing](a)
+			return b, ok && b != nil
+		}
+	}
+	b := Global()
+	return b, b != nil
 }
 
 // Price reads what something costs, from the gateway.

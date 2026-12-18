@@ -85,7 +85,14 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(c); err != nil {
 		return err
 	}
-	SetGlobal(c)
+	// The process-wide fallback for a call whose context carries no
+	// application. One that shares its process (apptest) only fills an empty
+	// slot; see app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		SetGlobal(c)
+	} else {
+		swapGlobal(nil, c)
+	}
 
 	slog.Debug("cache: ready", "driver", cfg.Driver, "codec", cfg.Codec, "prefix", cfg.Prefix)
 	return nil
@@ -109,8 +116,8 @@ func (p *Provider) Shutdown(context.Context) error {
 
 		// Only clear the global if it is still ours: a second provider may
 		// have replaced it, and stomping that would break the live cache.
-		if c != nil && Global() == c {
-			SetGlobal(nil)
+		if c != nil {
+			swapGlobal(c, nil)
 		}
 		if closer, ok := store.(interface{ Close() error }); ok {
 			p.shutdownErr = closer.Close()

@@ -112,7 +112,7 @@ func Recover() func(http.Handler) http.Handler {
 // The context comes from the request, so the entry carries the request id
 // observe's own middleware minted and groups under that request.
 func record(r *http.Request, recovered any, stack []byte) {
-	recorder := observe.Default()
+	recorder := observe.RecorderFor(r.Context())
 	if recorder == nil {
 		return
 	}

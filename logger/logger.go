@@ -242,7 +242,13 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(logger); err != nil {
 		return errors.Join(err, logger.Close())
 	}
-	log.SetDefault(logger)
+	// Not for an application that shares its process (apptest): slog's
+	// default is one per process, and every parallel test replacing it would
+	// leave each test's records going to whichever booted last. Such an
+	// application's logger is in its container. See app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		log.SetDefault(logger)
+	}
 
 	// Said once, because "where is the log file" is the first question
 	// anybody has and the answer is otherwise in configuration they have to

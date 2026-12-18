@@ -93,7 +93,7 @@ func (h *handler) Enabled(_ context.Context, level slog.Level) bool {
 }
 
 func (h *handler) Handle(ctx context.Context, record slog.Record) error {
-	recorder := observe.Default()
+	recorder := observe.RecorderFor(ctx)
 	if recorder == nil || !observe.Recording(ctx) {
 		return nil
 	}

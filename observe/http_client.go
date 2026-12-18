@@ -67,7 +67,7 @@ type observedTransport struct {
 var _ http.RoundTripper = (*observedTransport)(nil)
 
 func (t *observedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	recorder := Default()
+	recorder := RecorderFor(r.Context())
 	if recorder == nil {
 		return t.base.RoundTrip(r)
 	}

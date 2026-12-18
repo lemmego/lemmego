@@ -17,8 +17,31 @@ type contextKey struct{}
 var fallback atomic.Pointer[Translator]
 
 // SetDefault installs the translator that [FromContext] returns when a
-// context carries none. The provider calls it once at boot.
+// context carries none and belongs to no application. The provider calls it
+// once at boot.
 func SetDefault(t *Translator) { fallback.Store(t) }
+
+// SwapDefault installs t only if the process default is old, reporting
+// whether it did. The provider uses it so an application sharing its process
+// (two tests in parallel) neither replaces another's default nor removes one
+// that is not its own.
+func SwapDefault(old, t *Translator) bool { return fallback.CompareAndSwap(old, t) }
+
+var appTranslator atomic.Pointer[func(context.Context) (*Translator, bool)]
+
+// SetContextResolver installs how [FromContext] finds the default translator
+// of the application a context belongs to: fn returns it (nil when that
+// application translates nothing) and whether ctx belongs to an application
+// at all. This package cannot import the application, so i18n/provider
+// installs it from its init; there is one for the whole process and it is
+// the same function whichever application installed it.
+func SetContextResolver(fn func(context.Context) (*Translator, bool)) {
+	if fn == nil {
+		appTranslator.Store(nil)
+		return
+	}
+	appTranslator.Store(&fn)
+}
 
 // Default returns the process-wide translator.
 //
@@ -46,12 +69,22 @@ func With(ctx context.Context, t *Translator) context.Context {
 	return context.WithValue(ctx, contextKey{}, t)
 }
 
-// FromContext returns the translator a context carries, or the process
-// default. It never returns nil.
+// FromContext returns the translator a context carries; else the default
+// translator of the application the context belongs to, so two applications
+// in one process (two tests in parallel) each translate with their own
+// catalogue; else the process default. It never returns nil.
 func FromContext(ctx context.Context) *Translator {
 	if ctx != nil {
 		if t, ok := ctx.Value(contextKey{}).(*Translator); ok && t != nil {
 			return t
+		}
+		if fn := appTranslator.Load(); fn != nil {
+			if t, ok := (*fn)(ctx); ok {
+				if t != nil {
+					return t
+				}
+				return emptyTranslator()
+			}
 		}
 	}
 	return Default()

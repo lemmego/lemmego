@@ -29,6 +29,47 @@ func SetDefault(r *Recorder) { defaultRecorder.Store(r) }
 // check.
 func Default() *Recorder { return defaultRecorder.Load() }
 
+// SwapDefault installs r only if the installed default is old, reporting
+// whether it did. observe/provider uses it so an application sharing its
+// process (two tests in parallel) neither replaces another's recorder nor
+// removes one that is not its own.
+func SwapDefault(old, r *Recorder) bool { return defaultRecorder.CompareAndSwap(old, r) }
+
+var contextRecorder atomic.Pointer[func(context.Context) (*Recorder, bool)]
+
+// SetContextResolver installs how this package finds the recorder of the
+// application a context belongs to: fn returns it (nil when that application
+// records nothing) and whether ctx belongs to an application at all. This
+// package cannot import the application (see
+// deps_test.go), so observe/provider installs it from its init; there is one
+// for the whole process and it is the same function whichever application
+// installed it.
+func SetContextResolver(fn func(context.Context) (*Recorder, bool)) {
+	if fn == nil {
+		contextRecorder.Store(nil)
+		return
+	}
+	contextRecorder.Store(&fn)
+}
+
+// RecorderFor returns the recorder for work under ctx: the recorder of the
+// application ctx belongs to, and the default only for work that belongs to
+// no application. Every watcher that has a
+// context records through it, which is what keeps two applications in one
+// process — two tests in parallel — out of each other's store.
+//
+// Nil when there is none, and a nil *Recorder records nothing.
+func RecorderFor(ctx context.Context) *Recorder {
+	if ctx != nil {
+		if fn := contextRecorder.Load(); fn != nil {
+			if r, ok := (*fn)(ctx); ok {
+				return r
+			}
+		}
+	}
+	return Default()
+}
+
 // RecordQuery records one statement against a store this package knows
 // nothing about.
 //
@@ -46,7 +87,7 @@ func Default() *Recorder { return defaultRecorder.Load() }
 // Pass the watcher name you want the entry attributed to, so a reader can
 // tell where it came from. Arguments are redacted before they are stored.
 func RecordQuery(ctx context.Context, watcher, statement string, args []any, took time.Duration, err error) {
-	rec := Default()
+	rec := RecorderFor(ctx)
 	// Asked before anything is rendered or marshalled. Redacting every bound
 	// parameter for a statement that is about to be sampled away was the
 	// expensive half of this path.

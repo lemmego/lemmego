@@ -89,7 +89,15 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(provider); err != nil {
 			return err
 		}
-		gpa.RegisterDefault(provider)
+		// The process-wide default gpa.MustGet finds; an application that
+		// shares its process (apptest) only fills an empty slot, and its own
+		// code reaches its provider through its container. See
+		// app.WithSharedProcess.
+		if !app.SharesProcess(a) {
+			gpa.RegisterDefault(provider)
+		} else {
+			gpa.RegisterDefaultIfAbsent(provider)
+		}
 		g.gpaProvider = provider
 	} else {
 		gormDB, err := NewGormConnection(dbConfig)

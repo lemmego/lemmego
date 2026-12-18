@@ -3,6 +3,7 @@ package mail
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"lemmego.org/app"
 	"lemmego.org/tasker"
@@ -182,12 +183,12 @@ type sendJob struct {
 
 var _ tasker.BeforeRetryHook = (*sendJob)(nil)
 
-// Handle delivers the message through the process's mailer rather than one
-// captured at dispatch time. A worker is a different process from the one
-// that queued the job, so there is nothing to capture; it reads the mailer the
-// worker's own provider installed.
+// Handle delivers the message through the mailer of the application the
+// job's context carries — the worker's own, which the queue puts there —
+// rather than one captured at dispatch time: a worker is a different process
+// from the one that queued the job, so there is nothing to capture.
 func (j *sendJob) Handle(ctx Context) error {
-	mailer := globalMailer()
+	mailer := mailerFor(ctx)
 	if mailer == nil {
 		return ErrNoMailer
 	}
@@ -214,32 +215,56 @@ func (j *sendJob) BeforeRetry(_ Context, _ int, err error) error {
 // Package facade
 //
 // A package-level mailer matches cache and queue, so a service can send
-// without threading a *Mailer through every constructor.
+// without threading a *Mailer through every constructor. Like theirs, it is
+// the mailer of the application the context carries first, and the
+// process-wide one only for a context that carries none — so two
+// applications in one process, such as two tests in parallel, each send
+// through their own.
 
-var global *Mailer
+var global atomic.Pointer[Mailer]
 
-// SetGlobal installs the mailer the package functions use. Provider calls it.
-func SetGlobal(m *Mailer) { global = m }
+// SetGlobal installs the process-wide mailer the package functions fall back
+// to. Provider calls it.
+func SetGlobal(m *Mailer) { global.Store(m) }
 
-// Global returns the installed mailer, so a test can save and restore it.
-func Global() *Mailer { return global }
+// Global returns the installed process-wide mailer, so a test can save and
+// restore it.
+func Global() *Mailer { return global.Load() }
 
-func globalMailer() *Mailer { return global }
-
-// Send builds and delivers a mailable on the calling goroutine.
-func Send(ctx Context, mb Mailable) error {
-	if global == nil {
-		return ErrNoMailer
+// From returns the mailer Send and Queue use for ctx: the mailer of the
+// application ctx carries, or the process-wide one for a context that
+// carries no application. Nil when there is none — including when ctx's
+// application has no mailer, which never borrows another application's.
+func From(ctx Context) *Mailer {
+	if ctx != nil {
+		if a, ok := app.FromContext(ctx); ok {
+			m, _ := app.Lookup[*Mailer](a)
+			return m
+		}
 	}
-	return global.Send(ctx, mb)
+	return Global()
 }
 
-// Queue builds a mailable and enqueues it.
-func Queue(ctx Context, mb Mailable, opts ...tasker.DispatchOpt) error {
-	if global == nil {
+func mailerFor(ctx Context) *Mailer { return From(ctx) }
+
+// Send builds and delivers a mailable on the calling goroutine, through the
+// mailer of the application ctx carries (see From).
+func Send(ctx Context, mb Mailable) error {
+	m := mailerFor(ctx)
+	if m == nil {
 		return ErrNoMailer
 	}
-	return global.Queue(ctx, mb, opts...)
+	return m.Send(ctx, mb)
+}
+
+// Queue builds a mailable and enqueues it, through the mailer of the
+// application ctx carries (see From).
+func Queue(ctx Context, mb Mailable, opts ...tasker.DispatchOpt) error {
+	m := mailerFor(ctx)
+	if m == nil {
+		return ErrNoMailer
+	}
+	return m.Queue(ctx, mb, opts...)
 }
 
 // Get returns the application's mailer.

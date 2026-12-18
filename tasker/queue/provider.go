@@ -156,7 +156,14 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(mgr); err != nil {
 		return err
 	}
-	tasker.SetGlobal(mgr)
+	// The process-wide fallback for a Dispatch whose context carries no
+	// application; one that shares its process (apptest) only fills an
+	// empty slot. See app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		tasker.SetGlobal(mgr)
+	} else {
+		tasker.SwapGlobal(nil, mgr)
+	}
 
 	if !a.RunningInConsole() {
 		supCfg := supervisorConfig(cfg)
@@ -243,9 +250,7 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 			if err := mgr.Stop(ctx); err != nil {
 				shutdownErrors = append(shutdownErrors, fmt.Errorf("stop manager: %w", err))
 			}
-			if tasker.Global() == mgr {
-				tasker.SetGlobal(nil)
-			}
+			tasker.SwapGlobal(mgr, nil)
 		}
 		if driver != nil {
 			if err := driver.Close(); err != nil {

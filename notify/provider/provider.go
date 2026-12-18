@@ -101,8 +101,27 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(p.notifier); err != nil {
 		return err
 	}
-	notify.SetGlobal(p.notifier)
+	// The process-wide fallback; one that shares its process (apptest) only
+	// fills an empty slot. See app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		notify.SetGlobal(p.notifier)
+	} else {
+		notify.SwapGlobal(nil, p.notifier)
+	}
 	return nil
+}
+
+// init teaches the notify package how to find a context's application's
+// notifier, which it cannot import app to do itself.
+func init() {
+	notify.SetContextResolver(func(ctx context.Context) (*notify.Notifier, bool) {
+		a, ok := app.FromContext(ctx)
+		if !ok {
+			return nil, false
+		}
+		n, _ := app.Lookup[*notify.Notifier](a)
+		return n, true
+	})
 }
 
 // AddPublishables collects the files this notifier's channels want published.
@@ -127,6 +146,9 @@ func (p *Provider) AddPublishables() []*app.Publishable {
 // collected rather than returned on the first failure, so one channel that
 // cannot close does not strand the others open.
 func (p *Provider) Shutdown(ctx context.Context) error {
+	if p.notifier != nil {
+		notify.SwapGlobal(p.notifier, nil)
+	}
 	var errs []error
 	for _, channel := range p.Channels {
 		if closer, ok := channel.(io.Closer); ok {

@@ -73,7 +73,7 @@ const (
 
 // recordStatement is the one place a statement becomes an entry.
 func recordStatement(ctx context.Context, query string, args []driver.NamedValue, started time.Time, err error, result driver.Result) {
-	rec := Default()
+	rec := RecorderFor(ctx)
 
 	// driver.ErrSkip is not a failure. It is how a driver says "I do not
 	// implement this fast path, use the general one", after which database/sql

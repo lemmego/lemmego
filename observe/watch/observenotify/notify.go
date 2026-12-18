@@ -76,7 +76,7 @@ type notificationPayload struct {
 // attempted and once for the outcome.
 func Sink() notify.Listener {
 	return func(ctx context.Context, event notify.Event) {
-		recorder := observe.Default()
+		recorder := observe.RecorderFor(ctx)
 		if recorder == nil {
 			return
 		}

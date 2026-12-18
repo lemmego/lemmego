@@ -176,7 +176,15 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// The default is what observe.Wrap and observe.RecordQuery find. They run
 	// from inside a database driver and from application code that has no
 	// route to the container, so there is nothing to hand a recorder to.
-	observe.SetDefault(recorder)
+	//
+	// An application that shares its process (apptest) only fills an empty
+	// slot: its own work finds its recorder through the context, by the
+	// resolver this package's init installs. See app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		observe.SetDefault(recorder)
+	} else {
+		observe.SwapDefault(nil, recorder)
+	}
 
 	// Installed on the router rather than returned from AddMiddlewares,
 	// because the router's own middleware runs after pattern matching — so a
@@ -283,9 +291,7 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 
 		// Only clear the default if it is still ours: a second provider may
 		// have replaced it.
-		if observe.Default() == recorder {
-			observe.SetDefault(nil)
-		}
+		observe.SwapDefault(recorder, nil)
 	})
 	return err
 }
@@ -312,3 +318,16 @@ func (p *Provider) retention() time.Duration {
 }
 
 var errRecordingOff = errors.New("observe: recording is off")
+
+// init teaches the observe package how to find a context's application's
+// recorder, which it cannot import app to do itself.
+func init() {
+	observe.SetContextResolver(func(ctx context.Context) (*observe.Recorder, bool) {
+		a, ok := app.FromContext(ctx)
+		if !ok {
+			return nil, false
+		}
+		r, _ := app.Lookup[*observe.Recorder](a)
+		return r, true
+	})
+}

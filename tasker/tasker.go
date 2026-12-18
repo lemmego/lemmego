@@ -138,6 +138,20 @@ func Global() *Manager {
 	return globalManager
 }
 
+// SwapGlobal installs m as the process-wide manager only if the installed
+// one is old, reporting whether it did. The queue provider uses it so an
+// application sharing its process (apptest) neither replaces another's
+// manager nor removes one that is not its own.
+func SwapGlobal(old, m *Manager) bool {
+	globalMu.Lock()
+	defer globalMu.Unlock()
+	if globalManager != old {
+		return false
+	}
+	globalManager = m
+	return true
+}
+
 func (m *Manager) Driver() Driver {
 	return m.driver
 }

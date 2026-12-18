@@ -1,8 +1,10 @@
 package mail
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 
 	"lemmego.org/app"
 	"lemmego.org/config"
@@ -49,6 +51,19 @@ type Provider struct {
 	//
 	// Left nil, nothing is looked up.
 	Locale func(Context) string
+
+	// installed is the mailer Provide made the process-wide one, which
+	// Shutdown removes if it is still installed.
+	installed atomic.Pointer[Mailer]
+}
+
+// Shutdown removes the process-wide mailer if it is the one this provider
+// installed, so a later application in the process can install its own.
+func (p *Provider) Shutdown(context.Context) error {
+	if m := p.installed.Swap(nil); m != nil {
+		global.CompareAndSwap(m, nil)
+	}
+	return nil
 }
 
 // LoadConfig resolves the application's *mail.Config in the configure
@@ -95,7 +110,14 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(mailer); err != nil {
 		return err
 	}
-	SetGlobal(mailer)
+	// The process-wide fallback; one that shares its process (apptest) only
+	// fills an empty slot. See app.WithSharedProcess.
+	if !app.SharesProcess(a) {
+		SetGlobal(mailer)
+		p.installed.Store(mailer)
+	} else if global.CompareAndSwap(nil, mailer) {
+		p.installed.Store(mailer)
+	}
 
 	// Registered on every process, worker included: a worker needs the
 	// factory to rebuild the job, and the same provider list boots both.

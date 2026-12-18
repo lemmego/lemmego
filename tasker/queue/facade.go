@@ -12,15 +12,17 @@ var ErrNotInitialized = errors.New("queue: provider is not initialized")
 
 // manager is the queue to dispatch onto: the manager of the application ctx
 // belongs to when it carries one — a request's, a job's, a command's — and
-// otherwise the last one a provider booted. Preferring the context's is what
-// keeps two applications in one process, such as two tests running in
-// parallel, from dispatching onto each other's queue.
+// the process-wide one only for a context that carries no application.
+// Preferring the context's is what keeps two applications in one process,
+// such as two tests running in parallel, from dispatching onto each other's
+// queue; an application with no queue gets ErrNotInitialized, not another's.
 func manager(ctx context.Context) (*tasker.Manager, error) {
 	if ctx != nil {
 		if a, ok := app.FromContext(ctx); ok {
 			if mgr, ok := app.Lookup[*tasker.Manager](a); ok && mgr != nil {
 				return mgr, nil
 			}
+			return nil, ErrNotInitialized
 		}
 	}
 	mgr := tasker.Global()

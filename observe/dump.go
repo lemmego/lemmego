@@ -26,7 +26,7 @@ import (
 // puts whatever those hold into the store. That is the right behaviour for a
 // debugging tool and the reason this kind should not survive to production.
 func Dump(ctx context.Context, label string, values ...any) {
-	recorder := Default()
+	recorder := RecorderFor(ctx)
 	if recorder == nil {
 		return
 	}

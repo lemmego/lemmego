@@ -61,7 +61,7 @@ func TestFacadeReportsAnUninitializedCache(t *testing.T) {
 	// A lock with no cache must refuse rather than report success. A caller
 	// that ignores the error must not proceed believing it holds one.
 	t.Run("NewLock refuses", func(t *testing.T) {
-		lock := cache.NewLock("job", time.Minute)
+		lock := cache.NewLock(context.Background(), "job", time.Minute)
 		acquired, err := lock.Acquire(ctx)
 		if acquired {
 			t.Error("a lock was acquired with no cache configured")
@@ -118,13 +118,13 @@ func TestFacadeTagsAreIsolated(t *testing.T) {
 	t.Cleanup(func() { cache.SetGlobal(nil) })
 	ctx := context.Background()
 
-	if err := cache.Tags("posts").Put(ctx, "1", "tagged", time.Minute); err != nil {
+	if err := cache.Tags(ctx, "posts").Put(ctx, "1", "tagged", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, _ := cache.Get[string](ctx, "1"); found {
 		t.Error("a tagged entry was visible to an untagged read")
 	}
-	got, found, err := cache.Tags("posts").GetAs[string](ctx, "1")
+	got, found, err := cache.Tags(ctx, "posts").GetAs[string](ctx, "1")
 	if err != nil || !found || got != "tagged" {
 		t.Fatalf("tagged read = %q, %v, %v", got, found, err)
 	}
@@ -167,10 +167,10 @@ func TestFacadeCoversTheRemainingTypedAndCounterOperations(t *testing.T) {
 	if value, err := cache.Decrement(ctx, "counter", 2); err != nil || value != 3 {
 		t.Fatalf("Decrement() = %d, %v", value, err)
 	}
-	if err := cache.Tags("group").Flush(ctx); err != nil {
+	if err := cache.Tags(ctx, "group").Flush(ctx); err != nil {
 		t.Fatalf("tagged Flush() = %v", err)
 	}
-	if lock := cache.NewLock("facade", time.Minute); lock == nil {
+	if lock := cache.NewLock(ctx, "facade", time.Minute); lock == nil {
 		t.Fatal("NewLock() returned nil")
 	}
 }

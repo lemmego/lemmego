@@ -7,6 +7,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -108,9 +109,10 @@ type Provider struct {
 	// Config.CountryHeader.
 	CountryLocales map[string]string
 
-	cfg     *Config
-	catalog *i18n.Catalog
-	app     app.App
+	cfg      *Config
+	catalog  *i18n.Catalog
+	app      app.App
+	fallback *i18n.Translator // the catalogue's default-locale translator
 }
 
 // LoadConfig resolves the application's *provider.Config in the configure
@@ -157,7 +159,16 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 
 	// The process-wide default, so a worker, a CLI command or a code path
 	// nobody thought about gets sentences rather than keys.
-	i18n.SetDefault(catalog.In(catalog.Default()))
+	//
+	// An application that shares its process (apptest) only fills an empty
+	// slot: its own contexts find its translator through the resolver this
+	// package's init installs. See app.WithSharedProcess.
+	p.fallback = catalog.In(catalog.Default())
+	if !app.SharesProcess(a) {
+		i18n.SetDefault(p.fallback)
+	} else {
+		i18n.SwapDefault(nil, p.fallback)
+	}
 
 	// Installed here rather than returned from AddMiddlewares, because
 	// AddMiddlewares goes to the router's per-route chain, which does not run
@@ -519,4 +530,29 @@ func (p *Provider) mount(cat *i18n.Catalog, err error) (*i18n.Catalog, error) {
 		}
 	}
 	return cat, nil
+}
+
+// init teaches the i18n package how to find a context's application's
+// default translator, which it cannot import app to do itself.
+func init() {
+	i18n.SetContextResolver(func(ctx context.Context) (*i18n.Translator, bool) {
+		a, ok := app.FromContext(ctx)
+		if !ok {
+			return nil, false
+		}
+		p, ok := app.Lookup[*Provider](a)
+		if !ok || p == nil {
+			return nil, true
+		}
+		return p.fallback, true
+	})
+}
+
+// Shutdown removes the process default translator if it is this provider's,
+// so a later application in the process can install its own.
+func (p *Provider) Shutdown(context.Context) error {
+	if p.fallback != nil {
+		i18n.SwapDefault(p.fallback, nil)
+	}
+	return nil
 }
