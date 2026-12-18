@@ -117,3 +117,44 @@ func TestEnvironmentKeySourceLoadsTheActiveAndRetiredKeys(t *testing.T) {
 		t.Fatal("environment key source accepted an invalid retired key")
 	}
 }
+
+// A route definition resolves the provider from the application it belongs
+// to, with no wrapper registering it and no package-level reference.
+func TestABootedAppResolvesTheProvider(t *testing.T) {
+	keysDir := t.TempDir()
+	key, err := GenerateKey(2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteKey(keysDir, key); err != nil {
+		t.Fatal(err)
+	}
+	provider := &Provider{Config: &Config{Issuer: "https://auth.example.test", KeysPath: keysDir}, Store: NewMemoryStore()}
+
+	var fromRoutes *Provider
+	engine := app.Configure(
+		app.WithConfig(config.M{"app": config.M{"name": "oauth-test", "env": "test", "port": 0}}),
+		app.WithProviders([]app.Provider{provider}),
+		app.WithRoutes([]app.RouteCallback{func(a app.App) {
+			fromRoutes, _ = Get(a)
+		}}),
+	)
+	if err := engine.Boot(); err != nil {
+		t.Fatalf("Boot() = %v", err)
+	}
+	t.Cleanup(func() { _ = engine.Shutdown(context.Background()) })
+
+	if got, ok := Get(engine); !ok || got != provider {
+		t.Fatalf("Get = %v, %v; want the provider listed in the application", got, ok)
+	}
+	if server, ok := app.Lookup[*Server](engine); !ok || server != provider.Server() {
+		t.Error("the provider's server is not the one in the container")
+	}
+	engine.PopulateRoutes()
+	if fromRoutes != provider {
+		t.Error("a route definition could not resolve the provider")
+	}
+	if _, ok := Get(nil); ok {
+		t.Error("Get(nil) found a provider")
+	}
+}

@@ -169,6 +169,20 @@ Revocation and introspection answer for tokens of every audience.
 r.Group("/api").UseBefore(oauth2Provider.Protect("orders:read"))
 ```
 
+The provider registers itself in the application's container as it boots,
+beside its `*Server`, `*Config` and `Store`, so a route definition reaches it
+from the application it is given:
+
+```go
+func APIRoutes(a app.App) {
+	oauth, ok := oauth2.Get(a) // app.Lookup[*oauth2.Provider](a)
+	if !ok {
+		return
+	}
+	a.Router().Group("/api").UseBefore(oauth.Protect("orders:read"))
+}
+```
+
 `Protect` sets both the `*Principal` and auth's own user key, so a handler
 already written against `auth.AuthUser` keeps working against a bearer token
 unchanged — and `auth` never learns this package exists, which keeps the

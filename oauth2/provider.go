@@ -134,8 +134,25 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(server); err != nil {
 		return err
 	}
+	// The provider itself too, so a route definition reaches ProtectWith and
+	// ProtectedResourceHandler through Get without the application keeping
+	// its own reference to the value it listed in LoadProviders.
+	if err := a.Register(p); err != nil {
+		return err
+	}
 	return nil
 }
+
+// Get returns the application's OAuth2 provider, once it has booted, so route
+// definitions can protect themselves with it:
+//
+//	if oauth, ok := oauth2.Get(a); ok {
+//	    r.Post("/api/things", oauth.Protect("things:write"), handlers.CreateThing)
+//	}
+//
+// The built *Server, *Config and Store are registered too, and resolve with
+// app.Lookup.
+func Get(a app.App) (*Provider, bool) { return app.Lookup[*Provider](a) }
 
 // serverOptions carries the provider's hooks into the server, which is where
 // the protocol code that consults them lives.
