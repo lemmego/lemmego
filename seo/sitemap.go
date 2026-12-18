@@ -383,7 +383,7 @@ func formatPriority(p float64) string {
 }
 
 func baseURL(a app.App) string {
-	if defaults, ok := app.Lookup[Defaults](a); ok {
+	if defaults, ok := app.Lookup[*Defaults](a); ok && defaults != nil {
 		return defaults.BaseURL
 	}
 	return ""

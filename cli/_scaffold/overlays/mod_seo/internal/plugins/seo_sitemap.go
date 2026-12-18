@@ -3,7 +3,6 @@ package plugins
 import (
 	"context"
 
-	"lemmego.org/config"
 	"lemmego.org/seo"
 )
 
@@ -23,9 +22,7 @@ type staticSource struct {
 	urls []seo.URL
 }
 
-func staticPages() seo.Source {
-	base := config.MustEnv("APP_URL", "http://localhost:1490")
-
+func staticPages(base string) seo.Source {
 	return staticSource{
 		base: base,
 		urls: []seo.URL{
