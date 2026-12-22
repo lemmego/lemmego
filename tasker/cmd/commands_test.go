@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lemmego.org/tasker"
+	"lemmego.org/tasker/supervisor"
 )
 
 type commandDriver struct {
@@ -118,5 +119,35 @@ func TestWorkerCommandExposesQueueAndConcurrencyFlags(t *testing.T) {
 	workers, err := cmd.Flags().GetInt("workers")
 	if err != nil || workers != 3 {
 		t.Fatalf("workers flag = %d, %v", workers, err)
+	}
+}
+
+// tasker:work runs on the timings it is given — the application's
+// TASKER_REQUEUE_SEC above all — with its queues and worker counts still
+// from its flags. It ran on supervisor.DefaultConfig whatever the
+// application said, so a lease set to an hour in production stayed a minute
+// in the one process that reaps.
+func TestWorkRunsOnTheTimingsItIsGiven(t *testing.T) {
+	base := supervisor.DefaultConfig()
+	base.RequeueTimeout = time.Hour
+	base.RequeueInterval = 45 * time.Second
+	base.HeartbeatInterval = 7 * time.Second
+	base.Queues = map[tasker.QueueName]supervisor.QueueConfig{"from-config": {MaxWorkers: 9}}
+	opts := []WorkOption{WithSupervisorConfig(base)}
+
+	command := WorkCommand(nil, opts...)
+	if err := command.ParseFlags([]string{"--queue", "default", "--queue", "agents", "--workers", "4"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := workConfig(command, opts)
+	if cfg.RequeueTimeout != time.Hour || cfg.RequeueInterval != 45*time.Second || cfg.HeartbeatInterval != 7*time.Second {
+		t.Fatalf("timings = requeue %s every %s, heartbeat %s; want the ones given", cfg.RequeueTimeout, cfg.RequeueInterval, cfg.HeartbeatInterval)
+	}
+	if len(cfg.Queues) != 2 || cfg.Queues["default"].MaxWorkers != 4 || cfg.Queues["agents"].MaxWorkers != 4 {
+		t.Fatalf("queues = %v, want default and agents with 4 workers each, from the flags", cfg.Queues)
+	}
+
+	if plain := workConfig(WorkCommand(nil), nil); plain.RequeueTimeout != supervisor.DefaultConfig().RequeueTimeout {
+		t.Fatalf("with no options the requeue timeout is %s, want the default", plain.RequeueTimeout)
 	}
 }

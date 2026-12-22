@@ -59,12 +59,14 @@ type Config struct {
 	// EnableAutoscale is TASKER_AUTOSCALE, default false.
 	EnableAutoscale bool
 
-	// The supervisor's timings: TASKER_HEARTBEAT_SEC (5s),
-	// TASKER_REQUEUE_INTERVAL_SEC (30s), TASKER_REQUEUE_SEC (60s, how long
-	// a job may go without a heartbeat before it is requeued),
-	// TASKER_PRUNE_INTERVAL_HOURS (24h) and TASKER_PRUNE_HOURS (168h, how
-	// long a finished job is kept). Each takes a whole number in its unit or
-	// a duration ("90s").
+	// The supervisor's timings: TASKER_HEARTBEAT_SEC (5s, how often a node
+	// reports to the registry), TASKER_REQUEUE_INTERVAL_SEC (30s, how often
+	// expired leases are reaped), TASKER_REQUEUE_SEC (60s, how long a
+	// running job's lease lasts without a heartbeat — its worker renews it
+	// every third of that, so only a job whose worker died or stalled is put
+	// back), TASKER_PRUNE_INTERVAL_HOURS (24h) and TASKER_PRUNE_HOURS (168h,
+	// how long a finished job is kept). Each takes a whole number in its
+	// unit or a duration ("90s"). tasker:work runs on them too.
 	HeartbeatInterval time.Duration
 	RequeueInterval   time.Duration
 	RequeueTimeout    time.Duration

@@ -143,6 +143,10 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		Driver:             d,
 		DefaultQueue:       tasker.QueueName(cfg.DefaultQueue),
 		DefaultMaxAttempts: cfg.DefaultMaxAttempts,
+		// The workers renew a running job's lease every third of
+		// TASKER_REQUEUE_SEC, and the supervisor reaps a job only once it
+		// has gone that long without a renewal.
+		LeaseTimeout: cfg.RequeueTimeout,
 		BaseContext: func(ctx context.Context) context.Context {
 			return app.ContextWithApp(ctx, application)
 		},
@@ -209,11 +213,24 @@ func (p *Provider) AddCommands() []app.Command {
 	return []app.Command{
 		func(a app.App) *cobra.Command {
 			mgr, _ := a.Services().Lookup[*tasker.Manager]()
-			return cmd.WorkCommand(mgr)
+			return cmd.WorkCommand(mgr, p.workOptions()...)
 		},
 		ScheduleCommand,
 		RunScheduledCommand,
 	}
+}
+
+// workOptions runs tasker:work on the application's TASKER_* timings —
+// above all TASKER_REQUEUE_SEC, how long a running job's lease lasts —
+// rather than the supervisor's defaults, which is what it ran on before.
+func (p *Provider) workOptions() []cmd.WorkOption {
+	p.mu.RLock()
+	resolved := p.resolved
+	p.mu.RUnlock()
+	if resolved == nil {
+		return nil
+	}
+	return []cmd.WorkOption{cmd.WithSupervisorConfig(supervisorConfig(resolved))}
 }
 
 func (p *Provider) AddRoutes() app.RouteCallback {

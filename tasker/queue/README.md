@@ -83,7 +83,7 @@ TASKER_MAX_ATTEMPTS=3
 TASKER_WORKERS=3                 # or default=3,email=2
 TASKER_HEARTBEAT_SEC=5           # a whole number in the unit, or a duration
 TASKER_REQUEUE_INTERVAL_SEC=30
-TASKER_REQUEUE_SEC=60
+TASKER_REQUEUE_SEC=60            # how long a running job's lease lasts without a heartbeat
 TASKER_PRUNE_INTERVAL_HOURS=24
 TASKER_PRUNE_HOURS=168
 TASKER_AUTOSCALE=false
@@ -91,7 +91,17 @@ TASKER_AUTOSCALE=false
 
 The intervals are `time.Duration` fields on `queue.Config`:
 `HeartbeatInterval`, `RequeueInterval`, `RequeueTimeout`, `PruneInterval` and
-`PruneAfter`.
+`PruneAfter`. `tasker:work` runs on them; its `--queue` and `--workers` flags
+still choose the queues.
+
+`TASKER_REQUEUE_SEC` is how long a running job's **lease** lasts without a
+heartbeat. A worker renews the lease of the job it runs every third of it, and
+every `TASKER_REQUEUE_INTERVAL_SEC` the jobs whose lease expired — their
+worker died or stalled — are put back, or failed at their last attempt. A long
+job on a live worker keeps its lease, so it is never run twice at once; the
+setting is how long a crashed worker's job waits before it runs again, not a
+limit on how long a job may run. See the tasker README for leases, fencing and
+`ShouldLock`.
 
 ### When Driver is `"redis"`
 
