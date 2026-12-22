@@ -287,6 +287,54 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework v0.4.1 — a long job runs once
+
+- **A job running longer than `TASKER_REQUEUE_SEC` is no longer run again
+  while it is still running.** The worker process put back every job that had
+  been running for longer than that — a minute by default — whether or not its
+  worker was alive, so any job over a minute ran up to its attempt limit
+  times, all at once. Now a worker renews the lease of the job it runs, and
+  only a job whose worker crashed or hung is put back. See
+  [Long jobs and crashed workers](/docs/queue#long-jobs-and-crashed-workers).
+- **A run that lost its job cannot overwrite the run that has it now.** Its
+  `ctx` is cancelled with `tasker.ErrLeaseLost` and its outcome is discarded.
+- **A job lost at its last attempt fails** with a `lease expired` error. It
+  used to be put back where no worker would claim it, and sat in the queue for
+  good.
+- **`ShouldLock` is enforced.** It was declared and never checked. Two jobs
+  with the same `LockKey` now never run at the same time, and one that finds
+  the key taken waits five seconds and tries again, without using an attempt.
+  See [Jobs that must not overlap](/docs/queue#jobs-that-must-not-overlap).
+- **`tasker:work` reads your `TASKER_*` timings.** It ran on the built-in
+  defaults whatever `TASKER_REQUEUE_SEC`, `TASKER_REQUEUE_INTERVAL_SEC` or
+  `TASKER_HEARTBEAT_SEC` said.
+- **The S3 driver recognises a missing object however the store says so.**
+  `Exists` answers false for `NoSuchKey` and any 404, not only `NotFound`, and
+  `Size` and `Read` of a missing object return an error that
+  `errors.Is(err, os.ErrNotExist)` reports, as the local and memory drivers
+  do. A missing bucket is still an error.
+
+**When upgrading:**
+
+- **If you raised `TASKER_REQUEUE_SEC` to stop long jobs running twice, set it
+  back.** It never reached `tasker:work`, so it did not help; from this
+  release it does, and it means how long a crashed worker's job waits before
+  it runs again — an hour, if you set 3600. The default of 60 seconds is right
+  for most applications.
+- **Old and new workers can run side by side during a rolling deploy**, with
+  two limits while the rollout lasts. A worker on the old version renews
+  nothing and finishes a job without checking it is still its own, so a job it
+  claimed can still be put back after a minute and run twice. And its reaper
+  runs on the 60-second default whatever you set, so it respects a new
+  worker's renewals only if they come more often than once a minute: with a raised
+  `TASKER_REQUEUE_SEC`, a new worker renews every third of it, and an old
+  worker puts the new worker's long jobs back. Keep the rollout short, and
+  either stop the old workers before starting new ones or leave
+  `TASKER_REQUEUE_SEC` at its default for the deploy.
+- **A job with `ShouldLock` may now wait.** If yours relied on running
+  alongside another with the same key, give it a different key.
+- No schema change and no migration.
+
 ### Framework v0.3.36 — when a token was last used, and the provider in the container
 
 - **`ratelimit.ClientIPFromRequest(r)`** is `ClientIP` for code holding an

@@ -123,6 +123,10 @@ lemmego run tasker:work --queue=default,email --workers=3
 
 Workers claim jobs from the database atomically and process them. Run multiple worker processes across different machines — they coordinate through the shared database.
 
+The flags choose the queues and how many workers each runs. The timings —
+`TASKER_HEARTBEAT_SEC`, `TASKER_REQUEUE_INTERVAL_SEC`, `TASKER_REQUEUE_SEC`
+and the prune settings — come from your configuration.
+
 ## Optional Job Interfaces
 
 Customize job behavior by implementing optional interfaces:
@@ -136,9 +140,67 @@ Customize job behavior by implementing optional interfaces:
 | `ShouldTag` | Tags for dashboard filtering |
 | `ShouldBatch` | Group jobs into batches |
 | `ShouldTimeout` | Per-job timeout |
+| `ShouldLock` | Never run at the same time as another job with the same key |
 | `BeforeHandleHook` | Run before job execution |
 | `AfterHandleHook` | Run after successful execution |
 | `BeforeRetryHook` | Run before each retry |
+
+## Long jobs and crashed workers
+
+A job a worker has picked up is that worker's for a **lease** of
+`TASKER_REQUEUE_SEC` — a minute by default. While the job runs, its worker
+renews the lease every twenty seconds. Every thirty seconds the worker
+process puts back the jobs whose lease ran out, because nothing renewed it:
+their worker crashed, was killed in a deploy, or hung.
+
+So a job can take as long as it needs. A nightly cleanup that runs for an
+hour runs once, on one worker, and the setting is not a limit on how long a
+job may take — it is how long a crashed worker's job waits before another
+worker starts it again. Raising it only slows that recovery down.
+
+{{< callout type="info" >}}
+**Write jobs to survive running twice.** A worker that dies in the middle of
+a job leaves the work half done, and the job starts again from the top on
+another worker. Deleting rows before files, and treating a file that is
+already gone as deleted, makes a cleanup safe to repeat.
+{{< /callout >}}
+
+Two more things follow from the lease:
+
+- **A job lost at its last attempt fails** with a `lease expired` error
+  instead of being retried, and its `Failed` method is not called, because no
+  worker is running it.
+- **A run that lost its job stops.** If a worker was cut off for longer than
+  the lease — a network partition, a long pause — its job may already be
+  running elsewhere. At its next heartbeat the first run's `ctx` is cancelled
+  with `tasker.ErrLeaseLost`, and whatever it returns is thrown away rather
+  than recorded over the run that has the job now. Check `ctx` in a long loop.
+
+Leases compare times written by different machines, so keep their clocks in
+sync (any NTP client does). On MySQL, whose `TIMESTAMP` keeps whole seconds,
+keep the lease at several seconds or more.
+
+## Jobs that must not overlap
+
+Implement `ShouldLock` and two jobs with the same key never run at the same
+time, on any worker:
+
+```go
+func (j *SyncAccount) LockKey() string            { return "sync-account:" + j.AccountID }
+func (j *SyncAccount) LockTimeout() time.Duration { return 10 * time.Minute }
+```
+
+A job that finds its key taken is **not dropped and does not use up an
+attempt**: it goes back on the queue and is tried again five seconds later.
+A job allowed one attempt therefore waits its turn rather than failing.
+
+`LockTimeout` is how long the lock outlives a worker that crashed while
+holding it. The lock is renewed while the job runs, so a job that takes longer
+than `LockTimeout` keeps it.
+
+This is not uniqueness when you dispatch. Three dispatches with the same key
+still run three times, one after another. To stop a duplicate being queued at
+all, check before you dispatch.
 
 ## Retry & Backoff
 
@@ -376,8 +438,8 @@ TASKER_QUEUE=default
 TASKER_MAX_ATTEMPTS=3
 TASKER_WORKERS=3             # or default=3,mail=2
 TASKER_HEARTBEAT_SEC=5       # a whole number of seconds, or a duration: 5s
-TASKER_REQUEUE_INTERVAL_SEC=30
-TASKER_REQUEUE_SEC=60
+TASKER_REQUEUE_INTERVAL_SEC=30  # how often expired leases are checked
+TASKER_REQUEUE_SEC=60        # how long a running job's lease lasts without a heartbeat
 TASKER_PRUNE_INTERVAL_HOURS=24
 TASKER_PRUNE_HOURS=168
 TASKER_AUTOSCALE=false
