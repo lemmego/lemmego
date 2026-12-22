@@ -8,9 +8,11 @@ package s3
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"os"
 	"time"
 
@@ -68,7 +70,7 @@ func (s3s *S3Storage) Read(path string) (io.ReadCloser, error) {
 	// Retrieve the object
 	result, err := s3s.S3Client.GetObject(input)
 	if err != nil {
-		return nil, err
+		return nil, notExist(err)
 	}
 
 	return result.Body, nil
@@ -109,14 +111,16 @@ func (s3s *S3Storage) Delete(path string) error {
 	return nil
 }
 
-// Size is the object's size in bytes, from a HEAD request.
+// Size is the object's size in bytes, from a HEAD request. A missing
+// object is an error that errors.Is reports as os.ErrNotExist, as it is for
+// every other driver.
 func (s3s *S3Storage) Size(path string) (int64, error) {
 	output, err := s3s.S3Client.HeadObject(&s3.HeadObjectInput{
 		Bucket: aws.String(s3s.BucketName),
 		Key:    aws.String(path),
 	})
 	if err != nil {
-		return 0, err
+		return 0, notExist(err)
 	}
 	return aws.Int64Value(output.ContentLength), nil
 }
@@ -132,8 +136,7 @@ func (s3s *S3Storage) Exists(path string) (bool, error) {
 	// HeadObject checks if the object exists without retrieving the object itself
 	_, err := s3s.S3Client.HeadObject(input)
 	if err != nil {
-		// If the error is NoSuchKey, it means the object doesn't exist
-		if aerr, ok := err.(awserr.Error); ok && aerr.Code() == "NotFound" {
+		if isNotFound(err) {
 			return false, nil
 		}
 		// If any other error occurs, return it
@@ -142,6 +145,39 @@ func (s3s *S3Storage) Exists(path string) (bool, error) {
 
 	// If no error occurred, the object exists
 	return true, nil
+}
+
+// isNotFound reports an error that means the object is not there: the
+// NotFound code the SDK gives a body-less 404 to a HEAD, the NoSuchKey an
+// S3-compatible store answers with, or any other 404 about the object.
+//
+// Only "NotFound" was recognised, so a store that names a missing key
+// NoSuchKey — or answers 404 under another code — made Exists fail instead of
+// saying no, and a caller cleaning up after a file someone else had already
+// removed stopped there. A missing bucket is a 404 too, and is not this: it
+// is a misconfiguration, and saying "no such file" would hide it.
+func isNotFound(err error) bool {
+	var aerr awserr.Error
+	if errors.As(err, &aerr) {
+		switch aerr.Code() {
+		case "NotFound", s3.ErrCodeNoSuchKey:
+			return true
+		case s3.ErrCodeNoSuchBucket:
+			return false
+		}
+	}
+	var failure awserr.RequestFailure
+	return errors.As(err, &failure) && failure.StatusCode() == http.StatusNotFound
+}
+
+// notExist is err, which errors.Is also reports as os.ErrNotExist when the
+// object is not there — the contract the local and memory drivers keep — and
+// from which the SDK's own error is still reachable with errors.As.
+func notExist(err error) error {
+	if isNotFound(err) {
+		return fmt.Errorf("%w: %w", os.ErrNotExist, err)
+	}
+	return err
 }
 
 // Rename renames the file from the oldPath to the newPath in S3 storage.
