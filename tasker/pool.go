@@ -3,6 +3,7 @@ package tasker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -165,6 +166,10 @@ type worker struct {
 	active  chan struct{}
 	done    chan struct{}
 	once    sync.Once
+
+	// exited is closed when run returns, after the job it was running has
+	// been recorded.
+	exited chan struct{}
 }
 
 func newWorker(id string, mgr *Manager, queue QueueName) *worker {
@@ -174,6 +179,7 @@ func newWorker(id string, mgr *Manager, queue QueueName) *worker {
 		queue:   queue,
 		active:  make(chan struct{}, 1),
 		done:    make(chan struct{}),
+		exited:  make(chan struct{}),
 	}
 }
 
@@ -187,11 +193,17 @@ func (w *worker) stop() {
 	})
 }
 
+// wait blocks until the worker has stopped: the job it was running, if any,
+// has returned and its outcome is recorded. It used to return as soon as the
+// worker was told to stop, so a pool reported itself stopped while a job's
+// outcome was still being written — and a job whose outcome never arrived
+// stayed running until its lease expired, then ran again.
 func (w *worker) wait() {
-	<-w.done
+	<-w.exited
 }
 
 func (w *worker) run(ctx context.Context) {
+	defer close(w.exited)
 	slog.Debug("worker started", "id", w.id, "queue", w.queue)
 
 loop:
@@ -238,6 +250,11 @@ type execResult struct {
 	output  []byte
 	err     error
 	backoff time.Duration
+
+	// released is a job that did not run because another job holds its
+	// ShouldLock key. It goes back on the queue after backoff without its
+	// attempt counting.
+	released bool
 }
 
 func (w *worker) execute(ctx context.Context, job *JobRow) {
@@ -247,26 +264,112 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 	// hook — runs on a context that knows which application it belongs to.
 	ctx = w.manager.jobContext(ctx)
 
-	execCtx := ctx
+	lease := LeaseOf(job)
+	if lease.NodeID == "" {
+		lease.NodeID = w.manager.config.NodeID
+	}
+	leaser, _ := w.manager.driver.(LeaseDriver)
+
+	// The run's own context, cancelled when the worker finds it no longer
+	// holds the job, so the job stops instead of finishing work another
+	// worker has been given.
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	defer cancelRun(nil)
+
+	// The lease is renewed from the moment the job is claimed until it
+	// returns, so a job longer than the lease timeout is never mistaken for
+	// one whose worker died.
+	var keeper *leaseKeeper
+	if leaser != nil {
+		keeper = newLeaseKeeper(leaser, lease, w.manager.LeaseTimeout(), cancelRun, logger)
+		keeper.start(ctx)
+		// Stopped however execute ends: a keeper left running would renew
+		// the lease forever, and the job would never be reaped.
+		defer keeper.finish()
+	}
+
+	execCtx := runCtx
 	if job.Timeout > 0 {
 		var cancel context.CancelFunc
-		execCtx, cancel = context.WithTimeout(ctx, job.Timeout)
+		execCtx, cancel = context.WithTimeout(runCtx, job.Timeout)
 		defer cancel()
 	}
 
-	result := w.processJob(execCtx, job, logger)
+	result := w.processJobLeased(execCtx, job, logger, lease, keeper)
+
+	if keeper != nil {
+		if lost := keeper.finish(); errors.Is(lost, ErrLeaseLost) {
+			// Not recorded either way: the job was put back on the queue
+			// and is someone else's now, and the fenced acknowledgement
+			// would be refused anyway.
+			logger.Warn("job outcome not recorded: this worker no longer holds the job",
+				"attempt", job.Attempt, "outcome", result.state, "error", result.err)
+			return
+		}
+	}
+
+	// Recorded on a context the worker's shutdown does not cancel: a job
+	// that finished while its worker was stopping is finished, and an
+	// outcome that fails to record leaves the job running until its lease
+	// expires and it runs again.
+	w.record(context.WithoutCancel(ctx), job, lease, leaser, result, logger)
+}
+
+// record stores a run's outcome, fenced by its lease when the driver can.
+func (w *worker) record(hookCtx context.Context, job *JobRow, lease Lease, leaser LeaseDriver, result execResult, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(hookCtx, ackTimeout)
+	defer cancel()
+	driver := w.manager.driver
+
+	notRecorded := func(err error) bool {
+		if errors.Is(err, ErrJobNotClaimed) {
+			logger.Warn("job outcome not recorded: the job was claimed again after this worker's lease expired",
+				"attempt", job.Attempt, "outcome", result.state)
+			return true
+		}
+		return false
+	}
+
+	if result.released {
+		at := time.Now().Add(result.backoff)
+		var err error
+		if leaser != nil {
+			err = leaser.ReleaseLeased(ctx, lease, at)
+		} else {
+			err = driver.ScheduleRetry(ctx, job.ID, result.err, at)
+		}
+		if err != nil && !notRecorded(err) {
+			logger.Error("failed to put back a job waiting for its lock", "error", err)
+		} else if err == nil {
+			logger.Debug("job waiting for another to release its lock", "retry_in", result.backoff, "reason", result.err)
+		}
+		return
+	}
 
 	switch result.state {
 	case StateCompleted:
-		err := w.manager.driver.Complete(ctx, job.ID, result.output)
-		if err != nil {
+		var err error
+		if leaser != nil {
+			err = leaser.CompleteLeased(ctx, lease, result.output)
+		} else {
+			err = driver.Complete(ctx, job.ID, result.output)
+		}
+		if err != nil && !notRecorded(err) {
 			logger.Error("failed to mark job completed", "error", err)
 		}
 
 	case StateRetryable:
-		err := w.manager.driver.ScheduleRetry(ctx, job.ID, result.err, time.Now().Add(result.backoff))
+		at := time.Now().Add(result.backoff)
+		var err error
+		if leaser != nil {
+			err = leaser.ScheduleRetryLeased(ctx, lease, result.err, at)
+		} else {
+			err = driver.ScheduleRetry(ctx, job.ID, result.err, at)
+		}
 		if err != nil {
-			logger.Error("failed to schedule retry", "error", err)
+			if !notRecorded(err) {
+				logger.Error("failed to schedule retry", "error", err)
+			}
 		} else {
 			// Info, not Debug: a job that failed and will be tried again is
 			// the ordinary running commentary of a queue, and a deployment
@@ -277,8 +380,18 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 		}
 
 	case StateFailed:
-		err := w.manager.driver.Fail(ctx, job.ID, result.err)
+		var err error
+		if leaser != nil {
+			err = leaser.FailLeased(ctx, lease, result.err)
+		} else {
+			err = driver.Fail(ctx, job.ID, result.err)
+		}
 		if err != nil {
+			if notRecorded(err) {
+				// The job is another run's now; its failure hook is that
+				// run's to call.
+				return
+			}
 			logger.Error("failed to mark job failed", "error", err)
 		} else {
 			// Error, not Info. This is work the system accepted and will now
@@ -291,14 +404,80 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 				"attempt", job.Attempt, "max_attempts", job.MaxAttempts)
 		}
 
-		w.callFailedHook(ctx, job, result.err)
+		w.callFailedHook(hookCtx, job, result.err)
 	}
 }
 
+func (w *worker) lockRetryDelay() time.Duration {
+	if w.manager != nil && w.manager.config.LockRetryDelay > 0 {
+		return w.manager.config.LockRetryDelay
+	}
+	return DefaultLockRetryDelay
+}
+
+// lockJob takes the job's ShouldLock lock for this run, reporting whether it
+// got it. The lock's owner is the run's lease, so two runs never share it —
+// not two workers in one process, and not a run and its own successor — and
+// it is renewed with the lease, so a job longer than LockTimeout keeps it.
+func (w *worker) lockJob(ctx context.Context, key string, ttl time.Duration, lease Lease, keeper *leaseKeeper, logger *slog.Logger) (func(), bool, error) {
+	if ttl <= 0 {
+		ttl = w.manager.LeaseTimeout()
+	}
+	key = "job:" + key
+	owner := lease.Owner()
+	driver := w.manager.driver
+
+	lockCtx, cancel := context.WithTimeout(ctx, ackTimeout)
+	held, err := driver.AcquireLock(lockCtx, key, owner, ttl)
+	cancel()
+	if err != nil || !held {
+		return nil, false, err
+	}
+	if keeper != nil {
+		keeper.hold(key, owner, ttl)
+	}
+	return func() {
+		if keeper != nil {
+			keeper.unhold(key)
+		}
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ackTimeout)
+		defer cancel()
+		if err := driver.ReleaseLock(releaseCtx, key, owner); err != nil {
+			logger.Warn("failed to release a job's lock; it expires on its own", "lock", key, "error", err)
+		}
+	}, true, nil
+}
+
 func (w *worker) processJob(ctx context.Context, job *JobRow, logger *slog.Logger) execResult {
+	lease := LeaseOf(job)
+	if lease.NodeID == "" && w.manager != nil {
+		lease.NodeID = w.manager.config.NodeID
+	}
+	return w.processJobLeased(ctx, job, logger, lease, nil)
+}
+
+func (w *worker) processJobLeased(ctx context.Context, job *JobRow, logger *slog.Logger, lease Lease, keeper *leaseKeeper) execResult {
 	jobObj, err := w.decodeJob(job.Kind, job.Payload)
 	if err != nil {
 		return execResult{state: StateFailed, err: fmt.Errorf("decode error: %w", err)}
+	}
+
+	// A job with a lock key runs only while it holds that key, so two jobs
+	// with the same key never run at once. One that finds the key taken did
+	// not run: it goes back on the queue to wait its turn, without its
+	// attempt counting — a job allowed one attempt would otherwise fail for
+	// having waited.
+	if locker, ok := jobObj.(ShouldLock); ok {
+		if key := locker.LockKey(); key != "" {
+			unlock, held, err := w.lockJob(ctx, key, locker.LockTimeout(), lease, keeper, logger)
+			if err != nil {
+				return execResult{released: true, backoff: w.lockRetryDelay(), err: fmt.Errorf("acquire lock %q: %w", key, err)}
+			}
+			if !held {
+				return execResult{released: true, backoff: w.lockRetryDelay(), err: fmt.Errorf("lock %q is held by another job", key)}
+			}
+			defer unlock()
+		}
 	}
 
 	middlewares := w.collectMiddlewares(jobObj)

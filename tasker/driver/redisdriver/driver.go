@@ -79,6 +79,13 @@ local function tasker_encode_node(node)
   node.queues = tasker_list(node.queues)
   return cjson.encode(node)
 end
+-- tasker_fenced reports whether job is running under the lease node/attempt.
+-- An empty node is an unfenced call, which holds any job.
+local function tasker_fenced(job, node, attempt)
+  if node == nil or node == '' then return true end
+  return job.state == 'running' and job.node_id == node
+    and (tonumber(job.attempt) or 0) == tonumber(attempt)
+end
 `
 
 var enqueueScript = redis.NewScript(luaEncode + `
@@ -212,6 +219,7 @@ var finishScript = redis.NewScript(luaEncode + `
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 if not raw then return 0 end
 local job = cjson.decode(raw)
+if not tasker_fenced(job, ARGV[4], ARGV[5]) then return -1 end
 if job.state ~= 'running' then return 0 end
 job.state = 'completed'
 job.output = ARGV[2]
@@ -223,18 +231,45 @@ return 1
 `)
 
 func (d *Driver) Complete(ctx context.Context, id tasker.JobID, output []byte) error {
+	return d.complete(ctx, id, nil, output)
+}
+
+// CompleteLeased is Complete, refused with tasker.ErrJobNotClaimed unless
+// the job is still running under lease.
+func (d *Driver) CompleteLeased(ctx context.Context, lease tasker.Lease, output []byte) error {
+	return d.complete(ctx, lease.JobID, &lease, output)
+}
+
+func (d *Driver) complete(ctx context.Context, id tasker.JobID, lease *tasker.Lease, output []byte) error {
 	now := time.Now()
 	encodedOutput, _ := json.Marshal(output)
 	var outputValue interface{}
 	_ = json.Unmarshal(encodedOutput, &outputValue)
 	// cjson expects the base64 JSON representation produced by Go's []byte encoder.
 	outputString, _ := outputValue.(string)
-	n, err := finishScript.Run(ctx, d.client, []string{d.key("jobs"), d.key("job:running")}, uint64(id), outputString, formatTime(now)).Int()
-	if err != nil {
-		return err
+	node, attempt := fence(lease)
+	n, err := finishScript.Run(ctx, d.client, []string{d.key("jobs"), d.key("job:running")}, uint64(id), outputString, formatTime(now), node, attempt).Int()
+	return outcome(n, err)
+}
+
+// fence is a lease as script arguments; no lease is an unfenced call.
+func fence(lease *tasker.Lease) (string, int) {
+	if lease == nil {
+		return "", 0
 	}
-	if n == 0 {
+	return string(lease.NodeID), lease.Attempt
+}
+
+// outcome is a transition script's answer as an error: 1 done, 0 no such job
+// in a state it applies to, -1 the job is not running under the lease.
+func outcome(n int, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case n == 0:
 		return tasker.ErrJobNotFound
+	case n < 0:
+		return tasker.ErrJobNotClaimed
 	}
 	return nil
 }
@@ -243,6 +278,7 @@ var failScript = redis.NewScript(luaEncode + `
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 if not raw then return 0 end
 local job = cjson.decode(raw)
+if not tasker_fenced(job, ARGV[4], ARGV[5]) then return -1 end
 if job.state ~= 'running' and job.state ~= 'retryable' then return 0 end
 job.state = 'failed'
 if job.errors == nil or job.errors == cjson.null then job.errors = {} end
@@ -258,27 +294,33 @@ return 1
 `)
 
 func (d *Driver) Fail(ctx context.Context, id tasker.JobID, jobErr error) error {
+	return d.fail(ctx, id, nil, jobErr)
+}
+
+// FailLeased is Fail, refused with tasker.ErrJobNotClaimed unless the job is
+// still running under lease.
+func (d *Driver) FailLeased(ctx context.Context, lease tasker.Lease, jobErr error) error {
+	return d.fail(ctx, lease.JobID, &lease, jobErr)
+}
+
+func (d *Driver) fail(ctx context.Context, id tasker.JobID, lease *tasker.Lease, jobErr error) error {
 	if jobErr == nil {
 		jobErr = fmt.Errorf("job failed")
 	}
 	now := time.Now()
 	entry, _ := json.Marshal(tasker.AttemptError{Error: jobErr.Error(), Timestamp: now})
+	node, attempt := fence(lease)
 	n, err := failScript.Run(ctx, d.client,
 		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:")},
-		uint64(id), entry, formatTime(now)).Int()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return tasker.ErrJobNotFound
-	}
-	return nil
+		uint64(id), entry, formatTime(now), node, attempt).Int()
+	return outcome(n, err)
 }
 
 var scheduleRetryScript = redis.NewScript(luaEncode + `
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 if not raw then return 0 end
 local job = cjson.decode(raw)
+if not tasker_fenced(job, ARGV[5], ARGV[6]) then return -1 end
 if job.state ~= 'running' then return 0 end
 job.state = 'retryable'
 job.scheduled_at = ARGV[2]
@@ -299,6 +341,16 @@ return 1
 `)
 
 func (d *Driver) ScheduleRetry(ctx context.Context, id tasker.JobID, jobErr error, scheduledAt time.Time) error {
+	return d.scheduleRetry(ctx, id, nil, jobErr, scheduledAt)
+}
+
+// ScheduleRetryLeased is ScheduleRetry, refused with
+// tasker.ErrJobNotClaimed unless the job is still running under lease.
+func (d *Driver) ScheduleRetryLeased(ctx context.Context, lease tasker.Lease, jobErr error, scheduledAt time.Time) error {
+	return d.scheduleRetry(ctx, lease.JobID, &lease, jobErr, scheduledAt)
+}
+
+func (d *Driver) scheduleRetry(ctx context.Context, id tasker.JobID, lease *tasker.Lease, jobErr error, scheduledAt time.Time) error {
 	if jobErr == nil {
 		jobErr = fmt.Errorf("job failed")
 	}
@@ -306,16 +358,62 @@ func (d *Driver) ScheduleRetry(ctx context.Context, id tasker.JobID, jobErr erro
 	if err != nil {
 		return err
 	}
+	node, attempt := fence(lease)
 	n, err := scheduleRetryScript.Run(ctx, d.client,
 		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:")},
-		uint64(id), formatTime(scheduledAt), entry, unixMicros(scheduledAt)).Int()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return tasker.ErrJobNotFound
-	}
-	return nil
+		uint64(id), formatTime(scheduledAt), entry, unixMicros(scheduledAt), node, attempt).Int()
+	return outcome(n, err)
+}
+
+// leaseScript renews a running job's lease: its score in the running set is
+// the last time its worker reported, and RequeueStale reaps by that score.
+// attempted_at carries the same time, so the row says when it last did.
+var leaseScript = redis.NewScript(luaEncode + `
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+if not raw then return 0 end
+local job = cjson.decode(raw)
+if not tasker_fenced(job, ARGV[2], ARGV[3]) then return -1 end
+job.attempted_at = ARGV[4]
+redis.call('HSET', KEYS[1], ARGV[1], tasker_encode_job(job))
+redis.call('ZADD', KEYS[2], ARGV[5], ARGV[1])
+return 1
+`)
+
+// RenewLease records that the worker holding lease is still running the job,
+// so RequeueStale leaves it alone for another timeout. It answers
+// tasker.ErrJobNotClaimed once the job is no longer running under lease.
+func (d *Driver) RenewLease(ctx context.Context, lease tasker.Lease) error {
+	now := time.Now()
+	n, err := leaseScript.Run(ctx, d.client,
+		[]string{d.key("jobs"), d.key("job:running")},
+		uint64(lease.JobID), string(lease.NodeID), lease.Attempt, formatTime(now), unixMicros(now)).Int()
+	return outcome(n, err)
+}
+
+// releaseScript puts back a job that did not run, uncounting its attempt.
+var releaseScript = redis.NewScript(luaEncode + `
+local raw = redis.call('HGET', KEYS[1], ARGV[1])
+if not raw then return 0 end
+local job = cjson.decode(raw)
+if not tasker_fenced(job, ARGV[2], ARGV[3]) then return -1 end
+job.state = 'scheduled'
+job.attempt = math.max((tonumber(job.attempt) or 0) - 1, 0)
+job.node_id = ''
+job.scheduled_at = ARGV[4]
+job.attempted_at = cjson.null
+redis.call('HSET', KEYS[1], ARGV[1], tasker_encode_job(job))
+redis.call('ZREM', KEYS[2], ARGV[1])
+redis.call('ZADD', KEYS[3] .. job.queue, ARGV[5], ARGV[1])
+return 1
+`)
+
+// ReleaseLeased puts a job that did not run back on its queue for
+// scheduledAt, without counting the attempt its claim took.
+func (d *Driver) ReleaseLeased(ctx context.Context, lease tasker.Lease, scheduledAt time.Time) error {
+	n, err := releaseScript.Run(ctx, d.client,
+		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:")},
+		uint64(lease.JobID), string(lease.NodeID), lease.Attempt, formatTime(scheduledAt), unixMicros(scheduledAt)).Int()
+	return outcome(n, err)
 }
 
 var retryScript = redis.NewScript(luaEncode + `
@@ -692,6 +790,14 @@ func (d *Driver) ReleaseLock(ctx context.Context, key string, nodeID tasker.Node
 	return ownerDeleteScript.Run(ctx, d.client, []string{d.key("lock:" + key)}, string(nodeID)).Err()
 }
 
+// staleScript reaps the running jobs whose lease expired: their score in the
+// running set — the claim, then each renewal — is older than the timeout.
+// A worker renews the lease of the job it is running, so a job is reaped
+// because its worker died or stalled, never because it is long.
+//
+// One at its last attempt is failed rather than put back: the claim script
+// never offers a job whose attempts are used up, so putting it back would
+// leave it available, and never run, forever.
 var staleScript = redis.NewScript(luaEncode + `
 local ids = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', ARGV[1])
 local count = 0
@@ -700,11 +806,25 @@ for _, id in ipairs(ids) do
   if raw then
     local job = cjson.decode(raw)
     if job.state == 'running' then
-      job.state = 'available'
-      job.node_id = ''
-      job.scheduled_at = ARGV[2]
-      redis.call('HSET', KEYS[1], id, tasker_encode_job(job))
-      redis.call('ZADD', KEYS[3] .. job.queue, ARGV[3], id)
+      if (tonumber(job.attempt) or 0) >= (tonumber(job.max_attempts) or 0) then
+        job.state = 'failed'
+        if job.errors == nil or job.errors == cjson.null then job.errors = {} end
+        local failure = cjson.decode(ARGV[4])
+        failure.attempt = tonumber(job.attempt) or 0
+        job.errors[#job.errors + 1] = failure
+        job.node_id = ''
+        job.completed_at = ARGV[2]
+        job.finalized_at = ARGV[2]
+        redis.call('HSET', KEYS[1], id, tasker_encode_job(job))
+        redis.call('ZREM', KEYS[3] .. job.queue, id)
+      else
+        job.state = 'available'
+        job.node_id = ''
+        job.scheduled_at = ARGV[2]
+        job.attempted_at = cjson.null
+        redis.call('HSET', KEYS[1], id, tasker_encode_job(job))
+        redis.call('ZADD', KEYS[3] .. job.queue, ARGV[3], id)
+      end
       count = count + 1
     end
   end
@@ -713,11 +833,19 @@ end
 return count
 `)
 
+// RequeueStale puts back every running job whose lease has gone timeout
+// without a renewal, failing the ones at their last attempt, and reports how
+// many it reaped. A job claimed by a worker that renews its lease is reaped
+// only once that worker stops renewing it.
 func (d *Driver) RequeueStale(ctx context.Context, timeout time.Duration) (int64, error) {
 	now := time.Now()
+	entry, err := json.Marshal(tasker.AttemptError{Error: tasker.LeaseExpiredError(timeout).Error(), Timestamp: now})
+	if err != nil {
+		return 0, err
+	}
 	return staleScript.Run(ctx, d.client,
 		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:")},
-		unixMicros(now.Add(-timeout)), formatTime(now), unixMicros(now)).Int64()
+		unixMicros(now.Add(-timeout)), formatTime(now), unixMicros(now), entry).Int64()
 }
 
 var pruneScript = redis.NewScript(`
@@ -925,3 +1053,5 @@ func ttlMillis(ttl time.Duration) int64 {
 	}
 	return value
 }
+
+var _ tasker.LeaseDriver = (*Driver)(nil)

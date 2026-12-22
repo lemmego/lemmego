@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +18,9 @@ type Manager struct {
 	workers     map[QueueName]*Pool
 	done        chan struct{}
 	baseContext func(context.Context) context.Context
+
+	// leaseTimeout is config.LeaseTimeout, readable while pools run.
+	leaseTimeout atomic.Int64
 }
 
 type ManagerConfig struct {
@@ -24,6 +28,20 @@ type ManagerConfig struct {
 	DefaultMaxAttempts int
 	DefaultTimeout     time.Duration
 	NodeID             NodeID
+
+	// LeaseTimeout is how long a claimed job stays its worker's without a
+	// heartbeat. A worker renews the lease of the job it is running every
+	// third of it, so RequeueStale puts back only the jobs of a worker that
+	// died or stalled — never a long job whose worker is alive. It must be
+	// the timeout the reaper (supervisor.Config.RequeueTimeout) uses, and a
+	// supervisor sets it to that when it starts. DefaultLeaseTimeout when
+	// not set.
+	LeaseTimeout time.Duration
+
+	// LockRetryDelay is how long a job that found its ShouldLock key held
+	// waits before it is offered to a worker again. DefaultLockRetryDelay
+	// when not set.
+	LockRetryDelay time.Duration
 }
 
 func DefaultConfig() ManagerConfig {
@@ -32,6 +50,8 @@ func DefaultConfig() ManagerConfig {
 		DefaultMaxAttempts: 3,
 		DefaultTimeout:     0,
 		NodeID:             NodeID(fmt.Sprintf("node-%s", uuid.New().String()[:8])),
+		LeaseTimeout:       DefaultLeaseTimeout,
+		LockRetryDelay:     DefaultLockRetryDelay,
 	}
 }
 
@@ -58,6 +78,26 @@ func WithMaxAttempts(n int) ManagerOption {
 func WithDefaultTimeout(timeout time.Duration) ManagerOption {
 	return func(m *Manager) {
 		m.config.DefaultTimeout = timeout
+	}
+}
+
+// WithLeaseTimeout sets how long a claimed job stays its worker's without a
+// heartbeat; see ManagerConfig.LeaseTimeout. Zero or less is ignored.
+func WithLeaseTimeout(timeout time.Duration) ManagerOption {
+	return func(m *Manager) {
+		if timeout > 0 {
+			m.config.LeaseTimeout = timeout
+		}
+	}
+}
+
+// WithLockRetryDelay sets how long a job that found its ShouldLock key held
+// waits before it is offered again. Zero or less is ignored.
+func WithLockRetryDelay(delay time.Duration) ManagerOption {
+	return func(m *Manager) {
+		if delay > 0 {
+			m.config.LockRetryDelay = delay
+		}
 	}
 }
 
@@ -120,7 +160,27 @@ func NewManager(opts ...ManagerOption) *Manager {
 	for _, opt := range opts {
 		opt(m)
 	}
+	m.leaseTimeout.Store(int64(m.config.LeaseTimeout))
 	return m
+}
+
+// SetLeaseTimeout changes how long a claimed job stays its worker's without
+// a heartbeat, for the jobs claimed from now on. A supervisor calls it with
+// its RequeueTimeout when it starts, so the workers it runs renew their
+// leases faster than it reaps them. Zero or less is ignored.
+func (m *Manager) SetLeaseTimeout(timeout time.Duration) {
+	if timeout > 0 {
+		m.leaseTimeout.Store(int64(timeout))
+	}
+}
+
+// LeaseTimeout is how long a claimed job stays its worker's without a
+// heartbeat.
+func (m *Manager) LeaseTimeout() time.Duration {
+	if timeout := time.Duration(m.leaseTimeout.Load()); timeout > 0 {
+		return timeout
+	}
+	return DefaultLeaseTimeout
 }
 
 var globalManager *Manager
@@ -157,7 +217,9 @@ func (m *Manager) Driver() Driver {
 }
 
 func (m *Manager) Config() ManagerConfig {
-	return m.config
+	cfg := m.config
+	cfg.LeaseTimeout = m.LeaseTimeout()
+	return cfg
 }
 
 func (m *Manager) Dispatch(ctx context.Context, job Job, opts ...DispatchOpt) (*JobRow, error) {

@@ -559,41 +559,130 @@ func (d *Driver) claimMySQL(ctx context.Context, queue tasker.QueueName, nodeID 
 }
 
 func (d *Driver) Complete(ctx context.Context, id tasker.JobID, output []byte) error {
+	return d.complete(ctx, id, nil, output)
+}
+
+// CompleteLeased is Complete, refused with tasker.ErrJobNotClaimed unless
+// the job is still running under lease.
+func (d *Driver) CompleteLeased(ctx context.Context, lease tasker.Lease, output []byte) error {
+	return d.complete(ctx, lease.JobID, &lease, output)
+}
+
+func (d *Driver) complete(ctx context.Context, id tasker.JobID, lease *tasker.Lease, output []byte) error {
 	p := d.dialect.Placeholder
+	fenced, fenceArgs := d.leaseWhere(lease, 5)
 	query := fmt.Sprintf(`
 		UPDATE %s
 		SET state = 'completed', output = %s, completed_at = %s, finalized_at = %s, node_id = NULL
-		WHERE id = %s AND state = 'running'`,
-		d.table("jobs"), p(1), p(2), p(3), p(4))
+		WHERE id = %s AND state = 'running'%s`,
+		d.table("jobs"), p(1), p(2), p(3), p(4), fenced)
 
 	now := time.Now()
-	result, err := d.db.ExecContext(ctx, query, output, now, now, id)
+	result, err := d.db.ExecContext(ctx, query, append([]interface{}{output, now, now, id}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
 	n, _ := result.RowsAffected()
 	if n == 0 {
-		return tasker.ErrJobNotFound
+		return notFoundOrNotClaimed(lease)
+	}
+	return nil
+}
+
+// leaseWhere is the predicate that a job is still running under lease —
+// node_id and attempt are what every claim changes — with its arguments,
+// numbering placeholders from first. No lease is an unfenced call.
+func (d *Driver) leaseWhere(lease *tasker.Lease, first int) (string, []interface{}) {
+	if lease == nil {
+		return "", nil
+	}
+	p := d.dialect.Placeholder
+	return fmt.Sprintf(" AND state = 'running' AND node_id = %s AND attempt = %s", p(first), p(first+1)),
+		[]interface{}{string(lease.NodeID), lease.Attempt}
+}
+
+func notFoundOrNotClaimed(lease *tasker.Lease) error {
+	if lease != nil {
+		return tasker.ErrJobNotClaimed
+	}
+	return tasker.ErrJobNotFound
+}
+
+// RenewLease records that the worker holding lease is still running the job,
+// by moving attempted_at — the time RequeueStale reaps by — to now. It
+// answers tasker.ErrJobNotClaimed once the job is no longer running under
+// lease.
+func (d *Driver) RenewLease(ctx context.Context, lease tasker.Lease) error {
+	p := d.dialect.Placeholder
+	fenced, fenceArgs := d.leaseWhere(&lease, 3)
+	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET attempted_at = %s WHERE id = %s%s`,
+		d.table("jobs"), p(1), p(2), fenced), append([]interface{}{time.Now(), lease.JobID}, fenceArgs...)...)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		return nil
+	}
+	// MySQL counts the rows an UPDATE changed, not the rows it matched, and
+	// its TIMESTAMP holds whole seconds: a renewal within the second of the
+	// last one changes nothing and reports nothing. Ask instead.
+	fenced, fenceArgs = d.leaseWhere(&lease, 2)
+	var held int
+	if err := d.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE id = %s%s`,
+		d.table("jobs"), p(1), fenced), append([]interface{}{lease.JobID}, fenceArgs...)...).Scan(&held); err != nil {
+		return err
+	}
+	if held == 0 {
+		return tasker.ErrJobNotClaimed
+	}
+	return nil
+}
+
+// ReleaseLeased puts a job that did not run back on its queue for
+// scheduledAt, without counting the attempt its claim took.
+func (d *Driver) ReleaseLeased(ctx context.Context, lease tasker.Lease, scheduledAt time.Time) error {
+	p := d.dialect.Placeholder
+	fenced, fenceArgs := d.leaseWhere(&lease, 3)
+	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'scheduled', scheduled_at = %s,
+		attempt = attempt - 1, node_id = NULL, attempted_at = NULL, started_at = NULL
+		WHERE id = %s%s`, d.table("jobs"), p(1), p(2), fenced),
+		append([]interface{}{scheduledAt, lease.JobID}, fenceArgs...)...)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return tasker.ErrJobNotClaimed
 	}
 	return nil
 }
 
 func (d *Driver) Fail(ctx context.Context, id tasker.JobID, jobErr error) error {
+	return d.fail(ctx, id, nil, jobErr)
+}
+
+// FailLeased is Fail, refused with tasker.ErrJobNotClaimed unless the job is
+// still running under lease.
+func (d *Driver) FailLeased(ctx context.Context, lease tasker.Lease, jobErr error) error {
+	return d.fail(ctx, lease.JobID, &lease, jobErr)
+}
+
+func (d *Driver) fail(ctx context.Context, id tasker.JobID, lease *tasker.Lease, jobErr error) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	query := fmt.Sprintf(`SELECT attempt, errors FROM %s WHERE id = %s AND state IN ('running', 'retryable')`,
-		d.table("jobs"), d.dialect.Placeholder(1))
+	fenced, fenceArgs := d.leaseWhere(lease, 2)
+	query := fmt.Sprintf(`SELECT attempt, errors FROM %s WHERE id = %s AND state IN ('running', 'retryable')%s`,
+		d.table("jobs"), d.dialect.Placeholder(1), fenced)
 	if d.dialect.SupportsSkipLocked() {
 		query += " FOR UPDATE"
 	}
 	var attempt int
 	var existing []byte
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&attempt, &existing); err != nil {
+	if err := tx.QueryRowContext(ctx, query, append([]interface{}{id}, fenceArgs...)...).Scan(&attempt, &existing); err != nil {
 		if err == sql.ErrNoRows {
-			return tasker.ErrJobNotFound
+			return notFoundOrNotClaimed(lease)
 		}
 		return err
 	}
@@ -608,14 +697,15 @@ func (d *Driver) Fail(ctx context.Context, id tasker.JobID, jobErr error) error 
 	}
 	p := d.dialect.Placeholder
 	now := time.Now()
+	fenced, fenceArgs = d.leaseWhere(lease, 5)
 	result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'failed', errors = %s,
-		finalized_at = %s, completed_at = %s, node_id = NULL WHERE id = %s AND state IN ('running', 'retryable')`,
-		d.table("jobs"), p(1), p(2), p(3), p(4)), string(errorsJSON), now, now, id)
+		finalized_at = %s, completed_at = %s, node_id = NULL WHERE id = %s AND state IN ('running', 'retryable')%s`,
+		d.table("jobs"), p(1), p(2), p(3), p(4), fenced), append([]interface{}{string(errorsJSON), now, now, id}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
-		return tasker.ErrJobNotFound
+		return notFoundOrNotClaimed(lease)
 	}
 	if err := d.insertFailedJobTx(ctx, tx, id); err != nil {
 		return err
@@ -624,6 +714,16 @@ func (d *Driver) Fail(ctx context.Context, id tasker.JobID, jobErr error) error 
 }
 
 func (d *Driver) ScheduleRetry(ctx context.Context, id tasker.JobID, jobErr error, scheduledAt time.Time) error {
+	return d.scheduleRetry(ctx, id, nil, jobErr, scheduledAt)
+}
+
+// ScheduleRetryLeased is ScheduleRetry, refused with
+// tasker.ErrJobNotClaimed unless the job is still running under lease.
+func (d *Driver) ScheduleRetryLeased(ctx context.Context, lease tasker.Lease, jobErr error, scheduledAt time.Time) error {
+	return d.scheduleRetry(ctx, lease.JobID, &lease, jobErr, scheduledAt)
+}
+
+func (d *Driver) scheduleRetry(ctx context.Context, id tasker.JobID, lease *tasker.Lease, jobErr error, scheduledAt time.Time) error {
 	if jobErr == nil {
 		jobErr = fmt.Errorf("job failed")
 	}
@@ -634,16 +734,17 @@ func (d *Driver) ScheduleRetry(ctx context.Context, id tasker.JobID, jobErr erro
 	defer tx.Rollback()
 
 	p := d.dialect.Placeholder
-	query := fmt.Sprintf(`SELECT attempt, errors FROM %s WHERE id = %s AND state = 'running'`,
-		d.table("jobs"), p(1))
+	fenced, fenceArgs := d.leaseWhere(lease, 2)
+	query := fmt.Sprintf(`SELECT attempt, errors FROM %s WHERE id = %s AND state = 'running'%s`,
+		d.table("jobs"), p(1), fenced)
 	if d.dialect.SupportsSkipLocked() {
 		query += " FOR UPDATE"
 	}
 	var attempt int
 	var existing []byte
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&attempt, &existing); err != nil {
+	if err := tx.QueryRowContext(ctx, query, append([]interface{}{id}, fenceArgs...)...).Scan(&attempt, &existing); err != nil {
 		if err == sql.ErrNoRows {
-			return tasker.ErrJobNotFound
+			return notFoundOrNotClaimed(lease)
 		}
 		return err
 	}
@@ -658,16 +759,17 @@ func (d *Driver) ScheduleRetry(ctx context.Context, id tasker.JobID, jobErr erro
 	if err != nil {
 		return fmt.Errorf("encode job errors: %w", err)
 	}
+	fenced, fenceArgs = d.leaseWhere(lease, 4)
 	result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'retryable', errors = %s,
 		scheduled_at = %s, node_id = NULL, attempted_at = NULL, started_at = NULL,
 		completed_at = NULL, finalized_at = NULL, output = NULL
-		WHERE id = %s AND state = 'running'`, d.table("jobs"), p(1), p(2), p(3)),
-		string(errorsJSON), scheduledAt, id)
+		WHERE id = %s AND state = 'running'%s`, d.table("jobs"), p(1), p(2), p(3), fenced),
+		append([]interface{}{string(errorsJSON), scheduledAt, id}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
-		return tasker.ErrJobNotFound
+		return notFoundOrNotClaimed(lease)
 	}
 	return tx.Commit()
 }
@@ -1173,21 +1275,130 @@ func (d *Driver) ReleaseLock(ctx context.Context, key string, nodeID tasker.Node
 	return err
 }
 
+// RequeueStale puts back every running job whose lease has gone timeout
+// without a renewal — attempted_at is the claim, then each renewal — and
+// fails the ones at their last attempt, reporting how many it reaped. A
+// worker renews the lease of the job it is running, so a job is reaped
+// because its worker died or stalled, never because it is long.
+//
+// A job at its last attempt is failed rather than put back because Claim
+// never offers a job whose attempts are used up: put back, it would sit
+// available, and never run, forever.
 func (d *Driver) RequeueStale(ctx context.Context, timeout time.Duration) (int64, error) {
 	p := d.dialect.Placeholder
+	now := time.Now()
+	cutoff := now.Add(-timeout)
+
+	failed, err := d.failExpired(ctx, cutoff, timeout)
+	if err != nil {
+		return failed, err
+	}
+
 	query := fmt.Sprintf(`
 		UPDATE %s
 		SET state = 'available', node_id = NULL, scheduled_at = %s,
 		    attempted_at = NULL, started_at = NULL
-		WHERE state = 'running' AND COALESCE(attempted_at, started_at) < %s`,
+		WHERE state = 'running' AND attempt < max_attempts
+		  AND COALESCE(attempted_at, started_at) < %s`,
 		d.table("jobs"), p(1), p(2))
 
-	now := time.Now()
-	result, err := d.db.ExecContext(ctx, query, now, now.Add(-timeout))
+	result, err := d.db.ExecContext(ctx, query, now, cutoff)
+	if err != nil {
+		return failed, err
+	}
+	requeued, err := result.RowsAffected()
+	return failed + requeued, err
+}
+
+// failExpired fails the running jobs at their last attempt whose lease
+// expired before cutoff, each only if it is still the same attempt and still
+// expired when its row is written.
+func (d *Driver) failExpired(ctx context.Context, cutoff time.Time, timeout time.Duration) (int64, error) {
+	p := d.dialect.Placeholder
+	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(`SELECT id, attempt FROM %s
+		WHERE state = 'running' AND attempt >= max_attempts
+		  AND COALESCE(attempted_at, started_at) < %s`, d.table("jobs"), p(1)), cutoff)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	type expired struct {
+		id      tasker.JobID
+		attempt int
+	}
+	var candidates []expired
+	for rows.Next() {
+		var row expired
+		if err := rows.Scan(&row.id, &row.attempt); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, row)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+
+	var failed int64
+	jobErr := tasker.LeaseExpiredError(timeout)
+	for _, candidate := range candidates {
+		ok, err := d.failExpiredJob(ctx, candidate.id, candidate.attempt, cutoff, jobErr)
+		if err != nil {
+			return failed, err
+		}
+		if ok {
+			failed++
+		}
+	}
+	return failed, nil
+}
+
+func (d *Driver) failExpiredJob(ctx context.Context, id tasker.JobID, attempt int, cutoff time.Time, jobErr error) (bool, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	p := d.dialect.Placeholder
+	query := fmt.Sprintf(`SELECT errors FROM %s WHERE id = %s AND state = 'running' AND attempt = %s
+		AND COALESCE(attempted_at, started_at) < %s`, d.table("jobs"), p(1), p(2), p(3))
+	if d.dialect.SupportsSkipLocked() {
+		query += " FOR UPDATE"
+	}
+	var existing []byte
+	if err := tx.QueryRowContext(ctx, query, id, attempt, cutoff).Scan(&existing); err != nil {
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, err
+	}
+	var attemptErrors []tasker.AttemptError
+	if len(existing) > 0 {
+		if err := json.Unmarshal(existing, &attemptErrors); err != nil {
+			return false, fmt.Errorf("decode job errors: %w", err)
+		}
+	}
+	now := time.Now()
+	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: jobErr.Error(), Timestamp: now})
+	errorsJSON, err := json.Marshal(attemptErrors)
+	if err != nil {
+		return false, fmt.Errorf("encode job errors: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'failed', errors = %s,
+		finalized_at = %s, completed_at = %s, node_id = NULL
+		WHERE id = %s AND state = 'running' AND attempt = %s AND COALESCE(attempted_at, started_at) < %s`,
+		d.table("jobs"), p(1), p(2), p(3), p(4), p(5), p(6)),
+		string(errorsJSON), now, now, id, attempt, cutoff)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if err := d.insertFailedJobTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func (d *Driver) Prune(ctx context.Context, before time.Time, states []tasker.State) (int64, error) {
@@ -1470,3 +1681,5 @@ func placeholders(ids []uint64, start int, ph func(int) string) string {
 	}
 	return strings.Join(parts, ",")
 }
+
+var _ tasker.LeaseDriver = (*Driver)(nil)

@@ -65,6 +65,37 @@ be a non-nil pointer to a struct, and its kind is registered with a copy of the
 scheduled value, so unexported dependencies it was built with survive. A kind
 you register yourself keeps your factory.
 
+## A long job runs once; a dead worker's job runs again
+
+A running job holds a **lease** of `TASKER_REQUEUE_SEC` (60s by default). Its
+worker renews it every third of that while the job runs, and `tasker:work`
+puts back only the jobs whose lease expired — their worker died or stalled.
+So a job may run for as long as it needs without being started a second time,
+and `TASKER_REQUEUE_SEC` is how long a crashed worker's job waits before it
+runs again, **not** a cap on how long a job may take. Raising it does not make
+long jobs safer; it only delays recovery from a crash.
+
+Still write a job to survive a second run: a worker that dies mid-job leaves
+its work half done, and the job runs again from the top. A run that lost its
+lease (its job was reaped and claimed elsewhere) has its context cancelled
+with `tasker.ErrLeaseLost` and its outcome discarded, so honour `ctx` in a
+long loop.
+
+A job reaped at its last attempt is failed with a `lease expired` error, and
+its `Failed` hook does **not** run.
+
+## Jobs that must not overlap: ShouldLock
+
+    func (j *SyncAccount) LockKey() string            { return "sync-account:" + j.AccountID }
+    func (j *SyncAccount) LockTimeout() time.Duration { return 10 * time.Minute }
+
+Two jobs with the same `LockKey` never run at once, on any worker. One that
+finds the key held **is not dropped and does not spend an attempt**: it goes
+back on the queue and is tried again five seconds later. `LockTimeout` is how
+long the lock outlives a worker that died holding it; it is renewed while the
+job runs, so a job longer than it keeps the lock. This is not uniqueness at
+dispatch time — three dispatches still run three times, one after another.
+
 ## Two projects on one Redis share one queue
 
 The Redis driver's keys start with `TASKER_REDIS_PREFIX`, `tasker:` by default.

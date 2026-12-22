@@ -42,6 +42,21 @@ type ShouldBatch interface {
 	BatchID() string
 }
 
+// ShouldLock keeps jobs from running at the same time as another job with the
+// same LockKey, wherever they run. A worker takes the key before the job's
+// middleware, hooks and Handle, and releases it when they return, panic
+// included.
+//
+// A job that finds its key held does not run: it goes back on the queue and
+// is offered again after the manager's LockRetryDelay (5s by default),
+// without its attempt counting and without an error recorded — a job allowed
+// one attempt waits its turn rather than failing for having waited. Nothing
+// is dropped.
+//
+// LockTimeout is how long the lock outlives a worker that died holding it.
+// It is renewed with the job's lease while the job runs, so a job longer than
+// LockTimeout keeps it. Zero or less means the lease timeout. An empty
+// LockKey takes no lock.
 type ShouldLock interface {
 	LockKey() string
 	LockTimeout() time.Duration

@@ -15,7 +15,10 @@ func (t Transition) Valid() bool {
 		StatePending:   {StateAvailable, StateCancelled},
 		StateScheduled: {StateAvailable, StateCancelled},
 		StateAvailable: {StateRunning, StateCancelled},
-		StateRunning:   {StateCompleted, StateRetryable, StateFailed},
+		// Available when its lease expired, because its worker died or
+		// stalled; Scheduled when it did not run because another job held
+		// its ShouldLock key.
+		StateRunning:   {StateCompleted, StateRetryable, StateFailed, StateAvailable, StateScheduled},
 		StateRetryable: {StateAvailable, StateCancelled},
 		StateCompleted: {StateAvailable},
 		StateFailed:    {StateAvailable},

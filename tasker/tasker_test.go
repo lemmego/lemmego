@@ -65,6 +65,8 @@ func TestValidateTransition(t *testing.T) {
 		{StateRunning, StateCompleted, true},
 		{StateRunning, StateRetryable, true},
 		{StateRunning, StateFailed, true},
+		{StateRunning, StateAvailable, true}, // its lease expired
+		{StateRunning, StateScheduled, true}, // its lock was held
 		{StateRetryable, StateAvailable, true},
 		{StateCompleted, StateAvailable, true},
 		{StateFailed, StateAvailable, true},

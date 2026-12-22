@@ -18,10 +18,16 @@ type Config struct {
 	Queues            map[tasker.QueueName]QueueConfig
 	HeartbeatInterval time.Duration
 	RequeueInterval   time.Duration
-	RequeueTimeout    time.Duration
-	PruneInterval     time.Duration
-	PruneAfter        time.Duration
-	EnableAutoscale   bool
+	// RequeueTimeout is how long a running job's lease lasts without a
+	// heartbeat. Every RequeueInterval the supervisor puts back the jobs
+	// whose lease expired — their worker died or stalled — and the workers
+	// it starts renew the lease of the job they run every third of it, so a
+	// job that merely runs long is never put back. Start hands it to the
+	// manager as its LeaseTimeout.
+	RequeueTimeout  time.Duration
+	PruneInterval   time.Duration
+	PruneAfter      time.Duration
+	EnableAutoscale bool
 }
 
 func DefaultConfig() Config {
@@ -79,6 +85,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 
 	s.running = true
 	ctx, s.cancel = context.WithCancel(ctx)
+
+	// The workers started here renew their jobs' leases faster than this
+	// supervisor reaps them.
+	s.manager.SetLeaseTimeout(s.config.RequeueTimeout)
 
 	queues := make([]tasker.QueueName, 0, len(s.config.Queues))
 	for queue, qcfg := range s.config.Queues {

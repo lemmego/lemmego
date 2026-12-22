@@ -48,6 +48,7 @@ jobs:
       NOTIFY_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_OWNER_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_APP_DSN: postgres://lemmego_test_app:lemmego_test_app@127.0.0.1:5432/postgres?sslmode=disable
+      TASKER_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       MONGODB_TEST_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=500
       REDIS_TEST_URL: redis://127.0.0.1:1
     steps:
