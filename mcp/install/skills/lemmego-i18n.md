@@ -57,7 +57,10 @@ a prefix needs every redirect in the application to re-prefix itself, and a
 `Location` rewriter that mishandles a cross-origin target is an open redirect.
 
 `i18n/i18ninertia` shares the catalogue with the browser as a `once` prop, so
-the same message set is available both sides. `app` declares a two-method
+the same message set is available both sides, and the `htmlLang` root
+template datum: `{{ .htmlLang }}` prints the locale and `{{ .htmlLang.Dir }}`
+its direction, read when the template runs. Do not override `htmlLang` with a
+string in your own middleware. `app` declares a two-method
 `Translator` interface, so the framework core depends on none of this.
 
 ## Country, and remembering a choice

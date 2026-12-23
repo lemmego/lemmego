@@ -29,6 +29,15 @@ behind a wrapper type. The page's key wins over a shared prop of the same
 name. A type with its own `MarshalJSON` has no lazy fields; anything that is
 neither a string-keyed map nor a struct makes `Respond` return an error.
 
+## X-Inertia decides JSON, not Accept
+
+`Respond` answers JSON only to a request with `X-Inertia`. One that prefers
+`application/json` without it is a document request and gets the HTML page,
+with the same root template data. `c.WantsJSON()` is for the framework's own
+answers — errors, validation, unauthenticated — so a middleware that sets
+template data or shared props must not skip JSON-preferring requests, or
+those pages render without them.
+
 ## Never touch a browser global during render
 
 The renderer is Node: `window`, `document` and `localStorage` all throw. A page that
