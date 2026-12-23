@@ -92,6 +92,7 @@ generators, flags, and example invocations are:
 | `lemmego gen ai-agent <name>` | `--dir <path>` | Generate a code-defined AI agent. | `lemmego gen ai-agent incident_triage --dir support` |
 | `lemmego gen command <name>` | `--dir <path>` | Generate a Cobra application command. Register it in `bootstrap.LoadCommands()`. | `lemmego gen command sync_records --dir admin` |
 | `lemmego gen service <name>` | `--dir <path>` | Generate a service type and constructor for application business logic. | `lemmego gen service publish_invoice --dir billing` |
+| `lemmego gen dto <name>` | `--dir <path>`, `--field name:type` (repeatable), `--model <Model>` | Generate a JSON-tagged response struct in `internal/dto` (`DTO_PATH`), with constructors from a model. | `lemmego gen dto article --dir articles --model Article --field id:uint64 --field title:string` |
 
 The `-i` / `--interactive` flag prompts for names and fields on generators
 that support interactive configuration. Every `--dir` path is relative to that

@@ -360,6 +360,26 @@ func TestPathsCommandPrintsProjectConfiguration(t *testing.T) {
 	}
 }
 
+// DTO_PATH moves where gen dto writes, and config:paths reports it as
+// dto_path; unset, it is internal/dto.
+func TestPathsCommandReportsTheDTOPath(t *testing.T) {
+	for env, want := range map[string]string{"": "./internal/dto", "./domain/responses": "./domain/responses"} {
+		values := map[string]string{}
+		if env != "" {
+			values["DTO_PATH"] = env
+		}
+		var output bytes.Buffer
+		command := &cobra.Command{}
+		command.SetOut(&output)
+		if err := pathsCommand(Configure(WithEnv(values))).RunE(command, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(output.String(), `"dto_path":"`+want+`"`) {
+			t.Errorf("DTO_PATH=%q: config:paths printed %s, want dto_path %s", env, output.String(), want)
+		}
+	}
+}
+
 func TestGetTypedReturnsTheRegisteredService(t *testing.T) {
 	registry := newServiceRegistry()
 	registry.services[reflect.TypeFor[string]()] = registeredService{value: "ready", provider: "test"}

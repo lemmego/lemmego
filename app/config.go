@@ -68,6 +68,7 @@ func defaultPaths() ProjectPaths {
 		HandlerPath:    "./internal/handlers",
 		InputPath:      "./internal/inputs",
 		ServicePath:    "./internal/services",
+		DTOPath:        "./internal/dto",
 		MiddlewarePath: "./internal/middleware",
 		MigrationPath:  "./internal/migrations",
 		ModelPath:      "./internal/models",
@@ -94,6 +95,7 @@ func ConfigFromEnv(env *config.Env) Config {
 	p.HandlerPath = env.String("HANDLER_PATH", p.HandlerPath)
 	p.InputPath = env.String("INPUT_PATH", p.InputPath)
 	p.ServicePath = env.String("SERVICE_PATH", p.ServicePath)
+	p.DTOPath = env.String("DTO_PATH", p.DTOPath)
 	p.MiddlewarePath = env.String("MIDDLEWARE_PATH", p.MiddlewarePath)
 	p.MigrationPath = env.String("MIGRATION_PATH", p.MigrationPath)
 	p.ModelPath = env.String("MODEL_PATH", p.ModelPath)

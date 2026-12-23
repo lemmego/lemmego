@@ -45,13 +45,15 @@ var reviewLayerFiles = map[string]func(string) bool{
 	},
 	"services": func(name string) bool { return name == "doc.go" || strings.HasSuffix(name, "_service.go") },
 	"inputs":   func(name string) bool { return strings.HasSuffix(name, "_input.go") },
+	// Response structs, named for what they describe: dto/articles/article.go.
+	"dto": func(name string) bool { return strings.HasSuffix(name, ".go") },
 }
 
 var standardInternalDirectories = map[string]bool{
 	"handlers": true, "models": true, "repos": true, "repositories": true,
 	"services": true, "inputs": true, "routes": true, "middleware": true,
 	"migrations": true, "commands": true, "configs": true, "plugins": true,
-	"policies": true, "views": true, "providers": true,
+	"policies": true, "views": true, "providers": true, "dto": true,
 }
 
 func (s *Server) addReviewCode(server *sdk.Server) {
@@ -59,8 +61,8 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Name: "review-code",
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
-			"handlers/models/repos/services/inputs, typed request validation through c.Validate[T](), " +
-			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models, and custom internal directories. " +
+			"handlers/models/repos/services/inputs/dto, typed request validation through c.Validate[T](), " +
+			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto, and custom internal directories. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
 }
@@ -136,7 +138,7 @@ func (s *Server) reviewInternalDirectories(root, internal string, out *reviewCod
 // resourceLayers may contain nested packages beneath their configured layer
 // root. Every directory segment is a Go package name and files declare the
 // name of the package directory they are in.
-var resourceLayers = map[string]bool{"handlers": true, "services": true, "inputs": true, "models": true}
+var resourceLayers = map[string]bool{"handlers": true, "services": true, "inputs": true, "models": true, "dto": true}
 
 func reviewLayerDirectory(root, dir, layer, path string, out *reviewCodeOutput) error {
 	if path == dir {

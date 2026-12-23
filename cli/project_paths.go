@@ -24,6 +24,7 @@ type projectPaths struct {
 	HandlerPath    string `json:"handler_path"`
 	InputPath      string `json:"input_path"`
 	ServicePath    string `json:"service_path"`
+	DTOPath        string `json:"dto_path"`
 	MiddlewarePath string `json:"middleware_path"`
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
@@ -41,6 +42,7 @@ func conventionalPaths() projectPaths {
 		HandlerPath:    "./internal/handlers",
 		InputPath:      "./internal/inputs",
 		ServicePath:    "./internal/services",
+		DTOPath:        "./internal/dto",
 		MiddlewarePath: "./internal/middleware",
 		MigrationPath:  "./internal/migrations",
 		ModelPath:      "./internal/models",
@@ -136,6 +138,10 @@ func merge(paths, fallback projectPaths) projectPaths {
 	}
 	if paths.ServicePath == "" {
 		paths.ServicePath = fallback.ServicePath
+	}
+	if paths.DTOPath == "" {
+		// A project on a framework older than DTO_PATH does not report one.
+		paths.DTOPath = fallback.DTOPath
 	}
 	if paths.MiddlewarePath == "" {
 		paths.MiddlewarePath = fallback.MiddlewarePath

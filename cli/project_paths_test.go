@@ -43,6 +43,10 @@ func TestPartialAnswersAreFilledIn(t *testing.T) {
 	if merged.MigrationPath == "" || merged.ServicePath == "" {
 		t.Error("an unanswered path was left empty")
 	}
+	// A project on a framework older than DTO_PATH reports none.
+	if merged.DTOPath != "./internal/dto" {
+		t.Errorf("DTOPath = %q, want the conventional ./internal/dto", merged.DTOPath)
+	}
 }
 
 // The project logs during boot before printing its answer, so the JSON is the

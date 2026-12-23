@@ -1,0 +1,36 @@
+package {{.PackageName}}
+{{- if .Model}}
+
+import "{{.ModelImport}}"
+{{- end}}
+
+// {{.TypeName}} is what a response says about {{.Name}}: the fields a client
+// may see, named and tagged for JSON, and nothing it may not. A handler
+// returns this rather than the model, so a column added to the table is not
+// published by accident.
+type {{.TypeName}} struct {
+{{- range .Fields}}
+	{{.GoName}} {{.Type}} `json:"{{.JSONName}}"`
+{{- end}}
+}
+{{- if .Model}}
+
+// {{.TypeName}}From copies what a client may see from a {{.ModelPackage}}.{{.Model}}.
+func {{.TypeName}}From(model *{{.ModelPackage}}.{{.Model}}) {{.TypeName}} {
+	return {{.TypeName}}{
+{{- range .Fields}}
+		{{.GoName}}: model.{{.GoName}},
+{{- end}}
+	}
+}
+
+// {{.TypeName}}sFrom shapes a list, and an empty one encodes as [] rather
+// than null.
+func {{.TypeName}}sFrom(models []{{.ModelPackage}}.{{.Model}}) []{{.TypeName}} {
+	out := make([]{{.TypeName}}, 0, len(models))
+	for i := range models {
+		out = append(out, {{.TypeName}}From(&models[i]))
+	}
+	return out
+}
+{{- end}}

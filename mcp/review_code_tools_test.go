@@ -138,3 +138,42 @@ func TestReviewCodeFlagsNestedPackageClauseMismatchAndInvalidDirectory(t *testin
 		t.Fatalf("expected nested package findings, got %+v", out.Findings)
 	}
 }
+
+// internal/dto is a standard layer: a package per resource, files named for
+// what they describe, and the package clause checked as for handlers.
+func TestReviewCodeAcceptsADTOLayerWithResourcePackages(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, source string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal/dto/helpcenter/api.go", "package helpcenter\n\ntype Index struct {\n\tTitle string `json:\"title\"`\n}\n")
+	write("internal/dto/search/search.go", "package search\n\ntype Response struct{}\n")
+	_, out, err := (&Server{}).reviewCode(context.Background(), nil, reviewCodeInput{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Findings) != 0 {
+		t.Fatalf("a dto layer produced findings: %+v", out.Findings)
+	}
+
+	write("internal/dto/articles/article.go", "package wrong\n\ntype Article struct{}\n")
+	write("internal/dto/help_center/topic.go", "package help_center\n\ntype Topic struct{}\n")
+	_, out, err = (&Server{}).reviewCode(context.Background(), nil, reviewCodeInput{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]bool{}
+	for _, finding := range out.Findings {
+		rules[finding.Rule] = true
+	}
+	if !rules["resource-package"] || !rules["resource-directory-name"] || rules["internal-directory"] {
+		t.Fatalf("want the package checks on dto and no custom-directory finding, got %+v", out.Findings)
+	}
+}

@@ -14,6 +14,7 @@ of what this skill is about:
     lemmego gen migration create_posts
     lemmego gen input post            # request validation
     lemmego gen service publish_post
+    lemmego gen dto post --dir posts --model Post --field id:uint64 --field title:string
     lemmego gen command rebuild_index
     lemmego gen form post             # frontend form
 
@@ -35,6 +36,7 @@ to the conventional layout below. Read them rather than hardcoding
       handlers/           HTTP handlers, resourceful only
       models/             one model per file
       repos/              database access
+      dto/                response structs, a package per resource
       routes/             one file per concern
       middleware/         application middleware
       migrations/         schema
@@ -61,8 +63,19 @@ agent generators; migrations stay at their configured root because generated
 migration registration runs from package initialization.
 
 `review-code` checks nested directories and package clauses for handlers,
-services, inputs, and models. Keep related code together under the chosen
+services, inputs, models and dto. Keep related code together under the chosen
 nested package rather than splitting one concept between the root and a child.
+
+## Responses are DTOs, not models
+
+A handler that answers JSON returns a struct shaped for the response, not the
+model: `internal/dto/<resource>/`, one package per resource
+(`internal/dto/posts`), each struct JSON-tagged with exactly the fields a
+client may see, and a constructor that builds it from the model or the
+repository row — `posts.PostFrom(&post)`, `posts.PostsFrom(rows)`. A column
+added to the table is then not published by accident, and the response's
+shape is written down in one place. `lemmego gen dto` writes one; `DTO_PATH`
+moves the directory.
 
 ## One model per file
 

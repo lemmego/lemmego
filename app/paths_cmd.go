@@ -19,6 +19,7 @@ type ProjectPaths struct {
 	HandlerPath    string `json:"handler_path"`
 	InputPath      string `json:"input_path"`
 	ServicePath    string `json:"service_path"`
+	DTOPath        string `json:"dto_path"`
 	MiddlewarePath string `json:"middleware_path"`
 	MigrationPath  string `json:"migration_path"`
 	ModelPath      string `json:"model_path"`
