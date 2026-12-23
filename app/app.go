@@ -100,9 +100,6 @@ type AppCore interface {
 	// Router returns the HTTP router for registering routes
 	Router() Router
 
-	// Session returns the session manager instance
-	Session() *session.Session
-
 	// FileSystem resolves storage disks. It is nil when no filesystem
 	// provider is registered, which the file methods on Context handle.
 	FileSystem() FileSystem
@@ -110,22 +107,22 @@ type AppCore interface {
 	// RunningInConsole returns true if the application is running as a CLI command
 	RunningInConsole() bool
 
-	// Bootstrapped returns true if the application has completed bootstrap phase
-	Bootstrapped() bool
-
 	// InProduction returns true if the application is running in production environment
 	InProduction() bool
-
-	// Env checks if the application is running in the specified environment
-	Env(environment string) bool
 
 	// Services returns a read view of this application's services.
 	Services() ServiceView
 
-	// GetHealthChecker returns the application's health checker.
+	// HealthChecker returns the application's health checker.
 	//
 	// One per application, so a check registered by a provider at boot is
 	// the same check the HTTP handler runs. See health.go.
+	HealthChecker() *HealthChecker
+
+	// GetHealthChecker is HealthChecker under its old name.
+	//
+	// Deprecated: use HealthChecker. GetHealthChecker will be removed in
+	// v0.7.0.
 	GetHealthChecker() *HealthChecker
 
 	// EventEmitter provides event publishing and subscription capabilities
@@ -171,7 +168,6 @@ type application struct {
 	httpMiddleware    []HTTPMiddleware // HTTP-level middleware
 	errMap            ErrMap           // Application-level middleware
 	runningInConsole  bool             // True if running as CLI command
-	bootstrapped      atomic.Bool
 	routeCallbacksRun int
 
 	publishables    []*Publishable   // Assets and files that can be published
@@ -179,7 +175,7 @@ type application struct {
 	serviceRegistry *ServiceRegistry // Container for registered services
 	eventRegistry   *eventRegistry   // Event system for application events
 
-	// healthChecker is created once, lazily. See GetHealthChecker.
+	// healthChecker is created once, lazily. See HealthChecker.
 	healthChecker *HealthChecker
 	healthOnce    sync.Once
 
@@ -273,10 +269,6 @@ func (a *application) Router() Router {
 	return a.router
 }
 
-func (a *application) Session() *session.Session {
-	return Get[*session.Session](a)
-}
-
 // FileSystem returns the registered filesystem, or nil when there is none.
 //
 // Lookup rather than Get: an application that never registered the
@@ -367,17 +359,8 @@ func (a *application) InProduction() bool {
 	return a.Config().InProduction()
 }
 
-// Env reports whether this application's APP_ENV is environment.
-func (a *application) Env(environment string) bool {
-	return a.Config().Env == environment
-}
-
 func (a *application) RunningInConsole() bool {
 	return a.runningInConsole
-}
-
-func (a *application) Bootstrapped() bool {
-	return a.bootstrapped.Load()
 }
 
 // WithRoutes calls the provided callback and registers the routes

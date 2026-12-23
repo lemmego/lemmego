@@ -203,7 +203,7 @@ func TestWithEnvIsPerApplicationAndLeavesTheProcessAlone(t *testing.T) {
 			if got := engine.Config().Name; got != name {
 				t.Errorf("app %s sees APP_NAME %q", name, got)
 			}
-			if !engine.Env(name + "-env") {
+			if engine.Config().Env != name+"-env" {
 				t.Errorf("app %s sees APP_ENV %q", name, engine.Config().Env)
 			}
 			ctx := ContextWithApp(context.Background(), engine)
@@ -221,7 +221,7 @@ func TestWithEnvIsPerApplicationAndLeavesTheProcessAlone(t *testing.T) {
 func TestInProductionFollowsTheApplicationsEnvironment(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	production := Configure(WithEnv(map[string]string{"APP_ENV": "production"}))
-	if !production.InProduction() || !production.Env("production") {
+	if !production.InProduction() || production.Config().Env != "production" {
 		t.Fatalf("InProduction() with APP_ENV=production via WithEnv = false (Env %q)", production.Config().Env)
 	}
 	if Configure().InProduction() {

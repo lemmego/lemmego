@@ -268,7 +268,7 @@ Enqueue a job instead.
 ## Health checks
 
 ```go
-a.GetHealthChecker().RegisterCheck("database", app.HealthCheck{
+a.HealthChecker().RegisterCheck("database", app.HealthCheck{
     Name:      "database",
     CheckFunc: checkDB,
     Critical:  true,

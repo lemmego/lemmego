@@ -10,7 +10,7 @@ import (
 func TestHealthMaterializesRoutesBeforeChecking(t *testing.T) {
 	application := app.Configure(app.WithRoutes([]app.RouteCallback{
 		func(a app.App) {
-			a.GetHealthChecker().RegisterCheck("cache", app.HealthCheck{
+			a.HealthChecker().RegisterCheck("cache", app.HealthCheck{
 				Name:        "cache",
 				Description: "cache registered by a route callback",
 				Critical:    true,

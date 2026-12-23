@@ -407,7 +407,7 @@ func (h *HealthChecker) RegisterDefaultChecks() {
 	})
 }
 
-// GetHealthChecker returns the application's health checker.
+// HealthChecker returns the application's health checker.
 //
 // One per application, created on first use. It built a new one per call
 // before, which made the whole subsystem inert in a way nothing would report:
@@ -418,12 +418,17 @@ func (h *HealthChecker) RegisterDefaultChecks() {
 // sync.Once rather than a mutex around a nil test, because the checker holds
 // the registered checks and two callers racing to create it would each get a
 // different map.
-func (a *application) GetHealthChecker() *HealthChecker {
+func (a *application) HealthChecker() *HealthChecker {
 	a.healthOnce.Do(func() {
 		a.healthChecker = NewHealthChecker(a)
 	})
 	return a.healthChecker
 }
+
+// GetHealthChecker is HealthChecker under its old name.
+//
+// Deprecated: use HealthChecker. GetHealthChecker will be removed in v0.7.0.
+func (a *application) GetHealthChecker() *HealthChecker { return a.HealthChecker() }
 
 // runCheck calls a health check and turns a panic into a failed check.
 //

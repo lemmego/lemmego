@@ -32,7 +32,7 @@ import (
 // but registers no routes — so without this file a deployed project has
 // nowhere to point a health check.
 func HealthRoutes(a app.App) {
-	checker := a.GetHealthChecker()
+	checker := a.HealthChecker()
 	if checker == nil {
 		return
 	}

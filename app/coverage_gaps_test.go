@@ -19,7 +19,7 @@ import (
 
 func TestApplicationOptionsAndEnvironmentHelpers(t *testing.T) {
 	env := Configure(WithEnv(map[string]string{"APP_ENV": "testing"}))
-	if !env.Env("testing") || env.InProduction() {
+	if env.Config().Env != "testing" || env.InProduction() {
 		t.Fatal("environment helpers returned an unexpected result")
 	}
 

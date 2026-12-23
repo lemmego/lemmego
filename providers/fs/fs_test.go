@@ -38,9 +38,6 @@ func TestProviderRegistersConcreteAndApplicationFilesystem(t *testing.T) {
 	if err != nil || disk == nil {
 		t.Fatalf("application filesystem disk = %v, %v", disk, err)
 	}
-	if !a.Bootstrapped() {
-		t.Fatal("application was not bootstrapped")
-	}
 }
 
 func TestProviderPublishesOnlyConfiguredStorageRoutes(t *testing.T) {

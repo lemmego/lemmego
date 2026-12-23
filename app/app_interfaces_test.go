@@ -90,3 +90,17 @@ func TestServiceReadsAcceptAnyServiceSource(t *testing.T) {
 		t.Errorf("RequireConfig through a nil Context = %v", err)
 	}
 }
+
+// Session, Bootstrapped and Env left App in v0.6.0: a session is a service
+// like any other, read with Lookup; the environment is Config().Env; and
+// nothing read Bootstrapped.
+func TestAppNoLongerCarriesSessionBootstrappedOrEnv(t *testing.T) {
+	for _, name := range []string{"Session", "Bootstrapped", "Env"} {
+		if _, ok := reflect.TypeFor[App]().MethodByName(name); ok {
+			t.Errorf("App declares %s", name)
+		}
+		if _, ok := reflect.TypeFor[*application]().MethodByName(name); ok {
+			t.Errorf("the application still implements %s", name)
+		}
+	}
+}

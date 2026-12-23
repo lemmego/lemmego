@@ -37,20 +37,24 @@ func TestZeroValueHealthCheckerIsUsable(t *testing.T) {
 func TestTheHealthCheckerIsOneObject(t *testing.T) {
 	application := &application{serviceRegistry: newServiceRegistry()}
 
-	first := application.GetHealthChecker()
-	second := application.GetHealthChecker()
+	first := application.HealthChecker()
+	second := application.HealthChecker()
 	if first != second {
-		t.Fatal("GetHealthChecker returned two different checkers, so a registered check is invisible to the handler")
+		t.Fatal("HealthChecker returned two different checkers, so a registered check is invisible to the handler")
+	}
+	// The deprecated name is the same checker, not a second one.
+	if application.GetHealthChecker() != first {
+		t.Fatal("GetHealthChecker returned a different checker from HealthChecker")
 	}
 
 	// A check registered through one accessor is run by another.
-	application.GetHealthChecker().RegisterCheck("canary", HealthCheck{
+	application.HealthChecker().RegisterCheck("canary", HealthCheck{
 		Name:      "canary",
 		Critical:  true,
 		CheckFunc: func(context.Context) error { return errors.New("down") },
 	})
 
-	status := application.GetHealthChecker().Check(context.Background())
+	status := application.HealthChecker().Check(context.Background())
 	if _, ok := status.Checks["canary"]; !ok {
 		t.Fatalf("the registered check was not run: %+v", status.Checks)
 	}
@@ -59,20 +63,24 @@ func TestTheHealthCheckerIsOneObject(t *testing.T) {
 	}
 }
 
-// TestGetHealthCheckerIsOnTheInterface: it was only on the concrete type, so
+// TestHealthCheckerIsOnTheInterface: it was only on the concrete type, so
 // no provider and no route callback — which both receive App — could reach
-// the health subsystem at all.
-func TestGetHealthCheckerIsOnTheInterface(t *testing.T) {
+// the health subsystem at all. The deprecated GetHealthChecker stays on App
+// for v0.6.0, so code calling it compiles unchanged.
+func TestHealthCheckerIsOnTheInterface(t *testing.T) {
 	var reachable interface {
-		GetHealthChecker() *HealthChecker
+		HealthChecker() *HealthChecker
 	} = &application{serviceRegistry: newServiceRegistry()}
 
-	if reachable.GetHealthChecker() == nil {
+	if reachable.HealthChecker() == nil {
 		t.Fatal("no checker")
 	}
 
 	// And through App itself, which is what a provider is handed.
-	var _ interface{ GetHealthChecker() *HealthChecker } = App(nil)
+	var _ interface {
+		HealthChecker() *HealthChecker
+		GetHealthChecker() *HealthChecker
+	} = App(nil)
 }
 
 // TestCheckSurvivesAnApplicationWithNoConfiguration.
@@ -85,7 +93,7 @@ func TestGetHealthCheckerIsOnTheInterface(t *testing.T) {
 // than no monitoring endpoint.
 func TestCheckSurvivesAnApplicationWithNoConfiguration(t *testing.T) {
 	application := &application{serviceRegistry: newServiceRegistry()}
-	checker := application.GetHealthChecker()
+	checker := application.HealthChecker()
 	checker.RegisterCheck("ok", HealthCheck{
 		Name:      "ok",
 		CheckFunc: func(context.Context) error { return nil },
@@ -178,7 +186,7 @@ func TestCheckReportsTheResolvedNameAndEnvironment(t *testing.T) {
 	if err := a.Boot(); err != nil {
 		t.Fatal(err)
 	}
-	status := a.GetHealthChecker().Check(context.Background())
+	status := a.HealthChecker().Check(context.Background())
 	if status.Version != "acme" || status.Env != "staging" {
 		t.Errorf("envelope = version %q env %q, want acme and staging", status.Version, status.Env)
 	}

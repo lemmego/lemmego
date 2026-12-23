@@ -41,7 +41,6 @@ func (a *application) bootLocked() error {
 		a.bootErr = errors.Join(err, a.shutdownLocked(ctx))
 		return a.bootErr
 	}
-	a.bootstrapped.Store(true)
 	a.Dispatch(ServicesRegistered)
 	return nil
 }
@@ -87,7 +86,6 @@ func (a *application) shutdownLocked(ctx context.Context) error {
 	a.startedProviders = nil
 	a.serviceRegistry.clear()
 	a.handler = nil
-	a.bootstrapped.Store(false)
 	a.shutdownErr = errors.Join(errs...)
 	return a.shutdownErr
 }

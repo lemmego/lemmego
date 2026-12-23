@@ -31,7 +31,7 @@ func (s *Server) health(ctx context.Context, _ *sdk.CallToolRequest, _ emptyInpu
 	// something materialises the route table.
 	s.materialiseRouteTable()
 
-	checker := s.app.GetHealthChecker()
+	checker := s.app.HealthChecker()
 	if checker == nil {
 		return failure("this application has no health checker"), healthOutput{}, nil
 	}

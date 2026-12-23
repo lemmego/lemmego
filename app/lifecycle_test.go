@@ -46,7 +46,7 @@ func TestBootRollsBackEnteredProviders(t *testing.T) {
 	if engine.Boot() != err || !slices.Equal(stopped, []string{"borrower", "dependency"}) {
 		t.Fatalf("boot retries or rollback order: %v", stopped)
 	}
-	if _, ok := engine.Services().Lookup[string](); ok || engine.Bootstrapped() {
+	if _, ok := engine.Services().Lookup[string](); ok {
 		t.Fatal("failed boot exposed a service")
 	}
 }

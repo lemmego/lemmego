@@ -71,7 +71,7 @@ func testErrorHandlerApp(t *testing.T, production bool) *application {
 }
 
 func serveErrorRoute(a *application, route *route, w http.ResponseWriter, r *http.Request) {
-	a.Session().LoadAndSave(http.HandlerFunc(makeHandlerFunc(a, route))).ServeHTTP(w, r)
+	Get[*session.Session](a).LoadAndSave(http.HandlerFunc(makeHandlerFunc(a, route))).ServeHTTP(w, r)
 }
 
 func TestUnhandledErrorHidesDetailsInProductionJSON(t *testing.T) {
@@ -162,8 +162,8 @@ func TestDefaultErrorRouteIsRegisteredAndEscapesMessage(t *testing.T) {
 
 	request := httptest.NewRequest(http.MethodGet, "/error", nil)
 	w := httptest.NewRecorder()
-	a.Session().LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		a.Session().Put(r.Context(), "error", "<script>alert(1)</script>")
+	Get[*session.Session](a).LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Get[*session.Session](a).Put(r.Context(), "error", "<script>alert(1)</script>")
 		a.router.ServeHTTP(w, r)
 	})).ServeHTTP(w, request)
 
