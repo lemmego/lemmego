@@ -71,6 +71,19 @@ func TestIntegrationLimitedMutations(t *testing.T) {
 				}
 			})
 
+			t.Run("AnAtomicIncrement", func(t *testing.T) {
+				db := seed(t)
+				_, err := db.Model[LockJob]().Where(orm.Eq("id", 2)).
+					UpdateAll(ctx, map[string]any{"n": orm.Expr("n + ?", 40)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				job, err := db.Model[LockJob]().Find(ctx, 2)
+				if err != nil || job.N != 42 {
+					t.Fatalf("n = %v, %v; want 42", job, err)
+				}
+			})
+
 			t.Run("AJoinIsRefused", func(t *testing.T) {
 				db := seed(t)
 				_, err := db.Model[LockJob]().Join[LockNote](orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id")).

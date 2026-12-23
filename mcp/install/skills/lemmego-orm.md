@@ -22,7 +22,11 @@ Generic methods carry the cases where the *result* type changes:
 
     emails, err := db.Model[User]().Pluck[string](ctx, "email_address")
     total, err  := db.Model[Order]().Sum[int64](ctx, "cents")
-    rows, err   := db.Model[User]().Join[Post](on).As[UserPostRow]().All(ctx)
+    rows, err   := db.Model[User]().Join[Post](on).Select("users.email_address", "posts.title").As[UserPostRow]().All(ctx)
+
+Over a join, `As[R]` needs its columns named: with no `Select` it reads every
+field of `R` from the base table, so a field from the joined table fails as an
+unknown column.
 
 **The consequence to know:** a generic method can never satisfy an interface.
 `DB` and `Tx` are therefore concrete types with duplicated entry points and
@@ -90,14 +94,21 @@ because the lock would end with the statement. SQLite and libSQL return
 `ErrUnsupported`; a PostgreSQL `LeftJoin` must name its tables with
 `ForUpdateOf`; MariaDB needs `DB_DRIVER=mariadb`.
 
+## Atomic increment is UpdateAll with orm.Expr
+
+    db.Model[Article]().Where(orm.Eq("id", id)).
+        UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
+
+An `orm.Expr` value is written into the `SET` as SQL with its own arguments,
+so `col = col + 1` needs no read first and no raw SQL.
+
 ## Three things the ORM does not do
 
 Do not spend time looking for these; write raw SQL and move on:
 
 - **Keyset pagination.** `Paginate` is offset-based, so a cursor is
   hand-rolled raw SQL at the call site.
-- **Atomic increment.** `UpdateAll` binds every value as a placeholder, so
-  `col = col + 1` is inexpressible.
+- **A joined bulk write.** `UpdateAll` and `DeleteAll` refuse a join.
 - **Ordered eager loading** — see `With` above.
 
 ## Naming

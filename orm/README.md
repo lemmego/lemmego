@@ -145,10 +145,17 @@ emails, err := db.Model[User]().Pluck[string](ctx, "email_address")
 total, err  := db.Model[Order]().Where(...).Sum[int64](ctx, "cents")
 
 rows, err := db.Model[User]().
-    Join[Post](orm.RawPredicate(`"posts"."user_id" = "users"."id"`)).
+    Join[Post](orm.ColEq("posts.user_id", "users.id")).
+    Select("users.email_address", "posts.title").
     As[UserPostRow]().
     All(ctx)
 ```
+
+**Over a join, name the columns.** With no `Select`, `As[R]` reads every
+field of `R` from the query's own table — `"users"."title"` — because a field
+does not say which table it comes from; a field that lives in the joined table
+then fails as an unknown column. `Select("posts.title")`, or
+`SelectExpr(orm.Expr("posts.title AS title"))`, says where it is.
 
 ## Relationships
 
@@ -674,6 +681,15 @@ deleted, err := db.Model[Event]().Where(orm.Lt("created_at", cutoff)).
     DeleteInBatches(ctx, 5000)
 ```
 
+A value given as `orm.Expr` is written into the `SET` as SQL, with its own
+bound arguments, rather than bound as a value — which is how an atomic
+increment is written, with no read before the write:
+
+```go
+_, err := db.Model[Article]().Where(orm.Eq("id", id)).
+    UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
+```
+
 `DeleteInBatches(ctx, size)` runs `DeleteAll` with `Limit(size)` until a
 batch deletes fewer than `size` rows, and reports the total. Each batch is its
 own statement — on the connection each commits as it goes — and it stops
@@ -744,9 +760,8 @@ rather than guessing.
 ## Not implemented yet
 
 Subqueries, and row locking through the GPA adapter, which reports both as
-unsupported rather than ignoring them. Keyset pagination, an atomic increment in `UpdateAll`
-(`col = col + 1` is inexpressible, since every value is bound as a
-placeholder), and ordered or limited eager loading.
+unsupported rather than ignoring them. Keyset pagination, joined bulk writes,
+and ordered or limited eager loading.
 
 `Observe` does not report the *old* value of a changed row, so "what became
 false" is not answerable from it. An observer that needs that reads the row

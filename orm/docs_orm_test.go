@@ -120,6 +120,10 @@ func documentedWrites(db *orm.DB, ctx context.Context) {
 		Where(orm.Eq("active", false)).
 		DeleteAll(ctx)
 
+	// An atomic increment.
+	_, _ = db.Model[docPost]().Where(orm.Eq("id", 1)).
+		UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
+
 	// Limited bulk writes, and deleting in batches.
 	_, _ = db.Model[docUser]().
 		Where(orm.Lt("created_at", time.Now())).
@@ -162,6 +166,17 @@ func documentedAdvancedQueries(db *orm.DB, ctx context.Context) {
 		Join[docPost](orm.ColEq("doc_posts.user_id", "doc_users.id")).
 		SelectExpr(orm.Expr(`doc_users.id AS user_id`), orm.Expr(`lower(doc_users.email) AS email`))
 	_, _ = query.As[docUser]().All(ctx)
+
+	// queries.md: a join read into a row type, with its columns named.
+	type userPostRow struct {
+		Email string
+		Title string
+	}
+	_, _ = db.Model[docUser]().
+		Join[docPost](orm.ColEq("doc_posts.user_id", "doc_users.id")).
+		Select("doc_users.email", "doc_posts.title").
+		As[userPostRow]().
+		All(ctx)
 
 	guard := db.Model[docGuard]().Where(orm.Eq("user_id", 1))
 	_, _ = orm.CreateIf(ctx, db.Model[docPost](), &docPost{UserID: 1}, guard)
