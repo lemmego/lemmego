@@ -831,6 +831,21 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework next release — typed page props
+
+- **`inertia.Respond` takes a struct** — or a pointer to one — as well as a
+  map: `inertia.Respond(c, "Articles/Show", ShowPage{...})`. Its `json` tags
+  are the page's top-level props, read as `json.Marshal` reads them, and a
+  field holding `inertia.Optional`, `inertia.Defer`, `inertia.Always`,
+  `inertia.Once`, `inertia.Merge`, `inertia.Scroll` or a function behaves as
+  that value does under the same key in a map: lazy until asked for, and
+  selected by partial reloads, merged under shared props and given
+  validation errors the same way. The props parameter is now `any`, so every
+  existing call compiles and renders unchanged; only a function value of
+  `inertia.Respond`'s old type, assigned somewhere, needs its type updated.
+  `Respond` no longer writes `errors` into the map it was given. See
+  [Typed props](/docs/frontend/inertia#typed-props).
+
 ### Framework next release — response DTOs, and a comparison with a subquery
 
 - **`lemmego gen dto <name>`** writes a JSON-tagged response struct into

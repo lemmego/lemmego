@@ -113,6 +113,82 @@ The page component name corresponds to a file in `resources/js/Pages/`:
 resources/js/Pages/Users/Index.tsx
 ```
 
+## Typed props
+
+The props can be a struct instead of a map. Its `json` tags name the
+page's top-level props, so the component receives exactly the keys
+`json.Marshal` would write for it:
+
+```go
+import (
+    "lemmego.org/inertia"
+
+    "example.com/blog/internal/dto/articles"
+)
+
+// ShowPage is everything Articles/Show receives.
+type ShowPage struct {
+    Article  articles.Article     `json:"article"`
+    Related  []articles.Article   `json:"related"`
+    Notice   string               `json:"notice,omitempty"`
+    Comments inertia.DeferProp    `json:"comments"`
+    Stats    inertia.OptionalProp `json:"stats"`
+}
+
+func (h *ArticleHandler) Show(c app.Context) error {
+    article, err := h.articles.Find(c.RequestContext(), c.Param("id"))
+    if err != nil {
+        return err
+    }
+    return inertia.Respond(c, "Articles/Show", ShowPage{
+        Article:  articles.ArticleFrom(article),
+        Related:  articles.ArticlesFrom(h.articles.Related(c.RequestContext(), article)),
+        Comments: inertia.Defer(func() any { return h.comments.For(article) }),
+        Stats:    inertia.Optional(func() any { return h.stats.For(article) }),
+    })
+}
+```
+
+`articles.Article` is a response DTO from
+[`lemmego gen dto`](/docs/cli/#lemmego-gen-dto-name): the page struct says
+which props a page has, and each DTO says what it exposes of a model. Keep
+the page struct beside its handler.
+
+The keys follow `encoding/json`'s rules: a field tagged `json:"-"` and an
+unexported field are not sent, `omitempty` and `omitzero` leave a field out
+whenever they would leave it out of `json.Marshal`'s output, the fields of an
+embedded struct are promoted to the top level — so a base struct embedded in
+every page struct gives each of them its fields — and `,string` encodes a
+number or a boolean as a string.
+
+Everything Inertia does with a prop works on a field as it does on the same
+value under that key in a map:
+
+- **Lazy values stay lazy.** A field holding `inertia.Optional`,
+  `inertia.Defer` or a function (`func() any`, `func() (any, error)`, or
+  either taking a `context.Context`) is not evaluated until the page asks
+  for it, and a partial reload that leaves its key out never calls it. Give
+  the field the wrapper's type — `inertia.OptionalProp`, `inertia.DeferProp`,
+  `inertia.AlwaysProp`, `inertia.OnceProp`, `inertia.MergeProps`,
+  `inertia.ScrollProp` — or `any`. A field typed as the result itself is
+  computed when you build the struct. A function field left unset is sent as
+  `null`.
+- **Partial reloads** select fields by their JSON keys: `only: ["stats"]`
+  reloads the field tagged `json:"stats"`.
+- **Shared props** merge under the page's own, and on a clash the page wins,
+  as it does with a map: a field tagged `json:"title"` beats
+  `ShareProp("title", …)`.
+- **Validation errors and flash data** arrive as `errors` and `flash`, as
+  they do beside a map.
+
+A pointer to a struct works the same way, and a nil pointer is a page with no
+props of its own. A type with its own `MarshalJSON` is sent as that method
+writes it, so none of its fields can be lazy. Anything that is not a map with
+string keys or a struct makes `Respond` return an error naming the type.
+
+The keys are worked out once per struct type and cached, so a typed page costs
+a field read per prop rather than a pass over its tags on every request.
+
 ## Redirects
 
 ```go

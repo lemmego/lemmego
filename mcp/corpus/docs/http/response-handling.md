@@ -208,11 +208,14 @@ For Inertia.js responses:
 import "lemmego.org/inertia"
 
 func MyHandler(c app.Context) error {
-    return inertia.Respond(c, "Users/Index", inertia.Props{
+    return inertia.Respond(c, "Users/Index", map[string]any{
         "users": users,
     })
 }
 ```
+
+The props can also be a struct whose `json` tags name them; see
+[Typed props](/docs/frontend/inertia#typed-props).
 
 ## Status Codes
 
