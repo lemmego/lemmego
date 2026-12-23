@@ -27,14 +27,13 @@ replying. You will not often need to import anything else inside a handler.
 This page is the full list, so treat it as reference rather than something to
 read through — the pages before it cover the parts you need first.
 
+`app.Context` is `*app.Ctx`: one value per request, built by the router. It is
+a concrete type rather than an interface, so every method below is an ordinary
+method call, and a test that needs one builds a real one with
+`app.NewContext(a, w, r)` instead of implementing anything:
+
 ```go
-type Context interface {
-    GetSetter
-    HttpProvider
-    App() App
-    Next() error
-    Inputs() *InputBinder
-}
+type Context = *Ctx
 ```
 
 ## Request Data
@@ -384,15 +383,15 @@ Two things to know:
 This is what the queue dashboard uses — see
 [Queues](/docs/queue#web-dashboard). Reach for it nowhere else.
 
-## Interface Reference
+## Method Reference
+
+`*Ctx` has every method of the interfaces below, and also `App`, `Config`,
+`Services`, `Inputs` and `Next`. The interfaces remain for code that wants to
+accept only part of a request — a helper that only writes a response can take
+an `app.HttpResponder` — and `*Ctx` satisfies each of them.
 
 ```go
-type Context interface {
-    GetSetter
-    HttpProvider
-    App() App
-    Next() error
-}
+type Context = *Ctx
 
 type GetSetter interface {
     Get(key string) any

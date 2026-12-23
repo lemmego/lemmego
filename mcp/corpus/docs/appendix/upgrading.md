@@ -38,6 +38,51 @@ Without it the application fails to boot with an error naming the package to
 import. Nothing else changes: the table, the settings and the provider order
 are the same. See [the database driver](/docs/session#database).
 
+### Framework v0.5.0 — `app.Context` is a concrete type
+
+`app.Context` was an interface with one implementation. It is now an alias for
+a pointer to that implementation, `*app.Ctx`:
+
+```go
+type Context = *Ctx
+```
+
+Handlers, middleware, `app.Handler`, `func(c app.Context) error` values and
+every method call compile and behave as before. What breaks, and the fix:
+
+- **A type that implements `app.Context`** — in practice a test double that
+  embeds it and overrides a few methods — no longer compiles, because there is
+  no interface to implement. Build a real request instead:
+
+  ```go
+  // Before
+  type fakeContext struct {
+      app.Context
+      values map[string]any
+  }
+  func (f *fakeContext) Get(key string) any { return f.values[key] }
+
+  // Now: a real context over a recorder
+  r := httptest.NewRequest(http.MethodGet, "/", nil)
+  c := app.NewContext(application, httptest.NewRecorder(), r)
+  c.Set("user", user)
+  ```
+
+  Give `NewContext` an application with a session registered, and a request
+  whose context `session.Load` returned, when the code under test reads the
+  session. For a whole request, an `apptest` route test is simpler still.
+- **`c.(T)` or a type switch on a Context** does not compile: it is not an
+  interface value. Drop the assertion; the methods are on `*app.Ctx`.
+- **`Context` embedded in an interface of your own** does not compile. Embed
+  the smaller interfaces it was made of — `app.GetSetter`, `app.HttpProvider`,
+  `app.HttpResponder` and the rest — which remain, and which `*app.Ctx`
+  satisfies.
+- **A nil check** reads the pointer: a nil `app.Context` is nil. (A typed nil
+  could not reach you before, since the implementation was unexported.)
+
+Nothing new is callable on a context beyond what the interface offered: the
+handful of helpers the implementation had besides are no longer exported.
+
 ### Framework v0.5.0 — a missing record is a 404, and `c.JSON` takes any value
 
 **`orm.ErrNotFound` answers 404.** A handler that returns it — as it is, or
