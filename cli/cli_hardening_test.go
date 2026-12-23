@@ -1,16 +1,10 @@
 package cli
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 )
 
 func TestValidateDestinationRejectsUnsafePaths(t *testing.T) {
@@ -56,131 +50,50 @@ func TestValidateDestinationRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestFetchLatestScaffoldPreservesCacheOnHTTPFailure(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	cacheDir := filepath.Join(root, scaffoldCacheDir)
-	if err := os.MkdirAll(filepath.Join(cacheDir, "_scaffold"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cacheDir, "VERSION"), []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	oldFile := filepath.Join(cacheDir, "_scaffold", "old.txt")
-	if err := os.WriteFile(oldFile, []byte("old cache"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer server.Close()
-	restoreScaffoldHTTP(t, server.URL, &http.Client{Timeout: time.Second})
-
-	if fetchLatestScaffold() {
-		t.Fatal("expected failed fetch to return false")
-	}
-	assertCacheFile(t, filepath.Join(cacheDir, "VERSION"), "old")
-	assertCacheFile(t, oldFile, "old cache")
-}
-
-func TestFetchLatestScaffoldUsesTimeoutAndPreservesCache(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	cacheDir := filepath.Join(root, scaffoldCacheDir)
-	if err := os.MkdirAll(filepath.Join(cacheDir, "_scaffold"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cacheDir, "VERSION"), []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-	}))
-	defer server.Close()
-	restoreScaffoldHTTP(t, server.URL, &http.Client{Timeout: 10 * time.Millisecond})
-
-	if fetchLatestScaffold() {
-		t.Fatal("expected timed out fetch to return false")
-	}
-	assertCacheFile(t, filepath.Join(cacheDir, "VERSION"), "old")
-}
-
-func TestFetchLatestScaffoldAtomicallyReplacesCache(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	cacheDir := filepath.Join(root, scaffoldCacheDir)
-	if err := os.MkdirAll(filepath.Join(cacheDir, "_scaffold"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cacheDir, "VERSION"), []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	archive := scaffoldArchive(t, "new content")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/version" {
-			_, _ = io.WriteString(w, "new")
-			return
-		}
-		w.Write(archive)
-	}))
-	defer server.Close()
-	oldVersionURL, oldTarballURL, oldClient := scaffoldVersionURL, scaffoldTarballURL, scaffoldHTTPClient
-	defer func() {
-		scaffoldVersionURL, scaffoldTarballURL, scaffoldHTTPClient = oldVersionURL, oldTarballURL, oldClient
-	}()
-	scaffoldVersionURL = server.URL + "/version"
-	scaffoldTarballURL = server.URL + "/archive"
-	scaffoldHTTPClient = &http.Client{Timeout: time.Second}
-
-	if !fetchLatestScaffold() {
-		t.Fatal("expected successful fetch")
-	}
-	assertCacheFile(t, filepath.Join(cacheDir, "VERSION"), "new")
-	assertCacheFile(t, filepath.Join(cacheDir, "_scaffold", "new.txt"), "new content")
-}
-
-func restoreScaffoldHTTP(t *testing.T, url string, client *http.Client) {
-	t.Helper()
-	oldVersionURL, oldTarballURL, oldClient := scaffoldVersionURL, scaffoldTarballURL, scaffoldHTTPClient
-	t.Cleanup(func() {
-		scaffoldVersionURL, scaffoldTarballURL, scaffoldHTTPClient = oldVersionURL, oldTarballURL, oldClient
-	})
-	scaffoldVersionURL = url
-	scaffoldTarballURL = url
-	scaffoldHTTPClient = client
-}
-
-func scaffoldArchive(t *testing.T, content string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(zw)
-	data := []byte(content)
-	if err := tw.WriteHeader(&tar.Header{Name: "repo/_scaffold/new.txt", Mode: 0644, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
-func assertCacheFile(t *testing.T, path, want string) {
-	t.Helper()
-	data, err := os.ReadFile(path)
+// The CLI generates from the scaffold in its own binary and nothing else. It
+// once downloaded a scaffold from another repository into
+// ~/.cache/lemmego/scaffold and preferred that copy, and kept the code, the
+// cache-clean command and LEMMEGO_SCAFFOLD_SOURCE after it stopped reading
+// it. A scaffold left in that directory changes nothing, and the command is
+// gone.
+func TestTheScaffoldComesFromTheBinaryAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cached := filepath.Join(home, ".cache", "lemmego", "scaffold", "_scaffold")
+	embedded, err := scaffoldEmbedFS.ReadFile("_scaffold/base/Makefile")
 	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+		t.Fatal(err)
 	}
-	if string(data) != want {
-		t.Fatalf("%s = %q, want %q", path, data, want)
+	for _, dir := range []string{"base", "stubs"} {
+		if err := os.MkdirAll(filepath.Join(cached, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cached, "base", "Makefile"), []byte("cached:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cached, "stubs", "versions.json"), []byte(`{"lemmego.org":"v0.0.1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	if err := ScaffoldProject(ProjectConfig{
+		Name: "app", ModuleName: "example.com/app", Preset: PresetMVC,
+		Frontend: FrontendGoTemplates, ORM: OrmLemmego, SQLDriver: SQLSQLite,
+	}, root); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "Makefile")); err != nil || string(got) != string(embedded) {
+		t.Errorf("the project's Makefile is not the embedded one (%v):\n%s", err, got)
+	}
+	if goMod, _ := os.ReadFile(filepath.Join(root, "go.mod")); strings.Contains(string(goMod), "v0.0.1") {
+		t.Errorf("go.mod took the cached pin:\n%s", goMod)
+	}
+
+	registerOnce.Do(registerCommands)
+	for _, command := range rootCmd.Commands() {
+		if command.Name() == "cache-clean" {
+			t.Error("lemmego still has a cache-clean command, and there is no cache to clean")
+		}
 	}
 }

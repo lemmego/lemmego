@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-func TestMain(m *testing.M) {
-	// Scaffold tests must always exercise the checked-in embedded fixtures.
-	_ = os.Setenv("LEMMEGO_SCAFFOLD_SOURCE", "embedded")
-	os.Exit(m.Run())
-}
-
 func TestBuildTemplateData(t *testing.T) {
 	cfg := ProjectConfig{
 		Name:       "testapp",

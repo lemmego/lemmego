@@ -430,21 +430,6 @@ func TestSSRProcessAndCacheHelpers(t *testing.T) {
 	if processRunning(-1) {
 		t.Fatal("negative PID reported as running")
 	}
-
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	cacheDir := scaffoldCache()
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cacheDir, "VERSION"), []byte("v1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cacheCleanCmd.Run(cacheCleanCmd, nil)
-	if _, err := os.Stat(cacheDir); !os.IsNotExist(err) {
-		t.Fatalf("cache directory still exists: %v", err)
-	}
-	cacheCleanCmd.Run(cacheCleanCmd, nil)
 }
 
 func TestExecuteRegistersCommandsOnce(t *testing.T) {
@@ -548,7 +533,6 @@ func TestWaitForViteHotFileWaitsForFreshFile(t *testing.T) {
 func TestNewCommandOrchestratesProjectCreation(t *testing.T) {
 	root := t.TempDir()
 	chdirForTest(t, root)
-	t.Setenv("LEMMEGO_SCAFFOLD_SOURCE", "embedded")
 
 	previousFlags := projectFlags
 	previousNonInteractive := nonInteractive

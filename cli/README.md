@@ -429,15 +429,6 @@ page to ask for, which is the application's to supply. `lemmego/inertia`'s
 answers which address is actually serving, and defaults to
 `127.0.0.1:$INERTIA_SSR_PORT` (13714 unless configured).
 
-## `lemmego cache-clean` — drop the scaffold cache
-
-```sh
-lemmego cache-clean
-```
-
-Removes `~/.cache/lemmego/scaffold`, so the next `lemmego new` uses the
-scaffold embedded in the binary.
-
 ## The scaffold
 
 `lemmego new` generates from `cli/_scaffold`, which is the only starter.
@@ -469,7 +460,6 @@ or the compile gate below).
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `LEMMEGO_SCAFFOLD_SOURCE` | `new` | `embedded` skips the download and the cache |
 | `MIGRATIONS_DIR` | `g migration` | Overrides where migrations are written |
 | `APP_NAME` | help output | The root command's short description |
 | `LEMMEGO_SCAFFOLD_BUILD` | tests | Set to run the compile gate |
@@ -527,7 +517,8 @@ End to end, which is the only check that answers whether `lemmego new`
 works:
 
 ```sh
-LEMMEGO_SCAFFOLD_SOURCE=embedded lemmego new throwaway \
+go build -o /tmp/lemmego ./cli/cmd   # the CLI with this checkout's scaffold
+/tmp/lemmego new throwaway \
   --non-interactive --module example.com/throwaway --frontend inertia_react
 cd throwaway
 go vet ./... && pnpm install && pnpm build && npx tsc --noEmit

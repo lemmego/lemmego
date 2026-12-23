@@ -23,9 +23,9 @@ const (
 // both (patch for a patch release, minor for a minor one).
 //
 // A scaffold change between releases needs no bump. `lemmego new` generates
-// from the copy embedded in its own binary (embeddedScaffoldOnly), so an edit
-// reaches users with the next tagged CLI, VERSION or not; the disk cache whose
-// refresh VERSION once decided is no longer read. What this catches is a
+// from the copy embedded in its own binary (resolveScaffoldSource), so an
+// edit reaches users with the next tagged CLI, VERSION or not; the download
+// cache whose refresh VERSION once decided is gone. What this catches is a
 // release that moves the pin and forgets VERSION, or a VERSION bumped outside
 // one.
 //

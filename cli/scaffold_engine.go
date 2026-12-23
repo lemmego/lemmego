@@ -77,15 +77,10 @@ type scaffoldSource struct {
 	prefix string
 }
 
-// resolveScaffoldSource returns the scaffold source, preferring the cached
-// scaffold on disk over the embedded one.
+// resolveScaffoldSource returns the scaffold compiled into this binary, the
+// only one the CLI generates from: a template always matches the code that
+// renders it, and a scaffold change reaches users with the next tagged CLI.
 func resolveScaffoldSource() scaffoldSource {
-	if embeddedScaffoldOnly() {
-		return scaffoldSource{fs: scaffoldEmbedFS, prefix: "_scaffold"}
-	}
-	if dir := scaffoldDir(); dir != "" {
-		return scaffoldSource{fs: os.DirFS(dir), prefix: ""}
-	}
 	return scaffoldSource{fs: scaffoldEmbedFS, prefix: "_scaffold"}
 }
 
@@ -112,9 +107,6 @@ func ScaffoldProject(cfg ProjectConfig, destDir string) error {
 		return err
 	}
 
-	if !embeddedScaffoldOnly() {
-		fetchLatestScaffold()
-	}
 	src := resolveScaffoldSource()
 
 	td := buildTemplateData(cfg)
@@ -300,12 +292,11 @@ func copyBaseFiles(destDir string, src scaffoldSource) error {
 func applyOverlay(overlayPath string, destDir string, src scaffoldSource) error {
 	root := path.Join(src.prefix, overlayPath)
 
-	// An overlay that was named but is not in the scaffold means either a
-	// naming bug — the auth overlay path is assembled from the SQL layer — or
-	// a cached scaffold from a different CLI. Ignoring it produced a project
-	// missing its models, repositories and migrations that still scaffolded,
-	// formatted, and reported success; the failure surfaced much later as
-	// compile errors pointing somewhere else.
+	// An overlay that was named but is not in the scaffold is a naming bug —
+	// the auth overlay path is assembled from the SQL layer. Ignoring it
+	// produced a project missing its models, repositories and migrations that
+	// still scaffolded, formatted, and reported success; the failure surfaced
+	// much later as compile errors pointing somewhere else.
 	if _, err := fs.Stat(src.fs, root); err != nil {
 		return fmt.Errorf("overlay %s is not present in this scaffold: %w", overlayPath, err)
 	}

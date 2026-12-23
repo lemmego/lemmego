@@ -83,7 +83,6 @@ func registerCommands() {
 	AddCmd(mobileCmd)
 	AddCmd(genCmd)
 	AddCmd(inertiaSSRCmd)
-	AddCmd(cacheCleanCmd)
 	AddCmd(mcpInstallCmd)
 	AddCmd(pluginCmd)
 	AddCmd(upgradeCmd)
