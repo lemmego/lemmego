@@ -410,6 +410,26 @@ Nothing runs per row in Go — no hooks, no automatic timestamps, no
 observation — and both queries must come from the same handle or
 transaction. `InsertSelectSQL` renders it without running it.
 
+## Time budgets
+
+`MaxExecutionTime(d)` stops a statement that runs too long, on the server
+where the database allows it, and the error it returns matches
+`orm.ErrStatementTimeout`:
+
+```go
+rows, err := db.Model[Event]().Where(filter).MaxExecutionTime(2 * time.Second).All(ctx)
+if errors.Is(err, orm.ErrStatementTimeout) { ... }
+```
+
+| | How |
+| --- | --- |
+| MySQL | `SELECT /*+ MAX_EXECUTION_TIME(ms) */` — reads only; a budgeted `UpdateAll` or `DeleteAll` is refused |
+| MariaDB | `SET STATEMENT max_statement_time=s FOR …`, any statement |
+| PostgreSQL | in a transaction, `statement_timeout` set for the statement and put back; outside one, the context deadline, which cancels it on the server |
+| SQLite, libSQL | the context deadline, which interrupts it |
+
+It covers the reads and `UpdateAll`/`DeleteAll`, and `RawQuery` has it too.
+
 ## Subqueries
 
 A query can be used inside another. The inner query is compiled into the

@@ -74,6 +74,15 @@ hide the whole table.
 UTC. `CreatedAt` is only filled when unset, so explicit and hook-assigned
 values survive. UTC matters because a naive column stores no offset.
 
+## A statement can have a time budget
+
+    db.Model[Event]().Where(f).MaxExecutionTime(2 * time.Second).All(ctx)
+
+Enforced on the server: MySQL's hint (SELECT only — a budgeted UpdateAll is
+refused), MariaDB's SET STATEMENT, PostgreSQL's statement_timeout in a
+transaction, else the context deadline. The error matches
+`orm.ErrStatementTimeout`.
+
 ## Subqueries compose
 
     db.Model[User]().Where(orm.InQuery("id", db.Model[Order]().Select("user_id")))

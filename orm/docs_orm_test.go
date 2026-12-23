@@ -220,6 +220,13 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// queries.md, "Time budgets".
+func documentedTimeBudget(db *orm.DB, ctx context.Context) {
+	_, err := db.Model[docUser]().Where(orm.Eq("active", true)).MaxExecutionTime(2 * time.Second).All(ctx)
+	_ = errors.Is(err, orm.ErrStatementTimeout)
+	_, _ = db.Raw[int64]("SELECT COUNT(*) FROM doc_users").MaxExecutionTime(time.Second).All(ctx)
+}
+
 // writes.md, "Upserts".
 func documentedUpsertBatch(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().UpsertBatch(ctx, []*docUser{{Email: "ada@example.test"}}, []string{"email"},
@@ -262,4 +269,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedSubqueries
 	_ = documentedInsertSelect
 	_ = documentedUpsertBatch
+	_ = documentedTimeBudget
 }

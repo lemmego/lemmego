@@ -50,6 +50,9 @@ type Query[T any] struct {
 	// from is a derived table read in place of table, set by FromSub.
 	from *subquery
 
+	// maxExecution is the statement's time budget. See budget.go.
+	maxExecution time.Duration
+
 	// tenantColumn and tenantValue are resolved once from T and the handle's
 	// binding, then carried through clone() and As[R] — so a reprojection or
 	// a filtered query cannot accidentally read another tenant's rows. An
@@ -265,6 +268,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		distinct:         q.distinct,
 		lock:             RowLock{Strength: q.lock.Strength, Wait: q.lock.Wait, Of: append([]string(nil), q.lock.Of...)},
 		from:             q.from,
+		maxExecution:     q.maxExecution,
 		tenantColumn:     q.tenantColumn,
 		tenantValue:      q.tenantValue,
 		softDeleteColumn: q.softDeleteColumn,
@@ -538,11 +542,11 @@ func (q *Query[T]) All(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.executor.QueryContext(ctx, query, args...)
+	rows, done, err := q.budget().query(ctx, query, args)
 	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
+		return nil, err
 	}
-	defer rows.Close()
+	defer done()
 
 	values, err := scanRows[T](rows, true)
 	if err != nil {
@@ -638,11 +642,11 @@ func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.executor.QueryContext(ctx, query, args...)
+	rows, done, err := q.budget().query(ctx, query, args)
 	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
+		return nil, err
 	}
-	defer rows.Close()
+	defer done()
 
 	return scanRows[V](rows, false)
 }
@@ -673,11 +677,11 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 	if err != nil {
 		return zero, err
 	}
-	rows, err := q.executor.QueryContext(ctx, query, args...)
+	rows, done, err := q.budget().query(ctx, query, args)
 	if err != nil {
-		return zero, q.dialect.ClassifyError(err)
+		return zero, err
 	}
-	defer rows.Close()
+	defer done()
 
 	values, err := scanRows[V](rows, false)
 	if err != nil {
@@ -775,11 +779,11 @@ func countDerived[T any](ctx context.Context, q *Query[T], projection string) (i
 	if err != nil {
 		return 0, err
 	}
-	rows, err := q.executor.QueryContext(ctx, derivedAggregate(q.dialect, "COUNT(*)", inner), args...)
+	rows, done, err := q.budget().query(ctx, derivedAggregate(q.dialect, "COUNT(*)", inner), args)
 	if err != nil {
-		return 0, q.dialect.ClassifyError(err)
+		return 0, err
 	}
-	defer rows.Close()
+	defer done()
 
 	values, err := scanRows[int64](rows, false)
 	if err != nil {
@@ -799,11 +803,11 @@ func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, err := q.executor.QueryContext(ctx, query, args...)
+	rows, done, err := q.budget().query(ctx, query, args)
 	if err != nil {
-		return false, q.dialect.ClassifyError(err)
+		return false, err
 	}
-	defer rows.Close()
+	defer done()
 
 	if rows.Next() {
 		return true, nil
@@ -1655,11 +1659,7 @@ func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Re
 	if err != nil {
 		return nil, err
 	}
-	result, err := q.executor.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
-	}
-	return result, nil
+	return q.budget().execute(ctx, query, args)
 }
 
 // UpdateAllSQL renders UpdateAll without executing it. It refuses an unfiltered
@@ -1763,11 +1763,7 @@ func (q *Query[T]) forceDeleteAll(ctx context.Context) (sql.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := q.executor.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
-	}
-	return result, nil
+	return q.budget().execute(ctx, query, args)
 }
 
 // DeleteAllSQL renders the DELETE that ForceDeleteAll runs, and that DeleteAll
@@ -1937,10 +1933,11 @@ func (q *Query[T]) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args *
 
 // RawQuery is a typed handle over hand-written SQL.
 type RawQuery[T any] struct {
-	executor executor
-	dialect  Dialect
-	query    string
-	args     []any
+	executor     executor
+	dialect      Dialect
+	query        string
+	args         []any
+	maxExecution time.Duration
 }
 
 func (q *RawQuery[T]) SQL() (string, []any) { return q.query, q.args }
@@ -1949,11 +1946,11 @@ func (q *RawQuery[T]) SQL() (string, []any) { return q.query, q.args }
 // discarded rather than treated as an error, since raw SQL routinely returns
 // more than the struct models.
 func (q *RawQuery[T]) All(ctx context.Context) ([]T, error) {
-	rows, err := q.executor.QueryContext(ctx, q.query, q.args...)
+	rows, done, err := budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}.query(ctx, q.query, q.args)
 	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
+		return nil, err
 	}
-	defer rows.Close()
+	defer done()
 
 	return scanRows[T](rows, false)
 }
