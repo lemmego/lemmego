@@ -54,13 +54,19 @@ Query options translate as follows:
 Field names may be given either as struct field names or as column names; both
 resolve.
 
+## Row locks
+
+`gpa.Lock` becomes the ORM's locking read: `LockForUpdate` and `LockExclusive`
+are `ForUpdate()`, `LockShared` and `LockForShare` are `ForShare()`, and
+`LockUpdateNoWait` is `ForUpdate().NoWait()`. As in the ORM, a lock must be
+taken inside `Transaction` — outside one it returns `ErrorTypeTransaction` —
+and SQLite, which has no row locks, returns `ErrorTypeUnsupported`.
+
 ## What it refuses
 
 Anything the adapter cannot express returns `gpa.ErrorTypeUnsupported` rather
 than being silently dropped:
 
-- **Row locking** (`Lock`). A lock that is quietly ignored leaves the caller
-  believing they hold one.
 - **Subqueries** (`SubQueries`, `SubQueryCondition`).
 - **`CreateTable`, `MigrateTable`, `GetTableInfo`, `GetMigrationStatus`,
   `Migrate`.** The ORM does not generate DDL from struct definitions; schema is

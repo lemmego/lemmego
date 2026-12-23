@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect"
 	"github.com/uptrace/bun/dialect/mysqldialect"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/dialect/sqlitedialect"
@@ -389,7 +391,7 @@ func (r *Repository[T]) FindByID(ctx context.Context, id interface{}) (*T, error
 func (r *Repository[T]) FindAll(ctx context.Context, opts ...gpa.QueryOption) ([]*T, error) {
 	var entities []*T
 	query := r.db.NewSelect().Model(&entities)
-	query = applyQueryOptions(query, opts...)
+	query = applyQueryOptions(query, inTransaction(r.db), opts...)
 	err := query.Scan(ctx)
 	if err != nil {
 		return nil, convertBunError(err)
@@ -498,7 +500,7 @@ func (r *Repository[T]) DeleteByCondition(ctx context.Context, condition gpa.Con
 	return convertBunError(err)
 }
 
-func applyQueryOptions(query *bun.SelectQuery, opts ...gpa.QueryOption) *bun.SelectQuery {
+func applyQueryOptions(query *bun.SelectQuery, inTx bool, opts ...gpa.QueryOption) *bun.SelectQuery {
 	parsed := &gpa.Query{}
 	for _, opt := range opts {
 		opt.Apply(parsed)
@@ -516,7 +518,43 @@ func applyQueryOptions(query *bun.SelectQuery, opts ...gpa.QueryOption) *bun.Sel
 	if parsed.Offset != nil {
 		query = query.Offset(int64(*parsed.Offset))
 	}
-	return query
+	return applyLock(query, parsed.Lock, inTx)
+}
+
+// applyLock adds the query's row lock. It used to be ignored, so a read
+// asked to lock its rows ran unlocked and said nothing. SQLite has no row
+// locks, and outside a transaction the lock would end with the statement, so
+// both are refused rather than run unlocked.
+func applyLock(query *bun.SelectQuery, lock gpa.LockType, inTx bool) *bun.SelectQuery {
+	var clause string
+	switch lock {
+	case "", gpa.LockNone:
+		return query
+	case gpa.LockForUpdate, gpa.LockExclusive:
+		clause = "UPDATE"
+	case gpa.LockUpdateNoWait:
+		clause = "UPDATE NOWAIT"
+	case gpa.LockForShare, gpa.LockShared:
+		clause = "SHARE"
+	default:
+		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: lock type "+string(lock)+" is not one GPA defines"))
+	}
+	if query.Dialect().Name() == dialect.SQLite {
+		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: SQLite has no row locks"))
+	}
+	if !inTx {
+		return query.Err(gpa.NewError(gpa.ErrorTypeTransaction, "gpabun: a locking read must run inside a transaction"))
+	}
+	return query.For(clause)
+}
+
+// inTransaction reports whether a repository's handle is a transaction.
+func inTransaction(db bun.IDB) bool {
+	switch db.(type) {
+	case bun.Tx, *bun.Tx:
+		return true
+	}
+	return false
 }
 
 // Query retrieves entities based on query options
@@ -543,7 +581,7 @@ func (r *Repository[T]) QueryOne(ctx context.Context, opts ...gpa.QueryOption) (
 func (r *Repository[T]) Count(ctx context.Context, opts ...gpa.QueryOption) (int64, error) {
 	var entity T
 	query := r.db.NewSelect().Model(&entity)
-	query = applyQueryOptions(query, opts...)
+	query = applyQueryOptions(query, inTransaction(r.db), opts...)
 	count, err := query.Count(ctx)
 	return int64(count), convertBunError(err)
 }
@@ -781,6 +819,11 @@ func createSQLiteConnection(config gpa.Config) (*sql.DB, error) {
 func convertBunError(err error) error {
 	if err == nil {
 		return nil
+	}
+	// Already a GPA error, such as a refused lock: keep its type.
+	var gpaErr gpa.GPAError
+	if errors.As(err, &gpaErr) {
+		return gpaErr
 	}
 
 	switch {

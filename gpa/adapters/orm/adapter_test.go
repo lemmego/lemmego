@@ -240,8 +240,17 @@ func TestUnsupportedOptionsAreReported(t *testing.T) {
 	repo := GetRepository[User](newProvider(t))
 	ctx := context.Background()
 
-	if _, err := repo.Query(ctx, gpa.Lock(gpa.LockForUpdate)); !gpa.IsErrorType(err, gpa.ErrorTypeUnsupported) {
-		t.Fatalf("expected an unsupported error for row locking, got %v", err)
+	// A lock is applied, so on SQLite, which has none, it is refused —
+	// inside a transaction as unsupported, outside one as needing one.
+	if _, err := repo.Query(ctx, gpa.Lock(gpa.LockForUpdate)); !gpa.IsErrorType(err, gpa.ErrorTypeTransaction) {
+		t.Fatalf("expected a transaction error for a lock outside one, got %v", err)
+	}
+	err := repo.Transaction(ctx, func(tx gpa.Transaction[User]) error {
+		_, err := tx.Query(ctx, gpa.Lock(gpa.LockForUpdate))
+		return err
+	})
+	if !gpa.IsErrorType(err, gpa.ErrorTypeUnsupported) {
+		t.Fatalf("expected an unsupported error for a lock on SQLite, got %v", err)
 	}
 	if _, err := repo.Query(ctx, gpa.ExistsSubQuery(gpa.NewQuery())); !gpa.IsErrorType(err, gpa.ErrorTypeUnsupported) {
 		t.Fatalf("expected an unsupported error for subqueries, got %v", err)

@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"lemmego.org/gpa"
 )
 
@@ -665,7 +666,44 @@ func (r *Repository[T]) buildQuery(opts ...gpa.QueryOption) *gorm.DB {
 		db = db.Distinct()
 	}
 
-	return db
+	return applyLock(db, query.Lock)
+}
+
+// applyLock adds the query's row lock. It used to be ignored, so a read
+// asked to lock its rows ran unlocked and said nothing.
+//
+// GORM's SQLite dialect drops a locking clause without a word — SQLite has
+// no row locks — so there the read is refused instead, as it is outside a
+// transaction, where the lock would end with the statement.
+func applyLock(db *gorm.DB, lock gpa.LockType) *gorm.DB {
+	var locking clause.Locking
+	switch lock {
+	case "", gpa.LockNone:
+		return db
+	}
+	// A statement of its own: AddError on the repository's root handle would
+	// stay on it and fail every query after this one.
+	db = db.Session(&gorm.Session{})
+	switch lock {
+	case gpa.LockForUpdate, gpa.LockExclusive:
+		locking = clause.Locking{Strength: clause.LockingStrengthUpdate}
+	case gpa.LockUpdateNoWait:
+		locking = clause.Locking{Strength: clause.LockingStrengthUpdate, Options: clause.LockingOptionsNoWait}
+	case gpa.LockForShare, gpa.LockShared:
+		locking = clause.Locking{Strength: clause.LockingStrengthShare}
+	default:
+		_ = db.AddError(gpa.NewError(gpa.ErrorTypeUnsupported, "gpagorm: lock type "+string(lock)+" is not one GPA defines"))
+		return db
+	}
+	if name := db.Dialector.Name(); name == "sqlite" || name == "sqlite3" {
+		_ = db.AddError(gpa.NewError(gpa.ErrorTypeUnsupported, "gpagorm: SQLite has no row locks"))
+		return db
+	}
+	if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+		_ = db.AddError(gpa.NewError(gpa.ErrorTypeTransaction, "gpagorm: a locking read must run inside a transaction"))
+		return db
+	}
+	return db.Clauses(locking)
 }
 
 // applyCondition applies a condition to the GORM query

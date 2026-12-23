@@ -106,8 +106,16 @@ func buildQuery[T any](query *orm.Query[T], info *orm.ModelInfo, opts ...gpa.Que
 		query = query.With(spec.Preloads...)
 	}
 
-	if spec.Lock != "" && spec.Lock != gpa.LockNone {
-		return nil, unsupported("row locking is not implemented; a silently dropped lock would be unsafe")
+	switch spec.Lock {
+	case "", gpa.LockNone:
+	case gpa.LockForUpdate, gpa.LockExclusive:
+		query = query.ForUpdate()
+	case gpa.LockUpdateNoWait:
+		query = query.ForUpdate().NoWait()
+	case gpa.LockForShare, gpa.LockShared:
+		query = query.ForShare()
+	default:
+		return nil, unsupported("lock type " + string(spec.Lock) + " is not one GPA defines")
 	}
 	if len(spec.SubQueries) > 0 {
 		return nil, unsupported("subqueries are not implemented")

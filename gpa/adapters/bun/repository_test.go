@@ -3,6 +3,8 @@ package gpabun
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"testing"
 
 	"lemmego.org/gpa"
@@ -658,10 +660,16 @@ func TestConvertBunError(t *testing.T) {
 	}
 
 	// Test other errors
-	originalErr := gpa.NewError(gpa.ErrorTypeDatabase, "database error")
-	err = convertBunError(originalErr)
+	err = convertBunError(errors.New("database error"))
 	if !gpa.IsErrorType(err, gpa.ErrorTypeConnection) {
 		t.Error("Expected connection error type for generic errors")
+	}
+
+	// An error that is already GPA's keeps its type: a lock refused as
+	// needing a transaction must not read as a connection failure.
+	err = convertBunError(fmt.Errorf("select: %w", gpa.NewError(gpa.ErrorTypeTransaction, "needs a transaction")))
+	if !gpa.IsErrorType(err, gpa.ErrorTypeTransaction) {
+		t.Errorf("a GPA error was retyped: %v", err)
 	}
 }
 

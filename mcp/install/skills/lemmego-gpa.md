@@ -48,10 +48,13 @@ casting and no reflection on the operation path.
 found, unsupported, and so on. Use `IsErrorType` rather than comparing an error
 value, so a wrapped error still matches.
 
-**An unsupported operation is an honest refusal, not a silent drop.** Row
-locking, subqueries and DDL generation come back as `ErrorTypeUnsupported`
-rather than being quietly omitted — so handle it rather than assuming the query
-ran.
+**An unsupported operation is an honest refusal, not a silent drop.**
+Subqueries and DDL generation come back as `ErrorTypeUnsupported` rather than
+being quietly omitted — so handle it rather than assuming the query ran.
+
+**`gpa.Lock` locks, in every SQL adapter, inside `Transaction` only.**
+Outside one it returns `ErrorTypeTransaction`, because the lock would end with
+the statement; on SQLite, which has no row locks, `ErrorTypeUnsupported`.
 
 One difference worth knowing between adapters: `gpaorm` **does** translate
 composite AND/OR conditions, and `gpagorm` drops them. If a compound predicate

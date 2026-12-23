@@ -34,6 +34,8 @@ func translateError(err error) error {
 		return gpa.NewErrorWithCause(gpa.ErrorTypeInvalidArgument, "mutation requires a condition", err)
 	case errors.Is(err, orm.ErrClosed):
 		return gpa.NewErrorWithCause(gpa.ErrorTypeTransaction, "transaction is closed", err)
+	case errors.Is(err, orm.ErrLockOutsideTransaction):
+		return gpa.NewErrorWithCause(gpa.ErrorTypeTransaction, "a locking read must run inside a transaction", err)
 	}
 
 	// A unique violation is a duplicate; every other constraint keeps its own
