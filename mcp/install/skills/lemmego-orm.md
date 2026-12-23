@@ -68,6 +68,12 @@ timestamp tagged `orm:"softDelete"`, makes a model soft-deletable. Reads,
 counts, pagination and bulk mutations exclude trashed rows unless
 `WithTrashed()` or `OnlyTrashed()`.
 
+A join to a soft-deletable model excludes its trashed rows too, in the join's
+`ON` — so a `LeftJoin` keeps the base row with `NULL`s. To match them, as for
+a comment by a since-deleted user, use `LeftJoinWithTrashed[User](on)` (or
+`JoinWithTrashed`, `JoinAsWithTrashed`, `LeftJoinAsWithTrashed`), not
+`JoinTableAs("users", …)`: the query's `WithTrashed()` does not reach joins.
+
 **A bare `time.Time` is rejected at metadata time**, deliberately: its zero
 value writes a real timestamp, so `IS NULL` would match nothing and silently
 hide the whole table.
