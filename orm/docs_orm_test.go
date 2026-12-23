@@ -214,6 +214,21 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// queries.md, "Subqueries".
+func documentedSubqueries(db *orm.DB, ctx context.Context) {
+	paying := db.Model[docPost]().Select("user_id").Where(orm.Eq("published", true))
+	_, _ = db.Model[docUser]().Where(orm.InQuery("id", paying)).All(ctx)
+	_, _ = db.Model[docUser]().Where(orm.NotInQuery("id", paying)).All(ctx)
+	theirs := db.Model[docPost]().Where(orm.ColEq("doc_posts.user_id", "doc_users.id"))
+	_, _ = db.Model[docUser]().Where(orm.ExistsQuery(theirs)).All(ctx)
+	_, _ = db.Model[docUser]().Where(orm.NotExistsQuery(theirs)).All(ctx)
+	count := theirs.SelectExpr(orm.Expr("COUNT(*)"))
+	_, _ = db.Model[docUser]().Select("id").SelectExpr(orm.Sub(count).As("posts")).As[docUser]().All(ctx)
+	_, _ = db.Model[docUser]().Where(orm.Eq("active", true)).UpdateAll(ctx, map[string]any{"age": orm.Sub(count)})
+	totals := db.Model[docPost]().Select("user_id").SelectExpr(orm.Expr("COUNT(*) AS posts")).GroupBy("user_id")
+	_, _ = db.Model[docPost]().FromSub("totals", totals).Where(orm.Gt("posts", 1)).All(ctx)
+}
+
 func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	// Referenced rather than called: each needs a live connection, and the
 	// signature is what is being checked.
@@ -222,4 +237,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedRelations
 	_ = documentedAdvancedQueries
 	_ = documentedRowLocks
+	_ = documentedSubqueries
 }

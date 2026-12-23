@@ -19,14 +19,16 @@ func TestAggregatesOfGroupedAndDistinctQueries(t *testing.T) {
 		got  func() (int64, error)
 		want int64
 	}{
-		"sum":               {func() (int64, error) { return grouped.Sum[int64](ctx, "id") }, 21},
-		"sum, having":       {func() (int64, error) { return kept.Sum[int64](ctx, "id") }, 18},
-		"max":               {func() (int64, error) { return grouped.Max[int64](ctx, "id") }, 6},
-		"min, having":       {func() (int64, error) { return kept.Min[int64](ctx, "id") }, 3},
-		"distinct sum":      {func() (int64, error) { return db.Model[Post]().Select("user_id").Distinct().Sum[int64](ctx, "user_id") }, 6},
-		"distinct max":      {func() (int64, error) { return db.Model[Post]().Distinct().Max[int64](ctx, "user_id") }, 3},
-		"plain sum":         {func() (int64, error) { return db.Model[Post]().Sum[int64](ctx, "user_id") }, 12},
-		"distinct sum, gt1": {func() (int64, error) { return db.Model[Post]().Distinct().Where(Gt("user_id", 1)).Sum[int64](ctx, "user_id") }, 5},
+		"sum":          {func() (int64, error) { return grouped.Sum[int64](ctx, "id") }, 21},
+		"sum, having":  {func() (int64, error) { return kept.Sum[int64](ctx, "id") }, 18},
+		"max":          {func() (int64, error) { return grouped.Max[int64](ctx, "id") }, 6},
+		"min, having":  {func() (int64, error) { return kept.Min[int64](ctx, "id") }, 3},
+		"distinct sum": {func() (int64, error) { return db.Model[Post]().Select("user_id").Distinct().Sum[int64](ctx, "user_id") }, 6},
+		"distinct max": {func() (int64, error) { return db.Model[Post]().Distinct().Max[int64](ctx, "user_id") }, 3},
+		"plain sum":    {func() (int64, error) { return db.Model[Post]().Sum[int64](ctx, "user_id") }, 12},
+		"distinct sum, gt1": {func() (int64, error) {
+			return db.Model[Post]().Distinct().Where(Gt("user_id", 1)).Sum[int64](ctx, "user_id")
+		}, 5},
 	} {
 		got, err := c.got()
 		if err != nil {

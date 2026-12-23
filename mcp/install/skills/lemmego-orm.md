@@ -74,6 +74,19 @@ hide the whole table.
 UTC. `CreatedAt` is only filled when unset, so explicit and hook-assigned
 values survive. UTC matters because a naive column stores no offset.
 
+## Subqueries compose
+
+    db.Model[User]().Where(orm.InQuery("id", db.Model[Order]().Select("user_id")))
+    db.Model[User]().Where(orm.ExistsQuery(db.Model[Order]().Where(orm.ColEq("orders.user_id", "users.id"))))
+    db.Model[User]().SelectExpr(orm.Sub(countQuery).As("orders"))
+    db.Model[Row]().FromSub("t", grouped)
+
+`InQuery`/`NotInQuery`/`ExistsQuery`/`NotExistsQuery` are predicates, `Sub`
+is a value for `SelectExpr` or `UpdateAll`, `FromSub` a derived table.
+Placeholders are numbered for you. MySQL's LIMIT-in-IN and own-table
+restrictions are rewritten; an `ExistsQuery` of the table being updated is
+refused there.
+
 ## Bulk writes take a limit
 
 `UpdateAll` and `DeleteAll` honour `Limit` and `OrderBy` — natively on MySQL,

@@ -12,6 +12,7 @@ const (
 	predicateSimple
 	predicateRaw
 	predicateComposite
+	predicateSubquery
 )
 
 // Predicate is the single currency of the query DSL. String constructors
@@ -29,6 +30,11 @@ type Predicate struct {
 	raw   string
 	logic string
 	parts []Predicate
+
+	// sub is the query under IN, NOT IN, EXISTS or NOT EXISTS, and wrapped
+	// puts it in a derived table for MySQL. See subquery.go.
+	sub     *subquery
+	wrapped bool
 }
 
 // RawPredicate embeds literal SQL. Placeholders are written as ? and are
@@ -101,6 +107,11 @@ func ColLte(left, right string) Predicate { return simplePredicate(left, "COLUMN
 type SQLExpr struct {
 	SQL  string
 	Args []any
+
+	// sub, alias and err are set by Sub and As; see subquery.go.
+	sub   *subquery
+	alias string
+	err   error
 }
 
 // Expr constructs a SQL expression with optional bound arguments. Placeholders
@@ -234,6 +245,9 @@ func (p Predicate) compile(dialect Dialect, next *int) (string, []any) {
 
 	case predicateSimple:
 		return p.compileSimple(dialect, next)
+
+	case predicateSubquery:
+		return p.compileSubquery(dialect, next)
 
 	case predicateComposite:
 		if p.logic == "NOT" {

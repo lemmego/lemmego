@@ -373,6 +373,43 @@ guard := tx.Model[ClientAccountUser]().
 _, err := orm.CreateIf(ctx, tx.Model[ClientIncident](), &incident, guard)
 ```
 
+## Subqueries
+
+A query can be used inside another. The inner query is compiled into the
+outer statement, its arguments numbered with the outer ones:
+
+```go
+// Users who have a paid order
+paying := db.Model[Order]().Select("user_id").Where(orm.Eq("paid", true))
+users, err := db.Model[User]().Where(orm.InQuery("id", paying)).All(ctx)
+
+// Users with no order at all, correlated through a column comparison
+none, err := db.Model[User]().
+    Where(orm.NotExistsQuery(db.Model[Order]().Where(orm.ColEq("orders.user_id", "users.id")))).
+    All(ctx)
+
+// A count per user as a column, and as an update
+orders := db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("orders.user_id", "users.id"))
+rows, err := db.Model[User]().Select("id").SelectExpr(orm.Sub(orders).As("orders")).As[UserOrders]().All(ctx)
+_, err = db.Model[User]().Where(orm.Eq("active", true)).UpdateAll(ctx, map[string]any{"order_count": orm.Sub(orders)})
+
+// A derived table
+totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS cents")).GroupBy("user_id")
+big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
+```
+
+`InQuery`, `NotInQuery` and `Sub` need a query that selects one column, and
+say so if it does not. `FromSub` is for reads; `UpdateAll` and `DeleteAll`
+on it are refused.
+
+MySQL and MariaDB refuse two shapes, and the ORM rewrites both: a `LIMIT`
+inside `IN` (error 1235), and a subquery that reads the table an `UPDATE` or
+`DELETE` changes (error 1093). Both are read from a derived table,
+`IN (SELECT * FROM (SELECT …) AS orm_sub)`, which the server materialises
+first. An `EXISTS` cannot be rewritten that way and stay correlated, so an
+`ExistsQuery` of the table being changed is refused on MySQL — select its key
+with `InQuery` instead.
+
 ## Transactions and savepoints
 
 ```go
@@ -766,8 +803,8 @@ rather than guessing.
 
 ## Not implemented yet
 
-Subqueries, which the GPA adapter reports as unsupported rather than
-ignoring them. Keyset pagination, joined bulk writes,
+Subqueries through the GPA adapter, which reports them as unsupported rather
+than ignoring them. Keyset pagination, joined bulk writes,
 and ordered or limited eager loading.
 
 `Observe` does not report the *old* value of a changed row, so "what became

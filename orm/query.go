@@ -47,6 +47,9 @@ type Query[T any] struct {
 	// lock is the row-locking clause, if any. See locking.go.
 	lock RowLock
 
+	// from is a derived table read in place of table, set by FromSub.
+	from *subquery
+
 	// tenantColumn and tenantValue are resolved once from T and the handle's
 	// binding, then carried through clone() and As[R] — so a reprojection or
 	// a filtered query cannot accidentally read another tenant's rows. An
@@ -261,6 +264,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		offset:           q.offset,
 		distinct:         q.distinct,
 		lock:             RowLock{Strength: q.lock.Strength, Wait: q.lock.Wait, Of: append([]string(nil), q.lock.Of...)},
+		from:             q.from,
 		tenantColumn:     q.tenantColumn,
 		tenantValue:      q.tenantValue,
 		softDeleteColumn: q.softDeleteColumn,
@@ -361,6 +365,9 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 	if q.table == "" {
 		return "", nil, fmt.Errorf("orm: no table for %s", reflect.TypeFor[T]())
 	}
+	if err := q.constructionErr(); err != nil {
+		return "", nil, err
+	}
 
 	var builder strings.Builder
 	args := make([]any, 0, 8)
@@ -379,7 +386,13 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		builder.WriteString(list)
 		args = append(args, projectionArgs...)
 	}
-	builder.WriteString(" FROM " + q.dialect.Quote(q.table))
+	if q.from != nil {
+		builder.WriteString(" FROM " + expandPlaceholders(q.dialect, q.from.render(q.dialect, false), next) +
+			" AS " + q.dialect.Quote(q.table))
+		args = append(args, q.from.args...)
+	} else {
+		builder.WriteString(" FROM " + q.dialect.Quote(q.table))
+	}
 
 	for _, join := range q.joins {
 		builder.WriteString(" " + join.kind + " JOIN " + q.dialect.Quote(join.table))
@@ -431,6 +444,29 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 	return builder.String(), args, nil
 }
 
+// constructionErr is the first error a subquery, an expression or a derived
+// table carried from construction into this query.
+func (q *Query[T]) constructionErr() error {
+	if q.from != nil && q.from.err != nil {
+		return q.from.err
+	}
+	for _, expression := range q.selectExprs {
+		if err := expression.failure(); err != nil {
+			return err
+		}
+	}
+	joins := make([]Predicate, len(q.joins))
+	for i, join := range q.joins {
+		joins[i] = join.on
+	}
+	for _, predicates := range [][]Predicate{q.preds, q.having, joins} {
+		if err := predicatesErr(predicates); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // projection builds the explicit column list.
 //
 // The previous implementation emitted SELECT *, which fails against a mapper
@@ -446,7 +482,7 @@ func (q *Query[T]) projection(next *int) (string, []any, error) {
 			quoted = append(quoted, quoteColumn(q.dialect, column))
 		}
 		for _, expression := range q.selectExprs {
-			quoted = append(quoted, expandPlaceholders(q.dialect, expression.SQL, next))
+			quoted = append(quoted, expression.render(q.dialect, next, false))
 			args = append(args, expression.Args...)
 		}
 		return strings.Join(quoted, ", "), args, nil
@@ -1096,7 +1132,10 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	sort.Strings(columns)
 	for _, column := range columns {
 		expression := assignments[column]
-		compiled[column] = expandPlaceholders(q.dialect, expression.SQL, &next)
+		if err := expression.failure(); err != nil {
+			return nil, err
+		}
+		compiled[column] = expression.render(q.dialect, &next, false)
 		args = append(args, expression.Args...)
 	}
 	whereSQL := ""
@@ -1527,9 +1566,18 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 		return "", nil, fmt.Errorf("orm: %s cannot apply GroupBy or Having", operation)
 	case q.offset > 0:
 		return "", nil, fmt.Errorf("orm: %s cannot skip rows; Offset is not applied to a mutation", operation)
+	case q.from != nil:
+		return "", nil, fmt.Errorf("orm: %s cannot change a derived table; FromSub is for reads", operation)
+	}
+	if err := predicatesErr(q.preds); err != nil {
+		return "", nil, err
+	}
+	predicates, err := forMutationOf(q.dialect, q.table, q.scopedPredicates())
+	if err != nil {
+		return "", nil, err
 	}
 
-	where, args := compileConjunction(q.scopedPredicates(), q.dialect, next)
+	where, args := compileConjunction(predicates, q.dialect, next)
 	_, native := q.dialect.(nativeMutationLimiter)
 
 	if native {
@@ -1617,7 +1665,13 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 		sets[i] = quoteColumn(q.dialect, column) + " = "
 		switch value := values[column].(type) {
 		case SQLExpr:
-			sets[i] += expandPlaceholders(q.dialect, value.SQL, &next)
+			if err := value.failure(); err != nil {
+				return "", nil, err
+			}
+			// MySQL reads the table it updates only from a derived table
+			// (error 1093 otherwise).
+			wrapped := value.sub != nil && mysqlFamily(q.dialect) && value.sub.reads(q.table)
+			sets[i] += value.render(q.dialect, &next, wrapped)
 			args = append(args, value.Args...)
 		default:
 			sets[i] += nextPlaceholder(q.dialect, &next)
