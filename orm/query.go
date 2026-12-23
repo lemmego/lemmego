@@ -1909,11 +1909,10 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 // statement is the same on every run. qualify names every column with the
 // target table, which MySQL needs beside a join.
 func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (string, []any, error) {
-	columns := make([]string, 0, len(values))
-	for column := range values {
-		columns = append(columns, column)
+	columns, err := orderAssignments(q.dialect, q.table, values)
+	if err != nil {
+		return "", nil, err
 	}
-	sort.Strings(columns)
 
 	sets := make([]string, len(columns))
 	args := make([]any, 0, len(columns))
