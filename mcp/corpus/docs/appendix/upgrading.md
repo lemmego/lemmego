@@ -100,8 +100,9 @@ wrong password — a 500, which would be a 404 after the change above — and
 said why a login failed. A new project answers both with the same 422,
 `{"message":"login failed: invalid credentials"}`, and `auth.Login` spends
 the same password comparison on either, so the response time does not tell
-them apart either. An existing project gets the timing from the framework;
-for the response, change its login handler:
+them apart either. An existing project keeps its old login until you change
+the handler — it answers early, before `auth.Login` can spend that
+comparison — so change it to hand `Login` a nil account:
 
 ```go
 // internal/repos/user_repo.go — nil for an email nobody has
@@ -130,9 +131,9 @@ if result.Err != nil {
 `auth.Login` now accepts a nil `UserProvider`, or a typed nil such as a
 `(*models.User)(nil)` a repository returned, and fails it with
 `ErrUsernameMismatch` after a comparison against a decoy hash made at
-`BCRYPT_ROUNDS`; a typed nil used to panic. A client that read the reason
-out of the old message (`password mismatch`, `username mismatch`) gets the
-one message now.
+`BCRYPT_ROUNDS`; a typed nil used to panic. Once the handler answers with
+one message, a client that read the reason out of the old one
+(`password mismatch`, `username mismatch`) no longer gets it.
 
 `orm.ErrNotFound` is no longer an `errors.New` value but one of its own type.
 `errors.Is` and `==` match it as before; only `%T` prints differently.
