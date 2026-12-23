@@ -446,7 +446,7 @@ project looks like, generate one.
 
 ```
 _scaffold/
-  VERSION      bumped in the same commit as any change below
+  VERSION      the scaffold's version, bumped by each release commit
   base/        every file every project gets
   overlays/    one per choice: six auth variants, six frontends, mvc, rest_api
   stubs/       templates rendered against the project's configuration
@@ -456,13 +456,14 @@ _scaffold/
 third-party Go and JavaScript dependencies. Every imported Lemmego package
 resolves through that one module version.
 
-**The CLI prefers the cached scaffold over its own embedded copy.** On each
-`lemmego new` it checks `_scaffold/VERSION` on `main` against the cache's and
-downloads if the remote is newer. The cache is then used whether or not it is
-newer than the copy compiled into the binary, so a locally built CLI can
-scaffold older templates than it carries — and local edits to `_scaffold`
-are invisible. Set `LEMMEGO_SCAFFOLD_SOURCE=embedded` to test an edit, or run
-`lemmego cache-clean`.
+**The CLI generates from the scaffold embedded in its own binary**, so a
+template always matches the code that renders it, and a scaffold change
+reaches users with the next tagged CLI. `_scaffold/VERSION` moves with a
+release — in the `chore: release` commit, beside the `lemmego.org` pin in
+`stubs/versions.json` — not with each scaffold change, and
+`TestTheScaffoldVersionMovesWithARelease` holds the two together. To try an
+edit, build the CLI from the working tree (`go run ./cli/cmd new …`
+or the compile gate below).
 
 ## Environment
 
@@ -541,9 +542,8 @@ container, so the HTTP status proves nothing.
 ## Contributing
 
 Pull requests are welcome. For major changes, please open an issue first to
-discuss what you would like to change. Please update the tests, and bump
-`_scaffold/VERSION` in the same commit as any `_scaffold` change — an
-installed CLI will not pick the change up otherwise.
+discuss what you would like to change. Please update the tests. Leave
+`_scaffold/VERSION` alone: the release commit bumps it.
 
 ## License
 

@@ -150,8 +150,8 @@ func TestEveryThirdPartyGoPinIsRecentEnough(t *testing.T) {
 		t.Errorf("%s is pinned at %s, which is %d days older than %s.\n"+
 			"That is past the %d-day budget, so it is drift rather than a choice: "+
 			"`lemmego new` hands every project this version.\nBump it in "+
-			"_scaffold/stubs/versions.json and _scaffold/VERSION in the same commit, "+
-			"or record why it is held back in deliberateHolds.",
+			"_scaffold/stubs/versions.json, or record why it is held back in "+
+			"deliberateHolds.",
 			module, pins[module], int(behind.Hours()/24), a.newestVersion,
 			int(thirdPartyStalenessBudget.Hours()/24))
 	}
@@ -257,9 +257,8 @@ func TestEveryNpmPinIsOnTheCurrentMajor(t *testing.T) {
 		}
 		t.Errorf("%s is pinned at %s but %s is published, a major ahead.\n"+
 			"A caret range cannot cross a major, so every generated project is held "+
-			"at %d.x until this is bumped.\nBump it in _scaffold/stubs/versions.json "+
-			"and _scaffold/VERSION in the same commit, or record why it is held back "+
-			"in deliberateHolds.", name, pins[name], a.latest, pinnedMajor)
+			"at %d.x until this is bumped.\nBump it in _scaffold/stubs/versions.json, "+
+			"or record why it is held back in deliberateHolds.", name, pins[name], a.latest, pinnedMajor)
 	}
 }
 

@@ -1,126 +1,95 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"testing"
 )
 
-// scaffoldVersionFile is the only thing that decides whether a scaffold change
-// reaches anybody.
-const scaffoldVersionFile = "_scaffold/VERSION"
+// scaffoldVersionFile and scaffoldPinsFile are relative to this package's
+// directory, which is where `go test` runs. A git object name takes them as
+// "origin/main:./_scaffold/VERSION": without the "./", git reads the path
+// from the repository's root, where there is no _scaffold.
+const (
+	scaffoldVersionFile = "_scaffold/VERSION"
+	scaffoldPinsFile    = "_scaffold/stubs/versions.json"
+)
 
-// TestScaffoldChangesBumpTheVersion refuses a change under _scaffold that
-// leaves _scaffold/VERSION alone.
+// TestTheScaffoldVersionMovesWithARelease holds _scaffold/VERSION to the
+// release process: it changes when, and only when, the lemmego.org version
+// new projects pin does — in the `chore: release vX.Y.Z` commit, which bumps
+// both (patch for a patch release, minor for a minor one).
 //
-// This is not tidiness. `lemmego new` serves the scaffold from a cache in
-// ~/.cache/lemmego/scaffold, and it refreshes that cache only when VERSION on
-// main differs from the cached copy. So a scaffold fix that does not bump this
-// file reaches **nobody with a warm cache** — not on the next release, not
-// ever. It has happened: a template fix was written, tested, tagged and
-// published, and every machine that had already run `lemmego new` once kept
-// generating the broken file.
+// A scaffold change between releases needs no bump. `lemmego new` generates
+// from the copy embedded in its own binary (embeddedScaffoldOnly), so an edit
+// reaches users with the next tagged CLI, VERSION or not; the disk cache whose
+// refresh VERSION once decided is no longer read. What this catches is a
+// release that moves the pin and forgets VERSION, or a VERSION bumped outside
+// one.
 //
-// The failure has no symptom. The tests pass, the tag is correct, the fix is
-// genuinely in the binary, and the output is stale.
-func TestScaffoldChangesBumpTheVersion(t *testing.T) {
+// It compares against origin/main and skips, saying so, where there is none:
+// a pull request's shallow checkout in CI fetches only the merge commit.
+func TestTheScaffoldVersionMovesWithARelease(t *testing.T) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git on PATH")
 	}
-	if !gitHasRef(t, git, "origin/main") {
-		t.Skip("no origin/main to compare against")
+	if exec.Command(git, "rev-parse", "--verify", "--quiet", "origin/main").Run() != nil {
+		t.Skip("no origin/main to compare against (a shallow or detached checkout); nothing checked")
 	}
 
-	changed := changedUnderScaffold(t, git)
-	if len(changed) == 0 {
-		return
-	}
-
+	baseVersion := gitShowFile(t, git, "origin/main", scaffoldVersionFile)
+	basePins := gitShowFile(t, git, "origin/main", scaffoldPinsFile)
 	current, err := os.ReadFile(scaffoldVersionFile)
 	if err != nil {
-		t.Fatalf("reading %s: %v", scaffoldVersionFile, err)
+		t.Fatal(err)
 	}
-	base, ok := gitShow(t, git, "origin/main:"+scaffoldVersionFile)
-	if !ok {
-		// No baseline to compare against, so there is nothing to assert.
-		t.Skipf("%s does not exist on origin/main", scaffoldVersionFile)
-	}
-
-	if strings.TrimSpace(string(current)) != strings.TrimSpace(base) {
-		return
-	}
-
-	t.Errorf("%d file(s) under _scaffold differ from origin/main, but %s is "+
-		"still %q.\n\n"+
-		"`lemmego new` serves the scaffold from a disk cache and refreshes it "+
-		"only when this version differs from the one on main, so these changes "+
-		"reach nobody who has run it before. Bump %s.\n\nChanged:\n  %s",
-		len(changed), scaffoldVersionFile, strings.TrimSpace(base),
-		scaffoldVersionFile, strings.Join(changed, "\n  "))
-}
-
-// changedUnderScaffold lists every path under _scaffold that differs from
-// origin/main, including files not yet committed and files not yet tracked.
-//
-// Both sources are needed. `git diff` does not report an untracked file, and a
-// whole new overlay directory is entirely untracked — which is exactly the
-// change most in need of a version bump, since it adds a module the cached
-// scaffold cannot produce at all.
-func changedUnderScaffold(t *testing.T, git string) []string {
-	t.Helper()
-	seen := map[string]bool{}
-
-	for _, line := range gitLines(t, git, "diff", "--name-only", "origin/main", "--", "_scaffold") {
-		if path := strings.TrimSpace(line); path != "" {
-			seen[path] = true
-		}
-	}
-	for _, line := range gitLines(t, git, "status", "--porcelain", "--untracked-files=all", "--", "_scaffold") {
-		// " M path", "?? path", "R  old -> new"
-		if len(line) < 4 {
-			continue
-		}
-		path := strings.TrimSpace(line[3:])
-		if _, _, renamed := strings.Cut(path, " -> "); renamed {
-			_, path, _ = strings.Cut(path, " -> ")
-		}
-		if path != "" {
-			seen[path] = true
-		}
-	}
-
-	delete(seen, scaffoldVersionFile)
-
-	out := make([]string, 0, len(seen))
-	for path := range seen {
-		out = append(out, path)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func gitLines(t *testing.T, git string, args ...string) []string {
-	t.Helper()
-	out, err := exec.Command(git, args...).Output()
+	pins, err := os.ReadFile(scaffoldPinsFile)
 	if err != nil {
-		return nil
+		t.Fatal(err)
 	}
-	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+
+	before, after := strings.TrimSpace(baseVersion), strings.TrimSpace(string(current))
+	basePin, pin := lemmegoPin(t, basePins), lemmegoPin(t, string(pins))
+	switch {
+	case pin != basePin && after == before:
+		t.Errorf("%s pins lemmego.org at %s, against %s on origin/main, but %s is still %q.\n"+
+			"A release moves both in its `chore: release` commit: bump %s, patch for a "+
+			"patch release and minor for a minor one.",
+			scaffoldPinsFile, pin, basePin, scaffoldVersionFile, before, scaffoldVersionFile)
+	case pin == basePin && after != before:
+		t.Errorf("%s is %q, against %q on origin/main, but the lemmego.org pin is still %s.\n"+
+			"The scaffold's version moves with a release, in the `chore: release` commit "+
+			"that moves the pin; a scaffold change between releases ships in the next "+
+			"CLI without one.",
+			scaffoldVersionFile, after, before, pin)
+	}
 }
 
-func gitHasRef(t *testing.T, git, ref string) bool {
+// gitShowFile reads path, relative to this package, as it is at rev. The file
+// is on main, so failing to read it is the test's own fault — the path spec
+// once named the repository's root, and the test skipped on every run without
+// checking anything — and fails rather than skips.
+func gitShowFile(t *testing.T, git, rev, path string) string {
 	t.Helper()
-	return exec.Command(git, "rev-parse", "--verify", "--quiet", ref).Run() == nil
-}
-
-func gitShow(t *testing.T, git, spec string) (string, bool) {
-	t.Helper()
-	out, err := exec.Command(git, "show", spec).Output()
+	out, err := exec.Command(git, "show", rev+":./"+path).Output()
 	if err != nil {
-		return "", false
+		t.Fatalf("git show %s:./%s: %v", rev, path, err)
 	}
-	return string(out), true
+	return string(out)
+}
+
+func lemmegoPin(t *testing.T, versions string) string {
+	t.Helper()
+	var pins map[string]string
+	if err := json.Unmarshal([]byte(versions), &pins); err != nil {
+		t.Fatalf("%s: %v", scaffoldPinsFile, err)
+	}
+	pin := pins["lemmego.org"]
+	if pin == "" {
+		t.Fatalf("%s pins no lemmego.org", scaffoldPinsFile)
+	}
+	return pin
 }
