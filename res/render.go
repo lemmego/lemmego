@@ -316,7 +316,7 @@ func createTemplateCache(dir string) (map[string]*cachedTemplate, error) {
 			return fmt.Errorf("error getting relative path: %v", err)
 		}
 
-		ts, err := template.New(filepath.Base(path)).Funcs(template.FuncMap{"csrf": func() template.HTML { return "" }}).ParseFiles(path)
+		ts, err := template.New(filepath.Base(path)).Funcs(parseStubs()).ParseFiles(path)
 		if err != nil {
 			return fmt.Errorf("error parsing page template %s: %v", name, err)
 		}
@@ -395,3 +395,10 @@ func templateReplacements(pairs []any) map[string]any {
 	}
 	return repl
 }
+
+// parseStubs are the per-request functions — csrf, t and choice — as a
+// template parses against them: a page calling a function the parser has not
+// been given does not parse, so every one of them is registered here and
+// answered by the request's own on each render. Only csrf used to be, so a
+// page using {{ t }} or {{ choice }} failed LoadTemplates.
+func parseStubs() template.FuncMap { return (&renderScope{}).funcs() }
