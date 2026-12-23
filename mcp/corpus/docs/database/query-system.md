@@ -119,9 +119,18 @@ gpa.Having("count(*)", gpa.OpGreaterThan, 5)
 ### Locking
 
 ```go
-gpa.Lock(gpa.LockForUpdate)
-gpa.Lock(gpa.LockShared)
+err := users.Transaction(ctx, func(tx gpa.Transaction[User]) error {
+    held, err := tx.Query(ctx,
+        gpa.Where("id", gpa.OpEqual, id),
+        gpa.Lock(gpa.LockForUpdate),
+    )
+    // ...
+})
 ```
+
+A lock holds the rows a query reads until the transaction ends, so take it inside `Transaction`; outside one the query returns an error of type `ErrorTypeTransaction`, because the lock would be released as soon as the rows came back. `LockForUpdate` and `LockExclusive` lock rows for writing, `LockShared` and `LockForShare` for reading, and `LockUpdateNoWait` fails at once instead of waiting for a row someone else holds. The ORM, GORM and Bun adapters all apply them on PostgreSQL and MySQL. SQLite has no row locks, so there a lock returns `ErrorTypeUnsupported`.
+
+With the GORM and Bun adapters, `Count` under a lock is sent as `SELECT count(*) … FOR UPDATE`, which PostgreSQL refuses. If you need to count locked rows, read them with `Query` and count the slice, or use the ORM adapter, which locks them in a derived table.
 
 ### Preloading Relationships
 

@@ -175,6 +175,18 @@ posters, err := db.Model[Post]().Select("user_id").Distinct().Count(ctx) // the 
 
 Both are counted as a derived table, `SELECT COUNT(*) FROM (SELECT … GROUP BY …)`, on every database.
 
+The other aggregates work the same way. On a grouped query, `Sum`, `Min` and `Max` cover the rows of the groups the query keeps, after `Having`:
+
+```go
+// Revenue from customers with more than one order
+revenue, err := db.Model[Order]().
+    GroupBy("customer_id").
+    Having(orm.RawPredicate("COUNT(*) > ?", 1)).
+    Sum[int64](ctx, "cents")
+```
+
+`Avg` on a grouped query returns an error instead, because the average of each group's average is not the average of the rows. If you want an average per group, select it with `SelectExpr(orm.Expr("AVG(cents) AS average"))` and read it through `As`. On a `Distinct` query, `Sum` and `Avg` count each distinct value of the column once.
+
 ## Scopes
 
 A scope names a filter so it can be reused and composed:

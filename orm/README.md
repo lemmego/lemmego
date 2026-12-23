@@ -766,8 +766,8 @@ rather than guessing.
 
 ## Not implemented yet
 
-Subqueries, and row locking through the GPA adapter, which reports both as
-unsupported rather than ignoring them. Keyset pagination, joined bulk writes,
+Subqueries, which the GPA adapter reports as unsupported rather than
+ignoring them. Keyset pagination, joined bulk writes,
 and ordered or limited eager loading.
 
 `Observe` does not report the *old* value of a changed row, so "what became

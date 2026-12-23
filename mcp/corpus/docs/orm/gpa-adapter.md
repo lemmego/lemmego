@@ -55,7 +55,6 @@ Field names may be given as either struct field names or column names; both reso
 
 Anything the adapter cannot express returns `gpa.ErrorTypeUnsupported` rather than being quietly dropped:
 
-- **Row locking.** A lock that is silently ignored leaves the caller believing they hold one.
 - **Subqueries.**
 - **`CreateTable`, `MigrateTable`, `GetTableInfo`, `GetMigrationStatus`, `Migrate`.** The ORM does not generate DDL from struct definitions; schema belongs to the [migration module](/docs/migrations/). `DropTable`, `CreateIndex` and `DropIndex` are implemented, since they need no schema inference.
 

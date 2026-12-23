@@ -167,6 +167,50 @@ are groups. Code that read a per-group count through `Count` should select it
 instead — `SelectExpr(orm.Expr("COUNT(*) AS total"))` with `As[R]()` — and a
 test that pinned the old number changes.
 
+**`Sum`, `Min` and `Max` of a grouped query cover every group it keeps.** They
+returned the first group's value. `Avg` of a grouped query now returns an
+error: the average of the groups' averages is not the average of their rows,
+so select `AVG(…)` per group through `SelectExpr` and `As`, or divide a `Sum`
+by a `Count`. **`Sum` and `Avg` of a `Distinct` query count each distinct
+value once**; they counted every row.
+
+### Framework next release — GPA locks, Bun ids, and connection strings
+
+**`gpa.Lock` is applied by every SQL adapter.** The GORM and Bun adapters
+ignored it, so a read asked to lock its rows ran unlocked; the ORM adapter
+refused it as unsupported. All three now lock on PostgreSQL and MySQL — and
+all three refuse a lock outside `Transaction` with `ErrorTypeTransaction`,
+and on SQLite with `ErrorTypeUnsupported`. A call that passed `gpa.Lock`
+outside a transaction, and worked because the lock was dropped, now fails:
+move it into `Transaction`, where the lock means something, or remove it.
+
+**A scaffolded Bun project's `User.ID` needs its key tag.** Without
+`bun:"id,pk,autoincrement"`, Bun did not know the field was the generated
+key: on MySQL a registration answered `"id":0`, and on PostgreSQL it stored
+`0` in the column, so the second registration failed on the primary key. Add
+the tag in `internal/models/user.go`:
+
+```go
+ID uint64 `json:"id" db:"id,omitempty" bun:"id,pk,autoincrement"`
+```
+
+On PostgreSQL, an account already stored with `id` 0 keeps it; give it a
+real one from the sequence if you need to — `UPDATE users SET id =
+nextval('users_id_seq') WHERE id = 0;` — and update anything that refers to
+it.
+
+Nothing else here needs action:
+
+- **A PostgreSQL DSN built from `DB_*` keeps an empty password whole.** The
+  GORM connector wrote `password= dbname=app`, which libpq reads as the
+  password `dbname=app`, and connected to a database named after the user.
+  Values with spaces, quotes or backslashes are quoted now, and the Bun
+  connector escapes `@`, `/`, `#` and `%` in its URL.
+- **New migrations are versioned in UTC.** `make:migration` and `migrate
+  create` used the local clock. Existing versions stay as they are, and
+  `migrate up` still runs every migration not yet applied, whatever its place
+  in the order.
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the
