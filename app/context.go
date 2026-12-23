@@ -99,6 +99,8 @@ type Translating interface {
 
 type InputDecoder interface {
 	ParseInput(inputStruct any) error
+	// Deprecated: use c.Validate[T]() on the Context to bind and validate,
+	// or ParseInput to bind alone; both return the error this discards.
 	Input(inputStruct any) any
 	DecodeJSON(v interface{}) error
 }
@@ -132,8 +134,10 @@ type CookieGetSetter interface {
 
 type SessionGetSetter interface {
 	Session(key string) any
+	// Deprecated: use c.SessionAs[string](key) on the Context.
 	SessionString(key string) string
 	PopSession(key string) any
+	// Deprecated: use c.PopSessionAs[string](key) on the Context.
 	PopSessionString(key string) string
 	PutSession(key string, value any) SessionGetSetter
 }
@@ -386,6 +390,13 @@ func (c *Ctx) ParseInput(inputStruct any) error {
 	return nil
 }
 
+// Input parses the request into inputStruct, a pointer, and returns it, or
+// nil when the request could not be parsed.
+//
+// Deprecated: use Validate — `in, err := c.Validate[T]()` — which returns a
+// T rather than an any to assert, validates it, and returns the decode error
+// this discards. To bind without validating, use ParseInput(&in). Input will
+// be removed in a later release.
 func (c *Ctx) Input(inputStruct any) any {
 	err := req.In(c, inputStruct)
 	if err != nil {
@@ -1055,6 +1066,11 @@ func (c *Ctx) PopSession(key string) any {
 	return sess.Pop(c.Request().Context(), key)
 }
 
+// PopSessionString removes the session value under key and returns it when
+// it is a string, or "".
+//
+// Deprecated: use PopSessionAs[string], which also says whether there was
+// one. PopSessionString will be removed in a later release.
 func (c *Ctx) PopSessionString(key string) string {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
@@ -1077,6 +1093,11 @@ func (c *Ctx) Session(key string) any {
 	return sess.Get(c.Request().Context(), key)
 }
 
+// SessionString returns the session value under key when it is a string, or
+// "".
+//
+// Deprecated: use SessionAs[string], which also says whether there was one.
+// SessionString will be removed in a later release.
 func (c *Ctx) SessionString(key string) string {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {

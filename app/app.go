@@ -518,7 +518,7 @@ func (a *application) registerRoutes() {
 	// Register the default before routes are copied into the mux.
 	if !a.router.HasRoute("GET", "/error") {
 		a.router.Get("/error", func(c Context) error {
-			err := c.PopSessionString("error")
+			err, _ := c.PopSessionAs[string]("error")
 			return c.SetStatus(http.StatusInternalServerError).HTML([]byte("<html><body><code>" + html.EscapeString(err) + "</code></body></html>"))
 		})
 	}

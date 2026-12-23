@@ -65,7 +65,7 @@ func getRandomToken(length int) string {
 // this reason; a CSRF token is a shared secret, not a nonce. The token still
 // changes whenever the session itself is regenerated.
 func matchedToken(c app.HttpProvider) bool {
-	sessionToken := c.SessionString("_token")
+	sessionToken, _ := c.Session("_token").(string)
 	token := getTokenFromRequest(c)
 
 	return tokensMatch(sessionToken, token)
