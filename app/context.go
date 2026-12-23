@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,8 +79,11 @@ type RequestResponseResolver interface {
 	RequestContext() context.Context
 }
 
+// RequestBodyValidator gives a request's validator, translated for it.
+//
+// It held Validate(body req.Validator) error until v0.6.0, when Validate on
+// *Ctx became the generic Validate[T](), which no interface can declare.
 type RequestBodyValidator interface {
-	Validate(body req.Validator) error
 	Validator() *Validator
 }
 
@@ -368,23 +370,6 @@ func (c *Ctx) Locale() string {
 		return l.Locale()
 	}
 	return ""
-}
-
-func (c *Ctx) Validate(body req.Validator) error {
-	// return error if body is not a pointer
-	if reflect.ValueOf(body).Kind() != reflect.Ptr {
-		return errors.New("body must be a pointer")
-	}
-
-	if err := c.ParseInput(body); err != nil {
-		return err
-	}
-
-	if err := body.Validate(); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // Inputs returns a request-bound helper for parsing and validating typed input.

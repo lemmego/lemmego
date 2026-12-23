@@ -109,17 +109,10 @@ func TestContextInputValidationAndJSONDecoding(t *testing.T) {
 		t.Fatalf("GetInput after SetInput = %#v", c.getInput())
 	}
 
-	c = newFormContext()
-	var validated validatableContextInput
-	if err := c.Validate(&validated); err != nil || validated.Name != "Ada" {
+	// Validate[T] also takes an input validating itself without a request,
+	// as the Validate(body) it replaced did.
+	if validated, err := newFormContext().Validate[validatableContextInput](); err != nil || validated.Name != "Ada" {
 		t.Fatalf("Validate = %+v, %v", validated, err)
-	}
-	if err := c.Validate(validatableContextInput{}); err == nil {
-		t.Fatal("Validate accepted a non-pointer")
-	}
-	invalid := &validatableContextInput{validationErr: errors.New("invalid")}
-	if err := newFormContext().Validate(invalid); err == nil || err.Error() != "invalid" {
-		t.Fatalf("Validate error = %v, want validation error", err)
 	}
 
 	c = newFormContext()

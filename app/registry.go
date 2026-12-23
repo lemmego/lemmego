@@ -72,8 +72,8 @@ func (s ServiceView) MustGet[T any]() T {
 // MustGet under the name app.Get uses, so a handler holding a Context reads
 // c.Services().Get[*orm.DB]() rather than app.Get[*orm.DB](c.App()).
 //
-// App and Context cannot carry this method themselves: they are interfaces,
-// and an interface method cannot have type parameters.
+// App cannot carry this method itself: it is an interface, and an interface
+// method cannot have type parameters.
 func (s ServiceView) Get[T any]() T { return s.MustGet[T]() }
 
 // GetTyped is the package form of ServiceView.Lookup.
