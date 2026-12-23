@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/mysql"
@@ -142,6 +143,11 @@ func NewGormConnection(config gpa.Config) (*gorm.DB, error) {
 		NamingStrategy: schema.NamingStrategy{
 			SingularTable: false,
 		},
+		// The clock GORM stamps CreatedAt and UpdatedAt with. Its default is
+		// local time, which a timestamp column without a zone stores as its
+		// wall clock and hands back as UTC — off by the zone offset of
+		// whichever machine wrote it.
+		NowFunc: func() time.Time { return time.Now().UTC() },
 	}
 
 	if options, ok := config.Options["gorm"]; ok {
@@ -245,7 +251,12 @@ func buildMySQLDSN(config gpa.Config) string {
 		return config.ConnectionURL
 	}
 
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=True&loc=Local",
+	// loc=UTC: a DATETIME holds no zone, so the driver writes a time.Time as
+	// its wall clock in this location and reads one back as being in it.
+	// Local made the stored value depend on the zone of whichever machine
+	// wrote it, and disagreed with the lemmego ORM's connector and with
+	// apptest's scratch databases, which both use UTC.
+	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=True&loc=UTC",
 		config.Username, config.Password, config.Host, config.Port, config.Database)
 
 	if config.SSL.Enabled {
