@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/uptrace/bun"
@@ -162,7 +163,7 @@ func NewBunConnection(config gpa.Config) (*bun.DB, error) {
 	case "postgres", "postgresql":
 		bunDB = bun.NewDB(sqlDB, pgdialect.New())
 	case "mysql":
-		bunDB = bun.NewDB(sqlDB, mysqldialect.New())
+		bunDB = bun.NewDB(sqlDB, mysqldialect.New(mysqldialect.WithTimeLocation(mysqlTimeLocation(config))))
 	case "sqlite", "sqlite3":
 		bunDB = bun.NewDB(sqlDB, sqlitedialect.New())
 	}
@@ -240,4 +241,22 @@ func SupportedDrivers() []string {
 
 func Get(a app.App) *gpabun.Provider {
 	return app.Get[*gpabun.Provider](a)
+}
+
+// mysqlTimeLocation is the zone the MySQL driver reads a DATETIME in: the
+// connection URL's loc, or UTC, the driver's default and what the connection
+// built from the configuration's fields uses. Bun's MySQL dialect writes a
+// time.Time into its SQL as the wall clock the value carries, so without
+// this a local time was stored as the local wall clock and read back as
+// though it were UTC, off by the zone offset of the machine that wrote it.
+func mysqlTimeLocation(config gpa.Config) string {
+	if config.ConnectionURL == "" {
+		return "UTC"
+	}
+	if cfg, err := mysql.ParseDSN(config.ConnectionURL); err == nil && cfg.Loc != nil {
+		if _, err := time.LoadLocation(cfg.Loc.String()); err == nil {
+			return cfg.Loc.String()
+		}
+	}
+	return "UTC"
 }
