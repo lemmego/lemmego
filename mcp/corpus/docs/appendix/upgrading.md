@@ -230,31 +230,59 @@ keys and `has_more` instead of the totals.
 
 ### Framework next release — a column argument must be a column
 
-**The ORM's string arguments are column names, and only column names.** The
-column of a predicate (`orm.Eq`, `orm.Gt`, …, `orm.ColEq` on both sides),
-`Select`, `GroupBy`, `orm.Asc`/`orm.Desc`, `Pluck`, `Sum`, `Avg`, `Min`,
-`Max` and the keys of `UpdateAll` used to be written into the SQL as they
-were whenever they did not look like a column — so `Asc(sort)` with `sort`
-read from a request was an injection. Such a string is now refused with an
-error matching `orm.ErrInvalidIdentifier`. Each place has a way to write an
-expression deliberately:
+**The ORM's string arguments are column names, and only column names.** Each
+of these used to write its string into the SQL as it was whenever it did not
+look like a column, so `orm.Asc(sort)` with `sort` read from a request was an
+injection:
 
-| Before | Now |
+- the column of a predicate — `orm.Eq`, `orm.Gt` and the rest, and both sides
+  of `orm.ColEq`;
+- `Select`, `GroupBy`, `orm.Asc` and `orm.Desc`;
+- `Pluck`, `Sum`, `Avg`, `Min` and `Max`;
+- the keys of `UpdateAll`.
+
+Each now takes `email` or `users.email`, quoted, and refuses anything else —
+a function call, an operator, a space, a semicolon — with an error matching
+`orm.ErrInvalidIdentifier` that names the method to use instead. Write the
+expression with that method:
+
+| Refused now | Write instead |
 | --- | --- |
 | `Having(orm.Gt("COUNT(*)", 5))` | `Having(orm.RawPredicate("COUNT(*) > ?", 5))` |
 | `Where(orm.Eq("lower(email)", e))` | `Where(orm.RawPredicate("lower(email) = ?", e))` |
 | `Select("count(*) AS n")` | `SelectExpr(orm.Expr("count(*) AS n"))` |
 | `GroupBy("date(created_at)")` | `GroupByExpr(orm.Expr("date(created_at)"))` |
 | `OrderBy(orm.Desc("lower(name)"))` | `OrderBy(orm.RawOrdering("lower(name) DESC"))` |
+| `Pluck[string](ctx, "lower(email)")` | `SelectExpr(orm.Expr("lower(email) AS email"))` + `As[Row]().All(ctx)` |
 | `Sum[int64](ctx, "price * qty")` | `SelectExpr(orm.Expr("SUM(price * qty) AS total"))` + `As[Row]().First(ctx)` |
+| an `UpdateAll` key that is not a column | the column as the key and the expression as its value: `UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})` |
 
-`Select("users.email AS contact")` — a column and a name — still works, both
-quoted. GPA's `Having("count(*)", …)` keeps working through the ORM adapter,
-which accepts an aggregate of a column or of `*` there and nothing else.
+Three forms of `Select` still work as they did: a column renamed with `AS` —
+`Select("users.email AS contact")`, both names quoted — and `Select("*")` and
+`Select("users.*")` (`"u.*"` for an alias), every column or every column of
+one table, with the table quoted. A star is `Select`'s alone: `Asc("*")`,
+`GroupBy("users.*")` and `Pluck(ctx, "*")` are refused, and so is anything
+beside it, such as `Select("users.*, 1")`.
 
-To find the calls, search for `Having(orm.`, and for the methods above given
-a string with a parenthesis, a space or an operator in it. A test suite that
-runs those queries reports each one, by name, the first time it runs.
+**Through GPA's ORM adapter, the same strings reach the same methods.**
+`gpa.Fields` and `gpa.Select` become `Select`, `gpa.GroupBy` becomes
+`GroupBy`, `gpa.OrderBy` becomes `orm.Asc` or `orm.Desc`, and the field of
+`gpa.Where` and of every condition becomes a predicate's column — each after
+a Go field name is mapped to its column, and as written otherwise. So
+`gpa.Fields("count(*) AS n")`, `gpa.OrderBy("lower(name)", gpa.OrderAsc)` or
+`gpa.Where("lower(email)", gpa.OpEqual, e)` now fails where it used to run,
+with a GPA error whose cause matches `orm.ErrInvalidIdentifier` under
+`errors.Is`; `gpa.Fields("*")` and `gpa.Fields("users.*")` still work. GPA's
+options have no expression form, so write such a query as SQL with the
+repository's `RawQuery(ctx, sql, args)`, or with the lemmego ORM directly.
+GPA's `Having("count(*)", …)` keeps working: the adapter accepts an
+aggregate of a column or of `*` there, checked, and nothing else. The GORM
+and Bun adapters are unaffected.
+
+To find the calls, search for `Having(orm.`, and for the methods above — and
+`gpa.Fields`, `gpa.Select`, `gpa.GroupBy`, `gpa.OrderBy` and `gpa.Where` —
+given a string with a parenthesis, a space or an operator in it. A test suite
+that runs those queries reports each one, by name, the first time it runs.
 
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
@@ -728,12 +756,52 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   `UpdateAll` does, with the value's type and the model checked at compile
   time. See [Updating with them](/docs/orm/field-descriptors#updating-with-them).
 
+### Framework next release — `make test` and the SQLite file in a new project
+
+- **A new project's `make test` names `.env.test`.** It told you to export
+  `APPTEST_POSTGRES_DSN`, which nothing reads: a test that needs a database
+  gets it from the server your configuration names — `.env.test` under a
+  test binary, `.env` when there is none — and fails rather than skips when
+  that server is down. In an existing project, delete the
+  `APPTEST_POSTGRES_DSN` lines from the `test` target of your `Makefile`. See
+  [A database per test](/docs/testing#a-database-per-test-on-postgres-or-mysql).
+- **`lemmego new` creates `storage/database.sqlite` for a SQLite project
+  only.** A MySQL, PostgreSQL or libSQL project got an empty one, which
+  nothing reads; delete it if yours has it.
+
+### Framework next release — grouping by an expression
+
+- **`GroupByExpr(orm.Expr(…))`** groups by an expression —
+  `GroupByExpr(orm.Expr("date(created_at)"))` — where `GroupBy` takes column
+  names only. Its arguments are bound like any `orm.Expr`'s. See
+  [Column names and expressions](/docs/orm/queries#column-names-and-expressions).
+
+### Framework next release — pages without a count
+
+- **`SimplePaginate(ctx, page, perPage)`** returns an `orm.SimplePage`: one
+  page and whether another follows, read as `perPage+1` rows with no `COUNT`,
+  for a "previous / next" pager over a table too big to count on every
+  request. It encodes as JSON with `items`, `page`, `per_page` and
+  `has_more`. See [Pagination](/docs/orm/queries#pagination).
+
+### Framework next release — deleting in batches
+
+- **`DeleteInBatches(ctx, size)`** deletes the matching rows `size` at a time,
+  in the query's order, one statement per batch, until a batch comes back
+  short, and returns how many it deleted. Outside a transaction each batch
+  commits as it goes, so no lock is held across the whole delete; it stops
+  between batches when the context is done. A soft-deletable model is
+  soft-deleted, as with `DeleteAll`. See [Bulk writes](/docs/orm/writes#bulk-writes).
+
 ### Framework next release — table aliases
 
 - **`Alias(name)`, `JoinAs[U](alias, on)`, `LeftJoinAs[U]`, `JoinTableAs(table,
   alias, on)` and `LeftJoinTableAs`** name a table in a query, so a table
   can be joined to itself; the tenant and soft-delete filters follow the
   alias. See [Results that change type](/docs/orm/queries#results-that-change-type).
+- `Alias` is for reads: `UpdateAll` and `DeleteAll` return an error on a
+  query that has one. Name the table itself there; a join on a bulk write is
+  still taken.
 
 ### Framework next release — time budgets
 
@@ -741,6 +809,14 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   once it has run for `d`, on the server where the database allows it, with
   an error matching `orm.ErrStatementTimeout`. See
   [Time budgets](/docs/orm/queries#time-budgets).
+- **On MySQL a budget on anything but a `SELECT` is refused**, before the
+  statement runs: MySQL's only per-statement limit is the
+  `MAX_EXECUTION_TIME` hint, which it honours on a `SELECT` alone. So a
+  budgeted `UpdateAll`, `UpdateSet`, `DeleteAll` or `DeleteInBatches`, and a
+  budgeted raw query — `db.Raw[T](sql).MaxExecutionTime(d)` — whose SQL does
+  not begin with `SELECT`, a `WITH …` query included, return an error there;
+  give such a statement a context deadline instead. MariaDB, PostgreSQL and
+  SQLite take a budget on any statement.
 
 ### Framework next release — upserting a batch
 
@@ -749,6 +825,10 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   value in each database's spelling — on MySQL through a row alias rather
   than the deprecated `VALUES()`. It works in `UpsertExpr` too. See
   [Upserts](/docs/orm/writes#upserts).
+- Unlike `CreateBatch`, `UpsertBatch` does not write generated keys back
+  onto the entities: a row may have been updated rather than inserted, so
+  there is no new key to report. Read the rows back by their conflict
+  columns if you need their ids.
 
 ### Framework next release — copying rows with a query
 
@@ -776,6 +856,10 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   [Locking rows](/docs/orm/writes#locking-rows). A locking read outside a
   transaction returns `orm.ErrLockOutsideTransaction`, and SQLite and libSQL
   return `orm.ErrUnsupported`.
+- On PostgreSQL a locking read with a `LeftJoin` must name the tables it
+  locks — `ForUpdateOf("orders")` or `ForShareOf(…)` — because PostgreSQL
+  cannot lock the nullable side of an outer join; a plain `ForUpdate()` there
+  returns an error.
 - **`orm.MariaDB()`** is MySQL's dialect with MariaDB's locking clause, and the
   connector uses it for `DB_DRIVER=mariadb`. Its `Name()` is still `mysql`, so
   nothing that branches on the dialect's name changes.
