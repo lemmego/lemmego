@@ -155,23 +155,23 @@ func (d *DataSource) getPostgresDSN() string {
 	paramsStr := ""
 
 	if d.Host != "" {
-		hostStr = "host=" + d.Host
+		hostStr = "host=" + pgValue(d.Host)
 	}
 
 	if d.Port != "" {
-		portStr = " port=" + d.Port
+		portStr = " port=" + pgValue(d.Port)
 	}
 
 	if d.Username != "" {
-		userStr = " user=" + d.Username
+		userStr = " user=" + pgValue(d.Username)
 	}
 
 	if d.Password != "" {
-		passStr = " password=" + d.Password
+		passStr = " password=" + pgValue(d.Password)
 	}
 
 	if d.Name != "" {
-		dbStr = " dbname=" + d.Name
+		dbStr = " dbname=" + pgValue(d.Name)
 	}
 
 	if d.Params != "" {
@@ -184,3 +184,16 @@ func (d *DataSource) getPostgresDSN() string {
 // func (d *DSN) getMssqlDSN() string {
 // 	return "sqlserver://" + d.username + ":" + d.password + "@" + d.host + ":" + string(d.port) + "?database=" + d.name
 // }
+
+// pgValue writes one value of a libpq keyword=value connection string.
+// Empty, or holding a space, a quote or a backslash, it is single-quoted with
+// quotes and backslashes escaped; otherwise it is written as it is. Unquoted,
+// an empty password let the next keyword be read as its value —
+// "password= dbname=app" named no database, and the connection went to the
+// one named after the user.
+func pgValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r'\\") {
+		return value
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
+}

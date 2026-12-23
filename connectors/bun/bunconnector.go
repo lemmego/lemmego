@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -201,23 +204,20 @@ func buildPostgresDSN(config gpa.Config) string {
 		return config.ConnectionURL
 	}
 
-	dsn := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable",
-		config.Username, config.Password, config.Host, config.Port, config.Database)
-
+	query := url.Values{"sslmode": {"disable"}}
 	if config.SSL.Enabled {
-		dsn = strings.Replace(dsn, "sslmode=disable", "sslmode="+config.SSL.Mode, 1)
+		query.Set("sslmode", config.SSL.Mode)
 		if config.SSL.CertFile != "" {
-			dsn += "&sslcert=" + config.SSL.CertFile
+			query.Set("sslcert", config.SSL.CertFile)
 		}
 		if config.SSL.KeyFile != "" {
-			dsn += "&sslkey=" + config.SSL.KeyFile
+			query.Set("sslkey", config.SSL.KeyFile)
 		}
 		if config.SSL.CAFile != "" {
-			dsn += "&sslrootcert=" + config.SSL.CAFile
+			query.Set("sslrootcert", config.SSL.CAFile)
 		}
 	}
-
-	return dsn
+	return postgresURL(config, query)
 }
 
 func buildMySQLDSN(config gpa.Config) string {
@@ -259,4 +259,18 @@ func mysqlTimeLocation(config gpa.Config) string {
 		}
 	}
 	return "UTC"
+}
+
+// postgresURL builds a postgres:// URL with every part escaped, so a
+// password holding @, /, # or % reaches the server as written rather than
+// being read as the end of the user info or the start of a path.
+func postgresURL(config gpa.Config, query url.Values) string {
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(config.Username, config.Password),
+		Host:     net.JoinHostPort(config.Host, strconv.Itoa(config.Port)),
+		Path:     "/" + config.Database,
+		RawQuery: query.Encode(),
+	}
+	return u.String()
 }

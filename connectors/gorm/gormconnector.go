@@ -225,24 +225,38 @@ func buildPostgresDSN(config gpa.Config) string {
 	}
 
 	dsn := fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s",
-		config.Host, config.Port, config.Username, config.Password, config.Database)
+		pgValue(config.Host), config.Port, pgValue(config.Username),
+		pgValue(config.Password), pgValue(config.Database))
 
 	if config.SSL.Enabled {
-		dsn += " sslmode=" + config.SSL.Mode
+		dsn += " sslmode=" + pgValue(config.SSL.Mode)
 		if config.SSL.CertFile != "" {
-			dsn += " sslcert=" + config.SSL.CertFile
+			dsn += " sslcert=" + pgValue(config.SSL.CertFile)
 		}
 		if config.SSL.KeyFile != "" {
-			dsn += " sslkey=" + config.SSL.KeyFile
+			dsn += " sslkey=" + pgValue(config.SSL.KeyFile)
 		}
 		if config.SSL.CAFile != "" {
-			dsn += " sslrootcert=" + config.SSL.CAFile
+			dsn += " sslrootcert=" + pgValue(config.SSL.CAFile)
 		}
 	} else {
 		dsn += " sslmode=disable"
 	}
 
 	return dsn
+}
+
+// pgValue writes one value of a libpq keyword=value connection string.
+// Empty, or holding a space, a quote or a backslash, it is single-quoted with
+// quotes and backslashes escaped; otherwise it is written as it is. Unquoted,
+// an empty password let the next keyword be read as its value —
+// "password= dbname=app" named no database, and the connection went to the
+// one named after the user.
+func pgValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\r'\\") {
+		return value
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 // buildMySQLDSN builds a MySQL DSN
