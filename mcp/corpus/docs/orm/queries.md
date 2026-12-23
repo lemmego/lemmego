@@ -139,10 +139,13 @@ rows, err := db.Model[User]().Where(orm.Eq("active", true)).As[UserEmail]().All(
 
 // A join, read into a row type of its own
 report, err := db.Model[User]().
-    Join[Post](orm.RawPredicate(`"posts"."user_id" = "users"."id"`)).
+    Join[Post](orm.ColEq("posts.user_id", "users.id")).
+    Select("users.email_address", "posts.title").
     As[UserPostRow]().
     All(ctx)
 ```
+
+Over a join, name the columns `As` reads. With no `Select`, every field of the row type is read from the query's own table — `"users"."title"` — since a field does not say which table it lives in, and one that lives in the joined table fails as an unknown column. `Select("posts.title")`, or `SelectExpr(orm.Expr("posts.title AS title"))` for a renamed or computed column, says where it comes from.
 
 An aggregate over no rows is `NULL`, and reads back as the zero value rather than failing.
 
@@ -162,6 +165,15 @@ page.HasPrev()
 ```
 
 `Total` counts the whole result set, ignoring any limit or offset already on the query. Aggregates drop `ORDER BY`, which is meaningless for a count and which PostgreSQL rejects outright.
+
+`Count`, and with it `Total`, counts the rows the query returns, so a grouped or distinct query is counted by its groups or distinct rows:
+
+```go
+authors, err := db.Model[Post]().GroupBy("user_id").Count(ctx)           // users who have posted
+posters, err := db.Model[Post]().Select("user_id").Distinct().Count(ctx) // the same, by DISTINCT
+```
+
+Both are counted as a derived table, `SELECT COUNT(*) FROM (SELECT … GROUP BY …)`, on every database.
 
 ## Scopes
 

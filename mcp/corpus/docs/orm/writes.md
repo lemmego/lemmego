@@ -43,6 +43,32 @@ _, err = db.Model[Session]().Where(orm.Lt("expires_at", now)).DeleteAll(ctx)
 
 Both **refuse to run without a predicate**, returning `orm.ErrUnsafeMutation`. An unfiltered `UPDATE` is almost always a mistake, so it has to be an explicit opt-in rather than a silent table rewrite.
 
+Both honour `Limit` and `OrderBy`, so a large clean-up can be taken a piece at a time:
+
+```go
+// The 5,000 oldest sessions, and no more.
+_, err := db.Model[Session]().
+    Where(orm.Lt("expires_at", now)).
+    OrderBy(orm.Asc("id")).
+    Limit(5000).
+    DeleteAll(ctx)
+
+// Every expired session, 5,000 to a statement.
+deleted, err := db.Model[Session]().Where(orm.Lt("expires_at", now)).DeleteInBatches(ctx, 5000)
+```
+
+A value given as `orm.Expr` is written into the `SET` as SQL, with its own bound arguments, so an atomic increment needs no read first:
+
+```go
+_, err := db.Model[Article]().
+    Where(orm.Eq("id", id)).
+    UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
+```
+
+MySQL and MariaDB take `ORDER BY` and `LIMIT` on an `UPDATE` or `DELETE` themselves. PostgreSQL, SQLite and libSQL do not, so there the statement picks its rows by primary key — `WHERE id IN (SELECT id … ORDER BY … LIMIT 5000)` — and a model without a primary key cannot be limited. A join, `GroupBy`, `Having` or `Offset` on a bulk write is refused with an error rather than ignored.
+
+`DeleteInBatches(ctx, size)` repeats `DeleteAll` with `Limit(size)` until a batch deletes fewer than `size` rows, and returns how many it deleted. Every batch is a statement of its own: on the connection each one commits as it goes, so no single statement holds locks on the whole set, and it stops between batches when `ctx` is cancelled. A soft-deletable model is soft-deleted, a batch at a time.
+
 ## Upserts
 
 ```go
@@ -235,6 +261,63 @@ err := db.Transaction(ctx, func(tx *orm.Tx) error {
 ```
 
 Savepoint names cannot be bound as parameters, so they are validated as plain identifiers; anything else returns `orm.ErrInvalidIdentifier`.
+
+### Locking rows
+
+A read inside a transaction can lock the rows it returns until the
+transaction ends — to claim work no other worker has, or to count what is
+taken before adding to it:
+
+```go
+err := db.Transaction(ctx, func(tx *orm.Tx) error {
+    // The next three jobs nobody else holds.
+    jobs, err := tx.Model[Job]().
+        Where(orm.Eq("status", "queued")).
+        OrderBy(orm.Asc("id")).
+        Limit(3).
+        ForUpdate().SkipLocked().
+        All(ctx)
+    if err != nil {
+        return err
+    }
+
+    // The seats already sold, held until this sale commits.
+    sold, err := tx.Model[Seat]().Where(orm.Eq("event_id", eventID)).ForUpdate().Count(ctx)
+    // ...
+})
+```
+
+`ForUpdate()` locks the rows exclusively. `ForShare()` lets other
+transactions read and share-lock them but not change them. `SkipLocked()`
+leaves out rows another transaction holds, and `NoWait()` fails at once
+instead of waiting; both modify a lock, in either order, and are refused
+without one. `ForUpdateOf("orders")` and `ForShareOf(...)` lock only the named
+tables' rows in a joined query.
+
+Every reading terminal takes a lock: `All`, `First`, `Find`, `Pluck`,
+`Exists`, `Paginate`, `Count` and the other aggregates. An aggregate locks its
+rows in a derived table, `SELECT COUNT(*) FROM (SELECT 1 … FOR UPDATE)`,
+because PostgreSQL refuses `FOR UPDATE` beside an aggregate.
+
+A locking read **refuses to run outside a transaction** and returns
+`orm.ErrLockOutsideTransaction`. On the connection, every statement is its own
+transaction, so the lock would be released before your code could act on what
+it read.
+
+| | PostgreSQL | MySQL 8 | MariaDB | SQLite, libSQL |
+| --- | --- | --- | --- | --- |
+| `ForUpdate` | `FOR UPDATE` | `FOR UPDATE` | `FOR UPDATE` | refused |
+| `ForShare` | `FOR SHARE` | `FOR SHARE` | `LOCK IN SHARE MODE` | refused |
+| `NoWait` | `NOWAIT` | `NOWAIT` | `NOWAIT`, 10.3 and later | — |
+| `SkipLocked` | `SKIP LOCKED` | `SKIP LOCKED` | `SKIP LOCKED`, 10.6 and later | — |
+| `ForUpdateOf` | `OF "orders"` | ``OF `orders` `` | refused | — |
+
+PostgreSQL cannot lock the nullable side of an outer join, so a `LeftJoin`
+that locks must name its tables with `ForUpdateOf` or `ForShareOf`; the ORM
+tells you before the statement is sent. For MariaDB, set `DB_DRIVER=mariadb`:
+the connector then uses `orm.MariaDB()`, MySQL's SQL with MariaDB's locking
+clause. SQLite has no row locks — a write locks the whole database — so a lock
+there returns `orm.ErrUnsupported` rather than being quietly dropped.
 
 ## Errors
 

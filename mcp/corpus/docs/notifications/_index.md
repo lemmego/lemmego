@@ -185,10 +185,11 @@ notifications in the system, and a badge shows "99+" past that anyway.
 **Do not cache it.** An unread badge is the thing the person just clicked, so
 a stale one is the most noticeable bug a notification system can have.
 
-A counter column is the tempting alternative and it goes wrong: `col = col + 1`
-is not expressible through the ORM, so it needs raw SQL at every write, and it
-drifts the first time anyone prunes a row or deletes one by hand. The symptom
-is a badge stuck at 3 that no log explains.
+A counter column is the tempting alternative and it goes wrong. Every write
+path has to remember to move it — `UpdateAll` with
+`orm.Expr("unread + ?", 1)` makes each change atomic, but not the set of them
+complete — and it drifts the first time anyone prunes a row or deletes one by
+hand. The symptom is a badge stuck at 3 that no log explains.
 
 ## Store behaviour
 

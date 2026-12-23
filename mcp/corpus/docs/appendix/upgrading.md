@@ -136,6 +136,37 @@ timestamps GORM filled on Postgres hold that machine's wall clock: correct
 them as above, with the application machine's zone. To keep reading MySQL
 in local time with GORM, put `loc=Local` in a `DB_URL` of your own.
 
+### Framework next release — a limit on a bulk write is applied
+
+**`UpdateAll` and `DeleteAll` used to ignore `Limit` and `OrderBy`, and now
+apply them.** `Limit(5000).DeleteAll(ctx)` deleted every matching row; it now
+deletes 5,000, the first in the query's order. MySQL and MariaDB take the
+limit natively. PostgreSQL, SQLite and libSQL select the rows by primary key —
+`WHERE id IN (SELECT id … ORDER BY … LIMIT n)` — so a limited bulk write on a
+model with no primary key is now an error. Search for `.Limit(` on a chain
+that ends in `UpdateAll`, `DeleteAll` or `ForceDeleteAll`: if the code relied
+on the limit being ignored, remove it.
+
+**A join, `GroupBy`, `Having` or `Offset` on a bulk write is an error.** They
+were dropped, so a `Join` meant to narrow a `DeleteAll` widened it to every
+row matching the remaining predicates. Filter on the table's own columns
+instead; a joined bulk write is not supported yet.
+
+`DeleteInBatches(ctx, size)` is new: it deletes `size` rows per statement until
+a batch comes back short. See [Bulk writes](/docs/orm/writes#bulk-writes).
+
+### Framework next release — `Count` of a grouped or distinct query
+
+**`Count`, and `Paginate`'s `Total`, count the rows a grouped or `Distinct`
+query returns.** A grouped query rendered `SELECT COUNT(*) … GROUP BY`, which
+answers one count per group, and `Count` returned the first group's; a
+`Distinct` one rendered `SELECT DISTINCT COUNT(*)`, which counts every row.
+Both are now counted as a derived table, so `GroupBy("status").Count` is the
+number of statuses and a grouped `Paginate` reports as many pages as there
+are groups. Code that read a per-group count through `Count` should select it
+instead — `SelectExpr(orm.Expr("COUNT(*) AS total"))` with `As[R]()` — and a
+test that pinned the old number changes.
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the
@@ -600,6 +631,21 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework next release — row locks
+
+- **`ForUpdate()`, `ForShare()`, `SkipLocked()`, `NoWait()`,
+  `ForUpdateOf(tables...)` and `ForShareOf(tables...)`** on `Query[T]` lock the
+  rows a read returns until the transaction ends, on `All`, `First`, `Find`,
+  `Pluck`, `Exists`, `Paginate`, `Count` and the other aggregates. See
+  [Locking rows](/docs/orm/writes#locking-rows). A locking read outside a
+  transaction returns `orm.ErrLockOutsideTransaction`, and SQLite and libSQL
+  return `orm.ErrUnsupported`.
+- **`orm.MariaDB()`** is MySQL's dialect with MariaDB's locking clause, and the
+  connector uses it for `DB_DRIVER=mariadb`. Its `Name()` is still `mysql`, so
+  nothing that branches on the dialect's name changes.
+- `orm.Dialect` is unchanged. A dialect of your own takes part by
+  implementing the optional `orm.LockingDialect`; without it a lock is refused.
 
 ### Framework v0.6.0 — typed reads on a request
 
