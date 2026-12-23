@@ -47,7 +47,7 @@ func multipartRequest(t *testing.T, filename string, contents []byte) *http.Requ
 
 func TestFormFileClosesAndCleansOwnedMultipartFileOnce(t *testing.T) {
 	request := multipartRequest(t, "large.txt", bytes.Repeat([]byte("x"), 32<<20+1))
-	ctx := &ctx{request: request}
+	ctx := &Ctx{request: request}
 
 	file, _, err := ctx.FormFile("file")
 	if err != nil {
@@ -129,7 +129,7 @@ func TestHasFileDoesNotOpenAnAlreadyParsedFile(t *testing.T) {
 	request.MultipartForm = &multipart.Form{File: map[string][]*multipart.FileHeader{
 		"file": {{Filename: "file.txt"}},
 	}}
-	ctx := &ctx{request: request}
+	ctx := &Ctx{request: request}
 
 	if !ctx.HasFile("file") {
 		t.Fatal("expected HasFile to find the parsed file header")
@@ -138,7 +138,7 @@ func TestHasFileDoesNotOpenAnAlreadyParsedFile(t *testing.T) {
 
 func TestXMLBytes(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML([]byte(`<status>ok</status>`))
 	if err != nil {
@@ -158,7 +158,7 @@ func TestXMLBytes(t *testing.T) {
 
 func TestXMLString(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML("<root><item>hello</item></root>")
 	if err != nil {
@@ -173,7 +173,7 @@ func TestXMLString(t *testing.T) {
 
 func TestXMLMap(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML(M{"status": "ok", "count": 42})
 	if err != nil {
@@ -199,7 +199,7 @@ func TestXMLCustomStruct(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML(Result{Message: "hello", Code: 200})
 	if err != nil {
@@ -217,7 +217,7 @@ func TestXMLCustomStruct(t *testing.T) {
 
 func TestXMLStatus(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w, status: 201}
+	c := &Ctx{writer: w, status: 201}
 
 	err := c.XML(M{"created": true})
 	if err != nil {
@@ -231,7 +231,7 @@ func TestXMLStatus(t *testing.T) {
 
 func TestXMLEmptyMap(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML(M{})
 	if err != nil {
@@ -246,7 +246,7 @@ func TestXMLEmptyMap(t *testing.T) {
 
 func TestXMLSpecialChars(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.XML(M{"msg": "a < b & c > d"})
 	if err != nil {
@@ -264,7 +264,7 @@ func TestXMLSpecialChars(t *testing.T) {
 
 func TestXMLPlainMap(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	if err := c.XML(map[string]any{"status": "ok"}); err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestXMLPlainMap(t *testing.T) {
 
 func TestXMLMapSanitizesElementNames(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	if err := c.XML(map[string]any{"bad><name": "value"}); err != nil {
 		t.Fatal(err)
@@ -288,7 +288,7 @@ func TestXMLMapSanitizesElementNames(t *testing.T) {
 
 func TestJSON(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.JSON(M{"key": "value", "num": 42})
 	if err != nil {
@@ -307,7 +307,7 @@ func TestJSON(t *testing.T) {
 
 func TestJSONPreservesStatus(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w, status: 201}
+	c := &Ctx{writer: w, status: 201}
 
 	err := c.JSON(M{"created": true})
 	if err != nil {
@@ -321,7 +321,7 @@ func TestJSONPreservesStatus(t *testing.T) {
 
 func TestJSONReturnsMarshalErrorWithoutWriting(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.JSON(M{"unsupported": func() {}})
 	if err == nil {
@@ -337,7 +337,7 @@ func TestJSONReturnsMarshalErrorWithoutWriting(t *testing.T) {
 
 func TestNoContentWritesStatusWithoutBody(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	if err := c.NoContent(); err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestNoContentWritesStatusWithoutBody(t *testing.T) {
 
 func TestText(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.Text([]byte("hello world"))
 	if err != nil {
@@ -370,7 +370,7 @@ func TestText(t *testing.T) {
 
 func TestHTML(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.HTML([]byte("<h1>Title</h1>"))
 	if err != nil {
@@ -388,7 +388,7 @@ func TestHTML(t *testing.T) {
 
 func TestRedirect(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	err := c.Redirect("/home")
 	if err != nil {
@@ -408,7 +408,7 @@ func TestBack(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Referer", "/previous")
-	c := &ctx{writer: w, request: r}
+	c := &Ctx{writer: w, request: r}
 
 	err := c.Back()
 	if err != nil {
@@ -424,7 +424,7 @@ func TestBack(t *testing.T) {
 func TestError(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/", nil)
-	c := &ctx{writer: w, request: r}
+	c := &Ctx{writer: w, request: r}
 
 	err := c.Error(http.StatusNotFound, errors.New("not found"))
 	if err != nil {
@@ -448,7 +448,7 @@ func TestErrorWantsJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Accept", "application/json")
-	c := &ctx{writer: w, request: r}
+	c := &Ctx{writer: w, request: r}
 
 	err := c.Error(http.StatusBadRequest, errors.New("bad request"))
 	if err != nil {
@@ -466,7 +466,7 @@ func TestErrorWantsJSON(t *testing.T) {
 
 func TestGetSet(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
-	c := &ctx{request: r}
+	c := &Ctx{request: r}
 
 	c.Set("user", "tanmay")
 	val := c.Get("user")
@@ -477,7 +477,7 @@ func TestGetSet(t *testing.T) {
 
 func TestGetSetNil(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
-	c := &ctx{request: r}
+	c := &Ctx{request: r}
 
 	val := c.Get("nonexistent")
 	if val != nil {
@@ -486,7 +486,7 @@ func TestGetSetNil(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	c := &ctx{}
+	c := &Ctx{}
 
 	if c.Status() != 0 {
 		t.Errorf("expected 0, got %d", c.Status())
@@ -500,7 +500,7 @@ func TestStatus(t *testing.T) {
 
 func TestWriteStatus(t *testing.T) {
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w}
+	c := &Ctx{writer: w}
 
 	c.WriteStatus(http.StatusTeapot)
 	if w.Code != http.StatusTeapot {
@@ -511,7 +511,7 @@ func TestWriteStatus(t *testing.T) {
 func TestCookieRoundTrip(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/", nil)
-	c := &ctx{writer: w, request: r}
+	c := &Ctx{writer: w, request: r}
 
 	got := c.Cookie("test")
 	if got != nil {
@@ -541,7 +541,7 @@ func TestIsReading(t *testing.T) {
 	}
 	for _, tt := range tests {
 		r := httptest.NewRequest(tt.method, "/", nil)
-		c := &ctx{request: r}
+		c := &Ctx{request: r}
 		if got := c.IsReading(); got != tt.want {
 			t.Errorf("IsReading(%s) = %v, want %v", tt.method, got, tt.want)
 		}
@@ -551,7 +551,7 @@ func TestIsReading(t *testing.T) {
 func TestParam(t *testing.T) {
 	r := httptest.NewRequest("GET", "/users/42", nil)
 	r.SetPathValue("id", "42")
-	c := &ctx{request: r}
+	c := &Ctx{request: r}
 
 	if got := c.Param("id"); got != "42" {
 		t.Errorf("expected 42, got %s", got)
@@ -560,7 +560,7 @@ func TestParam(t *testing.T) {
 
 func TestQuery(t *testing.T) {
 	r := httptest.NewRequest("GET", "/search?q=golang", nil)
-	c := &ctx{request: r}
+	c := &Ctx{request: r}
 
 	if got := c.Query("q"); got != "golang" {
 		t.Errorf("expected golang, got %s", got)
@@ -576,13 +576,13 @@ func TestQuery(t *testing.T) {
 // response". The X-Inertia header is the reliable signal.
 func TestIsInertiaDetectsTheHeader(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/login", nil)
-	c := &ctx{request: request}
-	if c.IsInertia() {
+	c := &Ctx{request: request}
+	if c.isInertia() {
 		t.Fatal("a request without the header is not an Inertia request")
 	}
 
 	request.Header.Set("X-Inertia", "true")
-	if !c.IsInertia() {
+	if !c.isInertia() {
 		t.Fatal("the X-Inertia header must be detected")
 	}
 }
@@ -592,7 +592,7 @@ func TestIsInertiaDetectsTheHeader(t *testing.T) {
 func TestBackFallsBackToTheCurrentPathWithoutAReferer(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/login", nil)
-	c := &ctx{request: request, writer: recorder}
+	c := &Ctx{request: request, writer: recorder}
 
 	if err := c.Back(); err != nil {
 		t.Fatal(err)
@@ -604,7 +604,7 @@ func TestBackFallsBackToTheCurrentPathWithoutAReferer(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	request = httptest.NewRequest(http.MethodPost, "/login", nil)
 	request.Header.Set("Referer", "http://example.com/register")
-	c = &ctx{request: request, writer: recorder}
+	c = &Ctx{request: request, writer: recorder}
 	if err := c.Back(); err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,10 @@ package res
 
 import (
 	"bytes"
+	"context"
 	"html/template"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,27 +121,21 @@ func setTemplateCache(t *testing.T, tmpl *template.Template) {
 	templateCacheMu.Unlock()
 }
 
-// tokenContext supplies just the context lookup Render performs, leaving the
-// rest of app.Context embedded so any other call fails loudly.
-type tokenContext struct {
-	app.Context
-	values map[string]any
+// requestWith is a real request context carrying values where middleware
+// leaves them, and a translator when one is given, built without an
+// application — so there is no session, and Render's PopSession finds
+// nothing.
+func requestWith(values map[string]any, translator app.Translator) app.Context {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	ctx := r.Context()
+	for key, value := range values {
+		ctx = context.WithValue(ctx, key, value) //nolint:staticcheck // app keys its values by string
+	}
+	if translator != nil {
+		ctx = app.ContextWithTranslator(ctx, translator)
+	}
+	return app.NewContext(nil, httptest.NewRecorder(), r.WithContext(ctx))
 }
-
-func (c tokenContext) Get(key string) any { return c.values[key] }
-
-func (c tokenContext) PopSession(string) any { return nil }
-
-// T and Locale have to be here rather than promoted from the embedded nil
-// app.Context, because Render calls T to bind the t and choice template
-// functions and a promoted method on a nil interface panics. That is the cost
-// of widening app.Context, and it falls on any double built this way.
-//
-// nil is the honest answer: no translator is registered, which Render reads
-// as "use the framework's own English".
-func (c tokenContext) T() app.Translator { return nil }
-
-func (c tokenContext) Locale() string { return "" }
 
 // Every form that posts needs the CSRF token in a hidden _token field.
 // Requiring each handler to pass it through by hand means forgetting it shows
@@ -147,7 +144,7 @@ func (c tokenContext) Locale() string { return "" }
 func TestRenderSuppliesTheCSRFToken(t *testing.T) {
 	setTemplateCache(t, template.Must(template.New("page.page.gohtml").Parse("{{._token}}")))
 
-	ctx := tokenContext{values: map[string]any{"_token": "tok-abc"}}
+	ctx := requestWith(map[string]any{"_token": "tok-abc"}, nil)
 	var rendered bytes.Buffer
 	if err := NewTemplate(ctx, "page.page.gohtml").Render(&rendered); err != nil {
 		t.Fatal(err)
@@ -162,7 +159,7 @@ func TestRenderSuppliesTheCSRFToken(t *testing.T) {
 func TestRenderKeepsAnExplicitCSRFToken(t *testing.T) {
 	setTemplateCache(t, template.Must(template.New("page.page.gohtml").Parse("{{._token}}")))
 
-	ctx := tokenContext{values: map[string]any{"_token": "from-context"}}
+	ctx := requestWith(map[string]any{"_token": "from-context"}, nil)
 	var rendered bytes.Buffer
 	err := NewTemplate(ctx, "page.page.gohtml").
 		WithData(map[string]any{"_token": "explicit"}).
@@ -183,9 +180,9 @@ func TestRenderWithoutACSRFToken(t *testing.T) {
 
 	cases := map[string]app.Context{
 		"nil context":        nil,
-		"no token set":       tokenContext{values: map[string]any{}},
-		"token not a string": tokenContext{values: map[string]any{"_token": 42}},
-		"empty token":        tokenContext{values: map[string]any{"_token": ""}},
+		"no token set":       requestWith(map[string]any{}, nil),
+		"token not a string": requestWith(map[string]any{"_token": 42}, nil),
+		"empty token":        requestWith(map[string]any{"_token": ""}, nil),
 	}
 	for name, ctx := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -205,7 +202,7 @@ func TestRenderDoesNotMutateDataWithTheCSRFToken(t *testing.T) {
 	setTemplateCache(t, template.Must(template.New("page.page.gohtml").Parse("{{._token}}")))
 
 	data := map[string]any{"name": "Ada"}
-	ctx := tokenContext{values: map[string]any{"_token": "tok-abc"}}
+	ctx := requestWith(map[string]any{"_token": "tok-abc"}, nil)
 	if err := NewTemplate(ctx, "page.page.gohtml").WithData(data).Render(&bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +222,7 @@ func TestCSRFHelperRendersTheHiddenField(t *testing.T) {
 		Funcs(template.FuncMap{"csrf": func() template.HTML { return "" }}).
 		Parse(`<form method="post">{{ csrf }}</form>`)))
 
-	ctx := tokenContext{values: map[string]any{"_token": "tok3n-value"}}
+	ctx := requestWith(map[string]any{"_token": "tok3n-value"}, nil)
 
 	var out strings.Builder
 	if err := NewTemplate(ctx, "page.page.gohtml").Render(&out); err != nil {

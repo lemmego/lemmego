@@ -37,16 +37,16 @@ func TestAuthorizationResponsesCarryTheIssuer(t *testing.T) {
 	p := &Provider{server: h.server, ConsentView: func(_ io.Writer, data ConsentData) error { shown = data; return nil }}
 
 	for _, decision := range []string{"approve", "deny"} {
-		session := map[string]any{}
+		session := newTestSession(nil)
 		get, _ := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+authorizeParams(client, "read").Encode(), nil, session)
-		get.SetRequest(get.Request().WithContext(onA))
+		get.SetRequest(get.Request().WithContext(WithIssuer(get.RequestContext(), "https://a.example.test")))
 		get.Set(ownerKey, "user-1")
 		if err := p.showConsent(get); err != nil {
 			t.Fatal(err)
 		}
 		post, response := newOAuthWebContext(http.MethodPost, "/oauth/authorize",
 			url.Values{"_oauth_nonce": {shown.Nonce}, "decision": {decision}}, session)
-		post.SetRequest(post.Request().WithContext(onA))
+		post.SetRequest(post.Request().WithContext(WithIssuer(post.RequestContext(), "https://a.example.test")))
 		post.Set(ownerKey, "user-1")
 		if err := p.decideConsent(post); err != nil {
 			t.Fatal(err)
@@ -85,7 +85,7 @@ func TestAFirstPartyRedirectCarriesTheIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &Provider{server: h.server}
-	get, response := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+authorizeParams(client, "read").Encode(), nil, map[string]any{})
+	get, response := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+authorizeParams(client, "read").Encode(), nil, newTestSession(nil))
 	get.Set(ownerKey, "user-1")
 	if err := p.showConsent(get); err != nil {
 		t.Fatal(err)

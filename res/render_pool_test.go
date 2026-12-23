@@ -29,14 +29,6 @@ func (l localeTranslator) Choice(key string, n int, _ ...map[string]any) string 
 	return fmt.Sprintf("%s:%s#%d", l.locale, key, n)
 }
 
-// requestContext is tokenContext with a translator of its own.
-type requestContext struct {
-	tokenContext
-	translator app.Translator
-}
-
-func (c requestContext) T() app.Translator { return c.translator }
-
 func newRequest(token, locale string) app.Context {
 	values := map[string]any{}
 	if token != "" {
@@ -46,7 +38,7 @@ func newRequest(token, locale string) app.Context {
 	if locale != "" {
 		translator = localeTranslator{locale: locale}
 	}
-	return requestContext{tokenContext: tokenContext{values: values}, translator: translator}
+	return requestWith(values, translator)
 }
 
 const scopedPage = `[{{ csrf }}|{{ t "hi" }}|{{ choice "n" 2 }}|{{ ._token }}|{{ .id }}]`

@@ -273,15 +273,15 @@ func TestContextStorageFileAndDownloadServeFiles(t *testing.T) {
 func TestContextFormParsersReportMalformedAndMissingInput(t *testing.T) {
 	for _, parse := range []struct {
 		name string
-		call func(*ctx) error
+		call func(*Ctx) error
 	}{
-		{name: "body", call: func(c *ctx) error { _, err := c.Body(); return err }},
-		{name: "form", call: func(c *ctx) error { _, err := c.Form(); return err }},
+		{name: "body", call: func(c *Ctx) error { _, err := c.Body(); return err }},
+		{name: "form", call: func(c *Ctx) error { _, err := c.Form(); return err }},
 	} {
 		t.Run(parse.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("name=%ZZ"))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			c := NewContext(nil, httptest.NewRecorder(), r).(*ctx)
+			c := NewContext(nil, httptest.NewRecorder(), r)
 			if err := parse.call(c); err == nil {
 				t.Fatal("malformed form body was accepted")
 			}
@@ -291,7 +291,7 @@ func TestContextFormParsersReportMalformedAndMissingInput(t *testing.T) {
 	boundary := "missing-file-boundary"
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("--"+boundary+"--\r\n"))
 	r.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
-	c := NewContext(nil, httptest.NewRecorder(), r).(*ctx)
+	c := NewContext(nil, httptest.NewRecorder(), r)
 	if _, _, err := c.FormFile("missing"); err == nil {
 		t.Fatal("FormFile accepted a missing file field")
 	}
@@ -307,7 +307,7 @@ func (contextCoverageTranslator) Has(string) bool                      { return 
 func (contextCoverageTranslator) Locale() string                       { return "fr" }
 
 func TestContextUsesRequestTranslatorForLocaleAndHTTPMessages(t *testing.T) {
-	c := NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)).(*ctx)
+	c := NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	translator := contextCoverageTranslator{}
 	c.Set(translatorKey, Translator(translator))
 	if c.T() != translator || c.Locale() != "fr" {

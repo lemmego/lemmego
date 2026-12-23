@@ -12,52 +12,34 @@ import (
 	"lemmego.org/app"
 )
 
-// checkContext carries everything Check reads: the request, its headers, the
-// request context, and the per-request bag Check writes the user into.
-type checkContext struct {
-	app.Context
-	ctx     context.Context
-	req     *http.Request
-	values  map[string]any
-	cookies []*http.Cookie
-}
-
-func newCheckContext(ctx context.Context, req *http.Request) *checkContext {
+// newCheckContext is a real request context over ctx and req, written to a
+// recorder so the cookies a check sets can be read back. It has no
+// application, which the tests' own loaders do not need.
+func newCheckContext(ctx context.Context, req *http.Request) app.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if req == nil {
 		req = httptest.NewRequest(http.MethodGet, "/", nil)
 	}
-	return &checkContext{ctx: ctx, req: req, values: map[string]any{}}
+	return app.NewContext(nil, httptest.NewRecorder(), req.WithContext(ctx))
 }
 
-func (c *checkContext) RequestContext() context.Context { return c.ctx }
-func (c *checkContext) Request() *http.Request          { return c.req }
-func (c *checkContext) Header(key string) string        { return c.req.Header.Get(key) }
-func (c *checkContext) Set(key string, value any)       { c.values[key] = value }
-func (c *checkContext) Get(key string) any              { return c.values[key] }
-
-// Cookies are recorded rather than discarded: revoking a credential is
-// observable only through them.
-func (c *checkContext) SetCookie(cookie *http.Cookie) app.CookieGetSetter {
-	c.cookies = append(c.cookies, cookie)
-	return nil
+// cookiesOf returns the cookies c has written, in order.
+func cookiesOf(c app.Context) []*http.Cookie {
+	return (&http.Response{Header: c.ResponseWriter().Header()}).Cookies()
 }
 
-// cookie returns the last cookie written under name.
-func (c *checkContext) cookie(name string) *http.Cookie {
-	for i := len(c.cookies) - 1; i >= 0; i-- {
-		if c.cookies[i].Name == name {
-			return c.cookies[i]
+// cookieOf returns the last cookie c wrote under name.
+func cookieOf(c app.Context, name string) *http.Cookie {
+	cookies := cookiesOf(c)
+	for i := len(cookies) - 1; i >= 0; i-- {
+		if cookies[i].Name == name {
+			return cookies[i]
 		}
 	}
 	return nil
 }
-
-// App is unused by the tests' own loaders, which close over what they need,
-// but Check hands it to them so it has to exist.
-func (c *checkContext) App() app.App { return nil }
 
 // signedUserToken mints a token the way Login now does: a subject and
 // nothing else about the user.

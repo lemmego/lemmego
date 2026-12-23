@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 	"time"
 
@@ -174,27 +173,9 @@ func TestSessionlessAuthLogsInAndOut(t *testing.T) {
 	a.clearSession(context.Background())
 }
 
-// fakeContext supplies the two things Login touches on an app.Context — the
-// request context and the JWT cookie — and leaves the rest of the interface
-// embedded, so a call to anything else fails loudly rather than silently.
-type fakeContext struct {
-	app.Context
-	ctx    context.Context
-	values map[string]any
-}
-
-func newFakeContext(ctx context.Context) *fakeContext {
-	return &fakeContext{ctx: ctx, values: map[string]any{}}
-}
-
-func (f *fakeContext) RequestContext() context.Context { return f.ctx }
-
-// Login seeds the request memo, so the response never reads back the row it
-// just verified.
-func (f *fakeContext) Set(key string, value any) { f.values[key] = value }
-func (f *fakeContext) Get(key string) any        { return f.values[key] }
-
-func (f *fakeContext) SetCookie(*http.Cookie) app.CookieGetSetter { return nil }
+// newFakeContext is a real request context over ctx, for Login: the
+// request context it reads and the cookie it writes.
+func newFakeContext(ctx context.Context) app.Context { return newCheckContext(ctx, nil) }
 
 // failingStore rejects writes, standing in for a store that is down.
 type failingStore struct{}

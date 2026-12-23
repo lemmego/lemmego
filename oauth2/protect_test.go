@@ -10,34 +10,13 @@ import (
 	"lemmego.org/auth"
 )
 
-// protectContext is the little of app.Context that Protect touches.
-type protectContext struct {
-	app.Context
-	req     *http.Request
-	values  map[string]any
-	status  int
-	headers http.Header
-}
-
-func newProtectContext(header string) *protectContext {
+// newProtectContext is a real request carrying an Authorization header.
+func newProtectContext(header string) app.Context {
 	req := httptest.NewRequest(http.MethodGet, "/api/thing", nil)
 	if header != "" {
 		req.Header.Set("Authorization", header)
 	}
-	return &protectContext{req: req, values: map[string]any{}, headers: http.Header{}}
-}
-
-func (c *protectContext) Request() *http.Request { return c.req }
-func (c *protectContext) Header(k string) string { return c.req.Header.Get(k) }
-func (c *protectContext) Set(k string, v any)    { c.values[k] = v }
-func (c *protectContext) Get(k string) any       { return c.values[k] }
-func (c *protectContext) SetHeader(k, v string) app.HeaderGetSetter {
-	c.headers.Set(k, v)
-	return nil
-}
-func (c *protectContext) Next() error { return nil }
-func (c *protectContext) RequestContext() Context {
-	return c.req.Context()
+	return app.NewContext(nil, httptest.NewRecorder(), req)
 }
 
 // A user token records its subject with auth rather than inventing a user.

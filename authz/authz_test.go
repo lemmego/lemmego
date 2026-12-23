@@ -3,6 +3,7 @@ package authz
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
@@ -266,7 +267,7 @@ func TestATypedNilSubjectIsNotAuthenticated(t *testing.T) {
 		return Allow()
 	})
 
-	c := &nilSubjectContext{}
+	c := nilSubjectContext()
 	if d := registry.decide(c, "launch.update", adaLaunch(), true); d.Allowed {
 		t.Fatal("a typed nil user was authorised")
 	}
@@ -325,21 +326,14 @@ func TestAMissingRegistryIsAServerError(t *testing.T) {
 	a.Get("/launch").ActingAs("1").Send().AssertStatus(http.StatusInternalServerError)
 }
 
-// nilSubjectContext hands back a typed nil from AuthUser, which is the shape a
-// loader bug produces.
-type nilSubjectContext struct {
-	app.Context
+// nilSubjectContext is a request whose user is a typed nil, which is the
+// shape a loader bug produces.
+func nilSubjectContext() app.Context {
+	c := app.NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	var typedNil *user
+	c.Set(auth.UserKey, typedNil)
+	return c
 }
-
-func (c *nilSubjectContext) Get(key string) any {
-	if key == auth.UserKey {
-		var typedNil *user
-		return typedNil
-	}
-	return nil
-}
-
-func (c *nilSubjectContext) App() app.App { return nil }
 
 var _ = errors.New
 var _ = strconv.Itoa

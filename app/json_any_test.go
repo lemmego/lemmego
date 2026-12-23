@@ -9,7 +9,7 @@ import (
 func jsonResponse(t *testing.T, status int, body any) (*httptest.ResponseRecorder, error) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	c := &ctx{writer: w, request: httptest.NewRequest(http.MethodGet, "/", nil)}
+	c := &Ctx{writer: w, request: httptest.NewRequest(http.MethodGet, "/", nil)}
 	if status != 0 {
 		c.SetStatus(status)
 	}

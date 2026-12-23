@@ -12,11 +12,10 @@ import (
 // error surfaces later, somewhere else, and reads like the developer's
 // mistake.
 func TestHandlerTemplateUsesTheHandlerSignature(t *testing.T) {
-	// app.Context is an interface. *app.Context is a pointer to an interface,
-	// which does not satisfy app.Handler and is almost never what anyone
-	// means.
+	// app.Context is already a pointer. *app.Context is a pointer to it,
+	// which does not satisfy app.Handler and is never what anyone means.
 	if strings.Contains(handlerStub, "*app.Context") {
-		t.Error("handler.txt generates ctx *app.Context, a pointer to an interface, which does not satisfy app.Handler")
+		t.Error("handler.txt generates ctx *app.Context, a pointer to a pointer, which does not satisfy app.Handler")
 	}
 	if !strings.Contains(handlerStub, "ctx app.Context") {
 		t.Error("handler.txt does not generate the app.Handler signature")

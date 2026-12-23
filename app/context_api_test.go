@@ -70,17 +70,17 @@ func TestContextRequestResponseAndContentHelpers(t *testing.T) {
 		t.Fatal("context key/value access failed")
 	}
 	c.Set(HTTPInKey, "parsed")
-	if c.(*ctx).GetInput() != "parsed" {
+	if c.getInput() != "parsed" {
 		t.Fatal("GetInput did not return the saved input")
 	}
-	if c.(*ctx).IsInertiaRequest() {
+	if c.isInertiaRequest() {
 		t.Fatal("non-Inertia form was classified as Inertia")
 	}
 	c.SetRequest(httptest.NewRequest(http.MethodGet, "/new", nil))
 	if c.Request().URL.Path != "/new" || !c.IsReading() {
 		t.Fatal("SetRequest did not replace the request")
 	}
-	if c.(*ctx).AuthUser("user") != nil {
+	if c.authUser("user") != nil {
 		t.Fatal("AuthUser without a session should return nil")
 	}
 }
@@ -89,10 +89,10 @@ func TestContextInputValidationAndJSONDecoding(t *testing.T) {
 	type input struct {
 		Name string `form:"name"`
 	}
-	newFormContext := func() *ctx {
+	newFormContext := func() *Ctx {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("name=Ada"))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		return NewContext(nil, httptest.NewRecorder(), r).(*ctx)
+		return NewContext(nil, httptest.NewRecorder(), r)
 	}
 
 	c := newFormContext()
@@ -102,11 +102,11 @@ func TestContextInputValidationAndJSONDecoding(t *testing.T) {
 	}
 	c = newFormContext()
 	var set input
-	if err := c.SetInput(&set); err != nil || set.Name != "Ada" {
+	if err := c.setInput(&set); err != nil || set.Name != "Ada" {
 		t.Fatalf("SetInput = %+v, %v", set, err)
 	}
-	if got, ok := c.GetInput().(*input); !ok || got.Name != "Ada" {
-		t.Fatalf("GetInput after SetInput = %#v", c.GetInput())
+	if got, ok := c.getInput().(*input); !ok || got.Name != "Ada" {
+		t.Fatalf("GetInput after SetInput = %#v", c.getInput())
 	}
 
 	c = newFormContext()
@@ -128,14 +128,14 @@ func TestContextInputValidationAndJSONDecoding(t *testing.T) {
 	}
 	badJSON := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{"))
 	badJSON.Header.Set("Content-Type", "application/json")
-	c = NewContext(nil, httptest.NewRecorder(), badJSON).(*ctx)
+	c = NewContext(nil, httptest.NewRecorder(), badJSON)
 	if got := c.Input(&input{}); got != nil {
 		t.Fatalf("Input on malformed body = %v, want nil", got)
 	}
 
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"Ada"}`))
 	r.Header.Set("Content-Type", "application/json")
-	c = NewContext(nil, httptest.NewRecorder(), r).(*ctx)
+	c = NewContext(nil, httptest.NewRecorder(), r)
 	var decoded map[string]string
 	if err := c.DecodeJSON(&decoded); err != nil || decoded["name"] != "Ada" {
 		t.Fatalf("DecodeJSON = %v, %v", decoded, err)
@@ -160,19 +160,19 @@ var _ multipart.File = (*contextUploadFile)(nil)
 
 func TestContextMultipartAndStorageErrorPaths(t *testing.T) {
 	r := multipartRequest(t, "photo.txt", []byte("photo"))
-	c := NewContext(nil, httptest.NewRecorder(), r).(*ctx)
+	c := NewContext(nil, httptest.NewRecorder(), r)
 	if !c.HasMultiPartRequest() || !c.HasFormDataRequest() || c.HasFormURLEncodedRequest() || !c.HasFile("file") {
 		t.Fatal("multipart/form-data helpers returned an incorrect result")
 	}
-	if c.IsInertiaRequest() {
+	if c.isInertiaRequest() {
 		t.Fatal("request without X-Inertia header was classified as Inertia")
 	}
 	r.Header.Set("X-Inertia", "true")
-	if !c.IsInertiaRequest() {
+	if !c.isInertiaRequest() {
 		t.Fatal("X-Inertia request header was not detected")
 	}
 
-	c = NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil)).(*ctx)
+	c = NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
 	if _, err := c.StoreUpload(nil, "uploads", "file.txt"); err == nil {
 		t.Fatal("StoreUpload accepted a nil file")
 	}
@@ -180,7 +180,7 @@ func TestContextMultipartAndStorageErrorPaths(t *testing.T) {
 		t.Fatal("StoreUpload accepted an empty filename")
 	}
 	appWithoutFS := Configure()
-	c = NewContext(appWithoutFS, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)).(*ctx)
+	c = NewContext(appWithoutFS, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if _, err := c.StoreUploadOn("", &contextUploadFile{*strings.NewReader("body")}, "uploads", "file.txt"); err == nil {
 		t.Fatal("StoreUploadOn succeeded without a filesystem")
 	}
@@ -198,7 +198,7 @@ func TestContextFileServesAndReportsMissingPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	c := NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/", nil)).(*ctx)
+	c := NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if err := c.File(file, map[string][]string{"X-Test": {"header"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestContextFileServesAndReportsMissingPaths(t *testing.T) {
 		t.Fatalf("File response = %q, headers %v", w.Body.String(), w.Header())
 	}
 	w = httptest.NewRecorder()
-	c = NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/", nil)).(*ctx)
+	c = NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/", nil))
 	if err := c.File(filepath.Join(t.TempDir(), "missing")); err != nil || w.Code != http.StatusNotFound {
 		t.Fatalf("missing File = %d, %v", w.Code, err)
 	}
@@ -215,8 +215,8 @@ func TestContextFileServesAndReportsMissingPaths(t *testing.T) {
 func TestWithInputKeepsTheRequestUsableWithoutASession(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("name=Ada"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	c := NewContext(nil, httptest.NewRecorder(), r).(*ctx)
-	if c.WithInput() != c {
+	c := NewContext(nil, httptest.NewRecorder(), r)
+	if c.withInput() != c {
 		t.Fatal("WithInput should return its context")
 	}
 }
@@ -224,13 +224,13 @@ func TestWithInputKeepsTheRequestUsableWithoutASession(t *testing.T) {
 func TestContextResponsesAndErrorHelpers(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/here", nil)
 	w := httptest.NewRecorder()
-	c := NewContext(nil, w, r).(*ctx)
+	c := NewContext(nil, w, r)
 	if err := c.Text([]byte("text")); err != nil || w.Body.String() != "text" || c.Status() != http.StatusOK {
 		t.Fatalf("Text response = %d %q %v", w.Code, w.Body.String(), err)
 	}
 
 	w = httptest.NewRecorder()
-	c = NewContext(nil, w, r).(*ctx)
+	c = NewContext(nil, w, r)
 	c.SetCookie(&http.Cookie{Name: "out", Value: "cookie"})
 	if !strings.Contains(w.Header().Get("Set-Cookie"), "out=cookie") {
 		t.Fatalf("SetCookie header = %q", w.Header().Get("Set-Cookie"))
@@ -241,11 +241,11 @@ func TestContextResponsesAndErrorHelpers(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	c = NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/back", nil)).(*ctx)
+	c = NewContext(nil, w, httptest.NewRequest(http.MethodGet, "/back", nil))
 	if err := c.Back(); err != nil || w.Header().Get("Location") != "/back" {
 		t.Fatalf("Back fallback = %q, %v", w.Header().Get("Location"), err)
 	}
-	if err := NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)).(*ctx).NoContent(); err != nil {
+	if err := NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)).NoContent(); err != nil {
 		t.Fatalf("NoContent: %v", err)
 	}
 
@@ -264,7 +264,7 @@ func TestContextResponsesAndErrorHelpers(t *testing.T) {
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("Accept", "application/json")
-	c = NewContext(nil, w, r).(*ctx)
+	c = NewContext(nil, w, r)
 	if err := c.ValidationError(errors.New("bad")); err != nil || w.Code != http.StatusInternalServerError {
 		t.Fatalf("non-validation ValidationError = %d %v", w.Code, err)
 	}
@@ -272,7 +272,7 @@ func TestContextResponsesAndErrorHelpers(t *testing.T) {
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("Accept", "application/json")
-	c = NewContext(nil, w, r).(*ctx)
+	c = NewContext(nil, w, r)
 	if err := c.ValidationError(shared.ValidationErrors{"name": {"required"}}); err != nil || w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("validation response = %d %v", w.Code, err)
 	}

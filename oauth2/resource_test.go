@@ -239,7 +239,7 @@ func TestTheResourceSurvivesTheConsentRoundTrip(t *testing.T) {
 
 	var shown ConsentData
 	p := &Provider{server: h.server, ConsentView: func(_ io.Writer, data ConsentData) error { shown = data; return nil }}
-	session := map[string]any{}
+	session := newTestSession(nil)
 
 	get, _ := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+params.Encode(), nil, session)
 	get.Set(ownerKey, "user-1")

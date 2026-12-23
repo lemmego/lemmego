@@ -41,25 +41,16 @@ func init() {
 	gob.Register(map[string][]string{})
 }
 
-// Context represents an HTTP request context that provides access to request/response
-// data, application services, session management, and response generation utilities.
-// It serves as the primary interface for handling HTTP requests in route handlers.
-type Context interface {
-	GetSetter
-	HttpProvider
-	// App returns the application instance
-	App() App
-	// Config returns the configuration of the application serving this
-	// request. It is c.App().Config(), for the common case of reading one
-	// setting in a handler: c.Config().Name.
-	Config() *Config
-	// Services returns the service view for this request’s app.
-	Services() ServiceView
-	// Inputs returns a request-bound helper for decoding and validating typed inputs.
-	Inputs() *InputBinder
-	// Next proceeds to the next middleware or handler in the chain
-	Next() error
-}
+// Context is the request a handler is serving and every way of answering
+// it: func(c app.Context) error. It is a pointer to Ctx, one per request,
+// built by the router.
+//
+// It is an alias rather than an interface: there is one implementation, so an
+// interface bought nothing but a dynamic call per method. The small
+// interfaces below — GetSetter, HttpProvider, HttpResponder and the rest —
+// remain for code that wants to accept only part of a request, and *Ctx
+// satisfies each of them.
+type Context = *Ctx
 
 // GetSetter provides key-value storage for request-scoped data.
 // This allows storing and retrieving arbitrary data during request processing.
@@ -178,10 +169,8 @@ type HttpResponder interface {
 	Text(body []byte) error
 	HTML(body []byte) error
 	// Templ renders an a-h/templ component. It sits with the other response
-	// writers because that is what it is; it lived only on the concrete type
-	// until now, which made every documented c.Templ(...) call a compile
-	// error for anyone holding the interface — which is everyone, since
-	// Handler takes a Context.
+	// writers because that is what it is, so code that accepts an
+	// HttpResponder can render one too.
 	Templ(component templ.Component) error
 	Redirect(url string) error
 	Back() error
@@ -249,8 +238,12 @@ type HttpProvider interface {
 	Referer() string
 }
 
-type ctx struct {
-	sync.Mutex
+// Ctx is one request in flight. Handlers receive it as Context; nothing
+// outside the router builds one except NewContext.
+type Ctx struct {
+	// mu guards the input store and the multipart form against concurrent
+	// handlers on one request.
+	mu      sync.Mutex
 	app     App
 	request *http.Request
 	writer  http.ResponseWriter
@@ -264,7 +257,8 @@ type ctx struct {
 }
 
 // NewContext wraps a raw request so code written against Context can run
-// inside a plain http.Handler.
+// inside a plain http.Handler. It is also how a test builds a request to hand
+// to a function taking a Context: there is nothing to implement.
 //
 // Almost nothing should need this: a handler registered through the router
 // already receives a Context. It exists for the case where a package mounts a
@@ -281,20 +275,21 @@ type ctx struct {
 // The request it holds carries a on its context (see ContextWithApp), as a
 // request routed by the application does.
 func NewContext(a App, w http.ResponseWriter, r *http.Request) Context {
-	return &ctx{app: a, request: requestWithApp(a, r), writer: w, index: -1}
+	return &Ctx{app: a, request: requestWithApp(a, r), writer: w, index: -1}
 }
 
-func (c *ctx) Write(p []byte) (n int, err error) {
+func (c *Ctx) Write(p []byte) (n int, err error) {
 	return c.writer.Write(p)
 }
 
-func (c *ctx) WriteStatus(code int) HttpResponder {
+func (c *Ctx) WriteStatus(code int) HttpResponder {
 	c.SetStatus(code)
 	c.writer.WriteHeader(code)
 	return c
 }
 
-func (c *ctx) Next() error {
+// Next runs the next middleware or handler in the chain.
+func (c *Ctx) Next() error {
 	c.index++
 	if c.index < len(c.handlers) {
 		return c.handlers[c.index](c)
@@ -303,12 +298,12 @@ func (c *ctx) Next() error {
 }
 
 // SetCookie sets a cookie on the response writer
-func (c *ctx) SetCookie(cookie *http.Cookie) CookieGetSetter {
+func (c *Ctx) SetCookie(cookie *http.Cookie) CookieGetSetter {
 	http.SetCookie(c.writer, cookie)
 	return c
 }
 
-func (c *ctx) Cookie(name string) *http.Cookie {
+func (c *Ctx) Cookie(name string) *http.Cookie {
 	cookie, err := c.request.Cookie(name)
 	if err != nil {
 		return nil
@@ -317,7 +312,7 @@ func (c *ctx) Cookie(name string) *http.Cookie {
 	return cookie
 }
 
-func (c *ctx) Validator() *Validator {
+func (c *Ctx) Validator() *Validator {
 	return NewValidator(WithTranslator(c.T()))
 }
 
@@ -327,7 +322,7 @@ func (c *ctx) Validator() *Validator {
 // one; the container's otherwise; and nil when no provider is registered at
 // all — which the validator reads as "use the embedded English", so an
 // application without i18n behaves exactly as it did before there was any.
-func (c *ctx) T() Translator {
+func (c *Ctx) T() Translator {
 	if t, ok := c.Get(translatorKey).(Translator); ok && t != nil {
 		return t
 	}
@@ -352,7 +347,7 @@ func (c *ctx) T() Translator {
 // generic text is replaced: a handler that answered NotFound with "No such
 // invoice" said something specific, and a generic "Not Found" would throw it
 // away.
-func (c *ctx) translateHTTP(m HttpMessage) string {
+func (c *Ctx) translateHTTP(m HttpMessage) string {
 	if m.Message != defaultHTTPMessage[m.Status] {
 		return m.Message
 	}
@@ -367,7 +362,7 @@ func (c *ctx) translateHTTP(m HttpMessage) string {
 }
 
 // Locale returns the request's locale, or "" when nothing is translating.
-func (c *ctx) Locale() string {
+func (c *Ctx) Locale() string {
 	type locales interface{ Locale() string }
 	if l, ok := c.T().(locales); ok {
 		return l.Locale()
@@ -375,7 +370,7 @@ func (c *ctx) Locale() string {
 	return ""
 }
 
-func (c *ctx) Validate(body req.Validator) error {
+func (c *Ctx) Validate(body req.Validator) error {
 	// return error if body is not a pointer
 	if reflect.ValueOf(body).Kind() != reflect.Ptr {
 		return errors.New("body must be a pointer")
@@ -393,11 +388,11 @@ func (c *ctx) Validate(body req.Validator) error {
 }
 
 // Inputs returns a request-bound helper for parsing and validating typed input.
-func (c *ctx) Inputs() *InputBinder {
+func (c *Ctx) Inputs() *InputBinder {
 	return &InputBinder{context: c}
 }
 
-func (c *ctx) ParseInput(inputStruct any) error {
+func (c *Ctx) ParseInput(inputStruct any) error {
 	err := req.ParseInput(c, inputStruct)
 	if err != nil {
 		return err
@@ -406,7 +401,7 @@ func (c *ctx) ParseInput(inputStruct any) error {
 	return nil
 }
 
-func (c *ctx) Input(inputStruct any) any {
+func (c *Ctx) Input(inputStruct any) any {
 	err := req.In(c, inputStruct)
 	if err != nil {
 		return nil
@@ -414,7 +409,7 @@ func (c *ctx) Input(inputStruct any) any {
 	return c.Get(HTTPInKey)
 }
 
-func (c *ctx) SetInput(inputStruct any) error {
+func (c *Ctx) setInput(inputStruct any) error {
 	err := req.In(c, inputStruct)
 	if err != nil {
 		return err
@@ -422,11 +417,11 @@ func (c *ctx) SetInput(inputStruct any) error {
 	return nil
 }
 
-func (c *ctx) GetInput() any {
+func (c *Ctx) getInput() any {
 	return c.Get(HTTPInKey)
 }
 
-func (c *ctx) Render(r Renderer) error {
+func (c *Ctx) Render(r Renderer) error {
 	started := time.Now()
 	writer := &renderStatusWriter{ResponseWriter: c.ResponseWriter(), status: c.status}
 	err := r.Render(writer)
@@ -440,14 +435,15 @@ func (c *ctx) Render(r Renderer) error {
 	return err
 }
 
-func (c *ctx) App() App {
+// App returns the application serving the request.
+func (c *Ctx) App() App {
 	return c.app
 }
 
 // Config returns the configuration of the application serving the request,
 // or the defaults for a Context built without an application. It is never
 // nil.
-func (c *ctx) Config() *Config {
+func (c *Ctx) Config() *Config {
 	if c.app != nil {
 		if cfg := c.app.Config(); cfg != nil {
 			return cfg
@@ -457,26 +453,27 @@ func (c *ctx) Config() *Config {
 	return &cfg
 }
 
-func (c *ctx) Services() ServiceView {
+// Services returns the service view for this request's application.
+func (c *Ctx) Services() ServiceView {
 	if c.app == nil {
 		return ServiceView{}
 	}
 	return c.app.Services()
 }
 
-func (c *ctx) Request() *http.Request {
+func (c *Ctx) Request() *http.Request {
 	return c.request
 }
 
-func (c *ctx) ResponseWriter() http.ResponseWriter {
+func (c *Ctx) ResponseWriter() http.ResponseWriter {
 	return c.writer
 }
 
-func (c *ctx) RequestContext() context.Context {
+func (c *Ctx) RequestContext() context.Context {
 	return c.request.Context()
 }
 
-func (c *ctx) Templ(component templ.Component) error {
+func (c *Ctx) Templ(component templ.Component) error {
 	c.writer.Header().Set("content-type", "text/html")
 	if c.status == 0 {
 		c.status = http.StatusOK
@@ -492,37 +489,37 @@ func (c *ctx) Templ(component templ.Component) error {
 	return err
 }
 
-func (c *ctx) SetStatus(code int) HttpResponder {
+func (c *Ctx) SetStatus(code int) HttpResponder {
 	c.status = code
 	return c
 }
 
-func (c *ctx) Status() int {
+func (c *Ctx) Status() int {
 	return c.status
 }
 
-func (c *ctx) Header(key string) string {
+func (c *Ctx) Header(key string) string {
 	return c.request.Header.Get(key)
 }
 
-func (c *ctx) SetHeader(key string, value string) HeaderGetSetter {
+func (c *Ctx) SetHeader(key string, value string) HeaderGetSetter {
 	c.writer.Header().Add(key, value)
 	return c
 }
 
-func (c *ctx) WantsJSON() bool {
+func (c *Ctx) WantsJSON() bool {
 	return req.WantsJSON(c.request)
 }
 
-func (c *ctx) WantsHTML() bool {
+func (c *Ctx) WantsHTML() bool {
 	return req.WantsHTML(c.request)
 }
 
-func (c *ctx) WantsXML() bool {
+func (c *Ctx) WantsXML() bool {
 	return req.WantsXML(c.request)
 }
 
-func (c *ctx) JSON(body any) error {
+func (c *Ctx) JSON(body any) error {
 	response, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -536,7 +533,7 @@ func (c *ctx) JSON(body any) error {
 	return err
 }
 
-func (c *ctx) XML(v any) error {
+func (c *Ctx) XML(v any) error {
 	var response []byte
 	switch val := v.(type) {
 	case []byte:
@@ -607,11 +604,11 @@ func xmlEscape(s string) string {
 	return s
 }
 
-func (c *ctx) AuthUser(sessKey string) any {
+func (c *Ctx) authUser(sessKey string) any {
 	return c.PopSession(sessKey)
 }
 
-func (c *ctx) Text(body []byte) error {
+func (c *Ctx) Text(body []byte) error {
 	c.writer.Header().Set("content-type", "text/plain")
 	if c.status == 0 {
 		c.status = http.StatusOK
@@ -621,7 +618,7 @@ func (c *ctx) Text(body []byte) error {
 	return err
 }
 
-func (c *ctx) HTML(body []byte) error {
+func (c *Ctx) HTML(body []byte) error {
 	c.writer.Header().Set("content-type", "text/html")
 	if c.status == 0 {
 		c.status = http.StatusOK
@@ -631,7 +628,7 @@ func (c *ctx) HTML(body []byte) error {
 	return err
 }
 
-func (c *ctx) Redirect(url string) error {
+func (c *Ctx) Redirect(url string) error {
 	c.writer.Header().Set("Location", url)
 	if c.status == 0 {
 		c.status = http.StatusFound
@@ -640,7 +637,7 @@ func (c *ctx) Redirect(url string) error {
 	return nil
 }
 
-func (c *ctx) WithInput() *ctx {
+func (c *Ctx) withInput() *Ctx {
 	body, err := c.Form()
 	if err == nil && body != nil {
 		c.PutSession("input", body)
@@ -648,7 +645,7 @@ func (c *ctx) WithInput() *ctx {
 	return c
 }
 
-func (c *ctx) Back() error {
+func (c *Ctx) Back() error {
 	target := c.Referer()
 	if target == "" {
 		// Without a Referer there is nothing to go "back" to, and redirecting
@@ -662,43 +659,43 @@ func (c *ctx) Back() error {
 	return c.Redirect(target)
 }
 
-func (c *ctx) Referer() string {
+func (c *Ctx) Referer() string {
 	return c.request.Referer()
 }
 
-func (c *ctx) HasMultiPartRequest() bool {
+func (c *Ctx) HasMultiPartRequest() bool {
 	return req.HasMultiPart(c.request)
 }
 
-func (c *ctx) HasFormDataRequest() bool {
+func (c *Ctx) HasFormDataRequest() bool {
 	return req.HasFormData(c.request)
 }
 
-func (c *ctx) HasFormURLEncodedRequest() bool {
+func (c *Ctx) HasFormURLEncodedRequest() bool {
 	return req.HasFormUrlEncoded(c.request)
 }
 
-func (c *ctx) HasJSONRequest() bool {
+func (c *Ctx) HasJSONRequest() bool {
 	return req.HasJSON(c.request)
 }
 
-func (c *ctx) IsInertiaRequest() bool {
+func (c *Ctx) isInertiaRequest() bool {
 	return inertia.IsInertiaRequest(c.request)
 }
 
-func (c *ctx) IsReading() bool {
+func (c *Ctx) IsReading() bool {
 	return c.request.Method == "GET" || c.request.Method == "HEAD" || c.request.Method == "OPTIONS"
 }
 
-func (c *ctx) Param(key string) string {
+func (c *Ctx) Param(key string) string {
 	return c.Request().PathValue(key)
 }
 
-func (c *ctx) Query(key string) string {
+func (c *Ctx) Query(key string) string {
 	return c.request.URL.Query().Get(key)
 }
 
-func (c *ctx) Form() (map[string][]string, error) {
+func (c *Ctx) Form() (map[string][]string, error) {
 	if c.request.Form != nil {
 		return c.request.Form, nil
 	}
@@ -717,7 +714,7 @@ func (c *ctx) Form() (map[string][]string, error) {
 	return c.request.Form, nil
 }
 
-func (c *ctx) Body() (map[string][]string, error) {
+func (c *Ctx) Body() (map[string][]string, error) {
 	if c.request.Form != nil {
 		return c.request.Form, nil
 	}
@@ -728,7 +725,7 @@ func (c *ctx) Body() (map[string][]string, error) {
 	return c.request.Form, nil
 }
 
-func (c *ctx) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
+func (c *Ctx) FormFile(key string) (multipart.File, *multipart.FileHeader, error) {
 	if err := c.parseMultipartForm(); err != nil {
 		return nil, nil, err
 	}
@@ -744,14 +741,14 @@ func (c *ctx) FormFile(key string) (multipart.File, *multipart.FileHeader, error
 	return &multipartFile{File: file, cleanup: c.cleanupMultipartForm}, header, nil
 }
 
-func (c *ctx) HasFile(key string) bool {
+func (c *Ctx) HasFile(key string) bool {
 	if err := c.parseMultipartForm(); err != nil {
 		return false
 	}
 	return c.request.MultipartForm != nil && len(c.request.MultipartForm.File[key]) > 0
 }
 
-func (c *ctx) parseMultipartForm() error {
+func (c *Ctx) parseMultipartForm() error {
 	if c.request.MultipartForm != nil {
 		return nil
 	}
@@ -762,7 +759,7 @@ func (c *ctx) parseMultipartForm() error {
 	return nil
 }
 
-func (c *ctx) cleanupMultipartForm() {
+func (c *Ctx) cleanupMultipartForm() {
 	if !c.multipartFormOwned || c.request.MultipartForm == nil {
 		return
 	}
@@ -788,11 +785,11 @@ func (f *multipartFile) Close() error {
 	return f.err
 }
 
-func (c *ctx) Upload(uploadedFileName string, dir string, filename ...string) (*os.File, error) {
+func (c *Ctx) Upload(uploadedFileName string, dir string, filename ...string) (*os.File, error) {
 	return c.UploadOn("", uploadedFileName, dir, filename...)
 }
 
-func (c *ctx) UploadOn(disk string, uploadedFileName string, dir string, filename ...string) (*os.File, error) {
+func (c *Ctx) UploadOn(disk string, uploadedFileName string, dir string, filename ...string) (*os.File, error) {
 	file, header, err := c.FormFile(uploadedFileName)
 	if err == nil {
 		defer func() {
@@ -868,11 +865,11 @@ func generatedUploadFilename(header *multipart.FileHeader) (string, error) {
 // brings a path traversal, a collision between two people's "screenshot.png",
 // and a cache that cannot be busted. It is required rather than optional for
 // that reason — there is no sensible default that is also safe.
-func (c *ctx) StoreUpload(file multipart.File, dir string, filename string) (*os.File, error) {
+func (c *Ctx) StoreUpload(file multipart.File, dir string, filename string) (*os.File, error) {
 	return c.StoreUploadOn("", file, dir, filename)
 }
 
-func (c *ctx) StoreUploadOn(disk string, file multipart.File, dir string, filename string) (*os.File, error) {
+func (c *Ctx) StoreUploadOn(disk string, file multipart.File, dir string, filename string) (*os.File, error) {
 	if file == nil {
 		return nil, errors.New("StoreUpload: no file")
 	}
@@ -889,7 +886,7 @@ func (c *ctx) StoreUploadOn(disk string, file multipart.File, dir string, filena
 }
 
 // disk resolves a disk by name, or the default when the name is empty.
-func (c *ctx) disk(name string) (Disk, error) {
+func (c *Ctx) disk(name string) (Disk, error) {
 	fm := c.App().FileSystem()
 	if fm == nil {
 		e := errors.New("FileManager not set")
@@ -902,7 +899,7 @@ func (c *ctx) disk(name string) (Disk, error) {
 	return fm.Disk(name)
 }
 
-func (c *ctx) File(path string, headers ...map[string][]string) error {
+func (c *Ctx) File(path string, headers ...map[string][]string) error {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return c.Error(http.StatusNotFound, fmt.Errorf("file not found: %s", path))
 	}
@@ -931,7 +928,7 @@ func (c *ctx) File(path string, headers ...map[string][]string) error {
 	return err
 }
 
-func (c *ctx) StreamFile(file io.ReadCloser, filename string, headers ...map[string][]string) error {
+func (c *Ctx) StreamFile(file io.ReadCloser, filename string, headers ...map[string][]string) error {
 	if file == nil {
 		return errors.New("StreamFile: no file")
 	}
@@ -955,7 +952,7 @@ func (c *ctx) StreamFile(file io.ReadCloser, filename string, headers ...map[str
 	return err
 }
 
-func (c *ctx) StorageFile(path string, headers ...map[string][]string) error {
+func (c *Ctx) StorageFile(path string, headers ...map[string][]string) error {
 	fm := c.App().FileSystem()
 	//fm := fs.Get(c.App())
 	if fm == nil {
@@ -998,7 +995,7 @@ func (c *ctx) StorageFile(path string, headers ...map[string][]string) error {
 	return err
 }
 
-func (c *ctx) Download(path string, filename string) error {
+func (c *Ctx) Download(path string, filename string) error {
 	fm := c.App().FileSystem()
 	//fm := fs.Get(c.App())
 	if fm == nil {
@@ -1032,25 +1029,25 @@ func (c *ctx) Download(path string, filename string) error {
 	return err
 }
 
-func (c *ctx) SetRequest(r *http.Request) {
-	c.Lock()
-	defer c.Unlock()
+func (c *Ctx) SetRequest(r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.request = r
 }
 
-func (c *ctx) Set(key string, value any) {
-	c.Lock()
-	defer c.Unlock()
+func (c *Ctx) Set(key string, value any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.request = c.request.WithContext(context.WithValue(c.request.Context(), key, value))
 }
 
-func (c *ctx) Get(key string) any {
-	c.Lock()
-	defer c.Unlock()
+func (c *Ctx) Get(key string) any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.request.Context().Value(key)
 }
 
-func (c *ctx) PutSession(key string, value any) SessionGetSetter {
+func (c *Ctx) PutSession(key string, value any) SessionGetSetter {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
 		e := errors.New("session not set")
@@ -1062,7 +1059,7 @@ func (c *ctx) PutSession(key string, value any) SessionGetSetter {
 	return c
 }
 
-func (c *ctx) PopSession(key string) any {
+func (c *Ctx) PopSession(key string) any {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
 		e := errors.New("session not set")
@@ -1073,7 +1070,7 @@ func (c *ctx) PopSession(key string) any {
 	return sess.Pop(c.Request().Context(), key)
 }
 
-func (c *ctx) PopSessionString(key string) string {
+func (c *Ctx) PopSessionString(key string) string {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
 		e := errors.New("session not set")
@@ -1084,7 +1081,7 @@ func (c *ctx) PopSessionString(key string) string {
 	return sess.PopString(c.Request().Context(), key)
 }
 
-func (c *ctx) Session(key string) any {
+func (c *Ctx) Session(key string) any {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
 		e := errors.New("session not set")
@@ -1095,7 +1092,7 @@ func (c *ctx) Session(key string) any {
 	return sess.Get(c.Request().Context(), key)
 }
 
-func (c *ctx) SessionString(key string) string {
+func (c *Ctx) SessionString(key string) string {
 	sess, ok := Lookup[*session.Session](c.App())
 	if !ok || sess == nil {
 		e := errors.New("session not set")
@@ -1106,7 +1103,7 @@ func (c *ctx) SessionString(key string) string {
 	return sess.GetString(c.Request().Context(), key)
 }
 
-func (c *ctx) Error(status int, err error) error {
+func (c *Ctx) Error(status int, err error) error {
 	if c.WantsJSON() {
 		return c.SetStatus(status).JSON(M{"message": err.Error()})
 	}
@@ -1122,7 +1119,7 @@ func (c *ctx) Error(status int, err error) error {
 	return nil
 }
 
-func (c *ctx) ValidationError(err error) error {
+func (c *Ctx) ValidationError(err error) error {
 	var e shared.ValidationErrors
 
 	if !errors.As(err, &e) {
@@ -1134,9 +1131,9 @@ func (c *ctx) ValidationError(err error) error {
 	// as "wants JSON", so a failed form came back as a JSON body and the
 	// client threw "All Inertia requests must receive a valid Inertia
 	// response". The X-Inertia header is the reliable signal.
-	if c.IsInertia() {
+	if c.isInertia() {
 		c.PutSession("errors", e)
-		return c.WithInput().Back()
+		return c.withInput().Back()
 	}
 
 	if c.WantsJSON() || c.Referer() == "" {
@@ -1145,77 +1142,77 @@ func (c *ctx) ValidationError(err error) error {
 
 	c.PutSession("errors", e)
 
-	return c.WithInput().Back()
+	return c.withInput().Back()
 }
 
 // IsInertia reports whether the request came from an Inertia client.
-func (c *ctx) IsInertia() bool {
+func (c *Ctx) isInertia() bool {
 	return c.Header("X-Inertia") != ""
 }
 
-func (c *ctx) InternalServerError(err ...error) error {
+func (c *Ctx) InternalServerError(err ...error) error {
 	if len(err) > 0 {
 		return &InternalServerError{HttpMessage{http.StatusInternalServerError, fmt.Sprintf("server error: %s", err[0].Error())}}
 	}
 	return ErrInternalServerError
 }
 
-func (c *ctx) NotFound(err ...error) error {
+func (c *Ctx) NotFound(err ...error) error {
 	if len(err) > 0 {
 		return &NotFoundError{HttpMessage{http.StatusNotFound, fmt.Sprintf("not found: %s", err[0].Error())}}
 	}
 	return ErrNotFound
 }
 
-func (c *ctx) BadRequest(err ...error) error {
+func (c *Ctx) BadRequest(err ...error) error {
 	if len(err) > 0 {
 		return &BadRequestError{HttpMessage{http.StatusBadRequest, fmt.Sprintf("bad request: %s", err[0].Error())}}
 	}
 	return ErrBadRequest
 }
 
-func (c *ctx) Unauthorized(err ...error) error {
+func (c *Ctx) Unauthorized(err ...error) error {
 	if len(err) > 0 {
 		return &UnauthorizedError{HttpMessage{http.StatusUnauthorized, fmt.Sprintf("unauthorized: %s", err[0].Error())}}
 	}
 	return ErrUnauthorized
 }
 
-func (c *ctx) Forbidden(err ...error) error {
+func (c *Ctx) Forbidden(err ...error) error {
 	if len(err) > 0 {
 		return &ForbiddenError{HttpMessage{http.StatusForbidden, fmt.Sprintf("forbidden: %s", err[0].Error())}}
 	}
 	return ErrForbidden
 }
 
-func (c *ctx) PageExpired(err ...error) error {
+func (c *Ctx) PageExpired(err ...error) error {
 	if len(err) > 0 {
 		return &PageExpiredError{HttpMessage{419, fmt.Sprintf("page expired: %s", err[0].Error())}}
 	}
 	return ErrPageExpired
 }
 
-func (c *ctx) NoContent() error {
+func (c *Ctx) NoContent() error {
 	c.SetStatus(http.StatusNoContent)
 	c.writer.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-func (c *ctx) MethodNotAllowed(err ...error) error {
+func (c *Ctx) MethodNotAllowed(err ...error) error {
 	if len(err) > 0 {
 		return &MethodNotAllowedError{HttpMessage{http.StatusMethodNotAllowed, fmt.Sprintf("method not allowed: %s", err[0].Error())}}
 	}
 	return ErrMethodNotAllowed
 }
 
-func (c *ctx) UnprocessableEntity(err ...error) error {
+func (c *Ctx) UnprocessableEntity(err ...error) error {
 	if len(err) > 0 {
 		return &UnprocessableEntityError{HttpMessage{http.StatusUnprocessableEntity, fmt.Sprintf("unprocessable entity: %s", err[0].Error())}}
 	}
 	return ErrUnprocessableEntity
 }
 
-func (c *ctx) DecodeJSON(v any) error {
+func (c *Ctx) DecodeJSON(v any) error {
 	return req.DecodeJSONBody(c.writer, c.request, v)
 }
 
@@ -1252,3 +1249,16 @@ func (w *renderStatusWriter) Write(p []byte) (int, error) {
 
 // Unwrap lets http.ResponseController reach the connection underneath.
 func (w *renderStatusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// *Ctx is every one of the smaller interfaces a caller may accept in place of
+// a whole request.
+var (
+	_ GetSetter               = (*Ctx)(nil)
+	_ HttpProvider            = (*Ctx)(nil)
+	_ HttpResponder           = (*Ctx)(nil)
+	_ ErrorProvider           = (*Ctx)(nil)
+	_ SessionGetSetter        = (*Ctx)(nil)
+	_ CookieGetSetter         = (*Ctx)(nil)
+	_ RequestResponseResolver = (*Ctx)(nil)
+	_ Translating             = (*Ctx)(nil)
+)

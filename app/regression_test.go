@@ -46,7 +46,7 @@ func TestErrorJSONUsesRequestedStatus(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.Header.Set("Accept", "application/json")
 	writer := httptest.NewRecorder()
-	ctx := &ctx{request: request, writer: writer}
+	ctx := &Ctx{request: request, writer: writer}
 
 	if err := ctx.Error(http.StatusTeapot, errors.New("short and stout")); err != nil {
 		t.Fatal(err)

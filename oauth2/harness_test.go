@@ -1,13 +1,19 @@
 package oauth2
 
 import (
+	"context"
 	"crypto/rsa"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/alexedwards/scs/v2"
+	"github.com/alexedwards/scs/v2/memstore"
 	"lemmego.org/app"
+	"lemmego.org/session"
 )
 
 // One key for the whole package's tests. Generating a 2048-bit RSA key costs
@@ -171,30 +177,40 @@ func ctxOf(t *testing.T) Context {
 	return t.Context()
 }
 
-// sessionContext is the little of app.Context the management forms touch: a
-// per-request bag and a session that outlives the request.
-type sessionContext struct {
-	app.Context
-	values  map[string]any
-	session map[string]any
+// testSession is a real session — scs over an in-memory store, loaded once —
+// with an application that serves it, so a context built on it reads and
+// writes the session as a routed request does.
+type testSession struct {
+	app  app.App
+	ctx  context.Context
+	sess *session.Session
 }
 
-func newSessionContext() *sessionContext {
-	return &sessionContext{values: map[string]any{}, session: map[string]any{}}
+func newTestSession(values map[string]any) *testSession {
+	sess := session.New(memstore.New(), scs.SessionCookie{Name: "test_session", Path: "/"})
+	a := app.Configure(app.WithProviders([]app.Provider{app.ProviderFunc(func(p *app.ProviderContext) error {
+		return p.Register(sess)
+	})}))
+	if err := a.Boot(); err != nil {
+		panic(err)
+	}
+	ctx, err := sess.Load(context.Background(), "")
+	if err != nil {
+		panic(err)
+	}
+	for key, value := range values {
+		sess.Put(ctx, key, value)
+	}
+	return &testSession{app: a, ctx: ctx, sess: sess}
 }
 
-func (c *sessionContext) Set(key string, value any) { c.values[key] = value }
-func (c *sessionContext) Get(key string) any        { return c.values[key] }
-func (c *sessionContext) Session(key string) any    { return c.session[key] }
-func (c *sessionContext) PopSession(key string) any {
-	value := c.session[key]
-	delete(c.session, key)
-	return value
-}
+func (s *testSession) get(key string) any  { return s.sess.Get(s.ctx, key) }
+func (s *testSession) has(key string) bool { return s.sess.Exists(s.ctx, key) }
 
-func (c *sessionContext) PutSession(key string, value any) app.SessionGetSetter {
-	c.session[key] = value
-	return nil
+// newSessionContext is a request on a session of its own.
+func newSessionContext() app.Context {
+	s := newTestSession(nil)
+	return app.NewContext(s.app, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(s.ctx))
 }
 
 // defaultConfig is DefaultConfig as a pointer, for a test that builds a

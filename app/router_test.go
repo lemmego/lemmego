@@ -22,7 +22,7 @@ func registerTestRoute(r *httpRouter, rt *route) {
 	r.mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 		allHandlers := append(append([]Handler{}, rt.BeforeMiddleware...), rt.Handlers...)
 		allHandlers = append(allHandlers, rt.AfterMiddleware...)
-		ctx := &ctx{writer: w, request: req, handlers: allHandlers, index: -1}
+		ctx := &Ctx{writer: w, request: req, handlers: allHandlers, index: -1}
 		if err := ctx.Next(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}

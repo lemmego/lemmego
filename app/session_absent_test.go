@@ -14,7 +14,7 @@ import (
 func TestSessionAccessorsWithoutASession(t *testing.T) {
 	a := Configure()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
-	c := &ctx{app: a.(*application), request: request, writer: httptest.NewRecorder()}
+	c := &Ctx{app: a.(*application), request: request, writer: httptest.NewRecorder()}
 
 	tests := map[string]func(){
 		"PutSession":       func() { c.PutSession("k", "v") },

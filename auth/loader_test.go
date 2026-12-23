@@ -36,7 +36,7 @@ func TestDeletedUserIsUnauthorizedAndTheCredentialIsDestroyed(t *testing.T) {
 	if a.sess.Get(ctx, UserIDKey) != nil {
 		t.Error("the session survived a user who no longer exists")
 	}
-	if cookie := c.cookie("jwt"); cookie == nil || cookie.MaxAge >= 0 {
+	if cookie := cookieOf(c, "jwt"); cookie == nil || cookie.MaxAge >= 0 {
 		t.Error("the jwt cookie was not expired")
 	}
 }
@@ -71,7 +71,7 @@ func TestLoaderFailureIsNotALogout(t *testing.T) {
 	if a.sess.Get(ctx, UserIDKey) == nil {
 		t.Error("an outage logged the user out")
 	}
-	if c.cookie("jwt") != nil {
+	if cookieOf(c, "jwt") != nil {
 		t.Error("an outage expired the jwt cookie")
 	}
 }
@@ -331,7 +331,7 @@ func TestTwoContextsOfOneRequestLoadTheUserOnce(t *testing.T) {
 	a.sess.Put(ctx, UserIDKey, "7")
 	ctx = app.WithMemo(ctx)
 
-	for _, c := range []*checkContext{newCheckContext(ctx, nil), newCheckContext(ctx, nil)} {
+	for _, c := range []app.Context{newCheckContext(ctx, nil), newCheckContext(ctx, nil)} {
 		if err := a.Check(c); err != nil {
 			t.Fatal(err)
 		}

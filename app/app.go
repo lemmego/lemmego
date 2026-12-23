@@ -567,7 +567,7 @@ func (a *application) registerRoutes() {
 
 	// Catch-all 404 — unmatched routes render the error page
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		ctx := &ctx{app: a, request: r, writer: w, handlers: []Handler{func(_ Context) error { return ErrNotFound }}, index: -1}
+		ctx := &Ctx{app: a, request: r, writer: w, handlers: []Handler{func(_ Context) error { return ErrNotFound }}, index: -1}
 		if err := ctx.Next(); err != nil {
 			err = notFoundAsHTTP(err)
 			for e, h := range a.errMap {
@@ -603,8 +603,7 @@ func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
 		allHandlers := append(append([]Handler{}, route.BeforeMiddleware...), route.Handlers...)
 		allHandlers = append(allHandlers, route.AfterMiddleware...)
 
-		ctx := &ctx{
-			Mutex:    sync.Mutex{},
+		ctx := &Ctx{
 			app:      app,
 			request:  r,
 			writer:   w,

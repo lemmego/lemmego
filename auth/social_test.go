@@ -111,7 +111,7 @@ func socialAuth(t *testing.T, provider *fakeProvider, store *fakeStore, policy L
 	return a, ctx
 }
 
-func callbackContext(ctx context.Context) *fakeContext {
+func callbackContext(ctx context.Context) app.Context {
 	return newFakeContext(ctx)
 }
 

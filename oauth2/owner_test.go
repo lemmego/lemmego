@@ -23,7 +23,7 @@ func TestOwnerLoginRequiredRedirectsAndRemembersTheIntendedPage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &Provider{server: h.server, Owner: func(app.Context) (string, error) { return "", err }}
-			session := map[string]any{}
+			session := newTestSession(nil)
 			c, response := newOAuthWebContext(http.MethodGet, authorizeTarget, nil, session)
 			if err := p.requireResourceOwner(c); err != nil {
 				t.Fatal(err)
@@ -34,7 +34,7 @@ func TestOwnerLoginRequiredRedirectsAndRemembersTheIntendedPage(t *testing.T) {
 			if got, want := response.Header().Get("Location"), "/login?redirect="+url.QueryEscape(authorizeTarget); got != want {
 				t.Errorf("Location = %q, want %q", got, want)
 			}
-			if got := session[auth.IntendedKey]; got != authorizeTarget {
+			if got := session.get(auth.IntendedKey); got != authorizeTarget {
 				t.Errorf("intended page in the session = %v, want %q", got, authorizeTarget)
 			}
 		})
@@ -45,7 +45,7 @@ func TestOwnerLoginRequiredRedirectsAndRemembersTheIntendedPage(t *testing.T) {
 func TestALoginRedirectFromAPostIsNotRemembered(t *testing.T) {
 	h := newHarness(t)
 	p := &Provider{server: h.server, Owner: func(app.Context) (string, error) { return "", ErrLoginRequired }}
-	session := map[string]any{}
+	session := newTestSession(nil)
 	c, response := newOAuthWebContext(http.MethodPost, "/oauth/authorize", url.Values{"decision": {"approve"}}, session)
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
@@ -53,8 +53,8 @@ func TestALoginRedirectFromAPostIsNotRemembered(t *testing.T) {
 	if response.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", response.Code)
 	}
-	if _, ok := session[auth.IntendedKey]; ok {
-		t.Errorf("a POST was remembered as the intended page: %v", session[auth.IntendedKey])
+	if session.has(auth.IntendedKey) {
+		t.Errorf("a POST was remembered as the intended page: %v", session.get(auth.IntendedKey))
 	}
 }
 
@@ -64,7 +64,7 @@ func TestOwnerErrorIsForbiddenNotARedirect(t *testing.T) {
 		return "", errors.New("a member of another tenant")
 	}}
 
-	session := map[string]any{}
+	session := newTestSession(nil)
 	c, response := newOAuthWebContext(http.MethodGet, authorizeTarget, nil, session)
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
@@ -75,14 +75,14 @@ func TestOwnerErrorIsForbiddenNotARedirect(t *testing.T) {
 	if location := response.Header().Get("Location"); location != "" {
 		t.Errorf("a signed-in visitor was redirected to %q", location)
 	}
-	if _, ok := session[auth.IntendedKey]; ok {
+	if session.has(auth.IntendedKey) {
 		t.Error("a refusal remembered an intended page")
 	}
 	if strings.Contains(response.Body.String(), "another tenant") {
 		t.Error("the application's error text was shown to the visitor")
 	}
 
-	c, response = newOAuthWebContext(http.MethodGet, authorizeTarget, nil, map[string]any{})
+	c, response = newOAuthWebContext(http.MethodGet, authorizeTarget, nil, newTestSession(nil))
 	c.Request().Header.Set("Accept", "application/json")
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestOwnerTakesPrecedenceOverResourceOwner(t *testing.T) {
 			return "", false
 		},
 	}
-	c, response := newOAuthWebContext(http.MethodGet, authorizeTarget, nil, map[string]any{})
+	c, response := newOAuthWebContext(http.MethodGet, authorizeTarget, nil, newTestSession(nil))
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestResourceOwnerAloneIsUnchanged(t *testing.T) {
 	signedIn := false
 	p := &Provider{server: h.server, ResourceOwner: func(app.Context) (string, bool) { return "user-3", signedIn }}
 
-	session := map[string]any{}
+	session := newTestSession(nil)
 	c, response := newOAuthWebContext(http.MethodGet, authorizeTarget, nil, session)
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestResourceOwnerAloneIsUnchanged(t *testing.T) {
 	}
 
 	signedIn = true
-	c, response = newOAuthWebContext(http.MethodGet, authorizeTarget, nil, map[string]any{})
+	c, response = newOAuthWebContext(http.MethodGet, authorizeTarget, nil, newTestSession(nil))
 	if err := p.requireResourceOwner(c); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestConsentPageIsGivenTheIssuerAndResource(t *testing.T) {
 			return c.SetStatus(http.StatusOK).JSON(app.M{"component": "OAuth/Consent"})
 		},
 	}
-	session := map[string]any{}
+	session := newTestSession(nil)
 
 	get, response := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+params.Encode(), nil, session)
 	get.Set(ownerKey, "user-1")

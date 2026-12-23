@@ -11,12 +11,10 @@ import (
 	"lemmego.org/app"
 )
 
-type oauthWebContext struct {
-	app.Context
-	session map[string]any
-}
-
-func newOAuthWebContext(method, target string, form url.Values, session map[string]any) (*oauthWebContext, *httptest.ResponseRecorder) {
+// newOAuthWebContext is a real request context for method and target, with
+// form as its body, on session — a real session that the requests of one
+// test share, as a browser's cookie would. A nil session is a fresh one.
+func newOAuthWebContext(method, target string, form url.Values, session *testSession) (app.Context, *httptest.ResponseRecorder) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -25,21 +23,11 @@ func newOAuthWebContext(method, target string, form url.Values, session map[stri
 	if form != nil {
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
+	if session == nil {
+		session = newTestSession(nil)
+	}
 	response := httptest.NewRecorder()
-	return &oauthWebContext{Context: app.NewContext(nil, response, request), session: session}, response
-}
-
-func (c *oauthWebContext) Session(key string) any { return c.session[key] }
-
-func (c *oauthWebContext) PopSession(key string) any {
-	value := c.session[key]
-	delete(c.session, key)
-	return value
-}
-
-func (c *oauthWebContext) PutSession(key string, value any) app.SessionGetSetter {
-	c.session[key] = value
-	return c
+	return app.NewContext(session.app, response, request.WithContext(session.ctx)), response
 }
 
 func TestBrowserConsentApprovalAndDenial(t *testing.T) {
@@ -55,7 +43,7 @@ func TestBrowserConsentApprovalAndDenial(t *testing.T) {
 
 	for _, decision := range []string{"approve", "deny"} {
 		t.Run(decision, func(t *testing.T) {
-			session := make(map[string]any)
+			session := newTestSession(nil)
 			get, getResponse := newOAuthWebContext(http.MethodGet, "/oauth/authorize?"+params.Encode(), nil, session)
 			get.Set(ownerKey, "user-1")
 			get.Set("_token", "csrf")
@@ -90,7 +78,7 @@ func TestBrowserConsentApprovalAndDenial(t *testing.T) {
 func TestConsentRejectsMissingAndStaleSessionState(t *testing.T) {
 	h := newHarness(t)
 	p := &Provider{server: h.server}
-	request, response := newOAuthWebContext(http.MethodPost, "/oauth/authorize", url.Values{"decision": {"approve"}}, map[string]any{})
+	request, response := newOAuthWebContext(http.MethodPost, "/oauth/authorize", url.Values{"decision": {"approve"}}, newTestSession(nil))
 	request.Request().Header.Set("Accept", "application/json")
 	if err := p.decideConsent(request); err != nil {
 		t.Fatal(err)

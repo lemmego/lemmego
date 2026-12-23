@@ -1,34 +1,31 @@
 package auth
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"lemmego.org/app"
 )
 
-type facadeContext struct {
-	*checkContext
-	application  app.App
-	redirect     string
-	nextCalls    int
-	unauthorized error
-	internal     error
+// redirectOf is where c redirected, or "".
+func redirectOf(c app.Context) string { return c.ResponseWriter().Header().Get("Location") }
+
+// passedOn reports whether a middleware let the request through: no error,
+// no redirect, nothing written. A context outside the router has no handler
+// chain, so Next returns nil without calling anything.
+func passedOn(c app.Context, err error) bool {
+	return err == nil && redirectOf(c) == "" && c.ResponseWriter().(*httptest.ResponseRecorder).Body.Len() == 0
 }
 
-func (c *facadeContext) App() app.App               { return c.application }
-func (c *facadeContext) Next() error                { c.nextCalls++; return nil }
-func (c *facadeContext) Redirect(path string) error { c.redirect = path; return nil }
-func (c *facadeContext) Unauthorized(err ...error) error {
-	if len(err) > 0 {
-		c.unauthorized = err[0]
+// statusOf is the HTTP status err carries, or 0.
+func statusOf(err error) int {
+	var httpErr app.HttpError
+	if errors.As(err, &httpErr) {
+		return httpErr.GetHttpMessage().Status
 	}
-	return c.unauthorized
-}
-func (c *facadeContext) InternalServerError(err ...error) error {
-	if len(err) > 0 {
-		c.internal = err[0]
-	}
-	return c.internal
+	return 0
 }
 
 func TestAuthenticationFacadeFunctionsUseTheRegisteredAuth(t *testing.T) {
@@ -52,33 +49,33 @@ func TestAuthenticationFacadeFunctionsUseTheRegisteredAuth(t *testing.T) {
 		t.Fatal("Get() did not resolve the configured auth service")
 	}
 
-	newContext := func() *facadeContext {
-		return &facadeContext{checkContext: newCheckContext(nil, nil), application: application}
+	newContext := func() app.Context {
+		return app.NewContext(application, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	}
 
 	guest := newContext()
-	if err := Guest(guest); err != nil || guest.nextCalls != 1 {
-		t.Fatalf("Guest() for anonymous request = %v, next calls=%d", err, guest.nextCalls)
+	if err := Guest(guest); !passedOn(guest, err) {
+		t.Fatalf("Guest() for anonymous request = %v, redirect=%q", err, redirectOf(guest))
 	}
 	guest = newContext()
 	SetSubject(guest, "42")
-	if err := Guest(guest); err != nil || guest.redirect != "/home" {
-		t.Fatalf("Guest() for authenticated request = %v, redirect=%q", err, guest.redirect)
+	if err := Guest(guest); err != nil || redirectOf(guest) != "/home" {
+		t.Fatalf("Guest() for authenticated request = %v, redirect=%q", err, redirectOf(guest))
 	}
 
 	protected := newContext()
 	SetSubject(protected, "42")
-	if err := Protected(protected); err != nil || protected.nextCalls != 1 {
-		t.Fatalf("Protected() with a valid subject = %v, next calls=%d", err, protected.nextCalls)
+	if err := Protected(protected); !passedOn(protected, err) {
+		t.Fatalf("Protected() with a valid subject = %v", err)
 	}
 	anonymous := newContext()
-	if err := Protected(anonymous); err == nil || anonymous.unauthorized == nil {
-		t.Fatalf("Protected() without credentials = %v, unauthorized=%v", err, anonymous.unauthorized)
+	if err := Protected(anonymous); statusOf(err) != http.StatusUnauthorized {
+		t.Fatalf("Protected() without credentials = %v", err)
 	}
 
 	optional := newContext()
-	if err := OptionalAuth(optional); err != nil || optional.nextCalls != 1 {
-		t.Fatalf("OptionalAuth() without credentials = %v, next calls=%d", err, optional.nextCalls)
+	if err := OptionalAuth(optional); !passedOn(optional, err) {
+		t.Fatalf("OptionalAuth() without credentials = %v", err)
 	}
 	SetSubject(optional, "42")
 	if err := OptionalAuth(optional); err != nil {
@@ -93,7 +90,7 @@ func TestAuthenticationFacadeFunctionsUseTheRegisteredAuth(t *testing.T) {
 
 	login := newContext()
 	result := Login(login, testLoginUser(t), "user@example.com", "password")
-	if result.Err != nil || result.JwtToken == "" || len(login.cookies) == 0 {
+	if result.Err != nil || result.JwtToken == "" || len(cookiesOf(login)) == 0 {
 		t.Fatalf("Login() = %#v", result)
 	}
 	loginAs := newContext()
@@ -102,8 +99,8 @@ func TestAuthenticationFacadeFunctionsUseTheRegisteredAuth(t *testing.T) {
 		t.Fatalf("LoginAs() = %#v", result)
 	}
 	Logout(loginAs)
-	if len(loginAs.cookies) == 0 || loginAs.cookies[len(loginAs.cookies)-1].Name != "jwt" || loginAs.cookies[len(loginAs.cookies)-1].Value != "" {
-		t.Fatalf("Logout() did not expire the JWT cookie: %#v", loginAs.cookies)
+	if jwt := cookieOf(loginAs, "jwt"); jwt == nil || jwt.Value != "" {
+		t.Fatalf("Logout() did not expire the JWT cookie: %#v", cookiesOf(loginAs))
 	}
 
 	if got := (&User{ID: 7, Email: "ada@example.test", Password: "hash"}).GetID(); got != "7" {

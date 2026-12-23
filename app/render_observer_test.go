@@ -37,14 +37,14 @@ func (c templComponent) Render(context.Context, io.Writer) error { return c.err 
 
 // renderCtx builds a context over a recorder, with a value on the request so
 // the correlation assertion has something to find.
-func renderCtx(t *testing.T, requestKey, requestValue any) (*ctx, *httptest.ResponseRecorder) {
+func renderCtx(t *testing.T, requestKey, requestValue any) (*Ctx, *httptest.ResponseRecorder) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	if requestKey != nil {
 		request = request.WithContext(context.WithValue(request.Context(), requestKey, requestValue))
 	}
-	return &ctx{request: request, writer: recorder}, recorder
+	return &Ctx{request: request, writer: recorder}, recorder
 }
 
 func watchRenders(t *testing.T) *[]Rendered {

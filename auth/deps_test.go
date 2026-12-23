@@ -38,7 +38,7 @@ func TestAuthDoesNotRequireApptest(t *testing.T) {
 		}
 		for _, imported := range file.Imports {
 			if imported.Path.Value == `"lemmego.org/apptest"` || imported.Path.Value == `"github.com/lemmego/apptest"` {
-				t.Errorf("%s imports apptest, which depends on auth and creates a package cycle. Use Auth.Check with SetSubject and a checkContext to exercise the same classification without an HTTP test dependency.", entry.Name())
+				t.Errorf("%s imports apptest, which depends on auth and creates a package cycle. Use Auth.Check with SetSubject and newCheckContext (a real app.NewContext) to exercise the same classification without an HTTP test dependency.", entry.Name())
 			}
 		}
 	}

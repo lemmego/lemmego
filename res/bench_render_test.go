@@ -10,11 +10,17 @@
 package res
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"lemmego.org/app"
 )
 
 func loadBenchTemplates(b *testing.B) {
@@ -53,9 +59,28 @@ func benchData() map[string]any {
 	return map[string]any{"title": "Items & more", "query": `a "quoted" query`, "items": items}
 }
 
+// benchContext is a request carrying values where middleware leaves them,
+// built the way a test builds one. It has no application and so no session:
+// Render's attempt to pop flashed errors logs, which benchmarks silence.
+func benchContext(values map[string]any) app.Context {
+	r := httptest.NewRequest(http.MethodGet, "/items", nil)
+	ctx := r.Context()
+	for key, value := range values {
+		ctx = context.WithValue(ctx, key, value) //nolint:staticcheck // app keys its values by string
+	}
+	return app.NewContext(nil, httptest.NewRecorder(), r.WithContext(ctx))
+}
+
+func silenceLogs(b *testing.B) {
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	b.Cleanup(func() { slog.SetDefault(previous) })
+}
+
 func BenchmarkRenderPage(b *testing.B) {
 	loadBenchTemplates(b)
-	ctx := tokenContext{values: map[string]any{"_token": "tok-bench"}}
+	silenceLogs(b)
+	ctx := benchContext(map[string]any{"_token": "tok-bench"})
 	data := benchData()
 	b.ReportAllocs()
 	for b.Loop() {
@@ -69,10 +94,11 @@ func BenchmarkRenderPage(b *testing.B) {
 // html/template's namespace lock.
 func BenchmarkRenderPageParallel(b *testing.B) {
 	loadBenchTemplates(b)
+	silenceLogs(b)
 	data := benchData()
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
-		ctx := tokenContext{values: map[string]any{"_token": "tok-bench"}}
+		ctx := benchContext(map[string]any{"_token": "tok-bench"})
 		for pb.Next() {
 			if err := NewTemplate(ctx, "items.page.gohtml").WithData(data).Render(io.Discard); err != nil {
 				b.Error(err)
@@ -85,7 +111,8 @@ func BenchmarkRenderPageParallel(b *testing.B) {
 // A render with a FuncMap of its own still clones per render.
 func BenchmarkRenderPageWithFuncMap(b *testing.B) {
 	loadBenchTemplates(b)
-	ctx := tokenContext{values: map[string]any{"_token": "tok-bench"}}
+	silenceLogs(b)
+	ctx := benchContext(map[string]any{"_token": "tok-bench"})
 	data := benchData()
 	funcs := map[string]any{"upper": func(s string) string { return s }}
 	b.ReportAllocs()
