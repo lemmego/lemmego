@@ -12,6 +12,23 @@ real markup inside the container — not the status code.
 Outside production the SSR guard turns that into a 500 with the reason, which is
 why development is strict and production is not.
 
+## A page's props can be a struct
+
+`inertia.Respond(c, "Articles/Show", ShowPage{...})` takes a struct, or a
+pointer to one, as well as a map. Its `json` tags are the top-level props, by
+`json.Marshal`'s rules: `json:"-"`, `omitempty`, `omitzero`, embedded structs
+promoted. Fill it with response DTOs from `lemmego gen dto` and keep the page
+struct beside its handler.
+
+A field typed `inertia.OptionalProp`, `DeferProp`, `AlwaysProp`, `OnceProp`,
+`MergeProps` or `ScrollProp`, or a `func() any` (or `any`), behaves exactly as
+the value under that key in a map: not evaluated until the page or a partial
+reload asks for it. A field typed as the result — `Stats StatsDTO` — is
+computed when the struct is built, on every visit, so put expensive props
+behind a wrapper type. The page's key wins over a shared prop of the same
+name. A type with its own `MarshalJSON` has no lazy fields; anything that is
+neither a string-keyed map nor a struct makes `Respond` return an error.
+
 ## Never touch a browser global during render
 
 The renderer is Node: `window`, `document` and `localStorage` all throw. A page that
