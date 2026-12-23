@@ -214,6 +214,16 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// writes.md, "Copying rows with a query".
+func documentedInsertSelect(db *orm.DB, ctx context.Context) {
+	_, _ = orm.InsertSelect(ctx, db.Model[docGuard](), []string{"user_id"},
+		db.Model[docPost]().Select("user_id").Where(orm.Eq("published", true)),
+		orm.OnConflictDoNothing("user_id"))
+	_, _ = orm.InsertSelect(ctx, db.Model[docGuard](), []string{"id", "user_id"},
+		db.Model[docPost]().Select("id", "user_id"),
+		orm.OnConflictUpdate([]string{"id"}, "user_id"))
+}
+
 // queries.md, "Subqueries".
 func documentedSubqueries(db *orm.DB, ctx context.Context) {
 	paying := db.Model[docPost]().Select("user_id").Where(orm.Eq("published", true))
@@ -238,4 +248,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedAdvancedQueries
 	_ = documentedRowLocks
 	_ = documentedSubqueries
+	_ = documentedInsertSelect
 }

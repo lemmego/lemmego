@@ -87,6 +87,15 @@ Placeholders are numbered for you. MySQL's LIMIT-in-IN and own-table
 restrictions are rewritten; an `ExistsQuery` of the table being updated is
 refused there.
 
+## Copy rows with InsertSelect
+
+    orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total"},
+        tx.Model[Order]().Select("id", "total").Where(orm.Lt("created_at", cutoff)),
+        orm.OnConflictDoNothing("order_id"))
+
+One INSERT … SELECT; the source selects one value per column. No hooks or
+automatic timestamps run, so select a timestamp as a value if one is needed.
+
 ## Bulk writes take a limit
 
 `UpdateAll` and `DeleteAll` honour `Limit` and `OrderBy` — natively on MySQL,

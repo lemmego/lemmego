@@ -373,6 +373,25 @@ guard := tx.Model[ClientAccountUser]().
 _, err := orm.CreateIf(ctx, tx.Model[ClientIncident](), &incident, guard)
 ```
 
+`InsertSelect` is the general form: the rows come from a query rather than
+an entity, and are copied in one statement without passing through Go.
+
+```go
+_, err := orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total", "archived_at"},
+    tx.Model[Order]().Select("id", "total").SelectExpr(orm.Expr("?", time.Now().UTC())).
+        Where(orm.Lt("created_at", cutoff)),
+    orm.OnConflictDoNothing("order_id"))
+```
+
+The source must select one value per named column, in order. An optional
+`OnConflictDoNothing(columns...)` or `OnConflictUpdate(columns, update...)`
+handles a row that collides with a stored one, rendered per dialect as an
+upsert is; on MySQL the source is read from a derived table, so a source
+reading the same table does not make `ON DUPLICATE KEY UPDATE` ambiguous.
+Nothing runs per row in Go — no hooks, no automatic timestamps, no
+observation — and both queries must come from the same handle or
+transaction. `InsertSelectSQL` renders it without running it.
+
 ## Subqueries
 
 A query can be used inside another. The inner query is compiled into the
