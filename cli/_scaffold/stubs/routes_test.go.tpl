@@ -3,11 +3,18 @@ package routes_test
 import (
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"bytes"
+	"encoding/json"
 	{{- end}}
 	"os"
 	"testing"
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"time"
+	{{- end}}
 
 	"lemmego.org/apptest"
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"lemmego.org/db"
+	{{- end}}
 
 	"{{.ModuleName}}/bootstrap"
 	"{{.ModuleName}}/internal/configs"
@@ -165,5 +172,122 @@ func TestALoginDoesNotSayWhichEmailsHaveAccounts(t *testing.T) {
 	if got, want := noAccount.Header.Get("Content-Type"), wrongPassword.Header.Get("Content-Type"); got != want {
 		t.Errorf("an unknown email answered as %q, a wrong password as %q", got, want)
 	}
+}
+
+// A registration is stamped with the moment it happened, in UTC, whatever the
+// zone of the machine serving it. created_at is a column without a zone, so a
+// local time is stored as its wall clock and read back as if it were UTC: on
+// a machine six hours east of Greenwich every account would be six hours
+// younger than it is. The test moves the process six hours east, so it
+// catches that on a machine whose own zone is UTC as well.
+//
+// Not parallel: the local zone belongs to the whole process.
+func TestARegistrationIsStampedInUTC(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("UTC+6", 6*60*60)
+	t.Cleanup(func() { time.Local = local })
+
+	a := apptest.New(t,
+		apptest.WithSettings(configs.New),
+		apptest.WithProviders(bootstrap.LoadProviders()...),
+		apptest.WithRoutes(bootstrap.LoadRoutes()...),
+		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
+		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
+		apptest.WithErrMap(bootstrap.LoadErrMap()),
+		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
+		apptest.WithScratchSQLite(),
+		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
+		apptest.WithScratchLibSQL(),
+		{{- else}}
+		apptest.WithScratchDB(),
+		{{- end}}
+	)
+
+	before := time.Now().UTC()
+	registered := a.Post("/api/register").JSON(map[string]any{
+		"name": "Grace", "email": "grace@example.com",
+		"password": "correct horse", "password_confirmation": "correct horse",
+	}).Send()
+	registered.AssertStatus(200)
+	after := time.Now().UTC()
+
+	// The instant is what matters; whatever zone a value is written in, it
+	// has to fall within the request.
+	within := func(what string, got time.Time) {
+		t.Helper()
+		if got.Before(before.Add(-time.Second)) || got.After(after.Add(time.Second)) {
+			t.Errorf("%s is %s, but the account was registered between %s and %s",
+				what, got.UTC(), before, after)
+		}
+	}
+
+	created := createdAt(t, registered.Body)
+	if _, offset := created.Zone(); offset != 0 {
+		t.Errorf("the registration answered created_at %s, want it in UTC", created.Format(time.RFC3339Nano))
+	}
+	within("the created_at the registration answered", created)
+
+	loggedIn := a.Post("/api/login").JSON(map[string]any{"email": "grace@example.com", "password": "correct horse"}).Send()
+	loggedIn.AssertStatus(200)
+	within("the created_at the login answered", createdAt(t, loggedIn.Body))
+
+	// And what the table holds, read past the model.
+	conn, ok := db.Resolve(a.App())
+	if !ok {
+		t.Fatal("the application has no database connection")
+	}
+	var stored any
+	query := "SELECT created_at FROM users WHERE email = " + db.Placeholder(conn.Dialect(), 1)
+	if err := conn.SQLDB().QueryRowContext(a.Ctx(), query, "grace@example.com").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	within("the stored created_at", storedTime(t, stored))
+}
+
+// createdAt reads user.created_at out of a JSON response.
+func createdAt(t *testing.T, body []byte) time.Time {
+	t.Helper()
+	var answer struct {
+		User struct {
+			CreatedAt string `json:"created_at"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	at, err := time.Parse(time.RFC3339Nano, answer.User.CreatedAt)
+	if err != nil {
+		t.Fatalf("user.created_at: %v: %s", err, body)
+	}
+	return at
+}
+
+// storedTime reads a timestamp column the way the driver hands it over: a
+// time.Time, or text — with an offset, or without one, which means UTC.
+func storedTime(t *testing.T, value any) time.Time {
+	t.Helper()
+	switch v := value.(type) {
+	case time.Time:
+		return v
+	case []byte:
+		value = string(v)
+	}
+	text, ok := value.(string)
+	if !ok {
+		t.Fatalf("created_at was stored as %T", value)
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05.999999999",
+	} {
+		if at, err := time.Parse(layout, text); err == nil {
+			return at
+		}
+	}
+	t.Fatalf("created_at was stored as %q, which is not a timestamp", text)
+	return time.Time{}
 }
 {{- end}}

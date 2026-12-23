@@ -9,12 +9,12 @@ import (
 )
 
 type User struct {
-	ID        uint64 `json:"id" db:"id,omitempty"`
-	Email     string `json:"email" db:"email"`
-	Name      string `json:"name" db:"name"`
-	Password  string `json:"-" db:"password"`
-	CreatedAt string `json:"created_at" db:"created_at"`
-	UpdatedAt string `json:"updated_at" db:"updated_at"`
+	ID        uint64    `json:"id" db:"id,omitempty"`
+	Email     string    `json:"email" db:"email"`
+	Name      string    `json:"name" db:"name"`
+	Password  string    `json:"-" db:"password"`
+	CreatedAt time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 }
 
 func (u *User) GetID() string {
@@ -36,12 +36,15 @@ func (u *User) BeforeCreate(ctx context.Context) error {
 		u.Password = hashed
 	}
 
-	if u.CreatedAt == "" {
-		u.CreatedAt = time.Now().Format(time.RFC3339)
+	// UTC, because the columns hold no offset: a local time would be stored
+	// as its wall clock and read back as UTC, off by the zone of whichever
+	// machine wrote it.
+	now := time.Now().UTC()
+	if u.CreatedAt.IsZero() {
+		u.CreatedAt = now
 	}
-
-	if u.UpdatedAt == "" {
-		u.UpdatedAt = time.Now().Format(time.RFC3339)
+	if u.UpdatedAt.IsZero() {
+		u.UpdatedAt = now
 	}
 
 	return nil
