@@ -171,7 +171,9 @@ type HttpResponder interface {
 	io.Writer
 	FileResponder
 	ResponseRenderer
-	JSON(body M) error
+	// JSON writes body as JSON: a map, a struct, a slice — anything
+	// encoding/json encodes — with the status set by SetStatus, or 200.
+	JSON(body any) error
 	XML(v any) error
 	Text(body []byte) error
 	HTML(body []byte) error
@@ -520,7 +522,7 @@ func (c *ctx) WantsXML() bool {
 	return req.WantsXML(c.request)
 }
 
-func (c *ctx) JSON(body M) error {
+func (c *ctx) JSON(body any) error {
 	response, err := json.Marshal(body)
 	if err != nil {
 		return err
