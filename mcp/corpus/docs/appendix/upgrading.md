@@ -284,6 +284,23 @@ To find the calls, search for `Having(orm.`, and for the methods above — and
 given a string with a parenthesis, a space or an operator in it. A test suite
 that runs those queries reports each one, by name, the first time it runs.
 
+### Framework next release — `lemmego cache-clean` and `LEMMEGO_SCAFFOLD_SOURCE` are removed
+
+**The CLI has no scaffold cache, so the command that cleared it is gone.**
+`lemmego new` generates from the scaffold compiled into the CLI, and has
+since v0.2.1; the code that once downloaded a newer scaffold into
+`~/.cache/lemmego/scaffold` had not run since, and is removed with
+everything that served it:
+
+- `lemmego cache-clean` is an unknown command. Remove it from any script
+  that calls it. To reclaim the space an older CLI used, delete
+  `~/.cache/lemmego/scaffold` yourself.
+- `LEMMEGO_SCAFFOLD_SOURCE` is no longer documented or set anywhere. Nothing
+  read it, so setting it changed nothing before and changes nothing now;
+  drop it from your scripts and CI.
+
+A new scaffold reaches you with a new CLI: `lemmego upgrade`.
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the

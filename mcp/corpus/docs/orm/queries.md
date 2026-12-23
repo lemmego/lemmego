@@ -206,9 +206,9 @@ none, err := db.Model[User]().
     All(ctx)
 ```
 
-`InQuery` and `NotInQuery` compare a column with the values the inner query selects, so the inner query must select one column. `ExistsQuery` and `NotExistsQuery` ask whether it returns any row; compare a column of each table with `ColEq` to tie the inner query to the outer row.
+`InQuery` and `NotInQuery` compare a column with the values the inner query selects, so the inner query must select one column — name it, since `Select("*")` or `Select("orders.*")` there is refused before the query runs. `ExistsQuery` and `NotExistsQuery` ask whether it returns any row; compare a column of each table with `ColEq` to tie the inner query to the outer row.
 
-`Sub` turns a query into a single value, for a column of the result or for a bulk update:
+`Sub` turns a query into a single value, for a column of the result or for a bulk update; like `InQuery`, it needs one named column:
 
 ```go
 orders := db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("orders.user_id", "users.id"))

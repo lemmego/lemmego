@@ -94,7 +94,7 @@ _, err := orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total
 )
 ```
 
-The query must select one value for each column you name, in the same order. Add `orm.OnConflictDoNothing(columns...)` to skip a row that collides with one already stored, or `orm.OnConflictUpdate(columns, update...)` to overwrite the named columns of the stored row instead.
+The query must select one value for each column you name, in the same order, so name them: a `Select("*")` source is refused, since the ORM cannot count what it expands to. Add `orm.OnConflictDoNothing(columns...)` to skip a row that collides with one already stored, or `orm.OnConflictUpdate(columns, update...)` to overwrite the named columns of the stored row instead.
 
 Because the rows never pass through Go, no hooks run and `CreatedAt` is not filled in — select a timestamp as a value, as above, if the table needs one. Build both queries from the same handle or transaction.
 
