@@ -316,7 +316,27 @@ func (p Predicate) compileSimple(dialect Dialect, next *int) (string, []any) {
 		return column + " BETWEEN " + low + " AND " + high, append([]any(nil), p.args...)
 	}
 
+	if expression, ok := comparedExpression(p); ok {
+		// orm.Eq("price", orm.Sub(q)): the subquery, or any expression, is
+		// written in place, with its arguments numbered where it stands.
+		expression.alias = ""
+		return column + " " + p.op + " " + expression.render(dialect, next, p.wrapped), append([]any(nil), expression.Args...)
+	}
 	return column + " " + p.op + " " + nextPlaceholder(dialect, next), append([]any(nil), p.args...)
+}
+
+// comparedExpression is the expression a comparison's right-hand side is —
+// orm.Sub(q) or orm.Expr(…) — when it is one rather than a value.
+func comparedExpression(p Predicate) (SQLExpr, bool) {
+	if p.kind != predicateSimple || len(p.args) != 1 || strings.HasPrefix(p.op, "COLUMN ") {
+		return SQLExpr{}, false
+	}
+	switch p.op {
+	case "IN", "NOT IN", "BETWEEN", "IS NULL", "IS NOT NULL":
+		return SQLExpr{}, false
+	}
+	expression, ok := p.args[0].(SQLExpr)
+	return expression, ok
 }
 
 func nextPlaceholder(dialect Dialect, next *int) string {

@@ -207,6 +207,9 @@ func predicateTables(predicates []Predicate) []string {
 		if predicate.sub != nil {
 			tables = append(tables, predicate.sub.tables...)
 		}
+		if expression, ok := comparedExpression(predicate); ok && expression.sub != nil {
+			tables = append(tables, expression.sub.tables...)
+		}
 		tables = append(tables, predicateTables(predicate.parts)...)
 	}
 	return tables
@@ -221,6 +224,11 @@ func predicatesErr(predicates []Predicate) error {
 	for _, predicate := range predicates {
 		if predicate.sub != nil && predicate.sub.err != nil {
 			return predicate.sub.err
+		}
+		if expression, ok := comparedExpression(predicate); ok {
+			if err := expression.failure(); err != nil {
+				return err
+			}
 		}
 		if err := predicatesErr(predicate.parts); err != nil {
 			return err
@@ -239,6 +247,10 @@ func forMutationOf(dialect Dialect, table string, predicates []Predicate) ([]Pre
 	}
 	out := make([]Predicate, len(predicates))
 	for i, predicate := range predicates {
+		if expression, ok := comparedExpression(predicate); ok && expression.sub != nil && expression.sub.reads(table) {
+			// A scalar subquery, read from a derived table like one under IN.
+			predicate.wrapped = true
+		}
 		if predicate.sub != nil && predicate.sub.reads(table) {
 			if strings.HasSuffix(predicate.op, "EXISTS") {
 				return nil, fmt.Errorf("orm: MySQL cannot read %s in an EXISTS subquery of an UPDATE or DELETE of it (error 1093); "+

@@ -503,6 +503,12 @@ orders := db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("or
 rows, err := db.Model[User]().Select("id").SelectExpr(orm.Sub(orders).As("orders")).As[UserOrders]().All(ctx)
 _, err = db.Model[User]().Where(orm.Eq("active", true)).UpdateAll(ctx, map[string]any{"order_count": orm.Sub(orders)})
 
+// A column compared to a subquery — Eq, Ne, Gt, Gte, Lt, Lte — in a
+// Where or a join's condition
+latest, err := db.Model[Order]().
+    Where(orm.Eq("created_at", orm.Sub(db.Model[Order]().SelectExpr(orm.Expr("MAX(created_at)"))))).
+    All(ctx)
+
 // A derived table
 totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS cents")).GroupBy("user_id")
 big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
@@ -514,7 +520,8 @@ on it are refused.
 
 MySQL and MariaDB refuse two shapes, and the ORM rewrites both: a `LIMIT`
 inside `IN` (error 1235), and a subquery that reads the table an `UPDATE` or
-`DELETE` changes (error 1093). Both are read from a derived table,
+`DELETE` changes (error 1093) — under `IN` or compared with `Eq` and the
+rest. Both are read from a derived table,
 `IN (SELECT * FROM (SELECT …) AS orm_sub)`, which the server materialises
 first. An `EXISTS` cannot be rewritten that way and stay correlated, so an
 `ExistsQuery` of the table being changed is refused on MySQL — select its key
