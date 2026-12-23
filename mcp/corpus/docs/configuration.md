@@ -256,7 +256,7 @@ lists every one your project uses. The ones nearly every project meets:
 
 | Module | Variables | Page |
 |---|---|---|
-| Database | `DB_CONNECTION`, `DB_DRIVER`, `DB_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_SSLMODE`, `DB_PARAMS`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME` | [Database](/docs/database/) |
+| Database | `DB_CONNECTION`, `DB_DRIVER`, `DB_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_SSLMODE`, `DB_PARAMS`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`, `DB_STATEMENT_CACHE`, `DB_STATEMENT_CACHE_SIZE` | [Database](/docs/database/) |
 | Sessions | `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_COOKIE`, `SESSION_DOMAIN`, `SESSION_SECURE_COOKIE`, `SESSION_SAME_SITE` | [Sessions](/docs/session) |
 | Files | `FILESYSTEM_DISK`, `STORAGE_PATH`, `AWS_*` | [File storage](/docs/filesystem/) |
 | Cache | `CACHE_DRIVER`, `CACHE_PREFIX`, `CACHE_TTL`, `CACHE_REDIS_*` | [Caching](/docs/cache/) |
@@ -273,7 +273,10 @@ With no `DB_*` set at all you get SQLite at `./storage/database.sqlite`.
 `DB_CONNECTION` names the connection and `DB_DRIVER` its driver; set either
 and the other follows (`pgsql` is `postgres`), and set both when the name
 implies no driver. The pool settings are applied to the connection the
-connector opens.
+connector opens. The ORM keeps prepared statements on that pool, at most
+`DB_STATEMENT_CACHE_SIZE` (64); `DB_STATEMENT_CACHE=false` turns that off
+behind a connection pooler that cannot keep them — see
+[Prepared statements](/docs/orm/#prepared-statements).
 
 {{< callout type="warning" >}}
 **Your application registers its own database driver.** `DB_DRIVER` names a

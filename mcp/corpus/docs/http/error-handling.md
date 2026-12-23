@@ -43,6 +43,26 @@ func MyHandler(c app.Context) error {
 }
 ```
 
+A record the ORM could not find is a 404 too. `orm.ErrNotFound` — returned
+as it is or wrapped with `%w` — is answered exactly as `app.ErrNotFound` is,
+through your error map's 404 handler, so a handler can pass the error up
+without checking for it:
+
+```go
+func Show(c app.Context) error {
+    post, err := db.Model[Post]().Find(c.RequestContext(), c.Param("id"))
+    if err != nil {
+        return fmt.Errorf("showing post: %w", err) // 404 when it does not exist
+    }
+    return c.JSON(post)
+}
+```
+
+Any error with a `NotFound() bool` method that returns true is treated the
+same way, so a package of your own can mark its errors without importing
+`app`. An error that already carries a status — `app.ErrForbidden`, say —
+keeps it.
+
 ## Context Error Helpers
 
 The context provides convenience methods for common error responses:

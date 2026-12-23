@@ -96,6 +96,23 @@ That generates typed field descriptors, so `UserFields.Active.Eq(true)`
 replaces `orm.Eq("active", true)` and a renamed column is a compile error. Both
 produce a `Predicate`, so there is one `Where` signature.
 
+## A missing row is a 404
+
+`Find` and `First` return `orm.ErrNotFound` when nothing matches. A handler can
+return it as it is or wrapped with `%w`: the framework answers it as
+`app.ErrNotFound`, through the application's 404 handler. Check for it with
+`errors.Is` only when not-found means something else in that handler.
+
+## Prepared statements are kept per pool
+
+A query with arguments runs on a statement prepared once per connection and
+kept, at most `DB_STATEMENT_CACHE_SIZE` (64) per pool. Behind a pooler in
+transaction mode that does not keep prepared statements (PgBouncer before
+1.21, or `max_prepared_statements = 0`) set `DB_STATEMENT_CACHE=false`. A
+migration in the same process clears the cache; one run by another process can
+fail a transaction once on Postgres ("cached plan must not change result
+type") — outside a transaction the query is retried.
+
 ## Check first
 
 `search-docs` section `orm`, and `module-api` on `orm` for signatures.

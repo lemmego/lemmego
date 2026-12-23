@@ -84,6 +84,63 @@ db := a.Services().MustGet[*orm.DB]()   // or ormconnector.Get(a)
 
 It builds its DSN with the migration module's own `DataSource` and derives the ORM dialect from the same driver name, so the ORM and `lemmego migrate` always resolve the same database.
 
+## Prepared statements
+
+A query with arguments runs on a statement the ORM prepared once per pool
+connection and kept, instead of one it prepares, runs and throws away on every
+call. Over a network that is a round trip or two saved per query — PostgreSQL
+through lib/pq and MySQL each answer a repeated `Find` in one round trip
+instead of two or three. It is on by default, for every driver, and needs
+nothing from you.
+
+What is kept, and when the ORM steps aside:
+
+- **Reads with arguments**, including `INSERT … RETURNING`. Writes through
+  `Exec`, queries without arguments and text holding several statements run
+  as they always did.
+- **At most `DB_STATEMENT_CACHE_SIZE` statements** per pool, 64 by default,
+  least recently used out first. A statement is kept the second time its text
+  is seen, so SQL generated per call — an `IN` list of varying length — does
+  not push out the statements that repeat.
+- **Each is prepared on every connection that runs it**, so the server holds
+  up to the cache size times `DB_MAX_OPEN_CONNS` of them. MySQL caps that
+  across all its clients at `max_prepared_stmt_count`, 16382 by default; the
+  default of 64 on a pool of 100 is 6400, room for two processes. Size the
+  cache against that if you run more.
+- **A schema change drops them.** Every migration run in the process, and DDL
+  run through the ORM, clears the cache. A migration run by another process —
+  a deploy — can leave a kept statement describing the old table; PostgreSQL
+  then answers "cached plan must not change result type", and the ORM drops
+  the statement and runs the query again. Inside a transaction it cannot run
+  it again, because PostgreSQL has already aborted the transaction: that
+  transaction fails once with the server's error, and the next one does not.
+- **A transaction uses a kept statement but never prepares one**, since that
+  would take a second connection from the pool while the transaction holds
+  one.
+- **A server that loses or refuses them turns the cache off** for the rest of
+  the pool's life and runs the query as usual: a connection pooler that does
+  not track prepared statements ("prepared statement … does not exist") or a
+  MySQL server out of room for them.
+
+Turn it off, or size it, with:
+
+```bash
+DB_STATEMENT_CACHE=false     # behind PgBouncer in transaction mode before 1.21,
+                             # or with max_prepared_statements = 0
+DB_STATEMENT_CACHE_SIZE=200  # the default is 64
+```
+
+PgBouncer 1.21 and later keeps prepared statements in transaction mode once
+`max_prepared_statements` is above zero, and any pooler in session mode keeps
+them; leave the cache on there. A MySQL DSN with
+`interpolateParams=true` already asks for no server-side statements, so the
+cache stays off for it. Opening the ORM yourself, `orm.WithStatementCache(n)`
+sizes it and `orm.WithStatementCache(0)` turns it off; `db.StatementCache()`
+reports it.
+
+The statement logger and [observe](/docs/observe/) see every query as before:
+each execution of a kept statement is recorded under the request that ran it.
+
 ## A first query
 
 ```go

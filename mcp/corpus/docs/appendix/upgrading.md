@@ -38,6 +38,27 @@ Without it the application fails to boot with an error naming the package to
 import. Nothing else changes: the table, the settings and the provider order
 are the same. See [the database driver](/docs/session#database).
 
+### Framework v0.5.0 — a missing record is a 404, and `c.JSON` takes any value
+
+**`orm.ErrNotFound` answers 404.** A handler that returns it — as it is, or
+wrapped with `%w` — gets your error map's 404 handler, exactly as if it had
+returned `app.ErrNotFound`: the 404 page, the JSON body or the Inertia
+redirect, by content negotiation. It used to be a 500, logged as a failed
+request. Any error with a `NotFound() bool` method returning true is treated
+the same way; one that already carries a status (`app.ErrForbidden`) keeps
+it. If a test asserts a 500 for a missing record, it now gets 404; a handler
+that checks `errors.Is(err, orm.ErrNotFound)` itself behaves as before.
+
+`orm.ErrNotFound` is no longer an `errors.New` value but one of its own type.
+`errors.Is` and `==` match it as before; only `%T` prints differently.
+
+**`c.JSON` takes `any`.** `JSON(body app.M)` is now `JSON(body any)`, on
+`app.Context` and on `app.HttpResponder`, so a struct or a slice can be
+written without copying it into a map. Every call compiles as it is and
+writes the same bytes and headers. What breaks is code that implements
+`app.HttpResponder` itself, or uses the method value as a
+`func(app.M) error`: change the parameter to `any`.
+
 ### Framework v0.4.0 — typed configuration, and applications that share a process
 
 Configuration is typed and belongs to the application. Every framework module
@@ -303,6 +324,53 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.5.0 — prepared statements, faster reads, and cheaper page renders
+
+Nothing to change in code. Three things got faster:
+
+- **The ORM keeps prepared statements.** A query with arguments runs on a
+  statement prepared once per pool connection rather than once per call — a
+  round trip or two saved per query on PostgreSQL and MySQL. See
+  [Prepared statements](/docs/orm/#prepared-statements).
+- **Rows are read through a plan** built once per model and column list, so
+  a page of 100 rows allocates about a third of what it did.
+- **A page renders on a template copy an earlier request prepared**, instead
+  of copying and re-escaping the whole template set on every request. A render
+  with `WithFuncMap` still prepares its own.
+
+Before you deploy, check:
+
+- **Behind a connection pooler in transaction mode** — PgBouncer before 1.21,
+  or with `max_prepared_statements = 0`, or any pooler that does not keep
+  prepared statements — set `DB_STATEMENT_CACHE=false`. Without it the first
+  query that meets a lost statement turns the cache off for that process and
+  runs again, but a transaction that meets one fails once.
+- **MySQL** counts prepared statements across all clients against
+  `max_prepared_stmt_count` (16382 by default). Each process may now hold up
+  to `DB_STATEMENT_CACHE_SIZE` (64) times its open connections (100 by
+  default). With more than two processes on one server, lower the cache size
+  or the pool, or raise the server's limit. Running out turns the cache off for
+  that process; it does not fail requests from it.
+- **A migration run by another process** — a deploy — can change a table under
+  a statement a running process kept. On PostgreSQL that statement fails with
+  "cached plan must not change result type": outside a transaction the query
+  is run again and succeeds; inside one, the transaction fails once and the
+  statement is dropped. A migration run in the same process clears the cache
+  itself.
+- **`DB_STATEMENT_CACHE_SIZE=0` stops the boot**, as any unreadable value does;
+  turn the cache off with `DB_STATEMENT_CACHE=false`.
+
+Smaller changes you may notice:
+
+- **`middleware.RequestLogger` does nothing above info level.** Its lines go
+  through `log`, which slog drops at `LOG_LEVEL=warn`; they used to be
+  formatted first, headers and all. When info is on the lines are the same.
+  When it is off, the response writer is no longer wrapped either.
+- **`ormconnector.Provider.Shutdown` closes the `*orm.DB`**, statements first,
+  where it closed the `*sql.DB`.
+- **A MySQL DSN with `interpolateParams=true`** keeps the cache off: it asks for
+  no server-side statements.
 
 ### Framework v0.4.1 — a long job runs once
 

@@ -111,7 +111,7 @@ Both forms produce an `orm.Predicate`, so there is one `Where` signature and one
 
 ```go
 users, err := db.Model[User]().All(ctx)              // []User
-user,  err := db.Model[User]().First(ctx)            // *User, or orm.ErrNotFound
+user,  err := db.Model[User]().First(ctx)            // *User, or orm.ErrNotFound (a 404 if a handler returns it)
 user,  err := db.Model[User]().Find(ctx, 42)         // by primary key
 count, err := db.Model[User]().Count(ctx)
 exists, err := db.Model[User]().Exists(ctx)

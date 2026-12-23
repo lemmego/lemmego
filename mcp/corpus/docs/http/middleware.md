@@ -56,7 +56,7 @@ ends up serving the request, it can ask the router to tell it — see
 
 ```go
 middleware.Recoverer()       // Panic recovery
-middleware.RequestLogger()   // Request logging
+middleware.RequestLogger()   // Request logging, at info level: nothing is built above it
 middleware.MethodOverride    // PUT/DELETE via _method field
 middleware.RouterCORS(opts)  // Cross-origin requests; see CORS below
 ```

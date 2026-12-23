@@ -34,6 +34,21 @@ func MyHandler(c app.Context) error {
 }
 ```
 
+`c.JSON` takes anything `encoding/json` encodes, so a struct, a slice or a
+model goes straight out without being copied into a map first:
+
+```go
+func Show(c app.Context) error {
+    post, err := repos.Post(c.App()).FindByID(c.RequestContext(), c.Param("id"))
+    if err != nil {
+        return err // orm.ErrNotFound answers 404
+    }
+    return c.SetStatus(http.StatusOK).JSON(post)
+}
+```
+
+A value `encoding/json` cannot encode returns its error and writes nothing.
+
 ### HTML
 
 ```go

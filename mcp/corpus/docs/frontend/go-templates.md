@@ -75,6 +75,12 @@ tmpl = tmpl.WithFuncMap(template.FuncMap{
 })
 ```
 
+A page normally renders on a copy of its template that an earlier request
+already prepared, which is most of what makes a render cheap. A render with
+`WithFuncMap` cannot share one — its functions are its own — so it prepares a
+fresh copy each time, as every render once did. For a function every page
+needs, prefer a value in the data over `WithFuncMap` on each render.
+
 ## Layout Templates
 
 Layout templates wrap page content. The engine discovers `*.layout.gohtml` files in parent directories:
