@@ -627,19 +627,7 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 	if err := q.lockedRead(); err != nil {
 		return zero, err
 	}
-	var query string
-	var args []any
-	var err error
-	if q.lock.Strength != LockNone {
-		// The rows are locked in a derived table, and the aggregate taken
-		// over it: PostgreSQL refuses FOR UPDATE beside an aggregate.
-		value := quoteColumn(q.dialect, column) + " AS " + q.dialect.Quote("orm_value")
-		query, args, err = q.unordered().buildSelect(value)
-		query = derivedAggregate(q.dialect, function+"("+q.dialect.Quote("orm_value")+")", query)
-	} else {
-		projection := function + "(" + quoteColumn(q.dialect, column) + ")"
-		query, args, err = q.unordered().buildSelect(projection)
-	}
+	query, args, err := q.aggregateSQL(function, column)
 	if err != nil {
 		return zero, err
 	}
@@ -657,6 +645,49 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 		return zero, nil
 	}
 	return values[0], nil
+}
+
+// aggregateSQL renders one aggregate over the query.
+//
+// A plain query is SELECT SUM(col) …. Three shapes are taken over a derived
+// table instead, because the plain form answers something else for them:
+//
+//   - Grouped: SELECT SUM(col) … GROUP BY g answers one sum per group, and the
+//     first group's was returned. Sum, Min and Max are taken over the groups
+//     the query keeps — the SUM of each group's SUM, the MIN of each group's
+//     MIN — which is the total, least or greatest over those groups' rows.
+//     Avg is refused: the average of the groups' averages is not the average
+//     of their rows, and no single number is the obvious answer.
+//   - Distinct: SELECT DISTINCT SUM(col) applies DISTINCT to the one result
+//     row. Sum and Avg add each distinct value of the column once; Min and
+//     Max are the same with or without DISTINCT.
+//   - Locked: PostgreSQL refuses FOR UPDATE beside an aggregate.
+func (q *Query[T]) aggregateSQL(function, column string) (string, []any, error) {
+	plain := q.unordered()
+	value := q.dialect.Quote("orm_value")
+	outer := function + "(" + value + ")"
+	switch {
+	case len(q.groups) > 0:
+		if function == "AVG" {
+			return "", nil, errors.New("orm: Avg of a grouped query has no single answer — the average of " +
+				"the groups' averages is not the average of their rows; select AVG per group with SelectExpr " +
+				"and As, or divide a Sum by a Count")
+		}
+		inner, args, err := plain.buildSelect(function + "(" + quoteColumn(q.dialect, column) + ") AS " + value)
+		return derivedAggregate(q.dialect, outer, inner), args, err
+	case q.distinct && (function == "MIN" || function == "MAX"):
+		plain = plain.clone()
+		plain.distinct = false
+		if q.lock.Strength == LockNone {
+			query, args, err := plain.buildSelect(function + "(" + quoteColumn(q.dialect, column) + ")")
+			return query, args, err
+		}
+		fallthrough
+	case q.distinct, q.lock.Strength != LockNone:
+		inner, args, err := plain.buildSelect(quoteColumn(q.dialect, column) + " AS " + value)
+		return derivedAggregate(q.dialect, outer, inner), args, err
+	}
+	return plain.buildSelect(function + "(" + quoteColumn(q.dialect, column) + ")")
 }
 
 // unordered drops ORDER BY, which is meaningless for an aggregate and which

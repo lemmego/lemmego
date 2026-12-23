@@ -293,6 +293,13 @@ Postgres rejects `SELECT COUNT(*) ... ORDER BY id` outright.
 `GroupBy("user_id").Count` is the number of groups and
 `Select("user_id").Distinct().Count` the number of distinct values.
 
+The other aggregates follow the same rule. Over a grouped query, `Sum`, `Min`
+and `Max` cover the rows of the groups the query keeps — `HAVING` included —
+and `Avg` returns an error, because the average of the groups' averages is
+not the average of their rows: select `AVG` per group with `SelectExpr` and
+`As`, or divide a `Sum` by a `Count`. Over a `Distinct` query, `Sum` and `Avg`
+count each distinct value of the column once; `Min` and `Max` are unchanged.
+
 Scopes name a reusable filter and compose:
 
 ```go

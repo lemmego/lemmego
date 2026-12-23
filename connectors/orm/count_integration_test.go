@@ -50,3 +50,43 @@ func TestIntegrationCountOfGroupedAndDistinctQueries(t *testing.T) {
 		})
 	}
 }
+
+// Sum, Min and Max of a grouped query are taken over the groups it keeps,
+// Avg of one is refused, and a Distinct Sum adds each value once.
+func TestIntegrationAggregatesOfGroupedAndDistinctQueries(t *testing.T) {
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := openLockBackend(t, b) // queued jobs with n 1, 2, 3
+			for _, n := range []int{4, 5, 5} {
+				if _, err := db.Model[LockJob]().Create(ctx, &LockJob{Status: "done", N: n}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			grouped := db.Model[LockJob]().GroupBy("status")
+			kept := grouped.Having(orm.RawPredicate("COUNT(*) > ?", 2)).Where(orm.Lt("n", 5))
+			for name, c := range map[string]struct {
+				got  func() (int64, error)
+				want int64
+			}{
+				"sum":          {func() (int64, error) { return grouped.Sum[int64](ctx, "n") }, 20},
+				"max":          {func() (int64, error) { return grouped.Max[int64](ctx, "n") }, 5},
+				"min":          {func() (int64, error) { return grouped.Min[int64](ctx, "n") }, 1},
+				"sum, having":  {func() (int64, error) { return kept.Sum[int64](ctx, "n") }, 6},
+				"distinct sum": {func() (int64, error) { return db.Model[LockJob]().Select("n").Distinct().Sum[int64](ctx, "n") }, 15},
+			} {
+				got, err := c.got()
+				if err != nil {
+					t.Errorf("%s: %v", name, err)
+					continue
+				}
+				if got != c.want {
+					t.Errorf("%s = %d, want %d", name, got, c.want)
+				}
+			}
+			if _, err := grouped.Avg[float64](ctx, "n"); err == nil {
+				t.Error("Avg of a grouped query answered rather than refusing")
+			}
+		})
+	}
+}
