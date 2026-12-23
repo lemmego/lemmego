@@ -82,6 +82,18 @@ the statement. An expression is written deliberately: `orm.RawPredicate`,
 every column of one table; a star is `Select`'s alone. A read maps every
 column it gets, so a star needs a field for each column the table has.
 
+`orm.RawOrdering` binds arguments as a predicate does, with `?` numbered for
+the dialect in statement order — after the `WHERE`'s, before the `LIMIT`'s —
+in a page, a subquery or a limited bulk write alike. Without arguments its
+SQL is written as it is, a `?` included:
+
+```go
+db.Model[Board]().Where(orm.Eq("public", true)).
+    OrderBy(orm.RawOrdering("(slug = ?) DESC", current), orm.Asc("name")).
+    Limit(20).All(ctx)
+// … WHERE "public" = $1 ORDER BY (slug = $2) DESC, "name" ASC LIMIT $3
+```
+
 ### Predicates
 
 Two ways to build the same `Predicate`, producing byte-identical SQL:

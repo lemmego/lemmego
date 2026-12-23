@@ -521,7 +521,9 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		args = append(args, clauseArgs...)
 	}
 
-	builder.WriteString(q.orderByClause())
+	order, orderArgs := q.orderByClause(next)
+	builder.WriteString(order)
+	args = append(args, orderArgs...)
 
 	if q.limit > 0 {
 		builder.WriteString(" LIMIT " + nextPlaceholder(q.dialect, next))
@@ -1722,18 +1724,21 @@ func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
 	return "DELETE FROM " + q.dialect.Quote(info.Table) + " WHERE " + where, args, nil
 }
 
-// orderByClause renders " ORDER BY …", or "" for an unordered query.
-func (q *Query[T]) orderByClause() string {
+// orderByClause renders " ORDER BY …", or "" for an unordered query, and
+// the arguments a RawOrdering binds, numbered from next.
+func (q *Query[T]) orderByClause(next *int) (string, []any) {
 	ordered := make([]string, 0, len(q.orders))
+	var args []any
 	for _, ordering := range q.orders {
-		if compiled := ordering.compile(q.dialect); compiled != "" {
+		if compiled, orderingArgs := ordering.compile(q.dialect, next); compiled != "" {
 			ordered = append(ordered, compiled)
+			args = append(args, orderingArgs...)
 		}
 	}
 	if len(ordered) == 0 {
-		return ""
+		return "", nil
 	}
-	return " ORDER BY " + strings.Join(ordered, ", ")
+	return " ORDER BY " + strings.Join(ordered, ", "), args
 }
 
 // nativeMutationLimiter is implemented by a dialect whose UPDATE and DELETE
@@ -1777,7 +1782,9 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 	if native {
 		// MySQL applies the order even without a limit: it is the order the
 		// rows are changed in, which a unique column being shifted needs.
-		clause := " WHERE " + where + q.orderByClause()
+		order, orderArgs := q.orderByClause(next)
+		clause := " WHERE " + where + order
+		args = append(args, orderArgs...)
 		if q.limit > 0 {
 			clause += " LIMIT " + nextPlaceholder(q.dialect, next)
 			args = append(args, q.limit)
@@ -1799,9 +1806,10 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 	if len(keys) > 1 {
 		target = "(" + list + ")"
 	}
+	order, orderArgs := q.orderByClause(next)
 	inner := "SELECT " + list + " FROM " + q.dialect.Quote(q.table) + " WHERE " + where +
-		q.orderByClause() + " LIMIT " + nextPlaceholder(q.dialect, next)
-	args = append(args, q.limit)
+		order + " LIMIT " + nextPlaceholder(q.dialect, next)
+	args = append(append(args, orderArgs...), q.limit)
 	return " WHERE " + target + " IN (" + inner + ")", args, nil
 }
 

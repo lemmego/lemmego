@@ -219,23 +219,37 @@ type Ordering struct {
 	column    string
 	direction string
 	raw       string
+	args      []any
 }
 
 func Asc(column string) Ordering  { return Ordering{column: column, direction: "ASC"} }
 func Desc(column string) Ordering { return Ordering{column: column, direction: "DESC"} }
 
 // RawOrdering embeds literal ORDER BY SQL, for expressions the builder cannot
-// express (COALESCE, CASE, NULLS LAST).
-func RawOrdering(sql string) Ordering { return Ordering{raw: sql} }
+// express (COALESCE, CASE, NULLS LAST), with optional bound arguments:
+//
+//	q.OrderBy(orm.RawOrdering("(slug = ?) DESC", slug), orm.Asc("name"))
+//
+// Given arguments, its ? placeholders are numbered for the dialect after
+// every argument before the ORDER BY and before the LIMIT's, as a
+// RawPredicate's are, in a subquery and a paginated query too. Given none,
+// the SQL is written as it is, ? included — so an ordering on PostgreSQL's
+// jsonb ? operator reads as it always did.
+func RawOrdering(sql string, args ...any) Ordering {
+	return Ordering{raw: sql, args: append([]any(nil), args...)}
+}
 
-func (o Ordering) compile(dialect Dialect) string {
+func (o Ordering) compile(dialect Dialect, next *int) (string, []any) {
 	if o.raw != "" {
-		return o.raw
+		if len(o.args) == 0 {
+			return o.raw, nil
+		}
+		return expandPlaceholders(dialect, o.raw, next), append([]any(nil), o.args...)
 	}
 	if o.column == "" {
-		return ""
+		return "", nil
 	}
-	return quoteColumn(dialect, o.column) + " " + o.direction
+	return quoteColumn(dialect, o.column) + " " + o.direction, nil
 }
 
 func (p Predicate) compile(dialect Dialect, next *int) (string, []any) {

@@ -114,7 +114,7 @@ func TestPredicateAndOrderingConstructorsCompile(t *testing.T) {
 		}
 	}
 	for _, ordering := range []Ordering{Asc("name"), Desc("created_at"), RawOrdering("lower(name) ASC"), {}} {
-		_ = ordering.compile(SQLite())
+		_, _ = ordering.compile(SQLite(), &next)
 	}
 	if Expr("COALESCE(?, 0)", 2).SQL == "" || NewField[User, int]("id").Column() != "id" {
 		t.Fatal("expression or typed field constructor returned an empty value")
