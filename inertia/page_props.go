@@ -32,18 +32,29 @@ import (
 // one; nil, a nil map and a nil pointer are a page with no props of its own.
 func pageProps(props any) (gonertia.Props, error) {
 	switch p := props.(type) {
-	case nil:
-		return gonertia.Props{}, nil
 	case map[string]any:
 		return toGonertiaProps(p), nil
 	case app.M:
 		return toGonertiaProps(p), nil
 	}
+	m, err := propsMap(props, toGonertiaProp)
+	return gonertia.Props(m), err
+}
+
+// keepProp is the conversion that leaves a value as it was given.
+func keepProp(v any) any { return v }
+
+// propsMap reads the top-level props out of a map, a struct or a pointer to
+// one, passing each value through convert.
+func propsMap(props any, convert func(any) any) (map[string]any, error) {
+	if props == nil {
+		return map[string]any{}, nil
+	}
 
 	v := reflect.ValueOf(props)
 	t := v.Type()
 	if t.Kind() == reflect.Pointer && v.IsNil() {
-		return gonertia.Props{}, nil
+		return map[string]any{}, nil
 	}
 	// A type that writes its own JSON decides its own keys, so they are read
 	// from what it writes. Its values arrive already encoded, which is the
@@ -61,9 +72,9 @@ func pageProps(props any) (gonertia.Props, error) {
 		if t.Key().Kind() != reflect.String {
 			return nil, fmt.Errorf("inertia: page props of type %s: a map's keys must be strings", t)
 		}
-		out := make(gonertia.Props, v.Len())
+		out := make(map[string]any, v.Len())
 		for iter := v.MapRange(); iter.Next(); {
-			out[iter.Key().String()] = toGonertiaProp(iter.Value().Interface())
+			out[iter.Key().String()] = convert(iter.Value().Interface())
 		}
 		return out, nil
 	case reflect.Pointer:
@@ -76,7 +87,7 @@ func pageProps(props any) (gonertia.Props, error) {
 		return nil, fmt.Errorf("inertia: page props of type %s: want a map with string keys, a struct or a pointer to a struct", t)
 	}
 
-	return planFor(v.Type()).props(v)
+	return planFor(v.Type()).collect(v, convert)
 }
 
 var (
@@ -87,19 +98,19 @@ var (
 
 // marshaledProps reads the keys of a value that marshals itself. Each value is
 // kept as the bytes it wrote, so the page carries them as they were.
-func marshaledProps(props any) (gonertia.Props, error) {
+func marshaledProps(props any) (map[string]any, error) {
 	b, err := json.Marshal(props)
 	if err != nil {
 		return nil, fmt.Errorf("inertia: page props of type %T: %w", props, err)
 	}
 	if string(b) == "null" {
-		return gonertia.Props{}, nil
+		return map[string]any{}, nil
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(b, &fields); err != nil {
 		return nil, fmt.Errorf("inertia: page props of type %T do not encode as a JSON object: %w", props, err)
 	}
-	out := make(gonertia.Props, len(fields))
+	out := make(map[string]any, len(fields))
 	for k, raw := range fields {
 		out[k] = raw
 	}
@@ -154,11 +165,6 @@ type propField struct {
 	hidden bool
 }
 
-func (p *propsPlan) props(v reflect.Value) (gonertia.Props, error) {
-	out, err := p.collect(v, toGonertiaProp)
-	return gonertia.Props(out), err
-}
-
 // collect reads the plan's fields from v, passing each value through
 // convert: the protocol's translation at the top level, nothing beneath it.
 func (p *propsPlan) collect(v reflect.Value, convert func(any) any) (map[string]any, error) {
@@ -195,7 +201,7 @@ fields:
 				}
 				fv = fv.Elem()
 			}
-			inner, err := planFor(fv.Type()).collect(fv, func(v any) any { return v })
+			inner, err := planFor(fv.Type()).collect(fv, keepProp)
 			if err != nil {
 				return nil, err
 			}

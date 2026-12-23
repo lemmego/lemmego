@@ -947,6 +947,9 @@ func (i *Inertia) Respond(c app.Context, filePath string, props any) error {
 	if err != nil {
 		return err
 	}
+	if err, _ := c.Request().Context().Value(setPropsErrorKey{}).(error); err != nil {
+		return err
+	}
 	if errs := c.PopSession("errors"); errs != nil {
 		gProps["errors"] = errs
 	}
@@ -1072,9 +1075,34 @@ func ClearHistory(ctx context.Context) context.Context {
 // every page rendered during the request, under the page's own, and a value
 // wrapped in Optional, Defer, Always, Once, Merge or Scroll behaves as it does
 // among them.
-func SetProps(ctx context.Context, props map[string]any) context.Context {
-	return gonertia.SetProps(ctx, gonertia.Props(props))
+//
+// props takes what Respond takes: a map with string keys, or a struct — or a
+// pointer to one — whose json tags name the props. SetProps cannot return an
+// error, so props it cannot read make the page rendered with this context
+// fail with the error Respond would have returned.
+func SetProps(ctx context.Context, props any) context.Context {
+	var m map[string]any
+	switch p := props.(type) {
+	case map[string]any:
+		m = p
+	case app.M:
+		m = p
+	default:
+		var err error
+		if m, err = propsMap(props, keepProp); err != nil {
+			return context.WithValue(ctx, setPropsErrorKey{}, fmt.Errorf("%w (passed to SetProps)", err))
+		}
+	}
+	if ctx.Value(setPropsErrorKey{}) != nil {
+		// Props that could be read replace the ones that could not.
+		ctx = context.WithValue(ctx, setPropsErrorKey{}, nil)
+	}
+	return gonertia.SetProps(ctx, gonertia.Props(m))
 }
+
+// setPropsErrorKey holds the error from props SetProps could not read, for the
+// render to return.
+type setPropsErrorKey struct{}
 
 // SetProp stores a single prop value on the context.
 func SetProp(ctx context.Context, key string, val any) context.Context {

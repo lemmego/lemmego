@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -17,10 +18,22 @@ type sharedEvaluations struct {
 	optional, deferred, ctxOptional, ctxDeferred atomic.Int32
 }
 
+// ctxShared is shared by middleware as a struct, the way a page's props can
+// be passed to Respond.
+type ctxShared struct {
+	Always   AlwaysProp   `json:"ctxAlways"`
+	Optional OptionalProp `json:"ctxOptional"`
+	Deferred DeferProp    `json:"ctxDefer"`
+	Once     OnceProp     `json:"ctxOnce"`
+	Merge    MergeProps   `json:"ctxMerge"`
+	Hidden   string       `json:"-"`
+}
+
 // bootSharedProps boots an application whose /dashboard shares a prop of
-// every wrapper type through ShareProp, SetProp and SetProps,
-// beside one page prop of its own.
-func bootSharedProps(t *testing.T, n *sharedEvaluations) (http.Handler, string) {
+// every wrapper type through ShareProp, SetProp and SetProps (as a struct),
+// beside one page prop of its own. setProps, when not nil, replaces what the
+// route passes to SetProps.
+func bootSharedProps(t *testing.T, n *sharedEvaluations, setProps any) (http.Handler, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -45,14 +58,19 @@ func bootSharedProps(t *testing.T, n *sharedEvaluations) (http.Handler, string) 
 				in.ShareProp("shOnce", Once("once"))
 				in.ShareProp("shMerge", Merge([]int{1}))
 
+				props := setProps
+				if props == nil {
+					props = ctxShared{
+						Always:   Always("ctx always"),
+						Optional: Optional(func() any { n.ctxOptional.Add(1); return "ctx optional" }),
+						Deferred: Defer(func() any { n.ctxDeferred.Add(1); return "ctx deferred" }),
+						Once:     Once("ctx once"),
+						Merge:    Merge([]int{2}),
+						Hidden:   "never sent",
+					}
+				}
 				r := c.Request()
-				ctx := SetProps(r.Context(), map[string]any{
-					"ctxAlways":   Always("ctx always"),
-					"ctxOptional": Optional(func() any { n.ctxOptional.Add(1); return "ctx optional" }),
-					"ctxDefer":    Defer(func() any { n.ctxDeferred.Add(1); return "ctx deferred" }),
-					"ctxOnce":     Once("ctx once"),
-					"ctxMerge":    Merge([]int{2}),
-				})
+				ctx := SetProps(r.Context(), props)
 				ctx = SetProp(ctx, "ctxScroll", Scroll([]string{"a"}))
 				c.SetRequest(r.WithContext(ctx))
 				return Respond(c, "Dashboard", map[string]any{"page": "own"})
@@ -99,13 +117,13 @@ func assertKeys(t *testing.T, props map[string]any, present, absent []string) {
 // protocol untranslated, which resolved each as a plain value.
 func TestSharedPropsKeepTheirWrappers(t *testing.T) {
 	n := &sharedEvaluations{}
-	h, version := bootSharedProps(t, n)
+	h, version := bootSharedProps(t, n, nil)
 
 	t.Run("full visit", func(t *testing.T) {
 		page := visitDashboard(t, h, nil)
 		assertKeys(t, page.Props(),
 			[]string{"page", "shAlways", "shOnce", "shMerge", "ctxAlways", "ctxOnce", "ctxMerge", "ctxScroll"},
-			[]string{"shOptional", "shDefer", "ctxOptional", "ctxDefer"})
+			[]string{"shOptional", "shDefer", "ctxOptional", "ctxDefer", "Hidden"})
 		if n.optional.Load()+n.deferred.Load()+n.ctxOptional.Load()+n.ctxDeferred.Load() != 0 {
 			t.Errorf("a lazy shared prop was evaluated on a full visit: optional=%d defer=%d ctxOptional=%d ctxDefer=%d",
 				n.optional.Load(), n.deferred.Load(), n.ctxOptional.Load(), n.ctxDeferred.Load())
@@ -165,13 +183,53 @@ func TestSharedPropsKeepTheirWrappers(t *testing.T) {
 // GetProps hands back what was set — this package's wrappers, not the
 // protocol implementation's.
 func TestGetPropsReturnsThePropsAsSet(t *testing.T) {
-	ctx := SetProps(httptest.NewRequest(http.MethodGet, "/", nil).Context(), map[string]any{"always": Always(1)})
+	ctx := SetProps(httptest.NewRequest(http.MethodGet, "/", nil).Context(), ctxShared{Always: Always(1)})
 	ctx = SetProp(ctx, "optional", Optional(2))
 	props := GetProps(ctx)
-	if _, ok := props["always"].(AlwaysProp); !ok {
-		t.Errorf("always = %T, want inertia.AlwaysProp", props["always"])
+	if _, ok := props["ctxAlways"].(AlwaysProp); !ok {
+		t.Errorf("ctxAlways = %T, want inertia.AlwaysProp", props["ctxAlways"])
 	}
 	if _, ok := props["optional"].(OptionalProp); !ok {
 		t.Errorf("optional = %T, want inertia.OptionalProp", props["optional"])
+	}
+	if _, ok := props["Hidden"]; ok {
+		t.Error("a json:\"-\" field was set as a prop")
+	}
+}
+
+// SetProps cannot return an error, so props it cannot read fail the render
+// that would have sent them, naming the type.
+func TestSetPropsWithUnreadablePropsFailsTheRender(t *testing.T) {
+	n := &sharedEvaluations{}
+	h, _ := bootSharedProps(t, n, []string{"not", "props"})
+	r := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500:\n%s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), `"component":"Dashboard"`) {
+		t.Errorf("the page was rendered without the props middleware set:\n%s", w.Body)
+	}
+}
+
+func TestSetPropsReadsWhatRespondReads(t *testing.T) {
+	ctx := httptest.NewRequest(http.MethodGet, "/", nil).Context()
+	if err, _ := SetProps(ctx, []string{"x"}).Value(setPropsErrorKey{}).(error); err == nil || !strings.Contains(err.Error(), "[]string") {
+		t.Errorf("SetProps(slice) recorded %v, want an error naming the type", err)
+	}
+	bad := SetProps(ctx, 7)
+	good := SetProps(bad, &ctxShared{Once: Once(1)})
+	if err, _ := good.Value(setPropsErrorKey{}).(error); err != nil {
+		t.Errorf("props that could be read did not replace ones that could not: %v", err)
+	}
+	if _, ok := GetProps(good)["ctxOnce"]; !ok {
+		t.Errorf("GetProps = %v", GetProps(good))
+	}
+	if got := GetProps(SetProps(ctx, app.M{"a": 1})); got["a"] != 1 {
+		t.Errorf("app.M props = %v", got)
+	}
+	if got := GetProps(SetProps(ctx, nil)); len(got) != 0 {
+		t.Errorf("nil props = %v", got)
 	}
 }
