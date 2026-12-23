@@ -1,7 +1,7 @@
 // Package signedurl makes links that prove they were issued by this
 // application and have not been altered or outlived their expiry: an email
-// verification link, an unsubscribe link, a one-off download. It is Laravel's
-// URL::temporarySignedRoute and the "signed" middleware.
+// verification link, an unsubscribe link, a one-off download — and the
+// middleware that refuses one which does not verify.
 //
 // The signature covers the path and every query parameter, so changing any
 // of them invalidates the link. It does not cover the scheme or host: a
@@ -87,9 +87,9 @@ func Verify(r *http.Request, secret []byte, now time.Time) error {
 	return nil
 }
 
-// Middleware refuses a request whose URL Verify rejects with 403, Laravel's
-// "signed" middleware. secret is read per request, so a key loaded after
-// the routes are registered is still used.
+// Middleware refuses a request whose URL Verify rejects with 403. secret is
+// read per request, so a key loaded after the routes are registered is still
+// used.
 func Middleware(secret func() []byte) app.Handler {
 	return func(c app.Context) error {
 		if err := Verify(c.Request(), secret(), time.Now()); err != nil {

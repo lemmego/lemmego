@@ -52,8 +52,9 @@ const (
 const devToolsEntriesPath = "/_inertia/devtools/entries"
 
 // DevToolsOptions configures the Inertia DevTools recorder, which
-// Config.DevTools turns on. The zero value is the protocol's defaults:
-// Laravel's redaction lists, 100 entries per browser tab kept for a day.
+// Config.DevTools turns on. The zero value is the protocol's defaults: the
+// reference adapter's redaction lists, 100 entries per browser tab kept for a
+// day.
 type DevToolsOptions struct {
 	// Authorize decides who may read entries outside development, from the
 	// signed-in user on the context. Nil refuses everybody there, so turning

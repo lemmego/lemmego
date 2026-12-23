@@ -86,7 +86,7 @@ db.Model[User]().Where(UserFields.Active.Eq(true))    // compile-time checked
 The string form is the core rather than the veneer, for three reasons: the GPA
 adapter receives column names as runtime strings and could not target a
 descriptor-only API; the ORM stays usable before any generator exists; and it
-matches the framework's Laravel-shaped ergonomics.
+matches the framework's fluent, string-keyed query style.
 
 Predicates stay structured until compile time because identifier quoting and
 placeholder numbering both depend on the dialect, which is unknown at

@@ -113,7 +113,7 @@ func (e *UnsupportedLocaleError) Error() string {
 
 // Get returns the message for a key, with its placeholders substituted.
 //
-// A key the catalogue does not have is returned as itself, which is Laravel's
+// A key the catalogue does not have is returned as itself, the conventional
 // behaviour and the right one: a reader seeing "profile.header" has been
 // served a legible page with an obvious defect in it, where an error would
 // have served no page at all. The miss is counted on the catalogue, which is
@@ -125,8 +125,8 @@ func (t *Translator) Get(key string, repl ...R) string {
 
 // Choice returns the plural form of a message for a count.
 //
-// The count is bound to :count unless the caller supplied it, matching
-// Laravel, so a message reads ":count posts" with nothing passed.
+// The count is bound to :count unless the caller supplied it, so a message
+// reads ":count posts" with nothing passed.
 //
 // An int rather than a float, and that is what makes the browser half
 // provably equivalent — see [Form].

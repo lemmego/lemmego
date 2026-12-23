@@ -91,9 +91,9 @@ c.Forever(ctx, "key", value)          // does not
 
 `Put` **rejects a non-positive TTL** with `cache.ErrInvalidTTL`. A zero
 `time.Duration` is what an uninitialised struct field or a config key that did
-not parse holds, and Laravel's rule — where a non-positive TTL deletes the key
-— turns that mistake into silent data loss. `Forever` is how you ask for a
-non-expiring entry deliberately.
+not parse holds, and the rule some caches follow — where a non-positive TTL
+deletes the key — turns that mistake into silent data loss. `Forever` is how
+you ask for a non-expiring entry deliberately.
 
 ## Next steps
 

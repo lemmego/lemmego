@@ -47,7 +47,8 @@ func PrettyPrint(data map[string]interface{}) (string, error) {
 }
 
 // BcryptRoundsEnv names the environment variable that sets the bcrypt cost
-// Bcrypt uses when it is not given one, as Laravel's BCRYPT_ROUNDS does.
+// Bcrypt uses when it is not given one, under the name existing .env files
+// already use for it.
 const BcryptRoundsEnv = "BCRYPT_ROUNDS"
 
 // DefaultBcryptRounds is the cost used when BCRYPT_ROUNDS is not set.
@@ -96,8 +97,8 @@ func BcryptRounds() (int, error) {
 }
 
 // BcryptMatches reports whether password is the one hash was made from. It
-// accepts the $2y$ hashes PHP writes as well as Go's own, so passwords set
-// by a Laravel application keep working.
+// accepts the $2y$ hashes PHP's password_hash writes as well as Go's own, so
+// passwords set by a PHP application keep working.
 func BcryptMatches(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }

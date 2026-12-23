@@ -163,8 +163,8 @@ func ScheduleCommand(a app.App) *cobra.Command {
 // RunScheduledCommand runs one scheduled job now, in this process, and lists
 // them when given no id.
 //
-// The operator's handle on the schedule: the equivalent of running a
-// Laravel scheduled command by hand, without a command per job. It calls the
+// The operator's handle on the schedule: one scheduled job run by hand,
+// without a command per job. It calls the
 // job's Handle directly rather than dispatching it, so it needs no worker and
 // reports the job's own error, and it does not stand in for the scheduler:
 // nothing it runs is recorded as a firing.

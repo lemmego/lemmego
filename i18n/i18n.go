@@ -89,8 +89,7 @@ type Catalog struct {
 	// A third tier rather than a locale in the map above, because it is the
 	// answer for a key nobody has translated in any locale — which is what
 	// makes validation read in English in a project that has published no
-	// catalogue at all. Laravel's own package language files play exactly this
-	// role, with the application's lang/ directory overriding them.
+	// catalogue at all. An application's own messages override it key by key.
 	builtin map[string]message
 
 	mu     sync.Mutex
@@ -150,7 +149,7 @@ func (c *Catalog) In(locale string) *Translator {
 //	    "feed.posts": map[string]string{"one": ":count post", "other": ":count posts"},
 //	})
 //
-// This is Laravel's addLines, and it is what a test uses instead of a
+// It is what a test uses instead of a
 // directory of files. It is also the seam for a module that would rather
 // register its strings in Go than embed a filesystem.
 //
@@ -224,8 +223,7 @@ func (c *Catalog) lookup(locale, key string) (message, bool) {
 //
 // Two entries, deliberately, and not a walk up from "pt-BR" to "pt": a parent
 // locale is a guess about which messages are shared, and a project that wants
-// it lists both and copies the file. Laravel's chain is the same two entries
-// for the same reason.
+// it lists both and copies the file.
 func (c *Catalog) find(locale, key string) (message, language.Tag, bool) {
 	if m, ok := c.lookup(locale, key); ok {
 		return m, c.neg.tagOf(locale), true
@@ -345,7 +343,7 @@ func (c *Catalog) Export(locale string) map[string]any {
 func (c *Catalog) render(locale, key string, n int, choose bool, repl R) string {
 	m, tag, ok := c.find(locale, key)
 	if !ok {
-		// Laravel's behaviour, and the right one: the key is legible, obviously
+		// The conventional behaviour, and the right one: the key is legible, obviously
 		// wrong, and quick to spot. Placeholders are still substituted, so a
 		// missing plural key shows the count it was called with.
 		return interpolate(key, repl)

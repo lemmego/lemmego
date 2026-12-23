@@ -12,7 +12,7 @@ import (
 )
 
 // vendorDir is where an application's overrides of a module's messages live,
-// mirroring where Laravel puts the same thing.
+// the conventional name for that directory.
 const vendorDir = "vendor"
 
 // LoadFS builds a catalogue from a filesystem.

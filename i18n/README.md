@@ -1,7 +1,8 @@
 # lemmego/i18n
 
-Translation and localization for Lemmego. Laravel-shaped where Laravel is
-right, and deliberately different in three places where it is not.
+Translation and localization for Lemmego, in the conventional shape — JSON
+catalogues, `:name` placeholders, a fallback locale — and deliberately
+different from it in three places.
 
 ```go
 cat, err := i18n.LoadDir("resources/lang", "en", "fr", "ru")
@@ -60,8 +61,8 @@ should block a deploy is the application's call.
 
 ## Placeholders
 
-`:name`, as in Laravel. Two properties are load-bearing and both are pinned by
-tests on each side of the wire:
+`:name`, the conventional syntax. Two properties are load-bearing and both
+are pinned by tests on each side of the wire:
 
 - **The longest placeholder wins.** Go's `strings.NewReplacer` prefers the
   first pair in argument order and a JavaScript regex alternation prefers the
@@ -74,8 +75,8 @@ tests on each side of the wire:
   upload message, which carries a client-supplied filename: a file called
   `:message.txt` stays literal.
 
-Laravel's `:NAME` and `:Name` auto-capitalisation is **not** implemented. One
-rule, and the same rule in the browser.
+The `:NAME` and `:Name` auto-capitalisation some libraries offer is **not**
+implemented. One rule, and the same rule in the browser.
 
 ## Plurals
 
@@ -83,11 +84,11 @@ CLDR categories by name — `zero`, `one`, `two`, `few`, `many`, `other` —
 selected with `golang.org/x/text/feature/plural`, plus ICU-style `"=0"` exact
 counts checked first.
 
-This is the one place the design departs from Laravel on purpose. Laravel
-picks a pipe-separated segment by index, from a switch whose own docblock says
-the rules are *"derived from code of the Zend Framework (2010-09-25)"* —
-pre-CLDR, matched by exact equality on the whole locale string, so `en-US`
-with a hyphen falls through to the default. And `MessageSelector::choose` ends:
+This is the one place the design departs from the common pipe syntax on
+purpose. A pipe-separated plural (`"apple|apples"`) is picked by index, and a
+typical selector computes that index from a hand-written, pre-CLDR switch
+matched by exact equality on the whole locale string, so `en-US` with a hyphen
+falls through to the default. Then the selector ends:
 
 ```php
 if (count($segments) === 1 || ! isset($segments[$pluralIndex])) {
@@ -101,9 +102,9 @@ opening `ru/feed.json` sees which forms their language needs because the keys
 say so, and a form nobody wrote degrades to `other` — the plural — never to
 the singular.
 
-Laravel's `[1,19]` / `[20,*]` ranges are dropped. They overlap confusingly
-with the categories, and Laravel's own parser is looser than its
-documentation: `{1]` parses and `[1, 19]` with a space does not.
+Interval ranges such as `[1,19]` / `[20,*]` are dropped. They overlap
+confusingly with the categories, and they invite a parser looser than its
+documentation — one where `{1]` parses and `[1, 19]` with a space does not.
 
 `Choice` takes an `int`, not a float, and that is what makes the browser half
 provably equivalent: with the four fractional CLDR operands all zero,

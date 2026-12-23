@@ -224,7 +224,7 @@ func isStylesheet(entry string) bool {
 	return false
 }
 
-// viteReactRefresh is Laravel's @viteReactRefresh: the preamble
+// viteReactRefresh is the React Refresh preamble
 // @vitejs/plugin-react needs before any component loads, imported from the
 // dev server the hot file names, and nothing when there is no dev server.
 // A template hardcoding localhost:5173 broke the moment Vite ran on another

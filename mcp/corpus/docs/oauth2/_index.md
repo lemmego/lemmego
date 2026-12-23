@@ -29,7 +29,7 @@ server**: it issues and revokes the tokens other applications use to call your
 API, manages the clients that may ask for them, and runs the screen where a
 user approves or refuses.
 
-This is the server side — the equivalent of Laravel Passport. If you want the
+This is the server side. If you want the
 opposite — your application calling somebody else's API, such as Jira, Slack
 or GitHub, on your users' behalf — that is the client side, and
 [Calling third-party APIs](/docs/oauth2/third-party-apis) covers it with the

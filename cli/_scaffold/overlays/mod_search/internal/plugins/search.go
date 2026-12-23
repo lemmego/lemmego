@@ -59,8 +59,8 @@ func Search() app.Provider {
 func (p *SearchProvider) Provide(a *app.ProviderContext) error {
 	// What `lemmego run search:import` walks, one per index.
 	//
-	// Listed rather than discovered. Go has no equivalent of Laravel's model
-	// discovery, and a reflective registry that silently missed a model
+	// Listed rather than discovered. Go cannot enumerate a
+	// program's model types, and a reflective registry that silently missed a model
 	// would be worse than a list — the symptom is one collection quietly
 	// absent from search, which nothing fails on.
 	//

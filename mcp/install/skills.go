@@ -126,7 +126,7 @@ var skillTemplates = map[string]skillTemplate{
 	"i18n": {
 		name:        "lemmego-i18n",
 		when:        "adding a translated message, a plural, or a locale",
-		description: "Translation with i18n: CLDR plural form names rather than Laravel's pipe syntax, namespaces, and why Go does not format dates here.",
+		description: "Translation with i18n: CLDR plural form names rather than a pipe syntax, namespaces, and why Go does not format dates here.",
 	},
 	"queue": {
 		name:        "lemmego-queue",

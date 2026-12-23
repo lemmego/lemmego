@@ -119,9 +119,9 @@ export function createTranslator(payload, onMiss) {
  * Exact counts first, then the CLDR category, then "other". The last step is
  * what keeps this honest in a language with more forms than the translator
  * wrote: a Russian message with only "one" and "other" renders the plural for
- * five, never the singular — which is the Laravel bug this whole design
- * exists to avoid, and it has to be avoided identically on both sides of the
- * wire or the page disagrees with itself.
+ * five, never the singular — which is the pipe-selector bug this whole
+ * design exists to avoid, and it has to be avoided identically on both sides
+ * of the wire or the page disagrees with itself.
  *
  * @param {Record<string, string>} forms
  * @param {(n: number) => string} plural

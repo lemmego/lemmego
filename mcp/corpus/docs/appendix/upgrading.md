@@ -717,8 +717,8 @@ go get lemmego.org@v0.3.20
 
 - **A JSON body's unknown fields are ignored**, as a form's and an XML body's
   already were. Refusing them answered 400 to any client that sent one field
-  more than the input declared, which a frontend written for Laravel does all
-  the time. An input that wants the old refusal implements
+  more than the input declared, which a frontend posting its whole form state
+  does all the time. An input that wants the old refusal implements
   `RejectUnknownFields() bool`; see
   [JSON body decoding](/docs/http/request-handling/#json-body-decoding).
 - **A failed request keeps its response.** The 4xx or 5xx it answered is
@@ -913,9 +913,10 @@ Both are additive; nothing changes unless you set them.
 
 ### Framework v0.3.10 — signed-out browsers are sent to sign in
 
-`WantsJSON` now means the client *prefers* JSON, as Laravel's `expectsJson`
-does: the type it ranks first in `Accept` is JSON, or it is an XHR
-(`X-Requested-With: XMLHttpRequest`) that accepts anything. It used to mean
+`WantsJSON` now means the client *prefers* JSON, the conventional test for
+answering with JSON rather than a page: the type it ranks first in `Accept`
+is JSON, or it is an XHR (`X-Requested-With: XMLHttpRequest`) that accepts
+anything. It used to mean
 the client would *accept* JSON, and every browser does, because it ends its
 `Accept` with `*/*;q=0.8`. So `auth.Protected` answered a signed-out browser
 401 even with `LoginRoute` set, and `c.Error`, validation errors outside

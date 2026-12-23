@@ -132,8 +132,7 @@ type Result struct {
 //
 // Everything between them is replaced on reinstall and everything outside is
 // preserved — which matters because CLAUDE.md is a file people write in by
-// hand, and a tool that overwrote it would lose their work. Copied from
-// Laravel Boost, which does the same thing for the same reason.
+// hand, and a tool that overwrote it would lose their work.
 const (
 	BeginMarker = "<!-- BEGIN lemmego-guidelines -->"
 	EndMarker   = "<!-- END lemmego-guidelines -->"

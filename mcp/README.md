@@ -56,8 +56,8 @@ server, translation, search and billing.
 
 ### Limitations
 
-- **No code execution.** Laravel Boost has a `tinker` tool; Go has no `eval`,
-  so there is no equivalent to offer and a half-built one would be worse than
+- **No code execution.** There is no tool that evaluates code in the running
+  application: Go has no `eval`, and a half-built one would be worse than
   none.
 - **No browser logs.** That needs a JavaScript shim in the page.
 - **No HTTP transport.** See Safety.
@@ -162,8 +162,8 @@ Writing your editor's configuration and *having* a server are different
 things, and only the first is the installer's doing.
 
 `lemmego new` registers the provider for you. An **existing** project has
-nobody to do it — Go has no equivalent of Composer's package auto-discovery,
-which is what lets Laravel's installer assume the server is there. So
+nobody to do it — Go has no package auto-discovery, which is what would let
+an installer assume the server is there. So
 `mcp:install` checks for both halves, the module in `go.mod` and the provider
 in `bootstrap/providers.go`, and tells you exactly what is missing. Without
 that you would get a perfectly good `.mcp.json` pointing at a command that

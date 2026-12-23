@@ -36,8 +36,8 @@ func TestTheTokenCookieWithoutASession(t *testing.T) {
 }
 
 // The token lives as long as the session it protects and is sent wherever
-// the session cookie is. SESSION_LIFETIME as bare minutes is how Laravel
-// spells it, and is what a scaffolded .env holds.
+// the session cookie is. SESSION_LIFETIME as bare minutes is how existing
+// .env files spell it, and is what a scaffolded .env holds.
 func TestTheTokenCookieFollowsTheSessionCookie(t *testing.T) {
 	a := bootWithSession(t, map[string]string{
 		"SESSION_DRIVER":        "memory",

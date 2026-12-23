@@ -405,7 +405,7 @@ const (
 // security-relevant rather than cosmetic: a byte count is larger than a rune
 // count for any non-ASCII text, so byte-counting would let the four-character
 // password "密码密码" satisfy Min(8) at twelve bytes. Counting runes matches
-// what a person means by "eight characters" and is what Laravel's mb_strlen
+// what a person means by "eight characters" and is what PHP's mb_strlen
 // does.
 //
 // Every numeric kind is measured, not just int. A body bound from JSON

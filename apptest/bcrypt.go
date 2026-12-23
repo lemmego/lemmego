@@ -8,8 +8,7 @@ import (
 )
 
 // TestBcryptRounds is the bcrypt cost a test binary importing apptest hashes
-// passwords at, unless BCRYPT_ROUNDS is already set: bcrypt's minimum, as
-// Laravel's phpunit.xml sets it.
+// passwords at, unless BCRYPT_ROUNDS is already set: bcrypt's minimum.
 //
 // A hash at the production cost of 10 takes tens of milliseconds, and a route
 // suite that signs a user up in every test spent most of its time there. The

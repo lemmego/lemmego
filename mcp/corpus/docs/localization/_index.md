@@ -316,8 +316,8 @@ overwrite a file you have already edited.
 
 The built-in messages say "This field is required" rather than naming the
 field, because both the Inertia and template error paths render a message next
-to its own input. If you want the Laravel voice, the `:attribute` placeholder
-is bound on every message anyway — publish the file and use it:
+to its own input. If you would rather name the field, the `:attribute`
+placeholder is bound on every message anyway — publish the file and use it:
 
 ```json
 { "required": "The :attribute field is required." }

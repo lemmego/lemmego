@@ -13,12 +13,11 @@ import (
 // names a plural message may use.
 //
 // Named rather than positional, and that is the one place this design departs
-// from Laravel on purpose. Laravel writes a plural as pipe-separated segments
-// chosen by index, and its index comes from a switch whose own docblock says
-// the rules are "derived from code of the Zend Framework (2010-09-25)" —
-// pre-CLDR, matched by exact equality on the whole locale string, so "en-US"
-// with a hyphen falls through to the default and returns the first segment.
-// Then MessageSelector::choose ends:
+// from the common pipe syntax on purpose. A pipe-separated plural is a list of
+// segments chosen by index, and a typical selector computes the index from a
+// hand-written, pre-CLDR switch matched by exact equality on the whole locale
+// string, so "en-US" with a hyphen falls through to the default and returns
+// the first segment. Then the selector ends:
 //
 //	if (count($segments) === 1 || ! isset($segments[$pluralIndex])) {
 //	    return $segments[0];
@@ -84,11 +83,11 @@ func Form(tag language.Tag, n int) string {
 // selectForm picks one string out of a plural set.
 //
 // Exact counts win over CLDR forms, which is ICU's rule and the useful half
-// of Laravel's interval syntax: "no posts yet" is a different sentence from
-// "0 posts", and no plural category can express that. Laravel's ranges
+// of an interval syntax: "no posts yet" is a different sentence from
+// "0 posts", and no plural category can express that. Interval ranges
 // ([1,19], [20,*]) are deliberately not supported — they overlap confusingly
-// with the categories, and its own parser is looser than its documentation,
-// accepting "{1]" while rejecting "[1, 19]" with a space.
+// with the categories, and they invite a parser looser than its
+// documentation, one accepting "{1]" while rejecting "[1, 19]" with a space.
 func selectForm(forms map[string]string, tag language.Tag, n int) string {
 	if text, ok := forms["="+strconv.Itoa(n)]; ok {
 		return text

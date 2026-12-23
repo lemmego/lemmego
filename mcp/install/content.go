@@ -250,9 +250,8 @@ func sortedKeys[V any](m map[string]V) []string {
 // It exists because configuring an editor and having a server are two
 // different things, and only one of them is this package's doing. A project
 // scaffolded by `lemmego new` has the provider registered; an existing project
-// does not, and nothing in Go discovers it — there is no equivalent of
-// Composer's package auto-discovery, which is what lets Laravel's installer
-// assume the server is there.
+// does not, and nothing in Go discovers it — there is no package
+// auto-discovery that would let the installer assume the server is there.
 //
 // Without this check the installer wrote a perfectly good .mcp.json pointing
 // at a command that does not exist, and the editor showed a red cross with no

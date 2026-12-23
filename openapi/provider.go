@@ -19,8 +19,8 @@ import (
 //
 // The document lists every route, so it is closed by default outside a
 // development environment: Authorize decides, and without one only an
-// APP_ENV of local, development, dev or testing is let in — as Laravel's
-// Scramble restricted its docs to the local environment.
+// APP_ENV of local, development, dev or testing is let in, the usual
+// restriction on generated API documentation.
 type Provider struct {
 	Info Info
 	// Prefixes limits the document to routes under these paths. Empty
@@ -117,8 +117,7 @@ func DevelopmentEnvironment(env string) bool {
 	return false
 }
 
-// docsPage renders the document with Stoplight Elements, the viewer Laravel's
-// Scramble used, pinned to a version.
+// docsPage renders the document with Stoplight Elements, pinned to a version.
 var docsPage = template.Must(template.New("docs").Parse(`<!doctype html>
 <html lang="en">
 <head>

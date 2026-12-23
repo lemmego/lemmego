@@ -3,7 +3,7 @@
 // A notification is a type with a Via method naming the channels it should go
 // out on. Each channel then asks, by type assertion, whether that notification
 // implements the one optional interface the channel understands — ToDatabase,
-// ToMail, ToBroadcast. That is as close as Go gets to Laravel's duck typing,
+// ToMail, ToBroadcast. That is as close as Go gets to duck typing,
 // and the price is that a Via naming a channel its notification cannot satisfy
 // is a runtime failure rather than a compile-time one.
 //

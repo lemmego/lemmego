@@ -188,7 +188,7 @@ func TestWithoutATestFileTheOrdinaryOneIsUsed(t *testing.T) {
 }
 
 // A value naming another variable as ${NAME} gets that variable's value, as
-// Laravel's .env did. A file Docker hands to a container as env_file arrives
+// most .env loaders do. A file Docker hands to a container as env_file arrives
 // unexpanded, so MAIL_FROM_NAME=${APP_NAME} reached every recipient as the
 // literal text.
 func TestEnvReferencesAreExpanded(t *testing.T) {

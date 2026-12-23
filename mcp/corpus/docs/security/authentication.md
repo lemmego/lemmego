@@ -123,7 +123,8 @@ or log the password itself. `auth.Login` checks an attempt against the hash.
 hashed, err := utils.Bcrypt(input.Password)
 ```
 
-The cost is `BCRYPT_ROUNDS`, as in Laravel: 10 when it is not set, and a value
+The cost is `BCRYPT_ROUNDS`, the name existing `.env` files already use: 10
+when it is not set, and a value
 outside bcrypt's range of 4 to 31 is clamped into it. Each step doubles the
 time a hash takes — for you, and for whoever steals the database. A value that
 is not a whole number is an error from `Bcrypt`, not a silent fallback.

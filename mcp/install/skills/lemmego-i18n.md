@@ -10,15 +10,15 @@ So `en/validation.json` holding `{"required": "…"}` yields the key
 `validation.required`. There is no key registry to update — the path is the
 key.
 
-## Plurals use CLDR form names, not Laravel's pipe syntax
+## Plurals use CLDR form names, not pipe syntax
 
     {
       "apples": { "one": "{{.Count}} apple", "other": "{{.Count}} apples" }
     }
 
 **Not** `"apple|apples"`. This is the one place the module deliberately
-diverges from Laravel, and the reason is a real bug: Laravel's selector is a
-pre-CLDR switch, and its `choose` returns the *singular* when a language has
+diverges from the common syntax, and the reason is a real bug: a pipe selector
+is a pre-CLDR switch, and it returns the *singular* when a language has
 more forms than the translator wrote. Languages with three to six plural forms
 make that a wrong answer rather than an ugly one.
 

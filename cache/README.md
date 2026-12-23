@@ -50,7 +50,7 @@ cache the server is using.
 `null` keeps nothing. Reads always miss, so it exercises the cache-miss path on
 every request — useful in tests, and what `CACHE_LENIENT` falls back to when the real
 backend is unreachable. Its locks always "succeed" and therefore exclude
-nothing; that is Laravel's behaviour too, and it is worth knowing before you
+nothing, as a null cache's usually do, and it is worth knowing before you
 rely on a lock in a test.
 
 Only the drivers you import are compiled in. `_ "lemmego.org/cache/drivers"`

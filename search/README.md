@@ -524,8 +524,8 @@ lenient mode: a cache that keeps nothing is slow but still correct, whereas a
 search that finds nothing looks like an empty database and is the kind of
 outage somebody notices a week later.
 
-`Importables` are listed by the application rather than discovered. Go has no
-equivalent of Laravel's model discovery, and a reflective registry that
+`Importables` are listed by the application rather than discovered. Go cannot
+enumerate a program's model types, and a reflective registry that
 silently missed a model would be worse than a list — the symptom is one
 collection quietly absent from search, which nothing fails on.
 

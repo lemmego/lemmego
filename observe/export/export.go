@@ -7,7 +7,7 @@
 //
 // # Why this is a goroutine and not an agent
 //
-// Laravel Nightwatch ships a separate agent process because PHP cannot do
+// PHP monitoring needs a separate agent process because PHP cannot do
 // background work — a request ends and the process is gone, so something
 // else has to own the buffer and the retries. That is a constraint of the
 // runtime, not a property of the design, and Go does not have it.

@@ -965,8 +965,8 @@ func (i *Inertia) Back(c app.Context) {
 	// "", which net/http resolves against the current path: /a/b/edit is sent
 	// to /a/b/, an address nothing serves. A request carries no Referer when
 	// it was typed, bookmarked or opened in a new tab, or when the browser's
-	// policy withholds it, so the home page is where it goes back to, as
-	// Laravel's back() does.
+	// policy withholds it, so the home page is where it goes back to, the
+	// usual back() behaviour.
 	if c.Request().Referer() == "" {
 		i.inner.Redirect(c.ResponseWriter(), c.Request(), "/", status)
 		return
@@ -1255,10 +1255,11 @@ const defaultSSRTimeout = 3 * time.Second
 //
 // Three seconds there is not a safety bound, it is a guarantee of failure —
 // and because strict SSR is on outside production, the failure is a 500 on
-// whichever page somebody happened to open first. Laravel's adapter gives its
-// renderer the HTTP client's default of thirty seconds and falls back rather
-// than erroring; this is the same posture, with the longer budget spent only
-// where a cold transform can actually be waiting at the other end.
+// whichever page somebody happened to open first. Inertia's reference
+// adapter gives its renderer an HTTP client's default of thirty seconds and
+// falls back rather than erroring; this is the same posture, with the longer
+// budget spent only where a cold transform can actually be waiting at the
+// other end.
 //
 // It costs nothing in production: there is no hot file there, so no render
 // ever resolves to this endpoint.

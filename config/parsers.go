@@ -24,7 +24,7 @@ func Hours(s string) (time.Duration, error) {
 }
 
 // DurationOrMinutes reads a Go duration ("2h", "90m"), or a bare whole number
-// as minutes — SESSION_LIFETIME=120, as Laravel spells it.
+// as minutes — SESSION_LIFETIME=120, as existing .env files spell it.
 func DurationOrMinutes(s string) (time.Duration, error) {
 	return unitDuration(s, time.Minute, `not a duration; use minutes or a unit, for example "120" or "2h"`)
 }

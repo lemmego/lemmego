@@ -61,8 +61,8 @@ func getRandomToken(length int) string {
 // request means any client that reuses a token — one that missed a Set-Cookie,
 // had a request already in flight, was restored from the back/forward cache,
 // or is a second tab — is rejected with 419, and stays rejected until a full
-// page load. Laravel, Rails and Django all keep a per-session token for this
-// reason; a CSRF token is a shared secret, not a nonce. The token still
+// page load. Most server-rendered frameworks keep a per-session token for
+// this reason; a CSRF token is a shared secret, not a nonce. The token still
 // changes whenever the session itself is regenerated.
 func matchedToken(c app.HttpProvider) bool {
 	sessionToken := c.SessionString("_token")
@@ -82,7 +82,7 @@ func tokensMatch(sessionToken, requestToken string) bool {
 
 func getTokenFromRequest(c app.HttpProvider) string {
 	token := c.Header("X-XSRF-TOKEN")
-	// The plain token a page embeds (see CSRFToken), as Laravel's frontends
+	// The plain token a page embeds (see CSRFToken), as frontends commonly
 	// send it from <meta name="csrf-token">. Without it those requests carry
 	// a valid token in a header nobody reads and are refused with 419.
 	if token == "" {

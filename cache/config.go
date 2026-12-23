@@ -14,7 +14,7 @@ import (
 type Config struct {
 	// Driver selects the store: memory, file, redis or null (or any driver
 	// registered with Register). CACHE_DRIVER, default file. "array",
-	// Laravel's name for an in-process cache, is read as memory.
+	// a common name for an in-process cache, is read as memory.
 	Driver string
 
 	// Prefix namespaces every key. It also bounds what Flush removes, which is
@@ -161,7 +161,7 @@ func (c *Config) Validate() error {
 func normalizeDriver(driver string) string {
 	driver = strings.ToLower(strings.TrimSpace(driver))
 	if driver == "array" {
-		// Laravel's name for an in-process cache.
+		// A common name for an in-process cache.
 		return "memory"
 	}
 	return driver

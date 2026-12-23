@@ -15,16 +15,16 @@ package app
 // and in i18n/catalog/en/. A parity test in i18n/provider — the one package
 // that imports both — fails if they drift.
 //
-// Deliberately **without** :attribute, where Laravel's equivalents all use
-// it. Two reasons. Keeping today's strings means zero diff in what anybody
+// Deliberately **without** :attribute, the placeholder that names the field.
+// Two reasons. Keeping today's strings means zero diff in what anybody
 // has already seen; and it is the better copy for how this framework renders
 // errors, since both res and lemmego/inertia key them by field name and
 // show them beside the input, where "This field" reads correctly and "The
-// email address field" is redundant. Laravel's :attribute voice exists for a
-// summary list at the top of a form.
+// email address field" is redundant. A message that names its field is
+// written for a summary list at the top of a form.
 //
 // The parameter is bound on every message regardless, so a project that wants
-// the Laravel voice publishes its own validation.json and writes "The
+// the field named publishes its own validation.json and writes "The
 // :attribute field is required." with no code change.
 var builtinMessages = map[string]string{
 	"validation.required": "This field is required",

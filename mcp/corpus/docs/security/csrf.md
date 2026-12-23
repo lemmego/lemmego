@@ -44,8 +44,8 @@ left in place after a successful write.
 Rotating on every verified request rejects any client still holding the previous
 token — one whose request was already in flight, one that missed a `Set-Cookie`,
 a second tab, or a page restored from the back/forward cache. Each of those gets
-a 419, and stays broken until a full page load. Laravel, Rails and Django all
-keep a per-session token for the same reason.
+a 419, and stays broken until a full page load. Most server-rendered
+frameworks keep a per-session token for the same reason.
 
 The token does change when the session itself is regenerated.
 

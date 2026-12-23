@@ -199,8 +199,8 @@ type Article struct {
 ```
 
 Eager loading costs one pivot query plus one target query per level. The
-association methods mirror Laravel's, with key-based variants for when the
-related rows are known by identifier rather than loaded:
+association methods are Attach, Detach, Sync and Toggle, with key-based
+variants for when the related rows are known by identifier rather than loaded:
 
 ```go
 tags := db.Relation[Article, Tag](&article, "Tags")

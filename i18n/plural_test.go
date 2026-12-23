@@ -61,10 +61,10 @@ func TestPluralsMatchTheSharedFixture(t *testing.T) {
 	}
 }
 
-// TestAnUnwrittenFormDegradesToTheGeneralOne is the Laravel bug, asserted as
-// not happening.
+// TestAnUnwrittenFormDegradesToTheGeneralOne is the pipe-selector bug,
+// asserted as not happening.
 //
-// Laravel picks a plural segment by index and ends:
+// A pipe-separated plural is picked by index, and a typical selector ends:
 //
 //	if (count($segments) === 1 || ! isset($segments[$pluralIndex])) {
 //	    return $segments[0];

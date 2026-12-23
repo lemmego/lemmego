@@ -11,7 +11,7 @@
     ]
   },
   {
-    "why": "An exact count beats the category, which is the useful half of Laravel's interval syntax: 'no posts yet' is a different sentence from '0 posts'.",
+    "why": "An exact count beats the category, which is the useful half of an interval syntax: 'no posts yet' is a different sentence from '0 posts'.",
     "locale": "en",
     "forms": { "=0": "no posts yet", "one": ":count post", "other": ":count posts" },
     "cases": [
@@ -30,7 +30,7 @@
     ]
   },
   {
-    "why": "Russian has three forms, and this is the shape Laravel gets wrong: with only two segments and a count of 5 it returns the singular.",
+    "why": "Russian has three forms, and this is the shape a pipe-separated selector gets wrong: with only two segments and a count of 5 it returns the singular.",
     "locale": "ru",
     "forms": {
       "one": ":count яблоко",
@@ -48,7 +48,7 @@
     ]
   },
   {
-    "why": "A Russian message a translator only wrote two forms of must degrade to the plural, never to the singular. This is the Laravel bug, asserted as not happening.",
+    "why": "A Russian message a translator only wrote two forms of must degrade to the plural, never to the singular. This is the pipe-selector bug, asserted as not happening.",
     "locale": "ru",
     "forms": { "one": ":count яблоко", "other": ":count яблок" },
     "cases": [

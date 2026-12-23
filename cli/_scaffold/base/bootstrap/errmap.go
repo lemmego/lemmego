@@ -30,7 +30,7 @@ func errorHandler(c app.Context, status int, page, title, defaultMsg string) err
 
 	// A redirect back is a valid Inertia response, and for an expired page it
 	// is also the useful one: the form re-renders with the message and the
-	// user can simply submit again, which is how Laravel handles 419.
+	// user can simply submit again, the usual way to handle a 419.
 	//
 	// The status has to be a 3xx or the client will not follow it, so the
 	// error status set above is replaced with 303.

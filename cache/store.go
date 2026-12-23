@@ -15,7 +15,7 @@ import (
 
 // Forever is the TTL that means "this entry does not expire".
 //
-// Note the deliberate difference from Laravel, where a non-positive TTL deletes
+// Note the deliberate difference from caches where a non-positive TTL deletes
 // the key. A zero time.Duration is what an uninitialised struct field holds, and
 // "unset config silently deletes your cache entry" is a trap. At this layer a
 // non-positive TTL therefore stores forever; the [Cache] layer removes the

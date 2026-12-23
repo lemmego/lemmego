@@ -12,8 +12,9 @@ import (
 // In memory rather than on disk because a Lemmego application is one
 // process: the extension fetches an entry moments after the response that
 // named it, from the process that recorded it. A restart loses the history,
-// which is what restarting a development server is for. Laravel writes files
-// because PHP-FPM answers from many processes that share nothing else.
+// which is what restarting a development server is for. A recorder behind
+// PHP-FPM has to write files, because many processes answer and share
+// nothing else.
 //
 // Each browser tab keeps its own Limit newest entries, so a busy tab cannot
 // evict another's history, and nothing is kept longer than TTL. Entries a

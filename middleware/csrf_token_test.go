@@ -15,7 +15,7 @@ func csrfTestApp(routes func(r app.Router)) app.Bootstrapper {
 		WithRoutes([]app.RouteCallback{func(a app.App) { routes(a.Router()) }})
 }
 
-// Laravel's frontends send the token from <meta name="csrf-token"> as
+// Frontends commonly send the token from <meta name="csrf-token"> as
 // X-CSRF-TOKEN. A request carrying it in that header alone used to be read as
 // carrying no token.
 func TestTheTokenIsReadFromTheXCSRFTokenHeader(t *testing.T) {

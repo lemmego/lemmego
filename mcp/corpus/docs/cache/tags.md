@@ -65,9 +65,9 @@ err := c.Tags("posts").Forever(ctx, "hero", hero)
 ```
 
 Such an entry would never expire and could never be reached again after a
-flush, occupying space permanently with nothing able to remove it. Laravel
-leaks here; refusing is better than a leak nobody can find. Give the entry a
-TTL, or use a driver with a tag index.
+flush, occupying space permanently with nothing able to remove it. A cache
+that accepts it leaks; refusing is better than a leak nobody can find. Give
+the entry a TTL, or use a driver with a tag index.
 
 ## When not to use tags
 

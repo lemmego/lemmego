@@ -29,8 +29,8 @@ var (
 
 // DefaultPath is where an application's catalogue lives.
 //
-// Under resources/ rather than at the project root, where Laravel puts it,
-// and that is not a style choice. A Dockerfile copies resources/ wholesale
+// Under resources/ rather than in a lang/ directory at the project root, and
+// that is not a style choice. A Dockerfile copies resources/ wholesale
 // already — the one in the application this was built against carries a
 // comment saying so, added after resources/mail was left out once and the
 // image served no email templates. A new top-level directory read at runtime
@@ -440,7 +440,7 @@ func (l localizer) For(locale string) app.Translator { return l.Translator.For(l
 
 // AddPublishables offers the framework's own English for editing.
 //
-// This is Laravel's lang:publish with no new command: app/publish.go
+// It needs no new command: app/publish.go
 // already has the --tags selector and already refuses to overwrite a file
 // somebody has edited, so `lemmego run publish --tags=i18n` is the whole
 // feature.

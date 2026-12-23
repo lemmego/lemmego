@@ -86,7 +86,7 @@ func dotEnvLoadError() (string, error) { return dotEnv.path, dotEnv.err }
 var envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // expandEnvReferences gives every variable whose value names another as
-// ${NAME} that variable's value, as Laravel's .env did.
+// ${NAME} that variable's value, as most .env loaders do.
 //
 // After the file is loaded and over the whole environment, not in the loader:
 // godotenv expands references in the file it reads, but a container started

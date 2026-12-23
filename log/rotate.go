@@ -15,8 +15,8 @@ import (
 //
 // 0600 rather than 0644, and that is not fussiness. A log holds whatever the
 // application logged: a verification link, a password-reset token, a
-// customer's email address, the body of a webhook. Laravel ships 0664 and
-// every guide tells you to loosen it further so the web server can read it,
+// customer's email address, the body of a webhook. A common default is 0664,
+// and the usual advice is to loosen it further so the web server can read it,
 // which is how a log ends up world-readable on a shared host. Anything that
 // needs to read these can be given the group or run as the owner.
 const (
@@ -47,7 +47,7 @@ type RotateOptions struct {
 	//
 	// Worth having alongside the size limit rather than instead of it: a
 	// size limit stops the disk filling and a date in the filename is what
-	// makes a file findable. Laravel's daily channel does only the second,
+	// makes a file findable. A plain daily log does only the second,
 	// so a bad day can still write forty gigabytes.
 	Daily bool
 

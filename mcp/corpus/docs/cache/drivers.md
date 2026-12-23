@@ -66,7 +66,7 @@ its memory until the process exits.
 Values are copied in and out, so a caller mutating a slice it stored or
 received cannot corrupt the cache.
 
-Laravel calls this driver `array`; that name is accepted as an alias.
+`array`, a common name for an in-process cache, is accepted as an alias.
 
 ## redis
 
@@ -90,8 +90,8 @@ Keeps nothing. Reads always miss, so the cache-miss path runs on every request
 — useful in tests, and what `CACHE_LENIENT` falls back to when the configured backend
 cannot be reached.
 
-Its locks always "succeed" and therefore exclude nothing. That matches
-Laravel's behaviour, and it is worth knowing before relying on a lock in a test
+Its locks always "succeed" and therefore exclude nothing, as a null cache's
+usually do, and that is worth knowing before relying on a lock in a test
 that uses this driver.
 
 ## Writing a driver

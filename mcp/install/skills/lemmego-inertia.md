@@ -30,7 +30,7 @@ and loads another project's runtime if one happens to be on 5173.
 
 `middleware.CSRFToken(c)` is the session's token, for a
 `<meta name="csrf-token">` tag or a shared prop. `VerifyCSRF` accepts it back as
-`X-CSRF-TOKEN`, as Laravel-style frontends send it, beside `X-XSRF-TOKEN` and
+`X-CSRF-TOKEN`, as many frontends send it, beside `X-XSRF-TOKEN` and
 `_token`.
 
 ## Inertia DevTools works out of the box

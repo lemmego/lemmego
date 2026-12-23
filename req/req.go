@@ -66,7 +66,6 @@ func (mr *MalformedRequest) Error() string {
 // WantsJSON reports whether the client prefers JSON to a page: the type it
 // ranks first in Accept is JSON, or, from an XHR (X-Requested-With:
 // XMLHttpRequest, as fetch wrappers and axios send), it would take anything.
-// It is Laravel's expectsJson.
 //
 // Merely accepting JSON is not enough. Every browser ends its Accept with
 // */*;q=0.8, so a browser accepts JSON too, and treating that as a preference
@@ -389,8 +388,8 @@ func ParseInput(rr RequestResponder, inputStruct any) error {
 	// A request without a body binds from its query string whatever its
 	// Content-Type says. A fetch() wrapper commonly sets application/json on
 	// every call, GETs included, and decoding that empty body as JSON failed
-	// a request that carried everything it needed in the URL — Laravel's
-	// $request->input() reads the query there and never noticed.
+	// a request that carried everything it needed in the URL — an input reader
+	// that merges the query string in never notices the difference.
 	if r := rr.Request(); hasNoBody(r) {
 		return DecodeForm(r, inputStruct)
 	}

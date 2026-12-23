@@ -165,16 +165,15 @@ type Capabilities struct {
 
 // Engine is the driver contract: one backend that can answer a query.
 //
-// Four methods, where Laravel Scout's engine contract has twelve, and the
-// eight that are absent are not simplifications. mapIds, keys, map, lazyMap
-// and getTotalCount exist in Scout because its search() returns PHP's mixed —
-// the engine's own raw payload — so the engine has to be handed the payload
-// back and asked what it meant. MultiSearch returns a typed SearchResult, so
-// the keys, the totals and the ordering have nowhere left to hide. paginate()
-// is search() with a page number, which SearchRequest carries. update(),
-// delete(), flush(), createIndex() and deleteIndex() are real operations but
-// not every engine has them, so they are the optional interfaces below rather
-// than five methods a Postgres engine would implement as refusals.
+// Four methods, and what is left out is not a simplification. A contract
+// whose search returns the backend's raw payload needs half a dozen more to
+// map that payload back to keys, records and a total, because the engine has
+// to be handed it back and asked what it meant. MultiSearch returns a typed
+// SearchResult, so the keys, the totals and the ordering have nowhere left to
+// hide. Pagination is a page number, which SearchRequest carries. Updating,
+// deleting, flushing, and creating or dropping an index are real operations
+// but not every engine has them, so they are the optional interfaces below
+// rather than five methods a Postgres engine would implement as refusals.
 //
 // An Engine is built once at boot and shared by every request, so it must be
 // safe for concurrent use.

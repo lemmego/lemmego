@@ -1,8 +1,7 @@
 # lemmego/oauth2
 
-An OAuth 2.0 authorization server for [Lemmego](https://lemmego.org), in the
-spirit of Laravel Passport: your application issues and revokes the tokens
-third parties use to call its API.
+An OAuth 2.0 authorization server for [Lemmego](https://lemmego.org): your
+application issues and revokes the tokens third parties use to call its API.
 
 This is the server side. Signing in to *someone else's* provider — "log in
 with GitHub" — is auth's social sign-in, and keeping tokens to call someone

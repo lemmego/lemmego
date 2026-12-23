@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -141,6 +142,7 @@ func TestGeneratedNodeManifestMatchesFrontendPreset(t *testing.T) {
 
 			var packageJSON struct {
 				Scripts         map[string]string `json:"scripts"`
+				Dependencies    map[string]string `json:"dependencies"`
 				DevDependencies map[string]string `json:"devDependencies"`
 			}
 			data, err := os.ReadFile(filepath.Join(root, "package.json"))
@@ -156,8 +158,17 @@ func TestGeneratedNodeManifestMatchesFrontendPreset(t *testing.T) {
 			if packageJSON.DevDependencies["@lemmego/vite"] != "^0.1.1" {
 				t.Fatalf("package.json must pin @lemmego/vite at ^0.1.1: %v", packageJSON.DevDependencies)
 			}
-			if _, ok := packageJSON.DevDependencies["laravel-vite-plugin"]; ok {
-				t.Fatal("package.json must not depend on laravel-vite-plugin")
+			// The build tooling is exactly the scaffold's own: a development
+			// dependency nobody listed here is one the scaffold started pulling
+			// in without this test being told why.
+			wantDev := []string{"@lemmego/vite", "@tailwindcss/cli", "@tailwindcss/vite", "tailwindcss", "typescript", "vite"}
+			if frontend == FrontendInertiaReact {
+				wantDev = append(wantDev, "@types/react", "@types/react-dom", "@vitejs/plugin-react")
+			} else {
+				wantDev = append(wantDev, "@vitejs/plugin-vue", "@vue/server-renderer", "vue-tsc")
+			}
+			if got := sortedKeys(packageJSON.DevDependencies); strings.Join(got, " ") != strings.Join(sortedStrings(wantDev), " ") {
+				t.Fatalf("package.json devDependencies = %v, want exactly %v", got, sortedStrings(wantDev))
 			}
 
 			vite := readScaffoldFile(t, root, "vite.config.js")
@@ -171,11 +182,38 @@ func TestGeneratedNodeManifestMatchesFrontendPreset(t *testing.T) {
 			if !strings.Contains(vite, `import lemmego from "@lemmego/vite"`) || !strings.Contains(vite, "lemmego({") {
 				t.Fatalf("vite config does not use @lemmego/vite: %s", vite)
 			}
-			if strings.Contains(vite, "laravel-vite-plugin") || strings.Contains(vite, "laravel({") {
-				t.Fatalf("vite config still uses Laravel's Vite plugin: %s", vite)
+			// Every plugin the config imports is one package.json declares, so
+			// the asset pipeline is the one the scaffold installs and no other.
+			for _, m := range viteImport.FindAllStringSubmatch(vite, -1) {
+				pkg := m[1]
+				if pkg == "path" {
+					continue
+				}
+				_, dev := packageJSON.DevDependencies[pkg]
+				_, dep := packageJSON.Dependencies[pkg]
+				if !dev && !dep {
+					t.Errorf("vite config imports %q, which package.json does not declare", pkg)
+				}
 			}
 		})
 	}
+}
+
+// viteImport matches the package a vite.config.js import statement names.
+var viteImport = regexp.MustCompile(`(?m)^import\s+[^"]*\s+from\s+"([^"]+)"`)
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return sortedStrings(keys)
+}
+
+func sortedStrings(s []string) []string {
+	out := append([]string(nil), s...)
+	sort.Strings(out)
+	return out
 }
 
 func scaffoldContractProject(t *testing.T, cfg ProjectConfig) string {

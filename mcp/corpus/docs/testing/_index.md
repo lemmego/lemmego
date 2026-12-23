@@ -393,8 +393,7 @@ failure the test should see.
 A test binary that imports `apptest` hashes passwords at bcrypt's minimum cost,
 4: before any test runs, apptest sets `BCRYPT_ROUNDS=4` if nothing else has.
 At the production cost of 10 a hash takes tens of milliseconds, and a route
-suite that signs somebody up in every test spent most of its time there — the
-same reason Laravel's `phpunit.xml` sets `BCRYPT_ROUNDS` to 4.
+suite that signs somebody up in every test spent most of its time there.
 
 The shell, `.env.test`, and `.env` when there is no `.env.test` all win over
 it, so a `BCRYPT_ROUNDS` line in `.env` puts the slow cost back into your

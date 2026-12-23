@@ -153,7 +153,7 @@ file otherwise chooses between growing it forever and finding a third-party
 writer.
 
 **Size and date, not one or the other.** A size limit stops the disk filling;
-a date in the filename is what makes a file findable. Laravel's daily channel
+a date in the filename is what makes a file findable. A plain daily log
 does only the second, so a bad day can still write forty gigabytes.
 
 **Rotation happens before the limit is exceeded**, so `MaxSize` is a ceiling
@@ -167,7 +167,7 @@ pruning relies on.
 
 **Files are `0600` in a `0700` directory.** Not fussiness: a log holds
 whatever was logged — a verification link, a reset token, a customer's
-address, a webhook body. Laravel ships `0664` and every guide tells you to
+address, a webhook body. A common default is `0664`, and the usual advice is to
 loosen it so the web server can read it, which is how a log ends up
 world-readable on a shared host.
 

@@ -19,18 +19,18 @@ An object that **mixes** the two is a load error naming the file and the key,
 rather than a guess. Guessing is how one message quietly disappears in one
 language.
 
-This is also the one place the module deliberately diverges from Laravel.
-Laravel's `"apple|apples"` selector is a pre-CLDR switch on the locale
-string, and its `choose` returns the **singular** when a language has more
-forms than the translator wrote — silently, forever. Named forms cannot do
-that: a form a language needs is named, and a missing one falls back to
-`other`.
+This is also the one place the module deliberately avoids the common
+`"apple|apples"` syntax. A pipe-separated selector picks a segment by index
+from a pre-CLDR switch on the locale string, and returns the **singular** when
+a language has more forms than the translator wrote — silently, forever.
+Named forms cannot do that: a form a language needs is named, and a missing
+one falls back to `other`.
 
 `:count` is bound for you, so `":count items"` needs nothing passed.
 
 ## Placeholders
 
-Laravel's `:name`. Values are substituted longest-key-first, which matters
+`:name`. Values are substituted longest-key-first, which matters
 when one placeholder is a prefix of another — `:value` and `:values` both
 exist in the framework's own validation messages — and the substitution never
 rescans its own output, so a value containing a colon stays literal.
