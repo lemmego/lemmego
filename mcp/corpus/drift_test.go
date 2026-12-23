@@ -10,27 +10,43 @@ import (
 	"lemmego.org/mcp/corpus/internal/docsync"
 )
 
-// siteCheckout is where the documentation repository sits relative to this
-// package when both are checked out together.
-const siteCheckout = "../../lemmego.github.io"
+// siteCheckouts are where the documentation repository can sit relative to
+// this package. The first is the monorepo's layout — lemmego/ and
+// lemmego.github.io/ side by side, this package at lemmego/mcp/corpus — and
+// the second the standalone mcp repository it replaced. The test looked only
+// at the second, so after the modules were unified it skipped everywhere.
+var siteCheckouts = []string{"../../../lemmego.github.io", "../../lemmego.github.io"}
+
+// syncdocsArgument is the site's path as syncdocs takes it, run from mcp/.
+const syncdocsArgument = "../../lemmego.github.io"
+
+// findSite returns the documentation directory of the first checkout that
+// has one.
+func findSite() (string, bool) {
+	for _, checkout := range siteCheckouts {
+		if dir, err := docsync.ResolveDocsDir(checkout); err == nil {
+			return dir, true
+		}
+	}
+	return "", false
+}
 
 // TestCorpusMatchesTheSite fails when the snapshot and the documentation
 // checkout disagree.
 //
-// This is the gate, and where it runs is the point. Every module here is its
-// own repository, so the mcp repository's own CI has no checkout of the
-// documentation and this test skips there — correctly, because nothing in
-// that repository can change the documentation. The drift is created in the
-// combined working tree, where somebody edits a page; that is the one place
-// both trees exist, and it is where this fires.
+// This is the gate, and where it runs is the point. CI checks out this
+// repository alone, so it has no documentation and this test skips there,
+// saying so — correctly, because nothing in this repository can change the
+// documentation. The drift is created in the working tree that has both,
+// where somebody edits a page; that is where this fires.
 //
 // Without it the snapshot is exactly the trap the scaffold's VERSION file
 // was: a copy that silently stops matching, where the fix is already written
 // and simply reaches nobody.
 func TestCorpusMatchesTheSite(t *testing.T) {
-	src, err := docsync.ResolveDocsDir(siteCheckout)
-	if err != nil {
-		t.Skipf("no documentation checkout beside this module (%s): nothing to compare", siteCheckout)
+	src, ok := findSite()
+	if !ok {
+		t.Skipf("no documentation checkout at %s: nothing to compare", strings.Join(siteCheckouts, " or "))
 	}
 
 	live, err := docsync.Pages(src)
@@ -80,7 +96,7 @@ func TestCorpusMatchesTheSite(t *testing.T) {
 			b.WriteString("    " + page + "\n")
 		}
 	}
-	b.WriteString("\nrefresh it with:\n    go run ./corpus/syncdocs " + siteCheckout + "\n")
+	b.WriteString("\nrefresh it with, from mcp/:\n    go run ./corpus/syncdocs " + syncdocsArgument + "\n")
 	t.Fatal(b.String())
 }
 
@@ -88,7 +104,7 @@ func TestCorpusMatchesTheSite(t *testing.T) {
 // reports it to the agent.
 func TestProvenanceIsReadable(t *testing.T) {
 	if _, err := os.Stat("snapshot.txt"); err != nil {
-		t.Fatalf("no snapshot.txt: run go run ./corpus/syncdocs %s", siteCheckout)
+		t.Fatalf("no snapshot.txt: run go run ./corpus/syncdocs %s from mcp/", syncdocsArgument)
 	}
 	got := Provenance()
 	for _, want := range []string{"pages", "docs@", "taken"} {
