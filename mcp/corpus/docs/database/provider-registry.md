@@ -45,8 +45,8 @@ providers map[string]map[string]Provider
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/gorm"
-    "lemmego.org/gpa/adapters/redis"
+    gpagorm "lemmego.org/gpa/adapters/gorm"
+    gparedis "lemmego.org/gpa/adapters/redis"
 )
 
 // Register a GORM provider as "primary"

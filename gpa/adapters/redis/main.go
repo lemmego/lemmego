@@ -1,4 +1,8 @@
 // Package gparedis provides a Redis adapter for the Go Persistence API (GPA)
+//
+// Import it by name, gparedis "lemmego.org/gpa/adapters/redis", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package gparedis
 
 import (

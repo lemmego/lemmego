@@ -9,7 +9,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/mongo"
+	gpamongo "lemmego.org/gpa/adapters/mongo"
 )
 
 // User represents a user document in MongoDB

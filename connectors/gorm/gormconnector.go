@@ -1,3 +1,9 @@
+// Package gormconnector wires GORM into the application lifecycle: it opens the
+// connection and publishes it to the service container.
+//
+// Import it by name, gormconnector "lemmego.org/connectors/gorm", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package gormconnector
 
 import (
@@ -17,7 +23,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/gorm"
+	gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 type Provider struct {

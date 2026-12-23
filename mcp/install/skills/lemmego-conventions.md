@@ -77,6 +77,21 @@ added to the table is then not published by accident, and the response's
 shape is written down in one place. `lemmego gen dto` writes one; `DTO_PATH`
 moves the directory.
 
+## Import a connector by its name
+
+Eight framework packages are not named after the last element of their
+import path, and are imported with their name:
+
+    ormconnector "lemmego.org/connectors/orm"
+    gormconnector "lemmego.org/connectors/gorm"
+    bunconnector "lemmego.org/connectors/bun"
+    gpaorm "lemmego.org/gpa/adapters/orm"      // gpagorm, gpabun, gpamongo, gparedis alike
+
+Left unnamed, goimports reads `"lemmego.org/connectors/orm"` as package
+`orm` — the name `lemmego.org/orm` already has — and adds a second, named
+import of it beside the first, and the file stops compiling. `review-code`
+reports an unnamed one as `import-name`.
+
 ## One model per file
 
 `lemmego gen model post` writes `internal/models/post.go` holding one struct.

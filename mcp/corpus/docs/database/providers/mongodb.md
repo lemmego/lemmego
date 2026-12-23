@@ -15,7 +15,7 @@ The MongoDB provider (`lemmego.org/gpa/adapters/mongo`) wraps the official Mongo
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/mongo"
+    gpamongo "lemmego.org/gpa/adapters/mongo"
 )
 
 config := gpa.Config{

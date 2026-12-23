@@ -1,3 +1,9 @@
+// Package bunconnector wires Bun into the application lifecycle: it opens the
+// connection and publishes it to the service container.
+//
+// Import it by name, bunconnector "lemmego.org/connectors/bun", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package bunconnector
 
 import (
@@ -19,7 +25,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/bun"
+	gpabun "lemmego.org/gpa/adapters/bun"
 )
 
 type Provider struct {

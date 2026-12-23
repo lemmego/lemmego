@@ -62,7 +62,8 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
 			"handlers/models/repos/services/inputs/dto, typed request validation through c.Validate[T](), " +
-			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto, and custom internal directories. " +
+			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto, custom internal directories, " +
+			"and imports of framework packages whose name is not their path's last element (ormconnector) written without that name. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
 }
@@ -86,6 +87,7 @@ func (s *Server) reviewCode(_ context.Context, _ *sdk.CallToolRequest, in review
 	}
 
 	out := reviewCodeOutput{Root: root, Findings: []reviewCodeFinding{}}
+	reviewImportNames(root, &out)
 	internal := filepath.Join(root, "internal")
 	if _, err := os.Stat(internal); err == nil {
 		s.reviewInternalDirectories(root, internal, &out)

@@ -31,7 +31,7 @@ import (
     "log"
     
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/mongo"
+    gpamongo "lemmego.org/gpa/adapters/mongo"
 )
 
 type User struct {

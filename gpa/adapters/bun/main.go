@@ -1,4 +1,8 @@
 // Package gpabun provides a Bun adapter for the Go Persistence API (GPA)
+//
+// Import it by name, gpabun "lemmego.org/gpa/adapters/bun", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package gpabun
 
 import (

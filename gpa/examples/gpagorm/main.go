@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/gorm"
+	gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 // User represents a user entity with GORM-specific tags

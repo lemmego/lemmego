@@ -35,7 +35,7 @@ import (
     "log"
     
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/gorm"
+    gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 type User struct {
@@ -213,7 +213,7 @@ func useHybridStorage() {
 
 #### GORM Provider (`gpagorm`)
 ```go
-import "lemmego.org/gpa/adapters/gorm"
+import gpagorm "lemmego.org/gpa/adapters/gorm"
 
 provider, err := gpagorm.NewProvider(gpa.Config{
     Driver:   "postgres", // postgres, mysql, sqlite, sqlserver
@@ -229,7 +229,7 @@ userRepo := gpagorm.GetRepository[User](provider)
 
 #### Bun Provider (`gpabun`)
 ```go
-import "lemmego.org/gpa/adapters/bun"
+import gpabun "lemmego.org/gpa/adapters/bun"
 
 provider, err := gpabun.NewProvider(gpa.Config{
     Driver:   "postgres", // postgres, mysql, sqlite
@@ -247,7 +247,7 @@ userRepo := gpabun.GetRepository[User](provider)
 
 #### MongoDB Provider (`gpamongo`)
 ```go
-import "lemmego.org/gpa/adapters/mongo"
+import gpamongo "lemmego.org/gpa/adapters/mongo"
 
 provider, err := gpamongo.NewProvider(gpa.Config{
     Host:     "localhost",
@@ -262,7 +262,7 @@ userRepo := gpamongo.GetRepository[User](provider)
 
 #### Redis Provider (`gparedis`)
 ```go
-import "lemmego.org/gpa/adapters/redis"
+import gparedis "lemmego.org/gpa/adapters/redis"
 
 provider, err := gparedis.NewProvider(gpa.Config{
     Host:     "localhost",

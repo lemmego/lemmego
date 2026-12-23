@@ -90,7 +90,7 @@ Application Code
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/gorm"
+    gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 // Create a GORM provider

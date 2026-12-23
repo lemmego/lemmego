@@ -15,7 +15,7 @@ The Bun provider (`lemmego.org/gpa/adapters/bun`) wraps [uptrace/bun](https://gi
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/bun"
+    gpabun "lemmego.org/gpa/adapters/bun"
 )
 
 config := gpa.Config{

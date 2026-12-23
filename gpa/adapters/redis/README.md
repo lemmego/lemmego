@@ -29,7 +29,7 @@ import (
     "time"
 
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/redis"
+    gparedis "lemmego.org/gpa/adapters/redis"
 )
 
 type User struct {

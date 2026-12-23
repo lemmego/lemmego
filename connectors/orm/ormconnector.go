@@ -3,6 +3,10 @@
 // It opens the connection, publishes *orm.DB to the service container, and
 // optionally registers a GPA provider so code written against
 // gpa.Repository[T] keeps working.
+//
+// Import it by name, ormconnector "lemmego.org/connectors/orm", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package ormconnector
 
 import (
@@ -16,7 +20,7 @@ import (
 	"lemmego.org/db"
 	"lemmego.org/db/stmtcache"
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/orm"
+	gpaorm "lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
 	"lemmego.org/orm"
 )

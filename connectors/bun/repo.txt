@@ -2,7 +2,7 @@ package {{.PackageName}}
 
 import (
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/bun"
+	gpabun "lemmego.org/gpa/adapters/bun"
 	"{{.ModuleName}}/internal/models"
 )
 

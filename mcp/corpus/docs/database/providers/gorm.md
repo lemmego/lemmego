@@ -15,7 +15,7 @@ The GORM provider (`lemmego.org/gpa/adapters/gorm`) is the production-ready SQL 
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/gorm"
+    gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 config := gpa.Config{

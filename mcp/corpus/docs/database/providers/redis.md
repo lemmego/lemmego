@@ -15,7 +15,7 @@ The Redis provider (`lemmego.org/gpa/adapters/redis`) wraps the [go-redis](https
 ```go
 import (
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/redis"
+    gparedis "lemmego.org/gpa/adapters/redis"
 )
 
 config := gpa.Config{

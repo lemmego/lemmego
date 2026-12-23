@@ -27,7 +27,7 @@ import (
     "log"
     
     "lemmego.org/gpa"
-    "lemmego.org/gpa/adapters/bun"
+    gpabun "lemmego.org/gpa/adapters/bun"
 )
 
 type User struct {

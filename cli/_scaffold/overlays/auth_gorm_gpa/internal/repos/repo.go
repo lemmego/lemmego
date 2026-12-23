@@ -2,7 +2,7 @@ package repos
 
 import (
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/gorm"
+	gpagorm "lemmego.org/gpa/adapters/gorm"
 )
 
 func SQLRepo[T any](instanceName ...string) gpa.MigratableRepository[T] {

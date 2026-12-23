@@ -13,7 +13,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db/dbconfig"
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/orm"
+	gpaorm "lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
 	"lemmego.org/orm"
 )

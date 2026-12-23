@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/redis"
+	gparedis "lemmego.org/gpa/adapters/redis"
 )
 
 // User represents a user entity for Redis storage

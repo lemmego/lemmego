@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"lemmego.org/gpa"
-	"lemmego.org/gpa/adapters/bun"
+	gpabun "lemmego.org/gpa/adapters/bun"
 )
 
 // User represents a user entity with Bun-specific tags

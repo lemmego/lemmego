@@ -1,4 +1,8 @@
 // Package gpagorm provides field name validation to prevent SQL injection
+//
+// Import it by name, gpagorm "lemmego.org/gpa/adapters/gorm", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package gpagorm
 
 import (

@@ -3,6 +3,10 @@
 //
 // The dependency direction is gpaorm -> orm + gpa. The ORM itself never
 // imports GPA, so the translation lives entirely here.
+//
+// Import it by name, gpaorm "lemmego.org/gpa/adapters/orm", since its name is not
+// its path's last element: goimports leaves a named import alone, and
+// beside an unnamed one it adds a second.
 package gpaorm
 
 import (
