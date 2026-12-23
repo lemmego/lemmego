@@ -301,6 +301,36 @@ everything that served it:
 
 A new scaffold reaches you with a new CLI: `lemmego upgrade`.
 
+### Framework next release — a suspended or archived tenant answers 404
+
+**A tenant whose status does not serve was still served from its host.**
+`Status.Serves` was checked only when `Scoped` authorised a caller, so a
+`suspended` or `archived` tenant's subdomain or verified customer domain
+answered every route outside `Scoped` — its sign-in page, its public pages,
+anything reading `provider.Selected` — and where `Scoped` did refuse it, it
+answered 400 rather than the 404 of a missing tenant.
+
+Now the provider refuses such a tenant when it resolves the request — from
+its host, a customer domain or a header — with the same 404 as a tenant that
+does not exist, and `tenancy.Select` returns `tenancy.ErrUnavailable` for it
+as `Confirm` and `Authorize` do. `active`, `delinquent` and `provisioning`
+tenants are served as before.
+
+If something of yours must still reach such a tenant:
+
+- **A page on the tenant's own host** — the owner's reactivation or billing
+  page — set `AdmitUnavailable` on the provider to admit it. `Scoped` still
+  checks membership.
+- **Anything that does not arrive on the tenant's host** — an operator
+  console, a deletion job, a billing webhook — and that called
+  `tenancy.Select` or `Authorize`, call `tenancy.SelectAnyStatus` and
+  `tenancy.ConfirmAnyStatus` instead. Code that calls your `Registry`'s
+  `Lookup` directly is unaffected.
+- **A test that expected 400 from `Scoped`** for a suspended tenant now gets
+  404.
+
+See [Suspended and archived tenants](/docs/tenancy/#suspended-and-archived-tenants).
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the
@@ -765,6 +795,19 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework next release — bulk writes without a model, and orderings with arguments
+
+- **`Model[struct{}]().Table(name)`** is a table-only query: `Count`,
+  `Exists`, `Pluck`, `UpdateAll`, `DeleteAll` and `DeleteInBatches` run on
+  it with no struct for the table, where a struct with no fields used to be
+  refused with "has no mappable fields" by every method. Reads into the
+  struct are still refused. If you added a placeholder field to name a table
+  for a bulk write, you can drop it. See [Without a model](/docs/orm/writes#without-a-model).
+- **`orm.RawOrdering(sql, args...)`** binds arguments —
+  `orm.RawOrdering("(slug = ?) DESC", slug)` — numbered in statement order on
+  every database. Existing calls compile and render unchanged. See
+  [Column names and expressions](/docs/orm/queries#column-names-and-expressions).
 
 ### Framework next release — typed bulk updates
 

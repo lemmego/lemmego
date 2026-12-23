@@ -102,9 +102,20 @@ When you do want an expression, say so:
 | a condition | `orm.RawPredicate("lower(email) = ?", email)` |
 | a column of the result | `SelectExpr(orm.Expr("lower(email) AS email"))` |
 | a grouping | `GroupByExpr(orm.Expr("date(created_at)"))` |
-| an ordering | `orm.RawOrdering("lower(name) ASC")` |
+| an ordering | `orm.RawOrdering("lower(name) ASC")`, or with a value: `orm.RawOrdering("(slug = ?) DESC", slug)` |
 | an aggregate over an expression | `SelectExpr(orm.Expr("SUM(price * qty) AS total"))` with `As` |
 | a `Having` on an aggregate | `Having(orm.RawPredicate("COUNT(*) > ?", 5))` |
+
+`orm.RawOrdering` binds arguments as a predicate does. Its `?` are numbered for your database in statement order — after the `WHERE`'s and before the `LIMIT`'s, which is what PostgreSQL's `$1`, `$2` need — in a page, a subquery or a limited bulk write alike. Given no arguments, its SQL is written exactly as it is, a `?` included, so an ordering on PostgreSQL's jsonb `?` operator still reads as written:
+
+```go
+boards, err := db.Model[Board]().
+    Where(orm.Eq("public", true)).
+    OrderBy(orm.RawOrdering("(slug = ?) DESC", current), orm.Asc("name")).
+    Limit(20).
+    All(ctx)
+// … WHERE "public" = $1 ORDER BY (slug = $2) DESC, "name" ASC LIMIT $3
+```
 
 ### Typed field descriptors
 

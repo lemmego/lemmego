@@ -329,6 +329,43 @@ tx, ok := provider.Tx(ctx)
 `Tx` is the transaction the tenant is bound to. Queries run on it are scoped;
 queries run on the bare handle are not.
 
+## Suspended and archived tenants
+
+`Status.Serves` decides which tenants answer requests: `active`,
+`delinquent` — an unpaid customer still signs in, so it can reach the page
+that takes its money — and `provisioning`. A `suspended` or `archived` tenant
+does not, and the provider refuses it **when it resolves the request**, from
+its subdomain, a verified customer domain or a header, with the same 404 as
+a tenant that never existed. Not later, in `Scoped`: a tenant named by its
+host reaches every route that is not behind `Scoped` — the sign-in page, a
+public board, a sitemap — on the strength of the resolution alone.
+
+`tenancy.Select`, `Confirm` and `Authorize` return `tenancy.ErrUnavailable`
+for one. To reach such a tenant on purpose, opt in:
+
+- **On its own host**, `AdmitUnavailable` on the provider is asked about each
+  request for a tenant that does not serve, and `true` lets that request
+  through. `provider.Selected` carries the tenant, and `Scoped` still checks
+  that the caller is a member:
+
+  ```go
+  &provider.Provider{
+      // …
+      AdmitUnavailable: func(r *http.Request, t tenancy.Tenant) bool {
+          return t.Status == tenancy.StatusSuspended && strings.HasPrefix(r.URL.Path, "/billing")
+      },
+  }
+  ```
+
+  Admit only routes behind authentication and `Scoped`: an admitted route
+  that is not is open to anybody who knows the host.
+- **Anywhere else** — an operator console, a job that deletes an archived
+  tenant, a billing webhook for a suspended one — no request arrives on the
+  tenant's host, so nothing resolves it for you. Use
+  `tenancy.SelectAnyStatus` to look it up and `tenancy.ConfirmAnyStatus` to
+  authorise it; the second checks everything `Confirm` does except the
+  status.
+
 ## Supply the registry
 
 `Registry` is two methods, so you can back it with anything:

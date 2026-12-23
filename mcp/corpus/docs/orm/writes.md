@@ -80,6 +80,18 @@ Each database spells this differently, and the ORM writes the right form for you
 
 `DeleteInBatches(ctx, size)` repeats `DeleteAll` with `Limit(size)` until a batch deletes fewer than `size` rows, and returns how many it deleted. Every batch is a statement of its own: on the connection each one commits as it goes, so no single statement holds locks on the whole set, and it stops between batches when `ctx` is cancelled. A soft-deletable model is soft-deleted, a batch at a time.
 
+### Without a model
+
+A bulk write needs no struct for the table it changes. Give `Model` an empty struct and name the table:
+
+```go
+deleted, err := db.Model[struct{}]().Table("sessions").
+    Where(orm.Lt("last_seen_at", cutoff)).
+    DeleteInBatches(ctx, 5000)
+```
+
+`Count`, `Exists`, `Pluck`, the aggregates, `UpdateAll`, `DeleteAll` and `DeleteInBatches` work on it. Anything that reads a row into the struct or writes one from it — `All`, `First`, `Paginate`, `Create` — returns an error saying so; reproject with `As[Row]()` to read. An empty struct has no tenant key and no soft-delete column, so neither filter is added: a tenant's rows are narrowed by your own `Where`. With a `Limit`, PostgreSQL, SQLite and libSQL pick the rows by the row's own address instead of a primary key — `(tableoid, ctid)` and `rowid` — and MySQL limits natively.
+
 ## Copying rows with a query
 
 When the rows you want to insert already exist in another table — an archive, a snapshot, a fan-out to every member — you can copy them in one statement instead of reading them into Go first:
