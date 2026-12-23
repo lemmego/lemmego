@@ -209,11 +209,14 @@ func TestDirComesFromTheScript(t *testing.T) {
 }
 
 // TestLangIsNilSafe: the template is executed whether or not the middleware
-// ran, and a missing attribute beats a 500.
+// ran, and the default locale beats both a 500 and an empty attribute.
 func TestLangIsNilSafe(t *testing.T) {
 	var lang *i18ninertia.Lang
-	if got := lang.Lang(); got != "" {
-		t.Errorf("Lang() on a nil = %q", got)
+	if got, want := lang.Lang(), i18n.Default().Locale(); got != want {
+		t.Errorf("Lang() on a nil = %q, want the default locale %q", got, want)
+	}
+	if got, want := lang.String(), i18n.Default().Locale(); got != want {
+		t.Errorf("String() on a nil = %q, want the default locale %q", got, want)
 	}
 	if got := lang.Dir(); got != "ltr" {
 		t.Errorf("Dir() on a nil = %q, want the harmless default", got)

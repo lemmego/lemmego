@@ -947,6 +947,12 @@ func probeVitePort(startPort int) string {
 // would write for it. A struct field holding Optional, Defer, Always, Once,
 // Merge or Scroll, or a func, behaves exactly as the same value under that
 // key in a map. nil is a page with no props of its own.
+//
+// The page's JSON answers an Inertia visit, a request sending X-Inertia, as
+// the protocol says, and any other request is answered the HTML page — one
+// whose Accept prefers JSON included, rendered with the same root template
+// data. app.Context.WantsJSON decides the framework's own answers, an error
+// or a failed validation, and not this one.
 func Respond(c app.Context, filePath string, props any) error {
 	return Get(c.App()).Respond(c, filePath, props)
 }

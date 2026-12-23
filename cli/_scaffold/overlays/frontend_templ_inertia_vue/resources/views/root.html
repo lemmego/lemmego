@@ -1,5 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+{{/*
+  The request's locale, shared as htmlLang by lemmego/i18n's Inertia
+  provider, with its direction; "en" in a project without it.
+*/}}
+<html lang="{{ or .htmlLang "en" }}"{{ with .htmlLang }} dir="{{ .Dir }}"{{ end }}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">

@@ -80,7 +80,9 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	return nil
 }
 
-// Share registers the catalogue as a page prop.
+// Share registers the catalogue as a page prop, and the <html lang> datum's
+// default: the configured default locale, which HTMLLang replaces with the
+// request's.
 //
 // Three things about this one call are load-bearing, and the obvious spelling
 // gets each of them wrong.
@@ -119,6 +121,10 @@ func Share(a app.App) error {
 		return ErrNoInertia
 	}
 	in.ShareProp(PropKey, PropValue())
+	// And the datum, holding no translator, so a page rendered where HTMLLang
+	// did not run still has one and it reads the default locale: a missing
+	// datum printed an empty lang, or "<nil>" through print.
+	in.ShareTemplateData(TemplateKey, &Lang{})
 	return nil
 }
 
@@ -150,7 +156,14 @@ func TranslatorFrom(ctx context.Context) *i18n.Translator {
 
 // Lang carries the locale into the root template:
 //
-//	<html lang="{{ .htmlLang.Lang }}" dir="{{ .htmlLang.Dir }}">
+//	<html lang="{{ .htmlLang }}" dir="{{ .htmlLang.Dir }}">
+//
+// Printed on its own it is the locale, through String; .htmlLang.Lang says
+// the same. Without String, html/template dereferenced the pointer and
+// printed the struct inside it, so the attribute read {0x6068c28df7b0} — the
+// translator's address — wherever a template wrote the datum on its own,
+// which is what one does when the application also sets htmlLang to a string
+// in a middleware of its own and that middleware skips a request.
 //
 // A pointer with methods rather than a string or a closure, and that is the
 // whole reason this type exists. Template data is copied into a fresh map at
@@ -164,22 +177,26 @@ func TranslatorFrom(ctx context.Context) *i18n.Translator {
 // head comes back empty. That is seo's argument for the same mechanism.
 type Lang struct{ t *i18n.Translator }
 
-// Lang returns the BCP 47 tag for the html lang attribute.
-func (l *Lang) Lang() string {
+// translator is the one the datum reads: the request's, or, for a Lang
+// holding none, the configured default locale's — so a datum built without a
+// request renders the language the application is configured in, not an
+// empty attribute.
+func (l *Lang) translator() *i18n.Translator {
 	if l == nil || l.t == nil {
-		return ""
+		return i18n.Default()
 	}
-	return l.t.Locale()
+	return l.t
 }
+
+// Lang returns the BCP 47 tag for the html lang attribute.
+func (l *Lang) Lang() string { return l.translator().Locale() }
+
+// String is Lang, so {{ .htmlLang }} prints the tag.
+func (l *Lang) String() string { return l.Lang() }
 
 // Dir returns "ltr" or "rtl", computed from the tag's script in Go rather
 // than guessed from a list of locale names in JavaScript.
-func (l *Lang) Dir() string {
-	if l == nil || l.t == nil {
-		return "ltr"
-	}
-	return l.t.Dir()
-}
+func (l *Lang) Dir() string { return l.translator().Dir() }
 
 // LangFrom builds the datum for a request.
 //
