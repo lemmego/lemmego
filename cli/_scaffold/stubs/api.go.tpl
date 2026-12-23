@@ -3,17 +3,22 @@ package routes
 import (
 	"lemmego.org/app"
 	{{- if .EnableAuth}}
+	"errors"
 	"fmt"
+	"net/http"
 
 	"lemmego.org/auth"
 	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/lemmego/internal/models"
 	"github.com/lemmego/lemmego/internal/repos"
-	{{- if .EnableGPA}}
-	"lemmego.org/gpa"
-	{{- end}}
 	{{- end}}
 )
+{{- if .EnableAuth}}
+
+// errInvalidCredentials answers every failed login — no such account, or the
+// wrong password — so the response cannot tell anyone which it was.
+var errInvalidCredentials = errors.New("login failed: invalid credentials")
+{{- end}}
 
 func ApiRoutes(a app.App) {
 	r := a.Router()
@@ -71,22 +76,24 @@ func ApiRoutes(a app.App) {
 				return err
 			}
 
+			// No account and a wrong password get one answer: ForLogin gives
+			// auth.Login nil for an email nobody has, and Login spends the
+			// same password comparison on it before failing.
 			{{- if .EnableGPA}}
-			user, err := repos.User().QueryOne(c.RequestContext(), gpa.Where("email", "=", input.Email))
+			account, err := repos.User().ForLogin(c.RequestContext(), input.Email)
 			{{- else}}
-			user, err := repos.User(a).FindByEmail(c.RequestContext(), input.Email)
+			account, err := repos.User(a).ForLogin(c.RequestContext(), input.Email)
 			{{- end}}
 			if err != nil {
 				return err
 			}
 
-			result := auth.Login(c, user, input.Email, input.Password)
-
+			result := auth.Login(c, account, input.Email, input.Password)
 			if result.Err != nil {
-				return c.Error(422, fmt.Errorf("login failed: %w", result.Err))
+				return c.Error(http.StatusUnprocessableEntity, errInvalidCredentials)
 			}
 
-			return app.M{"message": "login successful", "token": result.JwtToken, "user": user}
+			return app.M{"message": "login successful", "token": result.JwtToken, "user": account}
 		})
 		{{- end}}
 	}

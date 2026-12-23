@@ -31,6 +31,22 @@ func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*models
 	return r.db.Model[models.User]().Where(orm.Eq("email", email)).First(ctx)
 }
 
+// ForLogin is the account that signs in with email, or nil when there is
+// none. No account is not an error: the login hands nil to auth.Login, which
+// fails it exactly as it fails a wrong password — after the same password
+// comparison — so neither the answer nor its timing says which emails have
+// accounts. Any other failure is returned.
+func (r *UserRepository) ForLogin(ctx context.Context, email string) (auth.UserProvider, error) {
+	user, err := r.FindByEmail(ctx, email)
+	switch {
+	case errors.Is(err, orm.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return user, nil
+}
+
 func (r *UserRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
 	return r.db.Model[models.User]().Where(orm.Eq("email", email)).Exists(ctx)
 }

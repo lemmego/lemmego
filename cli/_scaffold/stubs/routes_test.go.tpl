@@ -1,6 +1,9 @@
 package routes_test
 
 import (
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"bytes"
+	{{- end}}
 	"os"
 	"testing"
 
@@ -121,3 +124,46 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 		t.Errorf("APP_NAME = %q, want the test's own", got)
 	}
 }
+{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+
+// A login answers an email nobody has exactly as it answers a wrong
+// password — same status, same body — so it cannot be used to find out which
+// emails have accounts.
+func TestALoginDoesNotSayWhichEmailsHaveAccounts(t *testing.T) {
+	{{- if ne (printf "%s" .SQLDriver) "libsql"}}
+	t.Parallel()
+	{{- end}}
+	a := apptest.New(t,
+		apptest.WithSettings(configs.New),
+		apptest.WithProviders(bootstrap.LoadProviders()...),
+		apptest.WithRoutes(bootstrap.LoadRoutes()...),
+		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
+		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
+		apptest.WithErrMap(bootstrap.LoadErrMap()),
+		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
+		apptest.WithScratchSQLite(),
+		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
+		apptest.WithScratchLibSQL(),
+		{{- else}}
+		apptest.WithScratchDB(),
+		{{- end}}
+	)
+	a.Post("/api/register").JSON(map[string]any{
+		"name": "Ada", "email": "ada@example.com",
+		"password": "correct horse", "password_confirmation": "correct horse",
+	}).Send().AssertStatus(200)
+	a.Post("/api/login").JSON(map[string]any{"email": "ada@example.com", "password": "correct horse"}).
+		Send().AssertStatus(200)
+
+	wrongPassword := a.Post("/api/login").JSON(map[string]any{"email": "ada@example.com", "password": "wrong horse"}).Send()
+	noAccount := a.Post("/api/login").JSON(map[string]any{"email": "nobody@example.com", "password": "wrong horse"}).Send()
+	wrongPassword.AssertStatus(422)
+	noAccount.AssertStatus(422)
+	if !bytes.Equal(wrongPassword.Body, noAccount.Body) {
+		t.Errorf("a wrong password answered %s and an unknown email %s", wrongPassword.Body, noAccount.Body)
+	}
+	if got, want := noAccount.Header.Get("Content-Type"), wrongPassword.Header.Get("Content-Type"); got != want {
+		t.Errorf("an unknown email answered as %q, a wrong password as %q", got, want)
+	}
+}
+{{- end}}

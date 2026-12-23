@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"golang.org/x/crypto/bcrypt"
 	"lemmego.org/app"
 	"lemmego.org/session"
 )
@@ -519,12 +518,19 @@ func (a *Auth) jwtSubject(rawToken string) (string, error) {
 // The caller has already fetched the row, because checking the password needs
 // it. Login confirms the username matches, compares the hash, and hands off to
 // LoginAs.
+//
+// userProvider may be nil — or a typed nil — when no account has the
+// username: pass it as such rather than answering differently, and Login
+// fails with ErrUsernameMismatch after spending the same bcrypt comparison a
+// real account costs, so neither the answer's timing nor, if the caller
+// answers every failure alike, its content says which usernames exist.
 func (a *Auth) Login(c app.Context, userProvider UserProvider, username, password string) *LoginResult {
-	if userProvider == nil || userProvider.GetUsername() != username {
+	if isNilProvider(userProvider) || userProvider.GetUsername() != username {
+		spendAComparison(password)
 		return &LoginResult{Err: ErrUsernameMismatch}
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(userProvider.GetPassword()), []byte(password)); err != nil {
+	if err := compareHashAndPassword([]byte(userProvider.GetPassword()), []byte(password)); err != nil {
 		return &LoginResult{Err: ErrPasswordMismatch}
 	}
 
