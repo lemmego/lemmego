@@ -8,13 +8,18 @@ build:
 	@lemmego build
 
 test:
-	@# APPTEST_POSTGRES_DSN is what makes the tests that need a database run
-	@# rather than skip — and a skipped suite and a passing suite have the
-	@# same exit code, so a run that finishes suspiciously fast is the
-	@# symptom of this being unset.
-	@if [ -z "$$APPTEST_POSTGRES_DSN" ]; then \
-		echo "note: APPTEST_POSTGRES_DSN is unset, so tests needing a database will skip."; \
-		echo "      export APPTEST_POSTGRES_DSN=\"postgres://$$USER@127.0.0.1:5432/postgres?sslmode=disable\""; \
+	@# A test that needs a database gets one on the server this application
+	@# is configured for: .env.test under a test binary, read instead of .env
+	@# when it exists. No environment variable names a test database. On
+	@# MySQL and Postgres each test creates a scratch database and drops it;
+	@# on libSQL it empties the server's tables first; on SQLite it uses a
+	@# temporary file. Against a server it fails rather than skips when the
+	@# server is down -- a skipped suite and a passing one share an exit
+	@# code -- so start it first.
+	@driver=$$(grep -E '^DB_DRIVER=' .env 2>/dev/null | cut -d= -f2- | tr -d '\042\047'); \
+	if [ ! -f .env.test ] && [ -n "$$driver" ] && [ "$$driver" != sqlite ]; then \
+		echo "note: there is no .env.test, so the tests use the $$driver server .env names."; \
+		echo "      cp .env .env.test and point its database settings at a server for tests."; \
 	fi
 	@go test ./...
 
