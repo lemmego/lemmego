@@ -54,7 +54,11 @@ type MigrationGenerator struct {
 }
 
 func NewMigrationGenerator(mc *MigrationConfig) *MigrationGenerator {
-	version := time.Now().Format("20060102150405")
+	// UTC, so two developers in different zones produce versions that sort
+	// in the order the migrations were written. A local version written
+	// in a zone east of another sorted ahead of a later one from the west,
+	// and a migration made after one already applied could sort before it.
+	version := time.Now().UTC().Format("20060102150405")
 	fields := slices.Clone(mc.Fields)
 	if mc.Timestamps {
 		timeStampFields := []*MigrationField{
