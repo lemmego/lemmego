@@ -178,7 +178,7 @@ else. `/health` is where a non-critical degradation shows up.
 That is what `Critical` on a check decides:
 
 ```go
-checker := a.GetHealthChecker()
+checker := a.HealthChecker()
 checker.RegisterDefaultChecks()   // filesystem (non-critical), session (critical)
 
 checker.RegisterCheck("database", app.HealthCheck{

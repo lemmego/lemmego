@@ -126,6 +126,7 @@ hand — a malformed value is then an error that answers 400 when returned:
 
     id, err := ctx.ParamAs[int64]("id")          // not strconv.ParseInt(ctx.Param("id"), …)
     page, err := ctx.QueryAs[int]("page")         // errors.Is(err, app.ErrMissingParam) when absent
+    limit, err := ctx.QueryOr[int]("limit", 20)   // 20 when absent; still a 400 for ?limit=all
     key, err := ctx.ParamText[uuid.UUID]("key")   // any type with UnmarshalText
     user, ok := ctx.GetAs[*models.User]("user")   // not ctx.Get("user").(*models.User)
     notice, ok := ctx.PopSessionAs[string]("notice")

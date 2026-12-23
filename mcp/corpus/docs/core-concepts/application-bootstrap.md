@@ -82,7 +82,7 @@ a.RunningInConsole()
 
 // Check the environment
 a.InProduction()
-a.Env("development")
+a.Config().Env == "development"
 ```
 
 If CLI arguments are provided, `Run()` executes the matching command instead of starting the web server.

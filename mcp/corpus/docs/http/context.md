@@ -68,20 +68,22 @@ the parameter — `path parameter "id" must be an integer`, `query parameter
 is kept out of the message (it is on the error, as `Value`). To answer it some
 other way, put a `&app.ParamError{}` key in your error map.
 
-A missing value is also `app.ErrMissingParam`, for a parameter that has a
-default:
+A query parameter with a default takes it from `QueryOr`:
 
 ```go
-page, err := c.QueryAs[int]("page")
-if errors.Is(err, app.ErrMissingParam) {
-    page = 1
-} else if err != nil {
-    return err
+limit, err := c.QueryOr[int]("limit", 20)  // ?limit= or no limit → 20
+if err != nil {
+    return err // ?limit=all → 400: query parameter "limit" must be an integer
 }
 ```
 
-When zero is the default anyway, `limit, _ := c.QueryAs[int]("limit")` is zero
-for a missing and for a malformed limit alike.
+Only an absent or empty value is the default. One that is there but cannot be
+read is the same 400 `QueryAs` gives, not a silent fallback. `QueryTextOr` is
+the same for `QueryText`. There is no `ParamOr`: a route that matched has every
+parameter in its pattern.
+
+A missing value is also `app.ErrMissingParam`, for code that needs to tell it
+apart itself: `errors.Is(err, app.ErrMissingParam)`.
 
 ### Request Body & Form Data
 
@@ -397,7 +399,7 @@ func myMiddleware(next app.Handler) app.Handler {
 ```go
 a := c.App()                  // Access the App instance
 cfg := a.Config()             // Configuration
-sess := a.Session()           // Session manager
+sess, ok := app.Lookup[*session.Session](a) // Session manager, if one is registered
 fs := a.FileSystem()          // Filesystem manager
 ```
 
@@ -441,8 +443,8 @@ This is what the queue dashboard uses — see
 `*Ctx` has every method of the interfaces below, and also `App`, `Config`,
 `Services`, `Inputs` and `Next`, and the typed reads, which are generic methods
 and so cannot be declared by any interface: `GetAs`, `SessionAs`,
-`PopSessionAs`, `ParamAs`, `QueryAs`, `ParamText`, `QueryText`, `Validate`
-and `Memo`. The interfaces remain for code that wants to
+`PopSessionAs`, `ParamAs`, `QueryAs`, `QueryOr`, `ParamText`, `QueryText`,
+`QueryTextOr`, `Validate` and `Memo`. The interfaces remain for code that wants to
 accept only part of a request — a helper that only writes a response can take
 an `app.HttpResponder` — and `*Ctx` satisfies each of them.
 
