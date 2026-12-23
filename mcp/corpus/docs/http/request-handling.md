@@ -107,13 +107,16 @@ Use with the handler:
 
 ```go
 func Store(c app.Context) error {
-    input, err := c.Inputs().Validate[CreateUserInput]()
+    input, err := c.Validate[CreateUserInput]()
     if err != nil {
-        return c.UnprocessableEntity(err)
+        return err // 422 with the field errors, or back to the form
     }
     // input is validated and ready to use
 }
 ```
+
+`c.Validate[T]()` is short for `c.Inputs().Validate[T]()`; both work. An input
+whose `Validate` takes no context, `Validate() error`, is accepted too.
 
 ### Size rules
 
@@ -180,17 +183,18 @@ func UserStore(c app.Context) error {
 }
 ```
 
-`c.Input(&CreateUserInput{})` is the same decode and returns the value
-instead of an error. It takes the struct to decode into — the no-argument
-form does not compile.
+`c.Input(&CreateUserInput{})` is deprecated: it returns an `any` to assert, and
+`nil` with the error thrown away when the body cannot be read. Use
+`c.ParseInput`, above, or `c.Validate[T]()`, below.
 
-`c.Inputs().Validate[T]()` binds and validates in one call. `T` must be a
+`c.Validate[T]()` binds and validates in one call. `T` must be a
 struct whose pointer implements `app.RequestInputValidator` (typically by
-defining `Validate(app.Context) error`). The generic result has type `T`:
+defining `Validate(app.Context) error`) or has a `Validate() error`. The
+generic result has type `T`:
 
 ```go
 func UserStore(c app.Context) error {
-    input, err := c.Inputs().Validate[CreateUserInput]()
+    input, err := c.Validate[CreateUserInput]()
     if err != nil {
         return err
     }

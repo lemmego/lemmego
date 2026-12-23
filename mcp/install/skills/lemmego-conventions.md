@@ -101,9 +101,9 @@ A handler does three things. If it is doing a fourth, that fourth thing
 belongs somewhere else.
 
     func PostStoreHandler(ctx app.Context) error {
-        // Inputs validates the typed request body and returns the validation
-        // error, so a handler does not parse or validate it itself.
-        in, err := ctx.Inputs().Validate[inputs.PostInput]()
+        // Validate binds and validates the typed request body and returns
+        // the validation error, so a handler does not do either itself.
+        in, err := ctx.Validate[inputs.PostInput]()
         if err != nil {
             return err
         }
@@ -117,8 +117,20 @@ belongs somewhere else.
     }
 
 Generate that input with `lemmego gen input post`. It writes a `Validate`
-method that receives `app.Context`; use `ctx.Inputs().Validate[inputs.PostInput]()`
-to bind and validate it without a per-input constructor or stored context.
+method that receives `app.Context`; use `ctx.Validate[inputs.PostInput]()`
+(short for `ctx.Inputs().Validate[...]()`) to bind and validate it without a
+per-input constructor or stored context.
+
+Read the rest of the request typed, too, rather than asserting or parsing by
+hand — a malformed value is then an error that answers 400 when returned:
+
+    id, err := ctx.ParamAs[int64]("id")          // not strconv.ParseInt(ctx.Param("id"), …)
+    page, err := ctx.QueryAs[int]("page")         // errors.Is(err, app.ErrMissingParam) when absent
+    key, err := ctx.ParamText[uuid.UUID]("key")   // any type with UnmarshalText
+    user, ok := ctx.GetAs[*models.User]("user")   // not ctx.Get("user").(*models.User)
+    notice, ok := ctx.PopSessionAs[string]("notice")
+
+`ctx.Input`, `ctx.SessionString` and `ctx.PopSessionString` are deprecated.
 
 What must **not** be in a handler:
 

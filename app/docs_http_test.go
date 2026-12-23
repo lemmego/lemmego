@@ -1,8 +1,11 @@
 package app_test
 
 import (
+	"errors"
 	"net/http"
+	"net/netip"
 	"testing"
+	"time"
 
 	"lemmego.org/app"
 )
@@ -79,6 +82,23 @@ func documentedContextCalls(c app.Context) {
 	_ = c.SessionString("flash")
 	_ = c.PopSession("flash")
 	_ = c.PopSessionString("flash")
+
+	// The typed reads context.md, request-handling.md, routing.md and
+	// session.md show, with the types they show them with.
+	type user struct{}
+	type myInput struct{}
+	_, _ = c.GetAs[*user]("user")
+	_, _ = c.SessionAs[int64]("cart_id")
+	_, _ = c.PopSessionAs[string]("notice")
+	_, _ = c.ParamAs[int64]("id")
+	_, _ = c.QueryAs[int]("page")
+	_, _ = c.ParamText[netip.Addr]("addr")
+	_, _ = c.QueryText[time.Time]("since")
+	_, _ = c.Validate[myInput]()
+	_, _ = c.Memo[string]("settings", func() (string, error) { return "", nil })
+	_ = errors.Is(nil, app.ErrMissingParam)
+	var _ app.HttpError = &app.ParamError{}
+	_ = app.ErrMap{&app.ParamError{}: func(app.Context) error { return nil }}
 }
 
 // The sentinel errors error-handling.md lists, with the codes it gives them.

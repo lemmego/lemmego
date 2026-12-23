@@ -121,8 +121,18 @@ one was asked for.
 Two things to keep in mind about that value:
 
 - **You always get a string**, because a URL is text. `/users/42` hands you
-  `"42"`, so converting it is up to you — use `strconv.Atoi`, which also tells
-  you when somebody has asked for `/users/banana`.
+  `"42"`. Ask for the type you want instead, and `/users/banana` is an error
+  that answers 400 when you return it:
+
+  ```go
+  id, err := c.ParamAs[int64]("id")
+  if err != nil {
+      return err // 400: path parameter "id" must be an integer
+  }
+  ```
+
+  See [Context](/docs/http/context#url-parameters-and-query-strings) for the
+  types it reads.
 - **Somebody else typed it.** Anyone can request `/users/999999` or
   `/users/'%20OR%201=1`, so treat it as input you need to check, never as a
   fact about your data.

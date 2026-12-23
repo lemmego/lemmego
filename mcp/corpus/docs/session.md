@@ -73,16 +73,21 @@ From a request:
 
 ```go
 // Read
-val := c.Session("cart_id")
-str := c.SessionString("cart_id")
+val := c.Session("cart_id")                    // any
+id, ok := c.SessionAs[int64]("cart_id")        // typed
 
 // Write
 c.PutSession("cart_id", id)
 
 // Read and remove — flash messages
 val := c.PopSession("notice")
-str := c.PopSessionString("notice")
+notice, ok := c.PopSessionAs[string]("notice")
 ```
+
+`SessionAs` and `PopSessionAs` report false for a missing key, a value of
+another type and an application without a session, instead of panicking on a
+type assertion. `PopSessionAs` removes the value whatever its type.
+`SessionString` and `PopSessionString` still work and are deprecated.
 
 Outside a request, or for operations on the session itself, reach the manager:
 

@@ -21,6 +21,60 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.6.0 — `PopulateRoutes` is on `AppEngine`, and `c.Validate` is generic
+
+**`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the
+routing table is part of the application's lifecycle, with `Boot` and
+`Shutdown`; a handler, route callback or provider holding an `app.App` has no
+reason to call it. The engine `app.Configure` returns still has it, so
+`engine.PopulateRoutes()` compiles as before.
+
+What breaks is a call on an `app.App` — in practice a console command that
+lists routes, since that is what a command is handed. Ask the application
+behind it:
+
+```go
+// Before
+a.PopulateRoutes()
+
+// Now
+if p, ok := a.(app.RoutePopulator); ok {
+    p.PopulateRoutes()
+}
+```
+
+A new project, and an existing one that never called it, has nothing to do.
+A test double implementing `app.App` may drop its `PopulateRoutes` method.
+
+**`c.Validate` takes a type, not a value.** `c.Validate(&body) error` is now
+`c.Validate[T]() (T, error)`, short for `c.Inputs().Validate[T]()`, and
+`app.RequestBodyValidator` declares only `Validator()`. An input whose
+`Validate` takes no context — the `req.Validator` the old method took — is
+still accepted:
+
+```go
+// Before
+var body CreatePostInput
+if err := c.Validate(&body); err != nil {
+    return err
+}
+
+// Now
+body, err := c.Validate[CreatePostInput]()
+if err != nil {
+    return err
+}
+```
+
+`c.Inputs().Validate[T]()` is unchanged.
+
+**`app.Get`, `app.Lookup` and `app.RequireConfig` take an
+`app.ServiceSource`** — anything with `Services()` — rather than an `app.App`.
+Every call compiles as before, and passing a Context now compiles too:
+`app.Lookup[*session.Config](c)`. Only a reference to one of them as a function
+value of type `func(app.App) …` needs a wrapper. Likewise
+`observeevents.Watch` takes the `app.EventEmitter` it registers on.
+
 ### Framework v0.5.0 — database sessions import their store
 
 With `SESSION_DRIVER=database`, the store for your database is now its own
@@ -410,6 +464,38 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.6.0 — typed reads on a request
+
+`app.Context` became a concrete type in v0.5.0, so it can carry generic
+methods. Each replaces a type assertion or a hand-written parse:
+
+| Instead of | Write |
+| --- | --- |
+| `c.Get("user").(*User)` | `user, ok := c.GetAs[*User]("user")` |
+| `c.Session("cart_id").(int64)` | `id, ok := c.SessionAs[int64]("cart_id")` |
+| `c.PopSessionString("notice")` | `notice, ok := c.PopSessionAs[string]("notice")` |
+| `strconv.ParseInt(c.Param("id"), 10, 64)` | `id, err := c.ParamAs[int64]("id")` |
+| `strconv.Atoi(c.Query("page"))` | `page, err := c.QueryAs[int]("page")` |
+| `uuid.Parse(c.Param("id"))` | `id, err := c.ParamText[uuid.UUID]("id")` |
+| `c.Inputs().Validate[X]()` | `x, err := c.Validate[X]()` |
+| `app.Memo(c, key, load)` | `v, err := c.Memo[T](key, load)` |
+
+The reads report `false` for a missing key or a value of another type, where
+the assertion panicked. `ParamAs` and `QueryAs` read strings, booleans,
+integers and floats, and types defined on them; anything else does not
+compile. `ParamText` and `QueryText` read any type with `UnmarshalText`. A
+missing, empty or malformed value is an `*app.ParamError` that answers **400**
+with a message naming the parameter; a missing one also matches
+`errors.Is(err, app.ErrMissingParam)`. See
+[Context](/docs/http/context#url-parameters-and-query-strings).
+
+These are deprecated, still work, and are left for a later release to remove:
+`c.Input` (use `c.Validate[T]()`, or `c.ParseInput(&x)` to bind without
+validating — both return the decode error `Input` discards),
+`c.SessionString` and `c.PopSessionString` (use `SessionAs[string]` and
+`PopSessionAs[string]`). The free functions — `app.Memo`, `auth.UserAs`,
+`authz.Can` — stay as they are.
 
 ### Framework v0.5.0 — prepared statements, faster reads, and cheaper page renders
 

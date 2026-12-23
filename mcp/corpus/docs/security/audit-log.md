@@ -337,7 +337,6 @@ more than you show, and you'll know whether there is a next page:
 
 ```go
 import (
-    "strconv"
 
     "lemmego.org/app"
     "lemmego.org/audit"
@@ -357,7 +356,7 @@ func AuditLogIndex(c app.Context) error {
         ActionPrefix: c.Query("action"),
         Limit:        pageSize + 1,
     }
-    if before, err := strconv.ParseInt(c.Query("before"), 10, 64); err == nil && before > 0 {
+    if before, err := c.QueryAs[int64]("before"); err == nil && before > 0 {
         query.Before = before
     }
     store, err := auditlog.Store(c.App())

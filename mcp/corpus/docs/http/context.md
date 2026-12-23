@@ -45,6 +45,44 @@ id := c.Param("id")           // Route parameter: /users/{id}
 page := c.Query("page")       // Query string: ?page=2
 ```
 
+Both are strings. To have one parsed, name the type:
+
+```go
+id, err := c.ParamAs[int64]("id")             // /users/42 → 42
+page, err := c.QueryAs[int]("page")           // ?page=2 → 2
+key, err := c.ParamText[uuid.UUID]("key")     // anything with UnmarshalText
+since, err := c.QueryText[time.Time]("since") // ?since=2026-12-01T10:00:00Z
+```
+
+`ParamAs` and `QueryAs` take a string, a `bool`, any integer size or a float —
+or a type of your own defined on one, such as `type Status string`. Any other
+type does not compile; one whose pointer has an `UnmarshalText` method, such as
+a UUID, a `time.Time` or a `netip.Addr`, is read with `ParamText` and
+`QueryText`. Integers are decimal, a boolean is anything `strconv.ParseBool`
+reads plus a checkbox's `on` and `off`, and `NaN` and `Inf` are not numbers.
+
+A value that is missing, empty, or cannot be read as the type is an
+`*app.ParamError`. Return it and the client gets a **400** whose message names
+the parameter — `path parameter "id" must be an integer`, `query parameter
+"page" is required` — as JSON or plain text, in production too. The value sent
+is kept out of the message (it is on the error, as `Value`). To answer it some
+other way, put a `&app.ParamError{}` key in your error map.
+
+A missing value is also `app.ErrMissingParam`, for a parameter that has a
+default:
+
+```go
+page, err := c.QueryAs[int]("page")
+if errors.Is(err, app.ErrMissingParam) {
+    page = 1
+} else if err != nil {
+    return err
+}
+```
+
+When zero is the default anyway, `limit, _ := c.QueryAs[int]("limit")` is zero
+for a missing and for a malformed limit alike.
+
 ### Request Body & Form Data
 
 ```go
@@ -90,9 +128,14 @@ if err := c.DecodeJSON(&input); err != nil { ... }
 // Parse the body, whatever it is: the Content-Type picks the decoder
 if err := c.ParseInput(&input); err != nil { ... }
 
-// One-liner: parse and store in context
-result := c.Input(&MyInput{}).(*MyInput)
+// Parse and validate: MyInput has a Validate method
+input, err := c.Validate[MyInput]()
 ```
+
+`c.Validate[T]()` is `c.Inputs().Validate[T]()`; see
+[Request handling](/docs/http/request-handling#input-structs-and-validation). `c.Input(&x)` is
+deprecated: it returns an `any` to assert and drops the decode error, where
+`ParseInput` and `Validate` return it.
 
 ## Content Negotiation
 
@@ -123,20 +166,25 @@ Store and retrieve data across middleware and handlers:
 c.Set("user", currentUser)
 
 // Get in handler
-user := c.Get("user").(*User)
+user, ok := c.GetAs[*User]("user")
 ```
+
+`GetAs` reports false for a key nobody set and for a value of another type,
+where `c.Get("user").(*User)` panics on either.
 
 ### Load something once per request
 
 When several parts of one request read the same thing, such as the tenant's
-settings or the user's permissions, `app.Memo` loads it the first time and hands
+settings or the user's permissions, `c.Memo` loads it the first time and hands
 every later caller the same value:
 
 ```go
-settings, err := app.Memo(c, "settings:"+tenantID, func() (*Settings, error) {
+settings, err := c.Memo[*Settings]("settings:"+tenantID, func() (*Settings, error) {
     return repo.Settings(ctx, tenantID)
 })
 ```
+
+`app.Memo(c, key, load)` is the same call as a function.
 
 Unlike `c.Set`, the memo is shared by every `Context` built from the request,
 however early in the chain it was built. A repository that has only a
@@ -151,16 +199,21 @@ Give a job's context one with `app.WithMemo(ctx)`.
 
 ```go
 // Read
-val := c.Session("key")
-str := c.SessionString("key")
+val := c.Session("key")                       // any
+cartID, ok := c.SessionAs[int64]("cart_id")   // typed
 
 // Write
 c.PutSession("key", value)
 
 // Read and remove
 val := c.PopSession("key")
-str := c.PopSessionString("key")
+notice, ok := c.PopSessionAs[string]("notice")
 ```
+
+The typed reads report false for a missing key, a value of another type, or an
+application without a session. `PopSessionAs` removes the value whatever its
+type. `SessionString` and `PopSessionString` are deprecated in favour of
+`SessionAs[string]` and `PopSessionAs[string]`.
 
 ## Cookie Management
 
@@ -386,7 +439,10 @@ This is what the queue dashboard uses — see
 ## Method Reference
 
 `*Ctx` has every method of the interfaces below, and also `App`, `Config`,
-`Services`, `Inputs` and `Next`. The interfaces remain for code that wants to
+`Services`, `Inputs` and `Next`, and the typed reads, which are generic methods
+and so cannot be declared by any interface: `GetAs`, `SessionAs`,
+`PopSessionAs`, `ParamAs`, `QueryAs`, `ParamText`, `QueryText`, `Validate`
+and `Memo`. The interfaces remain for code that wants to
 accept only part of a request — a helper that only writes a response can take
 an `app.HttpResponder` — and `*Ctx` satisfies each of them.
 
@@ -403,7 +459,7 @@ type HttpProvider interface {
     InputDecoder            // ParseInput, Input, DecodeJSON
     BodyParser              // Body, Form, FormFile, HasFile, HasMultiPartRequest,
                             // HasFormDataRequest, HasFormURLEncodedRequest, HasJSONRequest
-    RequestBodyValidator    // Validate, Validator
+    RequestBodyValidator    // Validator
     HeaderGetSetter         // Header, SetHeader
     AcceptHeaderResolver    // WantsJSON, WantsHTML, WantsXML
     RequestGetSetter        // Request, SetRequest

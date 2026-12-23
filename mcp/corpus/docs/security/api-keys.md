@@ -437,7 +437,6 @@ as the id, so a user can only revoke keys of their own:
 ```go
 import (
     "errors"
-    "strconv"
     "time"
 
     "lemmego.org/apikey"
@@ -452,7 +451,7 @@ func APIKeyDestroy(c app.Context) error {
     if !ok {
         return c.Unauthorized()
     }
-    id, err := strconv.ParseInt(c.Param("key"), 10, 64)
+    id, err := c.ParamAs[int64]("key")
     if err != nil {
         return c.NotFound()
     }
