@@ -550,9 +550,18 @@ func (b *gonertiaJSONMarshallerBridge) Decode(r io.Reader, v any) error {
 	return b.m.Decode(r, v)
 }
 
+// Marshal writes v, and when v is the page puts its prop lists in order first.
+// See sortPageLists.
 func (b *gonertiaJSONMarshallerBridge) Marshal(v any) ([]byte, error) {
+	sortPageLists(v)
 	return b.m.Marshal(v)
 }
+
+// stdJSON is encoding/json, the marshaller when none is configured.
+type stdJSON struct{}
+
+func (stdJSON) Decode(r io.Reader, v any) error { return json.NewDecoder(r).Decode(v) }
+func (stdJSON) Marshal(v any) ([]byte, error)   { return json.Marshal(v) }
 
 // ---------------------------------------------------------------------------
 // gonertia bridge — Logger
@@ -709,11 +718,13 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 	if cfg.EncryptHistory {
 		gOpts = append(gOpts, gonertia.WithEncryptHistory(true))
 	}
-	if cfg.JSONMarshaller != nil {
-		gOpts = append(gOpts, gonertia.WithJSONMarshaller(
-			&gonertiaJSONMarshallerBridge{m: cfg.JSONMarshaller},
-		))
+	// Always through the bridge, which puts the page's prop lists in order
+	// before any marshaller sees them.
+	marshaller := cfg.JSONMarshaller
+	if marshaller == nil {
+		marshaller = stdJSON{}
 	}
+	gOpts = append(gOpts, gonertia.WithJSONMarshaller(&gonertiaJSONMarshallerBridge{m: marshaller}))
 	// A logger, always. gonertia defaults to log.New(io.Discard, …), and the
 	// only diagnostic it emits for a failed server-side render is a single
 	// Printf. With that discarded, an SSR process that is down or broken is

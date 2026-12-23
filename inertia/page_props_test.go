@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -303,11 +304,12 @@ type boardPage struct {
 	Viewer   AlwaysProp   `json:"viewer"`
 	Intro    OnceProp     `json:"intro"`
 	Ideas    ScrollProp   `json:"ideas"`
+	// Several props in each of the page's lists, which are sorted by key.
+	Pinned    MergeProps `json:"pinned"`
+	Reactions MergeProps `json:"reactions"`
+	Notes     DeferProp  `json:"notes"`
+	Votes     ScrollProp `json:"votes"`
 }
-
-// boardPage has one prop in each of the page's merge lists, because the
-// protocol's implementation lists them in map iteration order: two merge
-// props make two renders of the same map page differ from each other.
 
 // lazyCounts counts how many times each lazy prop was evaluated.
 type lazyCounts struct{ stats, feed, comments atomic.Int32 }
@@ -329,21 +331,29 @@ func boardAsStruct(n *lazyCounts) boardPage {
 		Viewer:      Always(map[string]any{"id": 9}),
 		Intro:       Once("hello"),
 		Ideas:       Scroll([]string{"a", "b"}, WithMetadata(ScrollMetadata{PageName: "page", CurrentPage: 1, NextPage: 2})),
+		Pinned:      Merge(map[string]any{"top": []int{1}}).Prepend("top").MatchOn("id"),
+		Reactions:   DeepMerge(map[string]int{"b": 2}),
+		Notes:       Defer(func() any { return []string{"note"} }, "side"),
+		Votes:       Scroll([]int{1}),
 	}
 }
 
 func boardAsMap(n *lazyCounts) map[string]any {
 	s := boardAsStruct(n)
 	return map[string]any{
-		"title":    s.Title,
-		"board":    s.Board,
-		"stats":    s.Stats,
-		"feed":     s.Feed,
-		"comments": s.Comments,
-		"activity": s.Activity,
-		"viewer":   s.Viewer,
-		"intro":    s.Intro,
-		"ideas":    s.Ideas,
+		"title":     s.Title,
+		"board":     s.Board,
+		"stats":     s.Stats,
+		"feed":      s.Feed,
+		"comments":  s.Comments,
+		"activity":  s.Activity,
+		"viewer":    s.Viewer,
+		"intro":     s.Intro,
+		"ideas":     s.Ideas,
+		"pinned":    s.Pinned,
+		"reactions": s.Reactions,
+		"notes":     s.Notes,
+		"votes":     s.Votes,
 	}
 }
 
@@ -503,7 +513,7 @@ func TestAStructPageAndAMapPageAreTheSameResponse(t *testing.T) {
 		if _, ok := props["comments"]; ok {
 			t.Error("a deferred prop was sent on the first visit")
 		}
-		if got := page.DeferredProps()["side"]; len(got) != 1 || got[0] != "comments" {
+		if got := page.DeferredProps()["side"]; !slices.Equal(got, []string{"comments", "notes"}) {
 			t.Errorf("deferredProps = %v", page.DeferredProps())
 		}
 		if evaluated != "stats=0 feed=1 comments=0" {
@@ -517,8 +527,11 @@ func TestAStructPageAndAMapPageAreTheSameResponse(t *testing.T) {
 		if page.Component() != "Board/Show" {
 			t.Fatalf("not a JSON page: %s", body)
 		}
-		if got := page.DeepMergeProps(); len(got) != 1 || got[0] != "activity" {
+		if got := page.DeepMergeProps(); !slices.Equal(got, []string{"activity", "reactions"}) {
 			t.Errorf("deepMergeProps = %v", got)
+		}
+		if got := page.MergeProps(); !slices.Equal(got, []string{"ideas.data", "votes.data"}) {
+			t.Errorf("mergeProps = %v", got)
 		}
 		if page.ScrollProps()["ideas"]["pageName"] != "page" {
 			t.Errorf("scrollProps = %v", page.ScrollProps())
