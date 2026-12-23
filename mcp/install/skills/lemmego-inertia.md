@@ -78,3 +78,11 @@ emits a **second** one. Update the tab title in an effect instead.
 Shared props are resolved before the route's own middleware, so an eagerly
 computed prop sees a signed-out viewer even for a signed-in person. Pass a
 `func() any` closure so it resolves after auth.
+
+## Shared props keep their wrappers
+
+`ShareProp`, `SetProps` and `SetProp` honour `Optional`, `Defer`, `Always`,
+`Once`, `Merge` and `Scroll` as a page does: a shared `Optional` is not on the
+first render, only on a partial reload that asks for it. `SetProps` takes a
+map or a struct, like `Respond`; props it cannot read fail the page render.
+The page's own key wins over a shared one, and `SetProps` over `ShareProp`.
