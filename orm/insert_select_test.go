@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestInsertSelectSQLOnEachDialect(t *testing.T) {
 		want    string
 	}{
 		{Postgres(), `INSERT INTO "posts" ("user_id", "title") SELECT "id", $1 FROM "users" WHERE "id" > $2 ON CONFLICT ("user_id") DO UPDATE SET "title" = EXCLUDED."title"`},
-		{MySQL(), "INSERT INTO `posts` (`user_id`, `title`) SELECT * FROM (SELECT `id`, ? FROM `users` WHERE `id` > ?) AS `orm_rows` ON DUPLICATE KEY UPDATE `posts`.`title` = VALUES(`title`)"},
+		{MySQL(), "INSERT INTO `posts` (`user_id`, `title`) SELECT * FROM (SELECT `id` AS `user_id`, ? AS `title` FROM `users` WHERE `id` > ?) AS `orm_rows` ON DUPLICATE KEY UPDATE `posts`.`title` = VALUES(`title`)"},
 		{SQLite(), `INSERT INTO "posts" ("user_id", "title") SELECT "id", ? FROM "users" WHERE "id" > ? AND 1 = 1 ON CONFLICT ("user_id") DO UPDATE SET "title" = EXCLUDED."title"`},
 	} {
 		db := testDB(c.dialect)
@@ -96,5 +97,28 @@ func TestInsertSelectSQLOnEachDialect(t *testing.T) {
 		if query != c.want || len(args) != 2 || args[0] != "copied" {
 			t.Errorf("%s:\ngot  %s %v\nwant %s", c.dialect.Name(), query, args, c.want)
 		}
+	}
+}
+
+// MySQL reads an upserting InsertSelect from a derived table, whose columns
+// need distinct names, and an unnamed value is named by its text: two
+// Expr("?") were both "?" (error 1060). Each value is named after the column
+// it fills, replacing a name it had, and its arguments stay in order.
+func TestInsertSelectNamesEachValueInMySQLsDerivedTable(t *testing.T) {
+	db := testDB(MySQL())
+	source := db.Model[User]().Select("id", "email_address AS address").
+		SelectExpr(Expr("?", "a"), Expr("? AS stamped", 2), Expr("CAST(? AS CHAR)", 3).As("cast")).Where(Gt("id", 1))
+	query, args, err := InsertSelectSQL(db.Model[User](), []string{"id", "email_address", "legacy_flag", "created_at", "note"},
+		source, OnConflictDoNothing("id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SELECT * FROM (SELECT `id` AS `id`, `email_address` AS `email_address`, ? AS `legacy_flag`, ? AS `created_at`, " +
+		"CAST(? AS CHAR) AS `note` FROM `users` WHERE `id` > ?) AS `orm_rows`"
+	if !strings.Contains(query, want) {
+		t.Fatalf("got  %s\nwant %s", query, want)
+	}
+	if fmt.Sprint(args) != "[a 2 3 1]" {
+		t.Fatalf("args = %v, want [a 2 3 1]", args)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -98,16 +99,32 @@ func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query
 		source = source.Where(RawPredicate("1 = 1"))
 	}
 	next := 0
-	selectSQL, args, err := source.buildSelectAt("", &next)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(conflict) == 1 && mysqlFamily(target.dialect) {
+	derived := len(conflict) == 1 && mysqlFamily(target.dialect)
+	var selectSQL string
+	var args []any
+	var err error
+	if derived {
 		// The SELECT may read the table it inserts into, and then every
 		// column ON DUPLICATE KEY UPDATE names is ambiguous (error 1052) —
 		// even qualified, since both carry the table's name. Read from a
 		// derived table, the stored row's columns are the table's alone.
+		//
+		// A derived table's columns must have distinct names, and an
+		// unnamed value is named by its text — so two Expr("?") were both
+		// "?" (error 1060, duplicate column name). Each value is named after
+		// the column it fills instead.
+		projection, projectionArgs, perr := aliasedProjection(source, columns, &next)
+		if perr != nil {
+			return "", nil, perr
+		}
+		selectSQL, args, err = source.buildSelectAt(projection, &next)
+		args = append(projectionArgs, args...)
 		selectSQL = "SELECT * FROM (" + selectSQL + ") AS " + target.dialect.Quote("orm_rows")
+	} else {
+		selectSQL, args, err = source.buildSelectAt("", &next)
+	}
+	if err != nil {
+		return "", nil, err
 	}
 	query := "INSERT INTO " + target.dialect.Quote(target.table) + " (" + strings.Join(quoted, ", ") + ") " + selectSQL
 	if len(conflict) == 1 {
@@ -118,6 +135,40 @@ func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query
 		query += " " + clause
 	}
 	return query, args, nil
+}
+
+// trailingAlias matches a value's own name at the end of its SQL — "SUM(x)
+// AS total" — which aliasedProjection replaces. CAST(x AS CHAR) ends with its
+// parenthesis, so it is not one.
+var trailingAlias = regexp.MustCompile("(?is)\\s+AS\\s+(?:`[^`]+`|\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*)\\s*$")
+
+// aliasedProjection is source's select list with each value named after the
+// column it fills, in the order projection writes them: Select's columns,
+// then SelectExpr's expressions. A name a value already had is replaced.
+func aliasedProjection[S any](source *Query[S], columns []string, next *int) (string, []any, error) {
+	dialect := source.dialect
+	items := make([]string, 0, len(columns))
+	var args []any
+	for _, column := range source.columns {
+		if fields := strings.Fields(column); len(fields) == 3 && strings.EqualFold(fields[1], "AS") {
+			column = fields[0]
+		}
+		selected, err := selectedColumn(dialect, column)
+		if err != nil {
+			return "", nil, err
+		}
+		items = append(items, selected+" AS "+dialect.Quote(columns[len(items)]))
+	}
+	for _, expression := range source.selectExprs {
+		if err := expression.failure(); err != nil {
+			return "", nil, err
+		}
+		expression.alias = ""
+		value := trailingAlias.ReplaceAllString(expression.render(dialect, next, false), "")
+		items = append(items, value+" AS "+dialect.Quote(columns[len(items)]))
+		args = append(args, expression.Args...)
+	}
+	return strings.Join(items, ", "), args, nil
 }
 
 // insertSelectConflict is the dialect's upsert clause, except on MySQL and

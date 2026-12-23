@@ -39,6 +39,23 @@ func TestIntegrationInsertSelect(t *testing.T) {
 			if n, _ := db.Model[LockJob]().Where(orm.Eq("status", "copy")).Count(ctx); n != 3 {
 				t.Fatalf("update changed %d rows, want 3", n)
 			}
+
+			// Two bound values side by side, as the documentation selects a
+			// timestamp: on MySQL the derived table named both "?".
+			stamped := db.Model[LockJob]().Select("id").SelectExpr(orm.Expr("?", "stamped"), orm.Expr("?", 40))
+			if _, err := orm.InsertSelect(ctx, db.Model[LockJob](), []string{"id", "status", "n"}, stamped,
+				orm.OnConflictUpdate([]string{"id"}, "status", "n")); err != nil {
+				t.Fatalf("two bound values: %v", err)
+			}
+			jobs, err := db.Model[LockJob]().OrderBy(orm.Asc("id")).All(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, job := range jobs {
+				if job.Status != "stamped" || job.N != 40 {
+					t.Fatalf("after two bound values: %+v", jobs)
+				}
+			}
 		})
 	}
 }
