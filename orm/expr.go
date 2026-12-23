@@ -327,8 +327,6 @@ func expandPlaceholders(dialect Dialect, sql string, next *int) string {
 	return builder.String()
 }
 
-// quoteColumn quotes a plain identifier or dotted identifier path and leaves
-// anything else (function calls, expressions, *) alone.
 // checkColumn reports a name that is not a column: the builder's string
 // arguments are identifiers — "email", "users.email" — and are quoted, never
 // written into the SQL as they are. An expression goes through the methods
@@ -408,6 +406,10 @@ func columnsErr(predicates []Predicate) error {
 	return nil
 }
 
+// quoteColumn quotes each part of an identifier path — "users"."email" —
+// and returns anything else as it is. It does not check: a builder's
+// argument reaches it only after checkColumn or selectedColumn has accepted
+// it, and the pass-through is for the empty name and COUNT's "*".
 func quoteColumn(dialect Dialect, column string) string {
 	if column == "" || column == "*" || !isIdentifierPath(column) {
 		return column
@@ -419,6 +421,9 @@ func quoteColumn(dialect Dialect, column string) string {
 	return strings.Join(parts, ".")
 }
 
+// isIdentifierPath reports whether value is one or more identifiers joined
+// by dots — "email", "users.email", "public.users.email" — each of letters,
+// digits and underscores and not starting with a digit.
 func isIdentifierPath(value string) bool {
 	if value == "" {
 		return false
