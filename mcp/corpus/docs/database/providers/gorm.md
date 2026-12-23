@@ -111,8 +111,8 @@ func (u *User) Validate(ctx context.Context) error {
 
 func (u *User) BeforeCreate(ctx context.Context) error {
     u.Email = strings.ToLower(u.Email)
-    u.CreatedAt = time.Now()
-    u.UpdatedAt = time.Now()
+    u.CreatedAt = time.Now().UTC()
+    u.UpdatedAt = time.Now().UTC()
     return nil
 }
 

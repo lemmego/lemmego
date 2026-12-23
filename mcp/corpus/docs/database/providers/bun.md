@@ -70,7 +70,7 @@ The Bun provider supports Before/After Create/Update/Delete/Find hooks but does 
 
 ```go
 func (u *User) BeforeCreate(ctx context.Context) error {
-    u.CreatedAt = time.Now()
+    u.CreatedAt = time.Now().UTC()
     return nil
 }
 ```

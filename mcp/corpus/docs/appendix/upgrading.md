@@ -21,6 +21,121 @@ application imports.
 
 ## Breaking changes
 
+### Framework next release — timestamps are stored in UTC
+
+**A scaffolded `models.User` stamped its timestamps in the machine's zone.**
+Every project generated so far sets `CreatedAt` and `UpdatedAt` to
+`time.Now().Format(time.RFC3339)`: a string with the local offset in it. The
+users table's `created_at` and `updated_at` columns hold no zone — `timestamp
+without time zone` on Postgres, `DATETIME` on MySQL — so the offset was lost
+on the way in:
+
+- **Postgres** dropped it and kept the wall clock of the machine running the
+  application, which reads back as UTC. On a machine at +06:00, a
+  registration answered `"created_at":"…T19:54:17+06:00"` and the login after
+  it `"…T19:54:17Z"`, six hours late.
+- **MySQL** converted the value into its own session time zone, so what was
+  stored is the wall clock of the *database server's* zone, read back as UTC.
+- **SQLite and libSQL** kept the string as written, offset included. The
+  instants are right, they read correctly into the new fields, and nothing
+  needs correcting.
+
+A new project's `User` has `time.Time` fields. The lemmego ORM stamps them
+itself, in UTC, and the GORM and Bun variants stamp `time.Now().UTC()` in
+`BeforeCreate`. Its JSON is RFC 3339 in UTC, with fractional seconds:
+`"created_at":"2026-12-23T13:54:17.406127Z"`, where it was
+`"2026-12-23T19:54:17+06:00"`.
+
+To fix an existing project, make the two fields `time.Time` in
+`internal/models/user.go`:
+
+```go
+CreatedAt time.Time `json:"created_at" db:"created_at" orm:"column:created_at"`
+UpdatedAt time.Time `json:"updated_at" db:"updated_at" orm:"column:updated_at"`
+```
+
+With the lemmego ORM, delete the `if u.CreatedAt == ""` and
+`if u.UpdatedAt == ""` blocks from `BeforeCreate`; the ORM fills both, in
+UTC. With GORM or Bun, whose model has no `orm` tags, replace them with:
+
+```go
+now := time.Now().UTC()
+if u.CreatedAt.IsZero() {
+    u.CreatedAt = now
+}
+if u.UpdatedAt.IsZero() {
+    u.UpdatedAt = now
+}
+```
+
+Adding `.UTC()` and keeping the string is not enough: MySQL refuses the `Z`
+that RFC 3339 writes for UTC, and converts any other offset into its session
+zone. A client that compares `created_at` as text, or expects whole seconds,
+now gets fractional seconds and a `Z`.
+
+**Then correct the rows already stored.** Nothing in a row says which zone
+wrote it, so the shift cannot be worked out from the data: a row written while
+the zone was UTC is already right, a zone with daylight saving shifted rows
+by different amounts in summer and winter, and a row written by the old code
+can hold the same value as one the new code wrote hours later. So find the
+zone, and the last row the old code wrote:
+
+- **Postgres:** the zone of the machine or container that ran the
+  application — its `TZ`, or `date +%Z` there.
+- **MySQL:** the database server's zone — `SELECT @@global.time_zone,
+  @@system_time_zone;`, where `SYSTEM` means the second value.
+- **Either:** register an account with the old code and compare its
+  `created_at` with the real time in UTC. The difference is the offset.
+- **The cut-off** is an `id`, not a time: the highest `id` in `users` just
+  before the fixed code was deployed.
+
+If the zone is UTC, there is nothing to correct. Otherwise back up the table
+and, on Postgres, name the zone, which also gets daylight saving right:
+
+```sql
+UPDATE users SET
+  created_at = (created_at AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'UTC',
+  updated_at = (updated_at AT TIME ZONE 'Asia/Dhaka') AT TIME ZONE 'UTC'
+WHERE id <= 1234;  -- the last row the old code wrote
+```
+
+On MySQL, give the offset, or the zone's name if the server has its time zone
+tables loaded (without them `CONVERT_TZ` answers NULL for a name):
+
+```sql
+UPDATE users SET
+  created_at = CONVERT_TZ(created_at, '+06:00', '+00:00'),
+  updated_at = CONVERT_TZ(updated_at, '+06:00', '+00:00')
+WHERE id <= 1234;  -- the last row the old code wrote
+```
+
+Run it once: a second run shifts the same rows again.
+
+**GORM stamps and reads in UTC, and Bun writes MySQL times in UTC.** Three
+connector changes, so that every variant stores UTC in a column without a
+zone, as the lemmego ORM already did:
+
+- The GORM connector and the GORM GPA adapter set GORM's `NowFunc` to UTC.
+  GORM's default is local time, so a `CreatedAt` or `UpdatedAt` that GORM
+  filled — on every update, too — was stored off by the machine's offset on
+  Postgres.
+- The MySQL connection string they build from `DB_HOST` and the rest says
+  `loc=UTC` where it said `loc=Local`, as the lemmego ORM's connector and
+  `apptest`'s scratch databases already did. The driver writes a time, and
+  reads a `DATETIME` back, in that location, so with `loc=Local` the stored
+  value was the machine's wall clock.
+- Bun's MySQL dialect, in the Bun connector and the Bun GPA adapter, writes a
+  time in the zone the driver reads it in — UTC, or the `loc` of a `DB_URL`
+  you set. It wrote the value's own wall clock, so a local time came back
+  shifted.
+
+A `DB_URL` you set yourself is used as it is. On a server whose zone is UTC —
+most production hosts — none of this changes anything. On one that is not,
+rows GORM wrote to MySQL, rows Bun wrote to MySQL from a local time, and
+timestamps GORM filled on Postgres hold that machine's wall clock: correct
+them as above, with the application machine's zone. To keep reading MySQL
+in local time with GORM, put `loc=Local` in a `DB_URL` of your own.
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the

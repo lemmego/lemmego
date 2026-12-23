@@ -70,8 +70,8 @@ func (u *User) Validate(ctx context.Context) error {
 ```go
 func (u *User) BeforeCreate(ctx context.Context) error {
     u.Email = strings.ToLower(strings.TrimSpace(u.Email))
-    u.CreatedAt = time.Now()
-    u.UpdatedAt = time.Now()
+    u.CreatedAt = time.Now().UTC()
+    u.UpdatedAt = time.Now().UTC()
     return nil
 }
 ```
@@ -89,7 +89,7 @@ func (u *User) AfterCreate(ctx context.Context) error {
 
 ```go
 func (u *User) BeforeUpdate(ctx context.Context) error {
-    u.UpdatedAt = time.Now()
+    u.UpdatedAt = time.Now().UTC()
     return nil
 }
 ```
@@ -127,13 +127,13 @@ func (t *Task) BeforeCreate(ctx context.Context) error {
     if t.Status == "" {
         t.Status = "todo"
     }
-    t.CreatedAt = time.Now()
-    t.UpdatedAt = time.Now()
+    t.CreatedAt = time.Now().UTC()
+    t.UpdatedAt = time.Now().UTC()
     return nil
 }
 
 func (t *Task) BeforeUpdate(ctx context.Context) error {
-    t.UpdatedAt = time.Now()
+    t.UpdatedAt = time.Now().UTC()
     return nil
 }
 ```
