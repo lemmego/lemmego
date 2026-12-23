@@ -37,7 +37,7 @@ func startCheckout(c app.Context) error {
 		return fmt.Errorf("no billing: add plugins.Pay() to LoadProviders")
 	}
 
-	body, err := c.Inputs().Validate[inputs.StartCheckoutInput]()
+	body, err := c.Validate[inputs.StartCheckoutInput]()
 	if err != nil {
 		return err
 	}

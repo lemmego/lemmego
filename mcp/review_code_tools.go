@@ -59,7 +59,7 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Name: "review-code",
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
-			"handlers/models/repos/services/inputs, typed request validation through c.Inputs().Validate[T](), " +
+			"handlers/models/repos/services/inputs, typed request validation through c.Validate[T](), " +
 			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models, and custom internal directories. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
@@ -260,7 +260,7 @@ func reviewInputFile(root, path string, fset *token.FileSet, file *ast.File, out
 					continue
 				}
 				addReviewFinding(root, out, path, fset.Position(field.Pos()).Line, "input-context",
-					"request input stores app.Context; pass it to Validate(app.Context) and use c.Inputs().Validate[Input]()")
+					"request input stores app.Context; pass it to Validate(app.Context) and use c.Validate[Input]()")
 			}
 		}
 	}
@@ -272,7 +272,7 @@ func reviewInputFile(root, path string, fset *token.FileSet, file *ast.File, out
 		}
 		if hasRequestInputConstructorPattern(fn) {
 			addReviewFinding(root, out, path, fset.Position(fn.Pos()).Line, "input-constructor",
-				"constructor duplicates request binding and validation; call c.Inputs().Validate[Input]() from the handler")
+				"constructor duplicates request binding and validation; call c.Validate[Input]() from the handler")
 		}
 	}
 }

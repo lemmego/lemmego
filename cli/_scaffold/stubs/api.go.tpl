@@ -48,7 +48,7 @@ func ApiRoutes(a app.App) {
 		})
 
 		apiGroup.Post("/register", func(c app.Context) error {
-			input, err := c.Inputs().Validate[inputs.RegisterInput]()
+			input, err := c.Validate[inputs.RegisterInput]()
 			if err != nil {
 				return err
 			}
@@ -71,7 +71,7 @@ func ApiRoutes(a app.App) {
 		})
 
 		apiGroup.Post("/login", func(c app.Context) error {
-			input, err := c.Inputs().Validate[inputs.LoginInput]()
+			input, err := c.Validate[inputs.LoginInput]()
 			if err != nil {
 				return err
 			}

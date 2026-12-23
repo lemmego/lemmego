@@ -27,7 +27,7 @@ func MailRoutes(a app.App) {
 // reader's locale, their display name — has to be resolved before the
 // enqueue and not inside the job.
 func sendWelcome(c app.Context) error {
-	body, err := c.Inputs().Validate[inputs.SendWelcomeInput]()
+	body, err := c.Validate[inputs.SendWelcomeInput]()
 	if err != nil {
 		return err
 	}

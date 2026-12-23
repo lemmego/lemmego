@@ -14,7 +14,7 @@ import (
     {{- end}}
 )
 
-// Bound by c.Inputs().Validate[{{.InputName | toCamel}}Input](), which picks
+// Bound by c.Validate[{{.InputName | toCamel}}Input](), which picks
 // a decoder from the request's Content-Type: `json:` for a JSON body, `form:`
 // for a form — URL-encoded, multipart, or a query string on a request without
 // a body.
