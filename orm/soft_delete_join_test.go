@@ -54,7 +54,7 @@ INSERT INTO join_notes (id, author_id, body) VALUES (1, 1, 'by Ada'), (2, 2, 'by
 // note order, and renders it as "1:Ada,2:-,3:-".
 func joinedNotes(t *testing.T, q *Query[JoinNote]) string {
 	t.Helper()
-	rows, err := q.OrderBy(Asc(q.reference()+".id")).As[noteAuthor]().All(context.Background())
+	rows, err := q.OrderBy(Asc(q.reference() + ".id")).As[noteAuthor]().All(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
