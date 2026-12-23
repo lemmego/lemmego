@@ -18,6 +18,11 @@ func (discard) Scan(any) error { return nil }
 // When strict is false, columns with no matching field are discarded instead
 // of failing. Raw queries need that: they legitimately return columns the
 // destination struct does not declare.
+//
+// A model type is read through the scan plan for its column list (see
+// scanplan.go): each row is appended as T's zero value and scanned in place.
+// A mapping problem is reported on the first row, so an empty result is never
+// an error.
 func scanRows[T any](rows *sql.Rows, strict bool) ([]T, error) {
 	columns, err := rows.Columns()
 	if err != nil {
@@ -35,67 +40,49 @@ func scanRows[T any](rows *sql.Rows, strict bool) ([]T, error) {
 	}
 
 	var result []T
+	var scanner *rowScanner
 	for rows.Next() {
-		value := reflect.New(typ).Elem()
-		destinations, finishers, err := buildDestinations(value, info, columns, strict)
-		if err != nil {
+		if scanner == nil {
+			plan := planFor(info, columns)
+			if err := plan.mappingError(info, strict); err != nil {
+				return nil, err
+			}
+			scanner = plan.scanner()
+		}
+		var zero T
+		result = append(result, zero)
+		if err := scanner.point(reflect.ValueOf(&result[len(result)-1]).Elem(), info); err != nil {
 			return nil, err
 		}
-		if err := rows.Scan(destinations...); err != nil {
+		if err := rows.Scan(scanner.dest...); err != nil {
 			return nil, err
 		}
-		for _, finish := range finishers {
-			finish()
-		}
-		result = append(result, value.Interface().(T))
+		scanner.finish()
 	}
 	return result, rows.Err()
 }
 
-// scanScalarRows handles aggregate, Pluck and single-column raw results.
+// scanScalarRows handles aggregate, Pluck and single-column raw results. One
+// value receives every row, which is copied out after each Scan.
 func scanScalarRows[T any](rows *sql.Rows, columns []string) ([]T, error) {
 	if len(columns) != 1 {
 		return nil, fmt.Errorf("orm: cannot scan %d columns into %s", len(columns), reflect.TypeFor[T]())
 	}
 	var result []T
+	var current T
+	destination, finish := scalarDestination(reflect.ValueOf(&current).Elem())
 	for rows.Next() {
-		value := reflect.New(reflect.TypeFor[T]()).Elem()
-		destination, finish := scanDestination(value)
+		var zero T
+		current = zero
 		if err := rows.Scan(destination); err != nil {
 			return nil, err
 		}
 		if finish != nil {
 			finish()
 		}
-		result = append(result, value.Interface().(T))
+		result = append(result, current)
 	}
 	return result, rows.Err()
-}
-
-func buildDestinations(value reflect.Value, info *ModelInfo, columns []string, strict bool) ([]any, []func(), error) {
-	destinations := make([]any, len(columns))
-	var finishers []func()
-
-	for i, column := range columns {
-		field, ok := info.ByColumn[column]
-		if !ok {
-			if strict {
-				return nil, nil, newMappingError(info.Type.String(), column, nil)
-			}
-			destinations[i] = discard{}
-			continue
-		}
-		fieldValue, err := fieldByIndex(value, field.Index)
-		if err != nil {
-			return nil, nil, newMappingError(info.Type.String(), column, err)
-		}
-		destination, finish := scanDestination(fieldValue)
-		destinations[i] = destination
-		if finish != nil {
-			finishers = append(finishers, finish)
-		}
-	}
-	return destinations, finishers, nil
 }
 
 // scanDestination returns a scan target for one field plus an optional
@@ -132,26 +119,32 @@ func scanDestination(field reflect.Value) (any, func()) {
 
 // scanRowsInto is the non-generic twin of scanRows. Relation loading only
 // knows its target as a reflect.Type, so it cannot go through the generic
-// path. It returns a slice value of type []info.Type.
+// path. It returns a slice value of type []info.Type. Columns no field maps
+// are discarded.
 func scanRowsInto(rows *sql.Rows, info *ModelInfo) (reflect.Value, error) {
 	columns, err := rows.Columns()
 	if err != nil {
 		return reflect.Value{}, err
 	}
 	result := reflect.MakeSlice(reflect.SliceOf(info.Type), 0, 8)
+	zero := reflect.Zero(info.Type)
+	var scanner *rowScanner
 	for rows.Next() {
-		value := reflect.New(info.Type).Elem()
-		destinations, finishers, err := buildDestinations(value, info, columns, false)
-		if err != nil {
+		if scanner == nil {
+			plan := planFor(info, columns)
+			if err := plan.mappingError(info, false); err != nil {
+				return reflect.Value{}, err
+			}
+			scanner = plan.scanner()
+		}
+		result = reflect.Append(result, zero)
+		if err := scanner.point(result.Index(result.Len()-1), info); err != nil {
 			return reflect.Value{}, err
 		}
-		if err := rows.Scan(destinations...); err != nil {
+		if err := rows.Scan(scanner.dest...); err != nil {
 			return reflect.Value{}, err
 		}
-		for _, finish := range finishers {
-			finish()
-		}
-		result = reflect.Append(result, value)
+		scanner.finish()
 	}
 	return result, rows.Err()
 }

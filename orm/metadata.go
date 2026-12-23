@@ -335,9 +335,19 @@ func setTime(field reflect.Value, when time.Time) error {
 	}
 	switch field.Type() {
 	case timeType:
+		// Through the address where there is one: reflect.ValueOf(when)
+		// would box the time, an allocation per row read.
+		if field.CanAddr() {
+			*field.Addr().Interface().(*time.Time) = when
+			return nil
+		}
 		field.Set(reflect.ValueOf(when))
 		return nil
 	case nullTimeType:
+		if field.CanAddr() {
+			*field.Addr().Interface().(*sql.NullTime) = sql.NullTime{Time: when, Valid: true}
+			return nil
+		}
 		field.Set(reflect.ValueOf(sql.NullTime{Time: when, Valid: true}))
 		return nil
 	}
