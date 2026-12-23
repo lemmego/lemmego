@@ -83,7 +83,7 @@ every method call compile and behave as before. What breaks, and the fix:
 Nothing new is callable on a context beyond what the interface offered: the
 handful of helpers the implementation had besides are no longer exported.
 
-### Framework v0.5.0 — a missing record is a 404, and `c.JSON` takes any value
+### Framework v0.5.0 — a missing record is a 404, a login does not say which emails have accounts, and `c.JSON` takes any value
 
 **`orm.ErrNotFound` answers 404.** A handler that returns it — as it is, or
 wrapped with `%w` — gets your error map's 404 handler, exactly as if it had
@@ -92,11 +92,47 @@ redirect, by content negotiation. It used to be a 500, logged as a failed
 request. Any error with a `NotFound() bool` method returning true is treated
 the same way; one that already carries a status (`app.ErrForbidden`) keeps
 it. If a test asserts a 500 for a missing record, it now gets 404; a handler
-that checks `errors.Is(err, orm.ErrNotFound)` itself behaves as before. One
-place you may see it: the `POST /api/login` a scaffolded project ships
-answers an unknown email with 404 where it answered 500 — the repository's
-`FindByEmail` returns the error unchanged. Map it to the same 422 as a wrong
-password there if the difference matters to you.
+that checks `errors.Is(err, orm.ErrNotFound)` itself behaves as before.
+
+**A login no longer says which emails have accounts.** The `POST /api/login`
+a project is scaffolded with answered an unknown email differently from a
+wrong password — a 500, which would be a 404 after the change above — and
+said why a login failed. A new project answers both with the same 422,
+`{"message":"login failed: invalid credentials"}`, and `auth.Login` spends
+the same password comparison on either, so the response time does not tell
+them apart either. An existing project gets the timing from the framework;
+for the response, change its login handler:
+
+```go
+// internal/repos/user_repo.go — nil for an email nobody has
+func (r *UserRepository) ForLogin(ctx context.Context, email string) (auth.UserProvider, error) {
+    user, err := r.FindByEmail(ctx, email)
+    switch {
+    case errors.Is(err, orm.ErrNotFound): // gorm.ErrRecordNotFound, sql.ErrNoRows, gpa.IsNotFound(err)
+        return nil, nil
+    case err != nil:
+        return nil, err
+    }
+    return user, nil
+}
+
+// internal/routes/api.go
+account, err := repos.User(a).ForLogin(c.RequestContext(), input.Email)
+if err != nil {
+    return err
+}
+result := auth.Login(c, account, input.Email, input.Password)
+if result.Err != nil {
+    return c.Error(http.StatusUnprocessableEntity, errors.New("login failed: invalid credentials"))
+}
+```
+
+`auth.Login` now accepts a nil `UserProvider`, or a typed nil such as a
+`(*models.User)(nil)` a repository returned, and fails it with
+`ErrUsernameMismatch` after a comparison against a decoy hash made at
+`BCRYPT_ROUNDS`; a typed nil used to panic. A client that read the reason
+out of the old message (`password mismatch`, `username mismatch`) gets the
+one message now.
 
 `orm.ErrNotFound` is no longer an `errors.New` value but one of its own type.
 `errors.Is` and `==` match it as before; only `%T` prints differently.
@@ -376,7 +412,7 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ### Framework v0.5.0 — prepared statements, faster reads, and cheaper page renders
 
-Nothing to change in code. Three things got faster:
+None of these needs a change in code. Three things got faster:
 
 - **The ORM keeps prepared statements.** A query with arguments runs on a
   statement prepared once per pool connection rather than once per call — a
@@ -412,6 +448,15 @@ Before you deploy, check:
 
 Smaller changes you may notice:
 
+- **A new project's own `go test ./...` passes on Postgres and MySQL.** Its
+  route tests did not import `internal/migrations`, so `WithScratchDB` refused
+  to run with nothing to migrate (and SQLite tested an empty database). In an
+  existing project, add the import `cmd/app/main.go` has to
+  `internal/routes/routes_test.go`:
+  `_ "<your module>/internal/migrations"`.
+- **`{{ t }}` and `{{ choice }}` work in pages `res.LoadTemplates` loads.**
+  Only `{{ csrf }}` was registered when a page was parsed, so a page using
+  either failed to load.
 - **`middleware.RequestLogger` does nothing above info level.** Its lines go
   through `log`, which slog drops at `LOG_LEVEL=warn`; they used to be
   formatted first, headers and all. When info is on the lines are the same.

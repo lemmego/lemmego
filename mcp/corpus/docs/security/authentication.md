@@ -175,15 +175,18 @@ not-found. Neither authenticates.
 ## Login
 
 ```go
+var errInvalidCredentials = errors.New("those credentials do not match")
+
 func login(c app.Context) error {
-    user, err := repos.User(c.App()).FindByEmail(c.RequestContext(), input.Email)
+    // nil for an email nobody has; any other failure is returned.
+    account, err := repos.User(c.App()).ForLogin(c.RequestContext(), input.Email)
     if err != nil {
-        return c.Error(422, errors.New("those credentials do not match"))
+        return err
     }
 
-    result := auth.Login(c, user, input.Email, input.Password)
+    result := auth.Login(c, account, input.Email, input.Password)
     if result.Err != nil {
-        return c.Error(422, result.Err)
+        return c.Error(422, errInvalidCredentials)
     }
     return c.JSON(app.M{"token": result.JwtToken})
 }
@@ -192,13 +195,20 @@ func login(c app.Context) error {
 You still fetch the row yourself, because you need it to check the password.
 `Login` then writes only the id.
 
+**Answer every failed login the same way.** An email nobody has and a wrong
+password get one status and one message, or the login tells anyone which
+emails have accounts. Hand `Login` a nil account for an unknown email rather
+than answering early: it compares the password against a decoy hash at
+`BCRYPT_ROUNDS` before failing, so the two take the same time too. A
+scaffolded project's `ForLogin` returns that nil for the ORM's not-found error.
+
 For a browser, send the visitor back to the page they were trying to reach
 when they were asked to sign in. `auth.Intended` returns that page, or the
 fallback you give it when there is none:
 
 ```go
-if result := auth.Login(c, user, input.Email, input.Password); result.Err != nil {
-    return c.Error(422, result.Err)
+if result := auth.Login(c, account, input.Email, input.Password); result.Err != nil {
+    return c.Error(422, errInvalidCredentials)
 }
 return c.Redirect(auth.Intended(c, "/dashboard"))
 ```

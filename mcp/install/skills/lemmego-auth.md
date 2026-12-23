@@ -78,3 +78,10 @@ Run `module-api` on `auth` for exact signatures, and `search-docs` with section
 `security/authentication` for the walkthrough. If you are reaching for roles or
 permissions, stop and read the `lemmego-rbac` skill — do not model them as
 columns on the user.
+
+## A failed login answers the same whatever failed
+
+An unknown email and a wrong password get one status and one message. Hand
+`auth.Login` a nil account (a scaffolded `ForLogin` returns nil for an email
+nobody has) instead of answering early: `Login` then spends a decoy bcrypt
+comparison at `BCRYPT_ROUNDS`, so the timing matches too.
