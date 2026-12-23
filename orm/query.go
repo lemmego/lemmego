@@ -21,6 +21,7 @@ type Numeric interface {
 type joinClause struct {
 	kind  string
 	table string
+	alias string
 	on    Predicate
 }
 
@@ -52,6 +53,10 @@ type Query[T any] struct {
 
 	// maxExecution is the statement's time budget. See budget.go.
 	maxExecution time.Duration
+
+	// alias names table in the statement: FROM "table" AS "alias". See
+	// Alias.
+	alias string
 
 	// tenantColumn and tenantValue are resolved once from T and the handle's
 	// binding, then carried through clone() and As[R] — so a reprojection or
@@ -236,14 +241,76 @@ func (q *Query[T]) LeftJoinTable(table string, on Predicate) *Query[T] {
 }
 
 func (q *Query[T]) addJoin(target reflect.Type, kind string, on Predicate) *Query[T] {
+	return q.addJoinAs(target, kind, "", on)
+}
+
+func (q *Query[T]) addJoinAs(target reflect.Type, kind, alias string, on Predicate) *Query[T] {
 	next := q.clone()
 	info, err := modelInfoFor(target)
 	if err != nil {
 		next.err = err
 		return next
 	}
-	next.joins = append(next.joins, joinClause{kind: kind, table: info.Table, on: on})
+	return next.withJoin(kind, info.Table, alias, on)
+}
+
+func (q *Query[T]) withJoin(kind, table, alias string, on Predicate) *Query[T] {
+	next := q.clone()
+	if alias != "" {
+		if err := CheckIdentifier(alias); err != nil {
+			next.err = err
+			return next
+		}
+	}
+	next.joins = append(next.joins, joinClause{kind: kind, table: table, alias: alias, on: on})
 	return next
+}
+
+// Alias names the query's table in the statement — FROM "categories" AS
+// "c" — so a self-join can tell its two sides apart. Columns, predicates and
+// orderings then qualify it by the alias, and so do the implicit tenant and
+// soft-delete filters. Alias is for reads; UpdateAll and DeleteAll refuse it.
+//
+//	db.Model[Category]().Alias("c").
+//	    LeftJoinAs[Category]("parent", orm.ColEq("parent.id", "c.parent_id")).
+//	    Select("c.id", "c.name", "parent.name AS parent_name")
+func (q *Query[T]) Alias(alias string) *Query[T] {
+	next := q.clone()
+	if err := CheckIdentifier(alias); err != nil {
+		next.err = err
+		return next
+	}
+	next.alias = alias
+	return next
+}
+
+// JoinAs and LeftJoinAs join U's table under an alias, which the on
+// predicate and the query's columns then use: a table joined twice, or to
+// itself, needs one.
+func (q *Query[T]) JoinAs[U any](alias string, on Predicate) *Query[T] {
+	return q.addJoinAs(reflect.TypeFor[U](), "INNER", alias, on)
+}
+
+func (q *Query[T]) LeftJoinAs[U any](alias string, on Predicate) *Query[T] {
+	return q.addJoinAs(reflect.TypeFor[U](), "LEFT", alias, on)
+}
+
+// JoinTableAs and LeftJoinTableAs join a table by name under an alias.
+func (q *Query[T]) JoinTableAs(table, alias string, on Predicate) *Query[T] {
+	return q.withJoin("INNER", table, alias, on)
+}
+
+func (q *Query[T]) LeftJoinTableAs(table, alias string, on Predicate) *Query[T] {
+	return q.withJoin("LEFT", table, alias, on)
+}
+
+// reference is how the statement names the query's table: its alias, or the
+// table itself.
+func (q *Query[T]) reference() string {
+	if q.alias != "" {
+		return q.alias
+	}
+	return q.table
 }
 
 // As reprojects the query into a different result type while keeping the
@@ -269,6 +336,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		lock:             RowLock{Strength: q.lock.Strength, Wait: q.lock.Wait, Of: append([]string(nil), q.lock.Of...)},
 		from:             q.from,
 		maxExecution:     q.maxExecution,
+		alias:            q.alias,
 		tenantColumn:     q.tenantColumn,
 		tenantValue:      q.tenantValue,
 		softDeleteColumn: q.softDeleteColumn,
@@ -326,7 +394,7 @@ func (q *Query[T]) scopedPredicates() []Predicate {
 		// relation path, where there is nothing to qualify with.
 		column := q.tenantColumn
 		if q.table != "" {
-			column = q.table + "." + column
+			column = q.reference() + "." + column
 		}
 		implicit = append(implicit, Eq(column, q.tenantValue))
 	}
@@ -336,7 +404,7 @@ func (q *Query[T]) scopedPredicates() []Predicate {
 		// with its own deleted_at does not make the filter ambiguous.
 		column := q.softDeleteColumn
 		if len(q.joins) > 0 && q.table != "" {
-			column = q.table + "." + column
+			column = q.reference() + "." + column
 		}
 		filter := IsNull(column)
 		if q.onlyTrashed {
@@ -402,16 +470,14 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		args = append(args, q.from.args...)
 	} else {
 		builder.WriteString(" FROM " + q.dialect.Quote(q.table))
-	}
-
-	for _, join := range q.joins {
-		builder.WriteString(" " + join.kind + " JOIN " + q.dialect.Quote(join.table))
-		if !join.on.IsZero() {
-			condition, conditionArgs := join.on.compile(q.dialect, next)
-			builder.WriteString(" ON " + condition)
-			args = append(args, conditionArgs...)
+		if q.alias != "" {
+			builder.WriteString(" AS " + q.dialect.Quote(q.alias))
 		}
 	}
+
+	joins, joinArgs := q.joinSQL(next)
+	builder.WriteString(joins)
+	args = append(args, joinArgs...)
 
 	if clause, clauseArgs := compileConjunction(q.scopedPredicates(), q.dialect, next); clause != "" {
 		builder.WriteString(" WHERE " + clause)
@@ -506,7 +572,7 @@ func (q *Query[T]) projection(next *int) (string, []any, error) {
 	quoted := make([]string, len(info.Fields))
 	for i, field := range info.Fields {
 		if qualify {
-			quoted[i] = q.dialect.Quote(q.table) + "." + q.dialect.Quote(field.Column)
+			quoted[i] = q.dialect.Quote(q.reference()) + "." + q.dialect.Quote(field.Column)
 			continue
 		}
 		quoted[i] = q.dialect.Quote(field.Column)
@@ -1595,6 +1661,8 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 		return "", nil, fmt.Errorf("orm: %s cannot skip rows; Offset is not applied to a mutation", operation)
 	case q.from != nil:
 		return "", nil, fmt.Errorf("orm: %s cannot change a derived table; FromSub is for reads", operation)
+	case q.alias != "":
+		return "", nil, fmt.Errorf("orm: %s does not take an Alias; name the table itself", operation)
 	}
 	if err := predicatesErr(q.preds); err != nil {
 		return "", nil, err

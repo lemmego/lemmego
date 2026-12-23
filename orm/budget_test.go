@@ -23,7 +23,7 @@ func TestMaxExecutionTimeStopsASlowStatementOnSQLite(t *testing.T) {
 	if took := time.Since(started); took > 2*time.Second {
 		t.Fatalf("the budget of 50ms took %s", took)
 	}
-	if _, err := db.Raw[int64]("SELECT COUNT(*) FROM users WHERE "+slowSQLite).MaxExecutionTime(50*time.Millisecond).All(ctx); !errors.Is(err, ErrStatementTimeout) {
+	if _, err := db.Raw[int64]("SELECT COUNT(*) FROM users WHERE " + slowSQLite).MaxExecutionTime(50 * time.Millisecond).All(ctx); !errors.Is(err, ErrStatementTimeout) {
 		t.Fatalf("raw: got %v, want ErrStatementTimeout", err)
 	}
 	// A fast statement is untouched by its budget.

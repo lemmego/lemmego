@@ -27,6 +27,8 @@ func (q *Query[T]) joinedScope(operation string, innerOnly bool) ([]Predicate, e
 		return nil, fmt.Errorf("orm: %s cannot skip rows; Offset is not applied to a mutation", operation)
 	case q.from != nil:
 		return nil, fmt.Errorf("orm: %s cannot change a derived table; FromSub is for reads", operation)
+	case q.alias != "":
+		return nil, fmt.Errorf("orm: %s does not take an Alias; name the table itself", operation)
 	case mysqlFamily(q.dialect) && (q.limit > 0 || len(q.orders) > 0):
 		return nil, fmt.Errorf("orm: MySQL cannot order or limit an %s with a join", operation)
 	}
@@ -50,6 +52,9 @@ func (q *Query[T]) joinSQL(next *int) (string, []any) {
 	var args []any
 	for _, join := range q.joins {
 		builder.WriteString(" " + join.kind + " JOIN " + q.dialect.Quote(join.table))
+		if join.alias != "" {
+			builder.WriteString(" AS " + q.dialect.Quote(join.alias))
+		}
 		if !join.on.IsZero() {
 			condition, conditionArgs := join.on.compile(q.dialect, next)
 			builder.WriteString(" ON " + condition)
@@ -66,6 +71,9 @@ func (q *Query[T]) fromList() (string, []Predicate) {
 	conditions := make([]Predicate, 0, len(q.joins))
 	for i, join := range q.joins {
 		tables[i] = q.dialect.Quote(join.table)
+		if join.alias != "" {
+			tables[i] += " AS " + q.dialect.Quote(join.alias)
+		}
 		if !join.on.IsZero() {
 			conditions = append(conditions, join.on)
 		}

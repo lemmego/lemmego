@@ -151,6 +151,19 @@ rows, err := db.Model[User]().
     All(ctx)
 ```
 
+**A table joined twice, or to itself, needs aliases.** `Alias` names the
+query's table and `JoinAs[U]`, `LeftJoinAs[U]`, `JoinTableAs` and
+`LeftJoinTableAs` name a joined one; the tenant and soft-delete filters then
+qualify by the alias too. `Alias` is for reads — `UpdateAll` and `DeleteAll`
+refuse it.
+
+```go
+rows, err := db.Model[Category]().Alias("c").
+    LeftJoinAs[Category]("parent", orm.ColEq("parent.id", "c.parent_id")).
+    SelectExpr(orm.Expr("c.name AS name"), orm.Expr("parent.name AS parent_name")).
+    As[CategoryRow]().All(ctx)
+```
+
 **Over a join, name the columns.** With no `Select`, `As[R]` reads every
 field of `R` from the query's own table — `"users"."title"` — because a field
 does not say which table it comes from; a field that lives in the joined table

@@ -220,6 +220,17 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// queries.md, "Results that change type": aliases.
+func documentedAliases(db *orm.DB, ctx context.Context) {
+	_, _ = db.Model[docUser]().Alias("u").
+		LeftJoinAs[docUser]("other", orm.ColEq("other.email", "u.email")).
+		JoinTableAs("doc_posts", "p", orm.ColEq("p.user_id", "u.id")).
+		LeftJoinTableAs("doc_posts", "q", orm.ColEq("q.user_id", "u.id")).
+		JoinAs[docPost]("r", orm.ColEq("r.user_id", "u.id")).
+		SelectExpr(orm.Expr("u.name AS name")).
+		As[docUser]().All(ctx)
+}
+
 // queries.md, "Time budgets".
 func documentedTimeBudget(db *orm.DB, ctx context.Context) {
 	_, err := db.Model[docUser]().Where(orm.Eq("active", true)).MaxExecutionTime(2 * time.Second).All(ctx)
@@ -270,4 +281,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedInsertSelect
 	_ = documentedUpsertBatch
 	_ = documentedTimeBudget
+	_ = documentedAliases
 }

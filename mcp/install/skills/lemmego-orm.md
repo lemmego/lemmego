@@ -24,7 +24,9 @@ Generic methods carry the cases where the *result* type changes:
     total, err  := db.Model[Order]().Sum[int64](ctx, "cents")
     rows, err   := db.Model[User]().Join[Post](on).Select("users.email_address", "posts.title").As[UserPostRow]().All(ctx)
 
-Over a join, `As[R]` needs its columns named: with no `Select` it reads every
+A self-join needs aliases: `Alias("c")` on the query, `JoinAs[U]("p", on)` or
+`JoinTableAs(table, "p", on)` on the join; the tenant filter follows the
+alias. Over a join, `As[R]` needs its columns named: with no `Select` it reads every
 field of `R` from the base table, so a field from the joined table fails as an
 unknown column.
 
