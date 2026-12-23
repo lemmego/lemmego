@@ -61,9 +61,10 @@ handle around.
 | Shape | `Select`, `OrderBy`, `Limit`, `Offset`, `Table` |
 | Join | `Join[U]`, `LeftJoin[U]`, `JoinTable`, `LeftJoinTable` |
 | Read | `All`, `First`, `Find`, `Count`, `Exists`, `Paginate` |
+| Lock | `ForUpdate`, `ForShare`, `ForUpdateOf`, `ForShareOf`, `SkipLocked`, `NoWait` |
 | Transaction | `DB.Transaction`, `DB.Begin`, `DB.BeginTx` |
 | Typed read | `Pluck[V]`, `As[R]`, `Sum[V]`, `Avg[V]`, `Min[V]`, `Max[V]` |
-| Write | `Create`, `CreateBatch`, `Update`, `Delete`, `UpdateAll`, `DeleteAll` |
+| Write | `Create`, `CreateBatch`, `Update`, `Delete`, `UpdateAll`, `DeleteAll`, `DeleteInBatches` |
 | Upsert | `Upsert`, `InsertIgnore` |
 | Soft delete | `WithTrashed`, `OnlyTrashed`, `Restore`, `ForceDelete`, `ForceDeleteAll` |
 | Relations | `With`, and `db.Relation[P, C]` |
@@ -651,7 +652,26 @@ Generated keys are written back onto the entity after insert, via `RETURNING`
 where the dialect supports it and `LastInsertId` where it does not.
 
 `UpdateAll` and `DeleteAll` refuse to run without a predicate, returning
-`ErrUnsafeMutation`.
+`ErrUnsafeMutation`. They honour `Limit` and `OrderBy` — change the first n
+rows in that order — natively on MySQL and MariaDB, and on PostgreSQL, SQLite
+and libSQL as `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`, which needs a
+primary key. A join, `GroupBy`, `Having` or `Offset` on either is refused
+rather than dropped.
+
+```go
+// The 5,000 oldest, then stop.
+_, err := db.Model[Event]().Where(orm.Lt("created_at", cutoff)).
+    OrderBy(orm.Asc("id")).Limit(5000).DeleteAll(ctx)
+
+// All of them, 5,000 per statement, so no one statement holds every lock.
+deleted, err := db.Model[Event]().Where(orm.Lt("created_at", cutoff)).
+    DeleteInBatches(ctx, 5000)
+```
+
+`DeleteInBatches(ctx, size)` runs `DeleteAll` with `Limit(size)` until a
+batch deletes fewer than `size` rows, and reports the total. Each batch is its
+own statement — on the connection each commits as it goes — and it stops
+between batches when `ctx` is done.
 
 Lifecycle order:
 

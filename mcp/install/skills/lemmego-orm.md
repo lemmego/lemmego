@@ -70,6 +70,14 @@ hide the whole table.
 UTC. `CreatedAt` is only filled when unset, so explicit and hook-assigned
 values survive. UTC matters because a naive column stores no offset.
 
+## Bulk writes take a limit
+
+`UpdateAll` and `DeleteAll` honour `Limit` and `OrderBy` — natively on MySQL,
+by primary key elsewhere — and refuse a join, `GroupBy` or `Offset` rather
+than dropping it. To clear a large set without one long statement, use
+`DeleteInBatches(ctx, 5000)`, which deletes a batch per statement until one
+comes back short.
+
 ## Row locks need a transaction
 
     tx.Model[Job]().Where(orm.Eq("status", "queued")).Limit(3).ForUpdate().SkipLocked().All(ctx)

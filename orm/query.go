@@ -408,17 +408,7 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		args = append(args, clauseArgs...)
 	}
 
-	if len(q.orders) > 0 {
-		ordered := make([]string, 0, len(q.orders))
-		for _, ordering := range q.orders {
-			if compiled := ordering.compile(q.dialect); compiled != "" {
-				ordered = append(ordered, compiled)
-			}
-		}
-		if len(ordered) > 0 {
-			builder.WriteString(" ORDER BY " + strings.Join(ordered, ", "))
-		}
-	}
+	builder.WriteString(q.orderByClause())
 
 	if q.limit > 0 {
 		builder.WriteString(" LIMIT " + nextPlaceholder(q.dialect, next))
@@ -1458,11 +1448,96 @@ func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
 	return "DELETE FROM " + q.dialect.Quote(info.Table) + " WHERE " + where, args, nil
 }
 
-// UpdateAll applies a column/value map to every matching row.
+// orderByClause renders " ORDER BY …", or "" for an unordered query.
+func (q *Query[T]) orderByClause() string {
+	ordered := make([]string, 0, len(q.orders))
+	for _, ordering := range q.orders {
+		if compiled := ordering.compile(q.dialect); compiled != "" {
+			ordered = append(ordered, compiled)
+		}
+	}
+	if len(ordered) == 0 {
+		return ""
+	}
+	return " ORDER BY " + strings.Join(ordered, ", ")
+}
+
+// nativeMutationLimiter is implemented by a dialect whose UPDATE and DELETE
+// take ORDER BY and LIMIT themselves: MySQL and MariaDB. The others limit a
+// mutation through its primary key instead.
+type nativeMutationLimiter interface{ nativeMutationLimit() }
+
+func (mysqlDialect) nativeMutationLimit() {}
+
+// mutationScope renders what follows the SET list of an UPDATE, or the table
+// of a DELETE: the WHERE clause, and the limit and order where there is one.
+//
+// A Limit used to be dropped here, so Limit(5000).DeleteAll deleted every
+// matching row. It is applied: natively on MySQL and MariaDB, and on
+// PostgreSQL, SQLite and libSQL as WHERE key IN (SELECT key … ORDER BY …
+// LIMIT n), which needs no compile-time option and works on each. What a
+// mutation cannot apply — a join, a GROUP BY, an offset — is refused rather
+// than dropped.
+func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, error) {
+	switch {
+	case len(q.joins) > 0:
+		return "", nil, fmt.Errorf("orm: %s does not apply joins; filter with a predicate on this table's own columns", operation)
+	case len(q.groups) > 0 || len(q.having) > 0:
+		return "", nil, fmt.Errorf("orm: %s cannot apply GroupBy or Having", operation)
+	case q.offset > 0:
+		return "", nil, fmt.Errorf("orm: %s cannot skip rows; Offset is not applied to a mutation", operation)
+	}
+
+	where, args := compileConjunction(q.scopedPredicates(), q.dialect, next)
+	_, native := q.dialect.(nativeMutationLimiter)
+
+	if native {
+		// MySQL applies the order even without a limit: it is the order the
+		// rows are changed in, which a unique column being shifted needs.
+		clause := " WHERE " + where + q.orderByClause()
+		if q.limit > 0 {
+			clause += " LIMIT " + nextPlaceholder(q.dialect, next)
+			args = append(args, q.limit)
+		}
+		return clause, args, nil
+	}
+	if q.limit <= 0 {
+		// Without a limit the order changes nothing about which rows match,
+		// and neither PostgreSQL nor SQLite takes it on a mutation.
+		return " WHERE " + where, args, nil
+	}
+
+	info, err := modelInfoFor(reflect.TypeFor[T]())
+	if err != nil {
+		return "", nil, err
+	}
+	if len(info.PrimaryKeys) == 0 {
+		return "", nil, fmt.Errorf("orm: a Limit on %s addresses rows by primary key, and %s has none", operation, info.Type)
+	}
+	keys := make([]string, len(info.PrimaryKeys))
+	for i, key := range info.PrimaryKeys {
+		keys[i] = q.dialect.Quote(key.Column)
+	}
+	list := strings.Join(keys, ", ")
+	target := list
+	if len(keys) > 1 {
+		target = "(" + list + ")"
+	}
+	inner := "SELECT " + list + " FROM " + q.dialect.Quote(q.table) + " WHERE " + where +
+		q.orderByClause() + " LIMIT " + nextPlaceholder(q.dialect, next)
+	args = append(args, q.limit)
+	return " WHERE " + target + " IN (" + inner + ")", args, nil
+}
+
+// UpdateAll applies a column/value map to every matching row — or, with a
+// Limit, to the first that many in the query's order.
 //
 // A predicate is mandatory: an unfiltered UPDATE is almost always a mistake,
 // and ErrUnsafeMutation makes it an explicit opt-in rather than a silent
-// table rewrite.
+// table rewrite. A column can be set from an expression, which is how an
+// atomic increment is written:
+//
+//	q.UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
 func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Result, error) {
 	query, args, err := q.UpdateAllSQL(values)
 	if err != nil {
@@ -1509,16 +1584,19 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 		}
 	}
 
-	query := "UPDATE " + q.dialect.Quote(q.table) + " SET " + strings.Join(sets, ", ")
-	clause, clauseArgs := compileConjunction(q.scopedPredicates(), q.dialect, &next)
-	query += " WHERE " + clause
+	clause, clauseArgs, err := q.mutationScope("UpdateAll", &next)
+	if err != nil {
+		return "", nil, err
+	}
+	query := "UPDATE " + q.dialect.Quote(q.table) + " SET " + strings.Join(sets, ", ") + clause
 	args = append(args, clauseArgs...)
 
 	return query, args, nil
 }
 
-// DeleteAll removes every matching row. Like UpdateAll it refuses to run
-// without a predicate.
+// DeleteAll removes every matching row — or, with a Limit, the first that
+// many in the query's order. Like UpdateAll it refuses to run without a
+// predicate.
 func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
 	if q.err != nil {
 		return nil, q.err
@@ -1545,15 +1623,67 @@ func (q *Query[T]) ForceDeleteAll(ctx context.Context) (sql.Result, error) {
 }
 
 func (q *Query[T]) forceDeleteAll(ctx context.Context) (sql.Result, error) {
-	next := 0
-	clause, args := compileConjunction(q.scopedPredicates(), q.dialect, &next)
-	query := "DELETE FROM " + q.dialect.Quote(q.table) + " WHERE " + clause
-
+	query, args, err := q.DeleteAllSQL()
+	if err != nil {
+		return nil, err
+	}
 	result, err := q.executor.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, q.dialect.ClassifyError(err)
 	}
 	return result, nil
+}
+
+// DeleteAllSQL renders the DELETE that ForceDeleteAll runs, and that DeleteAll
+// runs for a model without soft deletes. It refuses an unfiltered delete.
+func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
+	if q.err != nil {
+		return "", nil, q.err
+	}
+	if len(q.preds) == 0 {
+		return "", nil, ErrUnsafeMutation
+	}
+	next := 0
+	clause, args, err := q.mutationScope("DeleteAll", &next)
+	if err != nil {
+		return "", nil, err
+	}
+	return "DELETE FROM " + q.dialect.Quote(q.table) + clause, args, nil
+}
+
+// DeleteInBatches deletes the matching rows size at a time, in the query's
+// order, until a batch deletes fewer than size. Each batch is a statement of
+// its own, so on the connection each commits as it goes and no lock is held
+// across the whole delete; inside a transaction they are all part of it.
+// It stops between batches when ctx is done, and reports how many rows it
+// deleted either way.
+//
+// A soft-deletable model is soft-deleted, as DeleteAll does, and the rows it
+// marks leave the query, so the loop ends. A Limit already on the query is
+// replaced by size.
+func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error) {
+	if size < 1 {
+		return 0, fmt.Errorf("orm: DeleteInBatches needs a batch size of at least 1, got %d", size)
+	}
+	batch := q.Limit(size)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		result, err := batch.DeleteAll(ctx)
+		if err != nil {
+			return total, err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if deleted < int64(size) {
+			return total, nil
+		}
+	}
 }
 
 // applyCreateTimestamps fills CreatedAt and UpdatedAt when they are still

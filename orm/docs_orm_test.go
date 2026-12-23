@@ -118,6 +118,16 @@ func documentedWrites(db *orm.DB, ctx context.Context) {
 		Where(orm.Eq("active", false)).
 		DeleteAll(ctx)
 
+	// Limited bulk writes, and deleting in batches.
+	_, _ = db.Model[docUser]().
+		Where(orm.Lt("created_at", time.Now())).
+		OrderBy(orm.Asc("id")).
+		Limit(5000).
+		DeleteAll(ctx)
+	var deleted int64
+	deleted, _ = db.Model[docUser]().Where(orm.Lt("created_at", time.Now())).DeleteInBatches(ctx, 5000)
+	_ = deleted
+
 	// The sentinels the page names.
 	_ = errors.Is(nil, orm.ErrNotFound)
 	_ = errors.Is(nil, orm.ErrUnsafeMutation)

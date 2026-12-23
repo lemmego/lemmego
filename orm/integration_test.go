@@ -17,6 +17,11 @@ import (
 // rather than one per row.
 var queryCount atomic.Int64
 
+// onExec, when a test sets it, sees every statement the driver executes
+// rather than queries. No test in this package runs in parallel, so a plain
+// variable is enough.
+var onExec func(query string)
+
 func init() {
 	sql.Register("sqlite3_counting", countingDriver{inner: &sqlite3.SQLiteDriver{}})
 }
@@ -42,7 +47,11 @@ func (c *countingConn) QueryContext(ctx context.Context, query string, args []dr
 }
 
 func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+	result, err := c.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+	if onExec != nil && !errors.Is(err, driver.ErrSkip) {
+		onExec(query)
+	}
+	return result, err
 }
 
 // A query the handle's statement cache runs on a prepared statement is
@@ -56,10 +65,13 @@ func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver
 	if err != nil {
 		return nil, err
 	}
-	return &countingStmt{Stmt: stmt}, nil
+	return &countingStmt{Stmt: stmt, query: query}, nil
 }
 
-type countingStmt struct{ driver.Stmt }
+type countingStmt struct {
+	driver.Stmt
+	query string
+}
 
 func (s *countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
 	rows, err := s.Stmt.(driver.StmtQueryContext).QueryContext(ctx, args)
@@ -68,7 +80,11 @@ func (s *countingStmt) QueryContext(ctx context.Context, args []driver.NamedValu
 }
 
 func (s *countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	return s.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
+	result, err := s.Stmt.(driver.StmtExecContext).ExecContext(ctx, args)
+	if onExec != nil {
+		onExec(s.query)
+	}
+	return result, err
 }
 
 const schema = `
