@@ -640,3 +640,40 @@ func TestNewCommandOrchestratesProjectCreation(t *testing.T) {
 		}
 	}
 }
+
+// `lemmego new` made storage/database.sqlite, and said "Creating SQLite db",
+// for every project: a MySQL, Postgres or libSQL one got an empty file
+// nothing reads. Only a SQLite project's DB_DATABASE names one.
+func TestNewCreatesASQLiteFileForASQLiteProjectAlone(t *testing.T) {
+	previousFlags := projectFlags
+	previousNonInteractive := nonInteractive
+	previousRunner := runCommand
+	t.Cleanup(func() {
+		projectFlags = previousFlags
+		nonInteractive = previousNonInteractive
+		runCommand = previousRunner
+	})
+	runCommand = func(string, string, ...string) ([]byte, error) { return nil, nil }
+	nonInteractive = true
+
+	for _, database := range []string{"sqlite", "mysql", "postgres", "libsql"} {
+		t.Run(database, func(t *testing.T) {
+			chdirForTest(t, t.TempDir())
+			projectFlags = projectFlagSet{
+				Module: "github.com/example/app", Preset: "mvc", Frontend: "go_templates",
+				ORM: "orm", Database: database, Cache: "memory", Queue: "none",
+				Session: "memory", Disk: "local",
+			}
+			var err error
+			out := captureStdout(t, func() { err = newCmd.RunE(newCmd, []string{"app"}) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := os.Stat("app/storage/database.sqlite")
+			created, said := statErr == nil, strings.Contains(out, "Creating SQLite db")
+			if want := database == "sqlite"; created != want || said != want {
+				t.Errorf("storage/database.sqlite created %v and announced %v, want %v", created, said, want)
+			}
+		})
+	}
+}

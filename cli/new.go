@@ -82,7 +82,13 @@ var newCmd = &cobra.Command{
 			return err
 		}
 		copyEnvFile(dirPath)
-		createSQLiteDatabase(dirPath)
+		// Only a SQLite project names a file: DB_DATABASE is
+		// ./storage/database.sqlite. MySQL and Postgres are servers, and so is
+		// libSQL, whose data directory belongs to sqld (storage/data/libsql),
+		// so an empty database.sqlite in any of them is a file nothing reads.
+		if cfg.SQLDriver == SQLSQLite {
+			createSQLiteDatabase(dirPath)
+		}
 
 		if hasNodeDeps(*cfg) {
 			EnsureBinary("node")
