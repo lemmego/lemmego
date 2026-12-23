@@ -16,6 +16,35 @@ import (
 	"time"
 )
 
+// SiteEnv names the documentation checkout for the drift test and for
+// syncdocs, wherever it is: a worktree under .worktrees/ has no site beside
+// it, and the relative paths the test also tries find nothing there.
+const SiteEnv = "LEMMEGO_DOCS_SITE"
+
+// Locate finds the documentation directory. When SiteEnv is set it is the
+// only place looked, and a path that is not a documentation checkout is an
+// error — whoever set it meant that checkout, so silently comparing nothing
+// would hide the drift the test exists to catch. When it is unset each of
+// fallbacks is tried in turn, and finding none returns an empty dir and the
+// reason, naming every path tried and the variable.
+func Locate(getenv func(string) string, fallbacks []string) (dir, reason string, err error) {
+	if site := getenv(SiteEnv); site != "" {
+		dir, err := ResolveDocsDir(site)
+		if err != nil {
+			return "", "", fmt.Errorf("%s=%s: %w", SiteEnv, site, err)
+		}
+		return dir, "", nil
+	}
+	for _, checkout := range fallbacks {
+		if dir, err := ResolveDocsDir(checkout); err == nil {
+			return dir, "", nil
+		}
+	}
+	return "", fmt.Sprintf("%s is unset and there is no documentation checkout at %s; "+
+		"set %s to the lemmego.github.io checkout to compare against it",
+		SiteEnv, strings.Join(fallbacks, " or "), SiteEnv), nil
+}
+
 // ResolveDocsDir accepts the site root, its content directory or the docs
 // directory itself, because all three are things somebody will reasonably
 // point at.

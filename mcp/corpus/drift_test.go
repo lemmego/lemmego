@@ -11,25 +11,15 @@ import (
 )
 
 // siteCheckouts are where the documentation repository can sit relative to
-// this package. The first is the monorepo's layout — lemmego/ and
-// lemmego.github.io/ side by side, this package at lemmego/mcp/corpus — and
-// the second the standalone mcp repository it replaced. The test looked only
-// at the second, so after the modules were unified it skipped everywhere.
+// this package when LEMMEGO_DOCS_SITE does not name it. The first is the
+// monorepo's layout — lemmego/ and lemmego.github.io/ side by side, this
+// package at lemmego/mcp/corpus — and the second the standalone mcp
+// repository it replaced. A worktree under .worktrees/ matches neither, which
+// is what the variable is for.
 var siteCheckouts = []string{"../../../lemmego.github.io", "../../lemmego.github.io"}
 
 // syncdocsArgument is the site's path as syncdocs takes it, run from mcp/.
 const syncdocsArgument = "../../lemmego.github.io"
-
-// findSite returns the documentation directory of the first checkout that
-// has one.
-func findSite() (string, bool) {
-	for _, checkout := range siteCheckouts {
-		if dir, err := docsync.ResolveDocsDir(checkout); err == nil {
-			return dir, true
-		}
-	}
-	return "", false
-}
 
 // TestCorpusMatchesTheSite fails when the snapshot and the documentation
 // checkout disagree.
@@ -43,10 +33,16 @@ func findSite() (string, bool) {
 // Without it the snapshot is exactly the trap the scaffold's VERSION file
 // was: a copy that silently stops matching, where the fix is already written
 // and simply reaches nobody.
+//
+// LEMMEGO_DOCS_SITE names the checkout anywhere, and set to something that is
+// not one the test fails rather than skips.
 func TestCorpusMatchesTheSite(t *testing.T) {
-	src, ok := findSite()
-	if !ok {
-		t.Skipf("no documentation checkout at %s: nothing to compare", strings.Join(siteCheckouts, " or "))
+	src, reason, err := docsync.Locate(os.Getenv, siteCheckouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src == "" {
+		t.Skip(reason)
 	}
 
 	live, err := docsync.Pages(src)
@@ -96,7 +92,8 @@ func TestCorpusMatchesTheSite(t *testing.T) {
 			b.WriteString("    " + page + "\n")
 		}
 	}
-	b.WriteString("\nrefresh it with, from mcp/:\n    go run ./corpus/syncdocs " + syncdocsArgument + "\n")
+	b.WriteString("\nrefresh it with, from mcp/:\n    go run ./corpus/syncdocs " + syncdocsArgument + "\n" +
+		"or, with " + docsync.SiteEnv + " set, go run ./corpus/syncdocs\n")
 	t.Fatal(b.String())
 }
 

@@ -249,6 +249,18 @@ go run ./corpus/syncdocs ../lemmego.github.io
 ```
 
 `TestCorpusMatchesTheSite` fails in a tree holding both repositories when that
-has not been run. Each answer names which documentation it came from, so a
+has not been run. It finds the site beside this repository; from anywhere
+else — a worktree under `.worktrees/`, a checkout somewhere else — name it with
+`LEMMEGO_DOCS_SITE`, which `syncdocs` also takes when it is given no path:
+
+```shell
+export LEMMEGO_DOCS_SITE=~/code/lemmego/lemmego.github.io
+go run ./corpus/syncdocs
+go test ./corpus/
+```
+
+Set, the variable is the only place the test looks, and a path that is not a
+documentation checkout fails the test. Unset, with no site beside the
+repository, the test skips and says which paths it tried. Each answer names which documentation it came from, so a
 transcript shows whether a page was read from a working tree or from the
 release.

@@ -94,3 +94,74 @@ func TestSyncReplacesSnapshotAndWritesProvenance(t *testing.T) {
 		t.Fatalf("provenance = %q", body)
 	}
 }
+
+// docsSite is a checkout with one page, as ResolveDocsDir accepts it.
+func docsSite(t *testing.T) (root, docs string) {
+	t.Helper()
+	root = t.TempDir()
+	docs = filepath.Join(root, "content", "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "intro.md"), []byte("intro"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root, docs
+}
+
+func env(values map[string]string) func(string) string {
+	return func(name string) string { return values[name] }
+}
+
+// LEMMEGO_DOCS_SITE set is the only place looked, and a checkout there is
+// found ahead of any fallback.
+func TestLocateUsesTheVariable(t *testing.T) {
+	root, docs := docsSite(t)
+	_, other := docsSite(t)
+	dir, reason, err := Locate(env(map[string]string{SiteEnv: root}), []string{filepath.Dir(filepath.Dir(other))})
+	if err != nil || dir != docs || reason != "" {
+		t.Fatalf("Locate = %q, %q, %v; want %q", dir, reason, err, docs)
+	}
+}
+
+// Set to something that is not a checkout, it is an error — never a skip,
+// which would compare nothing and pass.
+func TestLocateFailsOnAVariableThatNamesNoCheckout(t *testing.T) {
+	_, fallback := docsSite(t)
+	for name, site := range map[string]string{
+		"missing":     filepath.Join(t.TempDir(), "nope"),
+		"no markdown": t.TempDir(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _, err := Locate(env(map[string]string{SiteEnv: site}), []string{fallback})
+			if err == nil || dir != "" {
+				t.Fatalf("Locate = %q, %v; want an error", dir, err)
+			}
+			if !strings.Contains(err.Error(), SiteEnv+"="+site) {
+				t.Fatalf("the error %q does not name %s and its value", err, SiteEnv)
+			}
+		})
+	}
+}
+
+// Unset, the fallbacks are tried in order; none found is a reason to skip
+// that names every path tried and the variable.
+func TestLocateFallsBackWhenTheVariableIsUnset(t *testing.T) {
+	_, docs := docsSite(t)
+	missing := filepath.Join(t.TempDir(), "lemmego.github.io")
+	dir, _, err := Locate(env(nil), []string{missing, docs})
+	if err != nil || dir != docs {
+		t.Fatalf("Locate = %q, %v; want the second fallback %q", dir, err, docs)
+	}
+
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	dir, reason, err := Locate(env(nil), []string{missing, other})
+	if err != nil || dir != "" {
+		t.Fatalf("Locate = %q, %v; want nothing found and no error", dir, err)
+	}
+	for _, want := range []string{missing, other, SiteEnv} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("the skip reason %q does not name %s", reason, want)
+		}
+	}
+}
