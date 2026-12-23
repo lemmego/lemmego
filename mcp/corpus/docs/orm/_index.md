@@ -63,6 +63,8 @@ go get lemmego.org/orm
 go get lemmego.org/connectors/orm   # wires it into the app lifecycle
 ```
 
+Import the connector by its name, `ormconnector "lemmego.org/connectors/orm"`. Its package is `ormconnector`, not `orm`, and left unnamed, goimports takes the import for `orm` — the name `lemmego.org/orm` already has — and adds a second one beside it. The same goes for `gormconnector`, `bunconnector` and the GPA adapters `gpaorm`, `gpagorm`, `gpabun`, `gpamongo` and `gparedis`; `review-code` reports an unnamed one.
+
 Register the connector in `bootstrap/providers.go`:
 
 ```go

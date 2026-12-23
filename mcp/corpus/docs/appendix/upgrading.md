@@ -331,6 +331,41 @@ If something of yours must still reach such a tenant:
 
 See [Suspended and archived tenants](/docs/tenancy/#suspended-and-archived-tenants).
 
+### Framework next release — `UpdateAll` reads the old row on MySQL too
+
+**On MySQL and MariaDB an `UpdateAll` expression could read a value the same
+statement had just written.** MySQL applies assignments left to right and the
+ORM wrote them alphabetically, so in
+`{"n": orm.Expr("n + 40"), "status": orm.Expr("CASE WHEN n = 2 …")}` the
+`CASE` saw the new `n` on MySQL and the old one on PostgreSQL and SQLite.
+
+Every database now reads the row as it was: on MySQL, an assignment that
+reads another assigned column is written before it. Two assignments that read
+each other — `{"a": orm.Expr("b"), "b": orm.Expr("a")}` — cannot be ordered
+that way, and now return an error on MySQL instead of running; split them
+into two statements. If you relied on MySQL reading the new value, write the
+new value's expression out instead. `UpdateSet` is the same.
+
+### Framework next release — name the connector and GPA adapter imports
+
+**Import `lemmego.org/connectors/orm` as `ormconnector`.** Its package name
+is not its path's last element, and goimports treats an unnamed import as
+`orm`: in a file that also imports `lemmego.org/orm` it adds a second, named
+import of the connector beside the first, and the file no longer compiles.
+Write the name on each of these, in your own code and in anything you
+generated from the scaffold:
+
+```go
+ormconnector "lemmego.org/connectors/orm"
+gormconnector "lemmego.org/connectors/gorm"
+bunconnector "lemmego.org/connectors/bun"
+gpaorm "lemmego.org/gpa/adapters/orm"   // and gpagorm, gpabun, gpamongo, gparedis
+```
+
+A project generated with GORM or the ORM through GPA has an unnamed one in
+`internal/repos/repo.go`. `review-code` lists every unnamed import as
+`import-name`, with the line to write.
+
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
 **`PopulateRoutes` moved from `app.App` to `app.AppEngine`.** Building the
@@ -795,6 +830,21 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework next release — response DTOs, and a comparison with a subquery
+
+- **`lemmego gen dto <name>`** writes a JSON-tagged response struct into
+  `internal/dto/<resource>/` with `--dir`, its fields from `--field
+  name:type`, and with `--model` constructors that copy them from the model.
+  `DTO_PATH` moves the directory. `review-code` treats `internal/dto` as a
+  standard layer with a package per resource, where it used to report it as
+  a custom directory. See [`lemmego gen dto`](/docs/cli/#lemmego-gen-dto-name).
+- **`orm.Eq(column, orm.Sub(q))`** — and `Ne`, `Gt`, `Gte`, `Lt`, `Lte` —
+  compares a column with a subquery's value, or with any `orm.Expr`, in a
+  `Where` or a join's condition. See [Subqueries](/docs/orm/queries#subqueries).
+- **An upserting `InsertSelect` on MySQL takes two `orm.Expr("?")` values.**
+  It failed with "Duplicate column name '?'"; each value is now named after
+  the column it fills.
 
 ### Framework next release — bulk writes without a model, and orderings with arguments
 

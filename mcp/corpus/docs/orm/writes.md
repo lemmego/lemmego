@@ -57,6 +57,8 @@ _, err := db.Model[Session]().
 deleted, err := db.Model[Session]().Where(orm.Lt("expires_at", now)).DeleteInBatches(ctx, 5000)
 ```
 
+Every expression reads the row as it was before the statement, on every database: in `{"n": orm.Expr("n + 1"), "status": orm.Expr("CASE WHEN n = 0 …")}` the `CASE` sees the old `n`. MySQL and MariaDB assign left to right, so there the ORM writes an assignment that reads another assigned column before it; two assignments that read each other — a swap — cannot be ordered that way and return an error on MySQL, where PostgreSQL and SQLite swap them. Split a swap into two statements, or go through a column that is not assigned. `UpdateSet` follows the same rule, so the order of its assignments never changes the result.
+
 A value given as `orm.Expr` is written into the `SET` as SQL, with its own bound arguments, so an atomic increment needs no read first:
 
 ```go
@@ -107,6 +109,8 @@ _, err := orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total
 ```
 
 The query must select one value for each column you name, in the same order, so name them: a `Select("*")` source is refused, since the ORM cannot count what it expands to. Add `orm.OnConflictDoNothing(columns...)` to skip a row that collides with one already stored, or `orm.OnConflictUpdate(columns, update...)` to overwrite the named columns of the stored row instead.
+
+On MySQL and MariaDB an `InsertSelect` with a conflict clause reads its rows from a derived table, and names each selected value after the column it fills there, so any number of `orm.Expr("?", …)` values can sit side by side.
 
 Because the rows never pass through Go, no hooks run and `CreatedAt` is not filled in — select a timestamp as a value, as above, if the table needs one. Build both queries from the same handle or transaction.
 

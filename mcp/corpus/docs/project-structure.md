@@ -50,6 +50,8 @@ my-project/
 │   ├── configs/                 # Your application's own settings
 │   │   └── configs.go           # Settings, New(env) and From(ctx)
 │   │
+│   ├── dto/                     # Response structs, a package per resource
+│   │
 │   ├── handlers/                # HTTP controllers
 │   │   └── task_handler.go      # Example CRUD handler
 │   │
@@ -161,6 +163,7 @@ func LoadRoutes() []app.RouteCallback {
 | `bootstrap/` | App initialization wiring | Yes |
 | `internal/commands/` | CLI command implementations | Via generators |
 | `internal/configs/` | Your application's own settings | Run `lemmego new` |
+| `internal/dto/` | Response structs, one package per resource | Via `lemmego g dto` |
 | `internal/handlers/` | HTTP request handlers | Via `lemmego g handlers` |
 | `internal/inputs/` | Input validation structs | Via `lemmego g input` |
 | `internal/models/` | Domain models with hooks | Via `lemmego g model` |

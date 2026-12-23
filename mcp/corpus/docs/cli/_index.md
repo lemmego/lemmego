@@ -133,6 +133,7 @@ ones. They are `app.Config.Paths`, and each has an environment variable:
 | `ConfigPath` | `CONFIG_PATH` | `./internal/configs` |
 | `CommandPath` | `COMMAND_PATH` | `./internal/commands` |
 | `ServicePath` | `SERVICE_PATH` | `./internal/services` |
+| `DTOPath` | `DTO_PATH` | `./internal/dto` |
 | `MiddlewarePath` | `MIDDLEWARE_PATH` | `./internal/middleware` |
 | `RoutePath` | `ROUTE_PATH` | `./internal/routes` |
 | `AIAgentPath` | `AI_AGENT_PATH` | `./internal/ai/agents` |
@@ -298,6 +299,24 @@ Supports validation rules: Required, Unique (with table/column spec).
 The generated input implements `Validate(app.Context)` and is bound and
 validated with `c.Inputs().Validate[inputs.CreateOrderInput]()`, without a
 per-input constructor or a stored context field.
+
+### `lemmego gen dto <name>`
+
+Generates a response struct — what a JSON response says about a resource —
+in `internal/dto/`, one package per resource with `--dir`. Each `--field
+name:type` becomes a field with a snake_case JSON tag (an `id` when none is
+given), and `--model` adds constructors that copy those fields from the model:
+
+```shell
+lemmego g dto article --dir articles --model Article --field id:uint64 --field title:string
+# Creates: internal/dto/articles/article.go
+#   type Article struct { ID uint64 `json:"id"`; Title string `json:"title"` }
+#   func ArticleFrom(model *models.Article) Article
+#   func ArticlesFrom(models []models.Article) []Article   // [] when empty, never null
+```
+
+Return the DTO rather than the model, so a column added to the table is not
+published by accident.
 
 ### `lemmego gen form <name>`
 

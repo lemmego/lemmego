@@ -230,6 +230,16 @@ _, err = db.Model[User]().Where(orm.Eq("active", true)).
     UpdateAll(ctx, map[string]any{"order_count": orm.Sub(orders)})
 ```
 
+A column can also be compared with a subquery's single value — `Eq`, `Ne`, `Gt`, `Gte`, `Lt` and `Lte` take `orm.Sub(q)`, or any `orm.Expr`, as their value — in a `Where` or in a join's condition:
+
+```go
+// Each user's most recent order
+latest := db.Model[Order]().SelectExpr(orm.Expr("MAX(created_at)")).Where(orm.ColEq("orders.user_id", "users.id"))
+rows, err := db.Model[User]().
+    JoinTable("orders", orm.And(orm.ColEq("orders.user_id", "users.id"), orm.Eq("orders.created_at", orm.Sub(latest)))).
+    All(ctx)
+```
+
 `FromSub` reads from a query's results as if they were a table — useful when you want to filter on a total:
 
 ```go
@@ -237,7 +247,7 @@ totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS
 big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
 ```
 
-The inner query's arguments are numbered together with the outer query's, so you write `?` as usual. On MySQL and MariaDB, a `Limit` inside `InQuery`, and a subquery that reads the table an `UpdateAll` or `DeleteAll` changes, are rewritten so the server accepts them. An `ExistsQuery` of the table being changed cannot be, and returns an error there; use `InQuery` on its key instead.
+The inner query's arguments are numbered together with the outer query's, so you write `?` as usual. On MySQL and MariaDB, a `Limit` inside `InQuery`, and a subquery that reads the table an `UpdateAll` or `DeleteAll` changes — under `InQuery` or compared with `Eq` and the rest — are rewritten so the server accepts them. An `ExistsQuery` of the table being changed cannot be, and returns an error there; use `InQuery` on its key instead.
 
 ## Pagination
 
