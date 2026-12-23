@@ -8,6 +8,11 @@ import (
 
 	"{{.ModuleName}}/bootstrap"
 	"{{.ModuleName}}/internal/configs"
+	{{- if ne (printf "%s" .SQLDriver) "none"}}
+	// The migrations register themselves when imported, as cmd/app imports
+	// them; without this a scratch database would have nothing to migrate.
+	_ "{{.ModuleName}}/internal/migrations"
+	{{- end}}
 )
 
 // The application under test is the application that ships.
