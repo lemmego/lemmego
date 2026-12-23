@@ -69,6 +69,9 @@ func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query
 	case executorIdentity(target.executor) != executorIdentity(source.executor):
 		return "", nil, errors.New("orm: InsertSelect's target and source must come from the same handle or transaction")
 	}
+	if star, ok := selectedStar(source.columns); ok {
+		return "", nil, fmt.Errorf("orm: InsertSelect fills %d columns, and its source's Select(%q) selects every column of a table, however many it has; name them with Select or SelectExpr", len(columns), star)
+	}
 	if selected := len(source.columns) + len(source.selectExprs); selected != len(columns) {
 		return "", nil, fmt.Errorf("orm: InsertSelect fills %d columns and its source selects %d; name them with Select or SelectExpr", len(columns), selected)
 	}

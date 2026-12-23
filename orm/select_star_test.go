@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -86,5 +87,44 @@ func TestSelectTakesAStarAndATablesStar(t *testing.T) {
 	}
 	if n, err := users.Count(ctx); err != nil || n != 2 {
 		t.Fatalf("users = %d, %v", n, err)
+	}
+}
+
+// A star is one Select argument and any number of columns, so where a query
+// must select exactly one — IN, NOT IN, Sub — or as many as InsertSelect
+// fills, the builder cannot count it. It counted as one, and the statement
+// went to the database: "sub-select returns 4 columns - expected 1" on
+// SQLite, or the wrong rows copied where the counts happened to agree. Each
+// is now refused by the ORM before any statement runs.
+func TestAStarIsNotOneColumn(t *testing.T) {
+	db, ctx := seedSubqueryData(t), context.Background()
+	everyUser := db.Model[User]().Select("*")
+	everyPost := db.Model[Post]().Select("posts.*")
+
+	var errs map[string]error
+	execs := 0
+	onExec = func(string) { execs++ }
+	defer func() { onExec = nil }()
+	ran := countQueries(func() {
+		errs = map[string]error{
+			"InQuery *":        firstErr(db.Model[User]().Where(InQuery("id", everyUser)).All(ctx)),
+			"NotInQuery t.*":   firstErr(db.Model[User]().Where(NotInQuery("id", everyPost)).All(ctx)),
+			"Sub *":            firstErr(db.Model[User]().Select("id").SelectExpr(Sub(everyUser.Limit(1)).As("x")).As[struct{ ID, X int }]().All(ctx)),
+			"InsertSelect *":   firstErr(InsertSelect(ctx, db.Model[Post](), []string{"title"}, everyUser)),
+			"InsertSelect t.*": firstErr(InsertSelect(ctx, db.Model[Post](), []string{"id", "user_id", "title"}, everyPost)),
+		}
+	})
+	for name, err := range errs {
+		if err == nil || !strings.HasPrefix(err.Error(), "orm: ") || !strings.Contains(err.Error(), "selects every column of a table") {
+			t.Errorf("%s: got %v, want the ORM's refusal of a star", name, err)
+		}
+	}
+	if ran+int64(execs) != 0 {
+		t.Errorf("%d statements reached the database", ran+int64(execs))
+	}
+
+	// EXISTS reads no column, so a star there is fine.
+	if got := emails(t, db.Model[User]().Where(ExistsQuery(db.Model[Post]().Select("*").Where(ColEq("posts.user_id", "users.id"))))); got != "user0,user1" {
+		t.Errorf("ExistsQuery with Select(*): %s", got)
 	}
 }

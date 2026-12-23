@@ -55,11 +55,30 @@ func newSubquery[T any](q *Query[T], projection string) *subquery {
 
 // singleColumn reports whether a query selects exactly one value, as IN and
 // a scalar subquery need.
+// A star counts as an unknown number of columns, so it is refused here
+// rather than by the database: "*" is one Select argument and every column.
 func singleColumn[T any](q *Query[T], use string) error {
-	if q != nil && len(q.columns)+len(q.selectExprs) != 1 {
+	if q == nil {
+		return nil
+	}
+	if star, ok := selectedStar(q.columns); ok {
+		return fmt.Errorf("orm: %s needs a query that selects one column, and Select(%q) selects every column of a table; name the one column with Select or SelectExpr", use, star)
+	}
+	if len(q.columns)+len(q.selectExprs) != 1 {
 		return fmt.Errorf("orm: %s needs a query that selects one column; name it with Select or SelectExpr", use)
 	}
 	return nil
+}
+
+// selectedStar is the first Select argument that is "*" or "table.*": a
+// projection whose number of columns the builder cannot know.
+func selectedStar(columns []string) (string, bool) {
+	for _, column := range columns {
+		if column == "*" || strings.HasSuffix(column, ".*") {
+			return column, true
+		}
+	}
+	return "", false
 }
 
 // render writes the subquery in parentheses. wrapped puts it in a derived

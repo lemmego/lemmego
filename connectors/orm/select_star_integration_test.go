@@ -3,6 +3,7 @@ package ormconnector
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"lemmego.org/orm"
@@ -52,6 +53,37 @@ func TestIntegrationSelectStar(t *testing.T) {
 			}
 			if n, err := jobs.Count(ctx); err != nil || n != 3 {
 				t.Fatalf("jobs = %d, %v", n, err)
+			}
+		})
+	}
+}
+
+// Where a query must select one column, or as many as InsertSelect fills, a
+// star is refused by the ORM: it is one Select argument and every column, and
+// the database would otherwise be the one to say so, or not.
+func TestIntegrationAStarIsNotOneColumn(t *testing.T) {
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := openLockBackend(t, b) // jobs 1-3, one note on job 1
+			everyNote := db.Model[LockNote]().Select("*")
+			everyJob := db.Model[LockJob]().Select("orm_lock_jobs.*")
+			for name, err := range map[string]error{
+				"InQuery":      firstError(db.Model[LockJob]().Where(orm.InQuery("id", everyNote)).All(ctx)),
+				"NotInQuery":   firstError(db.Model[LockJob]().Where(orm.NotInQuery("id", everyJob)).All(ctx)),
+				"Sub":          firstError(db.Model[LockJob]().Select("id").SelectExpr(orm.Sub(everyNote.Limit(1)).As("x")).As[jobNoteCount]().All(ctx)),
+				"InsertSelect": firstError(orm.InsertSelect(ctx, db.Model[LockNote](), []string{"body"}, everyJob)),
+			} {
+				if err == nil || !strings.HasPrefix(err.Error(), "orm: ") || !strings.Contains(err.Error(), "selects every column of a table") {
+					t.Errorf("%s: got %v, want the ORM's refusal of a star", name, err)
+				}
+			}
+			if n, err := db.Model[LockNote]().Count(ctx); err != nil || n != 1 {
+				t.Fatalf("notes = %d, %v", n, err)
+			}
+			theirs := db.Model[LockNote]().Select("*").Where(orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id"))
+			if got := jobIDs(t, db.Model[LockJob]().Where(orm.ExistsQuery(theirs))); got != "1" {
+				t.Errorf("ExistsQuery with Select(*): %s", got)
 			}
 		})
 	}
