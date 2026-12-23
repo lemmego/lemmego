@@ -201,3 +201,54 @@ func TestDSN(t *testing.T) {
 		t.Error("a libsql connection without a URL got a DSN; it would be a local file")
 	}
 }
+
+// The statement cache is on unless DB_STATEMENT_CACHE says otherwise, and its
+// size is read from DB_STATEMENT_CACHE_SIZE.
+func TestConfigFromEnvReadsTheStatementCache(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		disabled bool
+		size     int
+		problem  string
+	}{
+		{name: "unset", env: nil},
+		{name: "present but empty is unset", env: map[string]string{"DB_STATEMENT_CACHE": "", "DB_STATEMENT_CACHE_SIZE": ""}},
+		{name: "off", env: map[string]string{"DB_STATEMENT_CACHE": "false"}, disabled: true},
+		{name: "off, as no", env: map[string]string{"DB_STATEMENT_CACHE": "no"}, disabled: true},
+		{name: "on", env: map[string]string{"DB_STATEMENT_CACHE": "true"}},
+		{name: "sized", env: map[string]string{"DB_STATEMENT_CACHE_SIZE": "200"}, size: 200},
+		{name: "not a boolean", env: map[string]string{"DB_STATEMENT_CACHE": "sometimes"}, problem: "DB_STATEMENT_CACHE"},
+		{name: "zero is not off", env: map[string]string{"DB_STATEMENT_CACHE_SIZE": "0"}, problem: "DB_STATEMENT_CACHE_SIZE"},
+		{name: "not a number", env: map[string]string{"DB_STATEMENT_CACHE_SIZE": "lots"}, problem: "DB_STATEMENT_CACHE_SIZE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := config.MapEnv(tc.env)
+			cfg := dbconfig.ConfigFromEnv(env)
+			ps := problems(t, env)
+			if tc.problem != "" {
+				if len(ps) != 1 || ps[0].Key != tc.problem {
+					t.Fatalf("problems %v, want exactly one about %s", ps, tc.problem)
+				}
+				return
+			}
+			if ps != nil {
+				t.Fatalf("problems: %v", ps)
+			}
+			conn := cfg.Connections[cfg.Default]
+			if conn.DisableStatementCache != tc.disabled || conn.StatementCacheSize != tc.size {
+				t.Fatalf("DisableStatementCache=%v StatementCacheSize=%d, want %v and %d",
+					conn.DisableStatementCache, conn.StatementCacheSize, tc.disabled, tc.size)
+			}
+		})
+	}
+
+	t.Run("a negative size fails validation", func(t *testing.T) {
+		env := config.MapEnv(map[string]string{"DB_STATEMENT_CACHE_SIZE": "-5"})
+		cfg := dbconfig.ConfigFromEnv(env)
+		err := cfg.Validate()
+		if err == nil || !strings.Contains(err.Error(), "DB_STATEMENT_CACHE_SIZE") {
+			t.Fatalf("Validate() = %v, want a problem with DB_STATEMENT_CACHE_SIZE", err)
+		}
+	})
+}

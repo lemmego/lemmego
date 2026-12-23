@@ -152,8 +152,9 @@ func DefaultConfig() Config { return dbconfig.DefaultConfig() }
 
 // ConfigFromEnv reads one connection, named DB_CONNECTION, from DB_DRIVER,
 // DB_URL, DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME, DB_PASSWORD, DB_PARAMS,
-// DB_SSLMODE, DB_MAX_OPEN_CONNS, DB_MAX_IDLE_CONNS, DB_CONN_MAX_LIFETIME and
-// DB_CONN_MAX_IDLE_TIME. See dbconfig.ConfigFromEnv for the defaults.
+// DB_SSLMODE, DB_MAX_OPEN_CONNS, DB_MAX_IDLE_CONNS, DB_CONN_MAX_LIFETIME,
+// DB_CONN_MAX_IDLE_TIME, DB_STATEMENT_CACHE and DB_STATEMENT_CACHE_SIZE. See
+// dbconfig.ConfigFromEnv for the defaults.
 func ConfigFromEnv(env *config.Env) Config { return dbconfig.ConfigFromEnv(env) }
 
 // ConnectionFromEnv reads a connection from prefix_DRIVER, prefix_HOST and

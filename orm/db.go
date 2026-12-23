@@ -5,12 +5,22 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"lemmego.org/db/stmtcache"
 )
 
 type DB struct {
 	db      *sql.DB
 	dialect Dialect
 	logger  Logger
+
+	// statements runs queries with arguments on prepared statements kept
+	// for the life of the handle; nil when turned off. See
+	// WithStatementCache.
+	statements *stmtcache.Cache
+	// statementCacheSize is what WithStatementCache asked for, read once by
+	// Open: zero or less turns the cache off.
+	statementCacheSize int
 
 	// tenantEnter is told about a tenant transaction as it opens, so the
 	// database can be scoped too. Nil when the application installs none.
@@ -28,13 +38,31 @@ func WithDialect(dialect Dialect) Option {
 	return func(db *DB) { db.dialect = dialect }
 }
 
+// WithStatementCache sets how many prepared statements the handle keeps:
+// queries with arguments run on a statement prepared once per connection
+// rather than once per call. It is on by default, at
+// stmtcache.DefaultSize; zero or less turns it off, for a connection pooler
+// that cannot keep prepared statements (PgBouncer in transaction mode before
+// 1.21, or with max_prepared_statements = 0). See package
+// lemmego.org/db/stmtcache for what is cached and when it steps aside.
+func WithStatementCache(size int) Option {
+	return func(db *DB) { db.statementCacheSize = size }
+}
+
 func Open(db *sql.DB, dialect Dialect, options ...Option) *DB {
-	ormDB := &DB{db: db, dialect: dialect}
+	ormDB := &DB{db: db, dialect: dialect, statementCacheSize: stmtcache.DefaultSize}
 	for _, option := range options {
 		option(ormDB)
 	}
+	if ormDB.statementCacheSize > 0 {
+		ormDB.statements = stmtcache.New(db, ormDB.statementCacheSize)
+	}
 	return ormDB
 }
+
+// StatementCache returns the handle's prepared-statement cache, or nil when
+// it is turned off.
+func (db *DB) StatementCache() *stmtcache.Cache { return db.statements }
 
 func (db *DB) SQLDB() *sql.DB { return db.db }
 
@@ -52,8 +80,16 @@ func (db *DB) Model[T any]() *Query[T] {
 	return newQuery[T](db, db.executor()).observedBy(db)
 }
 
-// executor returns the connection, wrapped for logging when one is installed.
-func (db *DB) executor() executor { return withLogging(db.db, db.logger) }
+// executor returns the connection, through the statement cache when there
+// is one and wrapped for logging when a logger is installed. The logger sits
+// outside the cache, so it sees every statement exactly as the caller issued
+// it.
+func (db *DB) executor() executor {
+	if db.statements != nil {
+		return withLogging(cachedPool{pool: db.db, cache: db.statements}, db.logger)
+	}
+	return withLogging(db.db, db.logger)
+}
 
 // Logger returns the installed statement logger, or nil.
 func (db *DB) Logger() Logger { return db.logger }
@@ -70,7 +106,13 @@ func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	return result, nil
 }
 
-func (db *DB) Close() error { return db.db.Close() }
+// Close closes the prepared statements and then the pool.
+func (db *DB) Close() error {
+	if db.statements != nil {
+		_ = db.statements.Close()
+	}
+	return db.db.Close()
+}
 
 // Transaction runs fn inside a transaction, rolling back on error or panic.
 // It is deliberately not bound to one entity type, so a single transaction can
@@ -170,7 +212,11 @@ func (tx *Tx) Model[T any]() *Query[T] {
 // attached here reaches all of them — which is why adding multi-tenancy did
 // not require changing any other signature in this package.
 func (tx *Tx) executor() executor {
-	return bindTenant(withLogging(tx.tx, tx.db.logger), tx.tenant)
+	var inner executor = tx.tx
+	if tx.db.statements != nil {
+		inner = cachedTx{tx: tx.tx, cache: tx.db.statements}
+	}
+	return bindTenant(withLogging(inner, tx.db.logger), tx.tenant)
 }
 
 func (tx *Tx) Raw[T any](query string, args ...any) *RawQuery[T] {

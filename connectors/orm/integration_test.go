@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -534,3 +535,112 @@ func TestIntegrationMigrationSchemaBuilder(t *testing.T) {
 func ph(db *orm.DB, n int) string { return db.Dialect().Placeholder(n) }
 
 var _ = strings.TrimSpace
+
+type stmtProbe struct {
+	ID int64
+	V  int64
+	W  *int64
+}
+
+// The statement cache against a real server: a statement cached before
+// another process changes the table under it is dropped and the query run
+// again, rather than failing — Postgres answers such a statement "cached plan
+// must not change result type". Set ORM_POSTGRES_DSN and ORM_MYSQL_DSN.
+func TestIntegrationStatementCacheSurvivesASchemaChange(t *testing.T) {
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			dsn := os.Getenv(b.envVar)
+			if dsn == "" {
+				t.Skipf("set %s to run the %s integration tests", b.envVar, b.name)
+			}
+			db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			ctx := context.Background()
+			if db.StatementCache() == nil {
+				t.Fatal("the statement cache is off")
+			}
+
+			// Straight to the pool, as another process would: nothing here
+			// tells the cache the schema changed.
+			pool := db.SQLDB()
+			mustExec := func(statement string) {
+				t.Helper()
+				if _, err := pool.ExecContext(ctx, statement); err != nil {
+					t.Fatalf("%v\nSQL: %s", err, statement)
+				}
+			}
+			mustExec(`DROP TABLE IF EXISTS stmt_probe`)
+			mustExec(`CREATE TABLE stmt_probe (id BIGINT PRIMARY KEY, v INT NOT NULL)`)
+			mustExec(`INSERT INTO stmt_probe (id, v) VALUES (1, 10), (2, 20)`)
+			t.Cleanup(func() { _, _ = pool.Exec(`DROP TABLE IF EXISTS stmt_probe`) })
+
+			query := `SELECT * FROM stmt_probe WHERE id = ` + string(db.Dialect().Placeholder(1))
+			read := func(id int64) (stmtProbe, error) {
+				found, err := db.Raw[stmtProbe](query, id).First(ctx)
+				if err != nil {
+					return stmtProbe{}, err
+				}
+				return *found, nil
+			}
+			// Prepared, then run on every connection of the pool at once, so
+			// each holds its own copy of the statement.
+			if _, err := read(1); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			for range 6 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if _, err := read(2); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			if db.StatementCache().Len() != 1 {
+				t.Fatal("the probe was not cached; the test exercises nothing")
+			}
+
+			mustExec(`ALTER TABLE stmt_probe ADD COLUMN w BIGINT`)
+			mustExec(`UPDATE stmt_probe SET w = v * 2`)
+			for range 6 {
+				got, err := read(2)
+				if err != nil {
+					t.Fatalf("after ALTER TABLE: %v", err)
+				}
+				if got.V != 20 || got.W == nil || *got.W != 40 {
+					t.Fatalf("after ALTER TABLE read %+v", got)
+				}
+			}
+
+			// Inside a transaction the cache cannot retry: Postgres has
+			// aborted the transaction by the time it answers. The caller
+			// sees the server's error once; the statement is gone, so the
+			// next transaction does not.
+			if _, err := read(1); err != nil {
+				t.Fatal(err)
+			}
+			mustExec(`ALTER TABLE stmt_probe DROP COLUMN w`)
+			inTx := func() error {
+				return db.Transaction(ctx, func(tx *orm.Tx) error {
+					_, err := tx.Raw[stmtProbe](query, int64(1)).First(ctx)
+					return err
+				})
+			}
+			// Whether it fails depends on whether the transaction's
+			// connection already held the statement; when it does fail, it
+			// is with the server's own error and only on Postgres.
+			err = inTx()
+			if err != nil && (b.name != "postgres" || !strings.Contains(err.Error(), "cached plan must not change result type")) {
+				t.Fatalf("a stale statement in a transaction returned %v", err)
+			}
+			if err := inTx(); err != nil {
+				t.Fatalf("the next transaction: %v", err)
+			}
+		})
+	}
+}

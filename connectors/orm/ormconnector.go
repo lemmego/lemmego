@@ -9,10 +9,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/db/stmtcache"
 	"lemmego.org/gpa"
 	"lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
@@ -138,6 +140,11 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 		gpa.Registry().Unregister("default", p.gpaProvider)
 		p.gpaProvider = nil
 	}
+	if p.db != nil {
+		// Through the handle, so its prepared statements are closed before
+		// the pool they were prepared on.
+		return p.db.Close()
+	}
 	if p.sqlDB != nil {
 		return p.sqlDB.Close()
 	}
@@ -226,7 +233,49 @@ func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Optio
 		sqlDB.SetConnMaxIdleTime(settings.ConnMaxIdleTime)
 	}
 
+	// The statement cache from configuration comes first, so an Option the
+	// application passes — orm.WithStatementCache included — has the last
+	// word.
+	options = append([]orm.Option{orm.WithStatementCache(statementCacheSize(settings, driver, dsn))}, options...)
 	return orm.Open(sqlDB, dialect, options...), nil
+}
+
+// statementCacheSize is the size of the ORM's prepared-statement cache for
+// settings, or zero to turn it off.
+//
+// A MySQL DSN asking for interpolateParams=true turns it off as well: that
+// setting is a request to send no prepared statements at all, and the
+// binary protocol a prepared statement answers in is not the text protocol
+// interpolation reads, so values such as FLOAT columns could come back
+// spelled differently.
+func statementCacheSize(settings db.ConnectionConfig, driver, dsn string) int {
+	if settings.DisableStatementCache {
+		return 0
+	}
+	if driver == migration.DriverMySQL && mysqlInterpolates(dsn) {
+		return 0
+	}
+	if settings.StatementCacheSize > 0 {
+		return settings.StatementCacheSize
+	}
+	return stmtcache.DefaultSize
+}
+
+// mysqlInterpolates reports whether a go-sql-driver/mysql DSN sets
+// interpolateParams=true.
+func mysqlInterpolates(dsn string) bool {
+	_, query, ok := strings.Cut(dsn, "?")
+	if !ok {
+		return false
+	}
+	for _, part := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(part, "=")
+		if strings.EqualFold(key, "interpolateParams") {
+			enabled, err := strconv.ParseBool(value)
+			return err == nil && enabled
+		}
+	}
+	return false
 }
 
 // DialectFor maps a driver name onto an ORM dialect.

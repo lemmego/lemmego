@@ -110,6 +110,13 @@ DB_PARAMS={{if eq .SQLDriver "postgres"}}sslmode=disable{{end}}
 #DB_CONN_MAX_LIFETIME=0
 {{- end}}
 #DB_CONN_MAX_IDLE_TIME=0
+
+# The Lemmego ORM runs a query with arguments on a statement it prepares once
+# per connection and keeps, up to DB_STATEMENT_CACHE_SIZE of them. Turn it off
+# behind a connection pooler that cannot keep prepared statements: PgBouncer
+# in transaction mode before 1.21, or with max_prepared_statements=0.
+#DB_STATEMENT_CACHE=true
+#DB_STATEMENT_CACHE_SIZE=64
 {{- end}}
 
 # Logging. Every one of these has a working default, so the whole block can be

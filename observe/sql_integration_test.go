@@ -3,8 +3,10 @@ package observe_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
+	"lemmego.org/db/stmtcache"
 	"lemmego.org/observe"
 	"lemmego.org/observe/store/memory"
 )
@@ -195,4 +197,51 @@ func indexOf(haystack, needle string) int {
 		}
 	}
 	return -1
+}
+
+// TestAStatementFromTheStatementCacheIsRecordedEachRun: the ORM runs a
+// repeated query on a prepared statement it keeps, so the statement executes
+// many times after one Prepare. Each execution is a query the dashboard must
+// show, under the request that ran it.
+func TestAStatementFromTheStatementCacheIsRecordedEachRun(t *testing.T) {
+	store := memory.New()
+	recorder := observe.New(store)
+	observe.SetDefault(recorder)
+	t.Cleanup(func() { observe.SetDefault(nil) })
+
+	db, err := sql.Open("observe-full", "dsn")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	cache := stmtcache.New(db, 8)
+	t.Cleanup(func() { _ = cache.Close() })
+
+	for _, request := range []string{"req-cached-1", "req-cached-2", "req-cached-3"} {
+		ctx := observe.WithRequestID(context.Background(), request)
+		rows, err := cache.QueryContext(ctx, "SELECT id FROM users WHERE id = $1", 42)
+		if err != nil {
+			t.Fatalf("QueryContext: %v", err)
+		}
+		_ = rows.Close()
+	}
+	if cache.Len() != 1 {
+		t.Fatalf("the statement was not cached (%d); the test exercised nothing", cache.Len())
+	}
+	if err := recorder.Close(context.Background()); err != nil {
+		t.Fatalf("closing the recorder: %v", err)
+	}
+	for _, request := range []string{"req-cached-1", "req-cached-2", "req-cached-3"} {
+		entries, err := store.Entries(context.Background(), observe.Query{RequestID: request})
+		if err != nil {
+			t.Fatalf("Entries: %v", err)
+		}
+		found := false
+		for _, entry := range entries {
+			found = found || strings.Contains(entry.Summary, "SELECT id FROM users")
+		}
+		if !found {
+			t.Errorf("%s: the query was not recorded under its request:\n%s", request, summaries(entries))
+		}
+	}
 }

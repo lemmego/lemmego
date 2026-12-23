@@ -920,6 +920,10 @@ func executorIdentity(exec executor) uintptr {
 		return executorIdentity(wrapped.executor)
 	case *loggingExecutor:
 		return executorIdentity(wrapped.inner)
+	case cachedPool:
+		return executorIdentity(wrapped.pool)
+	case cachedTx:
+		return executorIdentity(wrapped.tx)
 	}
 	value := reflect.ValueOf(exec)
 	if !value.IsValid() || value.Kind() != reflect.Pointer || value.IsNil() {

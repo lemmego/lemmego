@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"lemmego.org/db/stmtcache"
 )
 
 //go:embed template.txt
@@ -316,6 +318,9 @@ func Init(db *sql.DB, dialect string) (*Migrator, error) {
 
 // Up method runs the migrations which have not yet been run
 func (m *Migrator) Up(step int) error {
+	// Prepared statements kept by any cache in this process may describe the
+	// schema as it was; they are dropped once the run ends, however it ends.
+	defer stmtcache.SchemaChanged()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer during(m.dialect)()
@@ -403,6 +408,9 @@ func (m *Migrator) Up(step int) error {
 // step is a number of migrations, as it is for Up. Zero reverts the whole of
 // the latest batch, which is what a bare `migrate down` means.
 func (m *Migrator) Down(step int) error {
+	// Prepared statements kept by any cache in this process may describe the
+	// schema as it was; they are dropped once the run ends, however it ends.
+	defer stmtcache.SchemaChanged()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer during(m.dialect)()

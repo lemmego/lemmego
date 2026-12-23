@@ -67,6 +67,18 @@ type Connection struct {
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
 	ConnMaxIdleTime time.Duration
+
+	// DisableStatementCache turns off the prepared-statement cache the ORM
+	// keeps on this connection: DB_STATEMENT_CACHE=false. Turn it off behind
+	// a connection pooler that cannot keep prepared statements — PgBouncer
+	// in transaction mode before 1.21, or with max_prepared_statements = 0.
+	DisableStatementCache bool
+	// StatementCacheSize is how many prepared statements the cache keeps:
+	// DB_STATEMENT_CACHE_SIZE. Zero is the default, 64. Each is prepared on
+	// every pool connection that runs it, so the server holds up to this
+	// many times MaxOpenConns; MySQL caps the total across all clients at
+	// max_prepared_stmt_count (16382 by default).
+	StatementCacheSize int
 }
 
 // DefaultConfig is one SQLite connection, named sqlite, at
@@ -131,8 +143,9 @@ func ConfigFromEnv(env *config.Env) Config {
 // ConnectionFromEnv reads a connection from the variables named prefix_*:
 // with "ANALYTICS_DB", ANALYTICS_DB_DRIVER, ANALYTICS_DB_URL,
 // ANALYTICS_DB_HOST, _PORT, _DATABASE, _USERNAME, _PASSWORD, _PARAMS,
-// _SSLMODE, _MAX_OPEN_CONNS, _MAX_IDLE_CONNS, _CONN_MAX_LIFETIME and
-// _CONN_MAX_IDLE_TIME. An unset driver is sqlite.
+// _SSLMODE, _MAX_OPEN_CONNS, _MAX_IDLE_CONNS, _CONN_MAX_LIFETIME,
+// _CONN_MAX_IDLE_TIME, _STATEMENT_CACHE and _STATEMENT_CACHE_SIZE. An unset
+// driver is sqlite.
 //
 // The defaults follow the driver: port 5432 or 3306, host localhost, database
 // lemmego (./storage/database.sqlite for sqlite), user root on MySQL, and on
@@ -179,6 +192,14 @@ func connectionFromEnv(env *config.Env, prefix, fallbackDriver string) Connectio
 	conn.MaxIdleConns = env.Int(key("MAX_IDLE_CONNS"), conn.MaxIdleConns)
 	conn.ConnMaxLifetime = env.Duration(key("CONN_MAX_LIFETIME"), conn.ConnMaxLifetime)
 	conn.ConnMaxIdleTime = env.Duration(key("CONN_MAX_IDLE_TIME"), conn.ConnMaxIdleTime)
+
+	conn.DisableStatementCache = !env.Bool(key("STATEMENT_CACHE"), true)
+	conn.StatementCacheSize = env.Int(key("STATEMENT_CACHE_SIZE"), conn.StatementCacheSize)
+	if value, ok := env.Lookup(key("STATEMENT_CACHE_SIZE")); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && n == 0 {
+			env.Problem(key("STATEMENT_CACHE_SIZE"), "0 is not a size; to turn the cache off, set "+key("STATEMENT_CACHE")+"=false")
+		}
+	}
 	return conn
 }
 
@@ -247,6 +268,9 @@ func (c Connection) Validate() error {
 	}
 	if c.ConnMaxIdleTime < 0 {
 		add("DB_CONN_MAX_IDLE_TIME", c.ConnMaxIdleTime.String(), "must not be negative")
+	}
+	if c.StatementCacheSize < 0 {
+		add("DB_STATEMENT_CACHE_SIZE", strconv.Itoa(c.StatementCacheSize), "must not be negative; to turn the cache off, set DB_STATEMENT_CACHE=false")
 	}
 	if len(problems) == 0 {
 		return nil
