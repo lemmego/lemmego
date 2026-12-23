@@ -91,7 +91,8 @@ transaction, else the context deadline. The error matches
 `UpdateAll` keys take a column (`email`, `users.email`) and quote it;
 anything else is `ErrInvalidIdentifier`. Write expressions explicitly:
 `orm.RawPredicate("COUNT(*) > ?", 5)` in `Having`, `SelectExpr(orm.Expr(…))`,
-`GroupByExpr(orm.Expr(…))`, `orm.RawOrdering(…)`. `Select("a AS b")` is fine.
+`GroupByExpr(orm.Expr(…))`, `orm.RawOrdering(…)`. `Select("a AS b")`,
+`Select("*")` and `Select("users.*")` are fine; a star is `Select`'s alone.
 
 ## Subqueries compose
 

@@ -357,9 +357,18 @@ func expressionHint(use string) string {
 	return `orm.RawPredicate("… = ?", value)`
 }
 
-// selectedColumn quotes a Select argument: a column, or a column renamed
-// with AS — "users.email AS contact" — whose parts are both identifiers.
+// selectedColumn quotes a Select argument: a column, a column renamed with
+// AS — "users.email AS contact" — whose parts are both identifiers, every
+// column — "*" — or every column of one table — "users.*", "f.*" for an
+// alias — with the table quoted and the star left bare. A star is a Select
+// argument only: nowhere else does "every column" mean anything.
 func selectedColumn(dialect Dialect, column string) (string, error) {
+	if column == "*" {
+		return column, nil
+	}
+	if table, ok := strings.CutSuffix(column, ".*"); ok && isIdentifierPath(table) {
+		return quoteColumn(dialect, table) + ".*", nil
+	}
 	fields := strings.Fields(column)
 	if len(fields) == 3 && strings.EqualFold(fields[1], "AS") && isIdentifierPath(fields[0]) && isIdentifierPath(fields[2]) &&
 		!strings.Contains(fields[2], ".") {

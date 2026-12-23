@@ -77,7 +77,10 @@ Every string argument — a predicate's column, `Select`, `GroupBy`,
 `ErrInvalidIdentifier`, so a sort column read from a request cannot change
 the statement. An expression is written deliberately: `orm.RawPredicate`,
 `SelectExpr(orm.Expr(…))`, `GroupByExpr(orm.Expr(…))`, `orm.RawOrdering`.
-`Select("users.email AS contact")` takes a column and a name.
+`Select("users.email AS contact")` takes a column and a name, and
+`Select("*")` or `Select("users.*")` — `"f.*"` for an alias — every column, or
+every column of one table; a star is `Select`'s alone. A read maps every
+column it gets, so a star needs a field for each column the table has.
 
 ### Predicates
 

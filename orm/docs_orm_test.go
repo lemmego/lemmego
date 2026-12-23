@@ -241,6 +241,8 @@ func documentedExpressions(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().OrderBy(orm.RawOrdering("lower(name) ASC")).All(ctx)
 	_, _ = db.Model[docUser]().Select("age").GroupBy("age").Having(orm.RawPredicate("COUNT(*) > ?", 5)).All(ctx)
 	_, _ = db.Model[docUser]().Select("email AS contact").All(ctx)
+	_, _ = db.Model[docUser]().Select("*").All(ctx)
+	_, _ = db.Model[docUser]().Alias("u").Select("u.*").All(ctx)
 	_ = errors.Is(nil, orm.ErrInvalidIdentifier)
 }
 
