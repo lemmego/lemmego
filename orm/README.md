@@ -408,6 +408,62 @@ so they are validated as plain identifiers; anything else returns
 `ErrInvalidIdentifier`. `CheckIdentifier` is exported for callers that build
 names themselves.
 
+## Row locks
+
+A read inside a transaction can lock the rows it returns until the
+transaction ends:
+
+```go
+err := db.Transaction(ctx, func(tx *orm.Tx) error {
+    // Claim the next three jobs no other worker holds.
+    jobs, err := tx.Model[Job]().
+        Where(orm.Eq("status", "queued")).
+        OrderBy(orm.Asc("id")).
+        Limit(3).
+        ForUpdate().SkipLocked().
+        All(ctx)
+    if err != nil {
+        return err
+    }
+
+    // Count, and hold, the seats already taken before selling another.
+    taken, err := tx.Model[Seat]().Where(orm.Eq("event_id", id)).ForUpdate().Count(ctx)
+    ...
+})
+```
+
+`ForUpdate()` locks exclusively and `ForShare()` lets other transactions read
+and share-lock the rows but not change them. `SkipLocked()` leaves out rows
+someone else holds, and `NoWait()` fails at once rather than waiting; either
+modifies a lock and is refused without one. `ForUpdateOf(tables...)` and
+`ForShareOf(tables...)` lock only the named tables' rows in a joined query.
+
+The clause follows `LIMIT` and `OFFSET`, and every reading terminal takes it:
+`All`, `First`, `Find`, `Pluck`, `Exists`, `Paginate`, `Count` and the other
+aggregates. An aggregate locks its rows in a derived table —
+`SELECT COUNT(*) FROM (SELECT 1 … FOR UPDATE)` — because PostgreSQL refuses
+`FOR UPDATE` beside an aggregate.
+
+A locking read **refuses to run outside a transaction**, with
+`ErrLockOutsideTransaction`: there every statement is its own transaction and
+the lock is gone before the caller can act on what it read.
+
+| | PostgreSQL | MySQL 8 | MariaDB | SQLite, libSQL |
+| --- | --- | --- | --- | --- |
+| `ForUpdate` | `FOR UPDATE` | `FOR UPDATE` | `FOR UPDATE` | `ErrUnsupported` |
+| `ForShare` | `FOR SHARE` | `FOR SHARE` | `LOCK IN SHARE MODE` | `ErrUnsupported` |
+| `NoWait` | `NOWAIT` | `NOWAIT` | `NOWAIT` (10.3+) | — |
+| `SkipLocked` | `SKIP LOCKED` | `SKIP LOCKED` | `SKIP LOCKED` (10.6+) | — |
+| `…Of(tables)` | `OF "t"` | ``OF `t` `` | `ErrUnsupported` | — |
+
+PostgreSQL cannot lock the nullable side of an outer join, so a `LeftJoin`
+with a lock must name its tables with `ForUpdateOf` or `ForShareOf`; the ORM
+says so before the statement is sent. MariaDB is `orm.MariaDB()`, which the
+connector picks for `DB_DRIVER=mariadb`: it is MySQL's SQL with MariaDB's
+locking clause, and reports its `Name()` as `mysql`. SQLite has no row locks —
+a write locks the whole database — so a lock there is refused rather than
+quietly dropped.
+
 ## Multi-tenancy
 
 A model joins one tenant's rows by tagging exactly one field:
@@ -661,8 +717,8 @@ rather than guessing.
 
 ## Not implemented yet
 
-Row locking and subqueries; the GPA adapter reports both as unsupported rather
-than ignoring them. Keyset pagination, an atomic increment in `UpdateAll`
+Subqueries, and row locking through the GPA adapter, which reports both as
+unsupported rather than ignoring them. Keyset pagination, an atomic increment in `UpdateAll`
 (`col = col + 1` is inexpressible, since every value is bound as a
 placeholder), and ordered or limited eager loading.
 

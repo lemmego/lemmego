@@ -300,8 +300,12 @@ func DialectFor(driver string) (orm.Dialect, error) {
 		return orm.LibSQL(), nil
 	case migration.DriverSQLite, "sqlite3":
 		return orm.SQLite(), nil
-	case migration.DriverMySQL, "mariadb":
+	case migration.DriverMySQL:
 		return orm.MySQL(), nil
+	case "mariadb":
+		// MySQL's SQL with MariaDB's row-locking clause: LOCK IN SHARE MODE
+		// for a shared lock, and no FOR UPDATE OF.
+		return orm.MariaDB(), nil
 	case migration.DriverPostgres, "postgresql", "pgsql", "pgx":
 		return orm.Postgres(), nil
 	}

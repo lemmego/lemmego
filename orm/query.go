@@ -44,6 +44,9 @@ type Query[T any] struct {
 	offset      int
 	distinct    bool
 
+	// lock is the row-locking clause, if any. See locking.go.
+	lock RowLock
+
 	// tenantColumn and tenantValue are resolved once from T and the handle's
 	// binding, then carried through clone() and As[R] — so a reprojection or
 	// a filtered query cannot accidentally read another tenant's rows. An
@@ -116,6 +119,7 @@ func (q *Query[T]) clone() *Query[T] {
 	next.having = append([]Predicate(nil), q.having...)
 	next.orders = append([]Ordering(nil), q.orders...)
 	next.withs = append([]string(nil), q.withs...)
+	next.lock.Of = append([]string(nil), q.lock.Of...)
 	return &next
 }
 
@@ -256,6 +260,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		limit:            q.limit,
 		offset:           q.offset,
 		distinct:         q.distinct,
+		lock:             RowLock{Strength: q.lock.Strength, Wait: q.lock.Wait, Of: append([]string(nil), q.lock.Of...)},
 		tenantColumn:     q.tenantColumn,
 		tenantValue:      q.tenantValue,
 		softDeleteColumn: q.softDeleteColumn,
@@ -423,6 +428,16 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		builder.WriteString(" OFFSET " + nextPlaceholder(q.dialect, next))
 		args = append(args, q.offset)
 	}
+
+	// The locking clause comes last, after LIMIT and OFFSET, on every
+	// database that has one.
+	lock, err := q.lockClause()
+	if err != nil {
+		return "", nil, err
+	}
+	if lock != "" {
+		builder.WriteString(" " + lock)
+	}
 	return builder.String(), args, nil
 }
 
@@ -484,6 +499,9 @@ func compileConjunction(predicates []Predicate, dialect Dialect, next *int) (str
 
 // All executes the query and eager-loads any requested relations.
 func (q *Query[T]) All(ctx context.Context) ([]T, error) {
+	if err := q.lockedRead(); err != nil {
+		return nil, err
+	}
 	query, args, err := q.buildSelect("")
 	if err != nil {
 		return nil, err
@@ -581,6 +599,9 @@ func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
 
 // Pluck reads a single column across all matching rows.
 func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error) {
+	if err := q.lockedRead(); err != nil {
+		return nil, err
+	}
 	query, args, err := q.buildSelect(quoteColumn(q.dialect, column))
 	if err != nil {
 		return nil, err
@@ -613,8 +634,22 @@ func (q *Query[T]) Max[V any](ctx context.Context, column string) (V, error) {
 
 func aggregate[T, V any](ctx context.Context, q *Query[T], function, column string) (V, error) {
 	var zero V
-	projection := function + "(" + quoteColumn(q.dialect, column) + ")"
-	query, args, err := q.unordered().buildSelect(projection)
+	if err := q.lockedRead(); err != nil {
+		return zero, err
+	}
+	var query string
+	var args []any
+	var err error
+	if q.lock.Strength != LockNone {
+		// The rows are locked in a derived table, and the aggregate taken
+		// over it: PostgreSQL refuses FOR UPDATE beside an aggregate.
+		value := quoteColumn(q.dialect, column) + " AS " + q.dialect.Quote("orm_value")
+		query, args, err = q.unordered().buildSelect(value)
+		query = lockedAggregate(q.dialect, function+"("+q.dialect.Quote("orm_value")+")", query)
+	} else {
+		projection := function + "(" + quoteColumn(q.dialect, column) + ")"
+		query, args, err = q.unordered().buildSelect(projection)
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -651,10 +686,42 @@ func (q *Query[T]) unordered() *Query[T] {
 // Count reports how many rows match. quoteColumn leaves "*" alone, so this
 // renders as COUNT(*).
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
+	if q.lock.Strength != LockNone {
+		return countDerived(ctx, q, "1")
+	}
 	return aggregate[T, int64](ctx, q, "COUNT", "*")
 }
 
+// countDerived counts the rows of the query as a derived table:
+// SELECT COUNT(*) FROM (SELECT <projection> …) AS "orm_locked".
+func countDerived[T any](ctx context.Context, q *Query[T], projection string) (int64, error) {
+	if err := q.lockedRead(); err != nil {
+		return 0, err
+	}
+	inner, args, err := q.unordered().buildSelect(projection)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := q.executor.QueryContext(ctx, lockedAggregate(q.dialect, "COUNT(*)", inner), args...)
+	if err != nil {
+		return 0, q.dialect.ClassifyError(err)
+	}
+	defer rows.Close()
+
+	values, err := scanRows[int64](rows, false)
+	if err != nil {
+		return 0, err
+	}
+	if len(values) == 0 {
+		return 0, nil
+	}
+	return values[0], nil
+}
+
 func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
+	if err := q.lockedRead(); err != nil {
+		return false, err
+	}
 	query, args, err := q.Limit(1).buildSelect("1")
 	if err != nil {
 		return false, err

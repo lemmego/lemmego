@@ -164,6 +164,28 @@ func documentedAdvancedQueries(db *orm.DB, ctx context.Context) {
 	_ = wrapped.BindTenant(ctx, "workspace-id")
 }
 
+// writes.md, "Locking rows".
+func documentedRowLocks(db *orm.DB, ctx context.Context) {
+	_ = db.Transaction(ctx, func(tx *orm.Tx) error {
+		_, _ = tx.Model[docPost]().
+			Where(orm.Eq("published", false)).
+			OrderBy(orm.Asc("id")).
+			Limit(3).
+			ForUpdate().SkipLocked().
+			All(ctx)
+		_, _ = tx.Model[docPost]().Where(orm.Eq("user_id", 1)).ForUpdate().Count(ctx)
+		_, _ = tx.Model[docUser]().Where(orm.Eq("id", 1)).ForShare().NoWait().First(ctx)
+		_, _ = tx.Model[docUser]().
+			LeftJoin[docPost](orm.ColEq("doc_posts.user_id", "doc_users.id")).
+			ForUpdateOf("doc_users").
+			All(ctx)
+		_, _ = tx.Model[docUser]().ForShareOf("doc_users").Exists(ctx)
+		return nil
+	})
+	_ = errors.Is(nil, orm.ErrLockOutsideTransaction)
+	_ = orm.MariaDB()
+}
+
 func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	// Referenced rather than called: each needs a live connection, and the
 	// signature is what is being checked.
@@ -171,4 +193,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedWrites
 	_ = documentedRelations
 	_ = documentedAdvancedQueries
+	_ = documentedRowLocks
 }

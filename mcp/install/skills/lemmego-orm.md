@@ -70,6 +70,18 @@ hide the whole table.
 UTC. `CreatedAt` is only filled when unset, so explicit and hook-assigned
 values survive. UTC matters because a naive column stores no offset.
 
+## Row locks need a transaction
+
+    tx.Model[Job]().Where(orm.Eq("status", "queued")).Limit(3).ForUpdate().SkipLocked().All(ctx)
+    tx.Model[Seat]().Where(orm.Eq("event_id", id)).ForUpdate().Count(ctx)
+
+`ForUpdate`, `ForShare`, `ForUpdateOf(tables...)`, with `SkipLocked` or
+`NoWait`, on every reading terminal including the aggregates. On the
+connection rather than a `*orm.Tx` it returns `ErrLockOutsideTransaction`,
+because the lock would end with the statement. SQLite and libSQL return
+`ErrUnsupported`; a PostgreSQL `LeftJoin` must name its tables with
+`ForUpdateOf`; MariaDB needs `DB_DRIVER=mariadb`.
+
 ## Three things the ORM does not do
 
 Do not spend time looking for these; write raw SQL and move on:
