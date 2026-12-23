@@ -102,6 +102,12 @@ func documentedQueryChain(db *orm.DB, ctx context.Context) {
 		_ = page.HasNext()
 		_ = page.HasPrev()
 	}
+	simple, _ := db.Model[docUser]().SimplePaginate(ctx, 1, 20)
+	if simple != nil {
+		_ = simple.HasNext()
+		_ = simple.HasPrev()
+		_ = simple.HasMore
+	}
 }
 
 // writes.md

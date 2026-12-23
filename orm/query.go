@@ -627,12 +627,14 @@ func (q *Query[T]) All(ctx context.Context) ([]T, error) {
 }
 
 // Page is one page of results plus the totals needed to render a pager.
+// Encoded as JSON its keys are snake_case: items, page, per_page, total and
+// total_pages.
 type Page[T any] struct {
-	Items      []T
-	Page       int
-	PerPage    int
-	Total      int64
-	TotalPages int
+	Items      []T   `json:"items"`
+	Page       int   `json:"page"`
+	PerPage    int   `json:"per_page"`
+	Total      int64 `json:"total"`
+	TotalPages int   `json:"total_pages"`
 }
 
 // HasNext and HasPrev report whether neighbouring pages exist.
@@ -663,6 +665,41 @@ func (q *Query[T]) Paginate(ctx context.Context, page, perPage int) (*Page[T], e
 
 	totalPages := int((total + int64(perPage) - 1) / int64(perPage))
 	return &Page[T]{Items: items, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages}, nil
+}
+
+// SimplePage is one page of results without a total: whether there is a
+// next page is known, and how many pages there are is not.
+type SimplePage[T any] struct {
+	Items   []T  `json:"items"`
+	Page    int  `json:"page"`
+	PerPage int  `json:"per_page"`
+	HasMore bool `json:"has_more"`
+}
+
+// HasNext and HasPrev report whether neighbouring pages exist.
+func (p *SimplePage[T]) HasNext() bool { return p.HasMore }
+func (p *SimplePage[T]) HasPrev() bool { return p.Page > 1 }
+
+// SimplePaginate returns one page of results and whether another follows,
+// without counting the whole result set: it reads perPage+1 rows and keeps
+// perPage. On a large table a COUNT can cost more than the page itself, and a
+// "next" link needs only to know there is one. Pages are 1-based.
+func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*SimplePage[T], error) {
+	if page < 1 {
+		page = 1
+	}
+	if perPage < 1 {
+		perPage = 1
+	}
+	items, err := q.Limit(perPage + 1).Offset((page - 1) * perPage).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	more := len(items) > perPage
+	if more {
+		items = items[:perPage]
+	}
+	return &SimplePage[T]{Items: items, Page: page, PerPage: perPage, HasMore: more}, nil
 }
 
 // First returns the first matching row, or ErrNotFound.

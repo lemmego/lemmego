@@ -90,3 +90,20 @@ func TestIntegrationAggregatesOfGroupedAndDistinctQueries(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegrationSimplePaginate(t *testing.T) {
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			ctx := context.Background()
+			db := openLockBackend(t, b) // jobs 1-3
+			first, err := db.Model[LockJob]().OrderBy(orm.Asc("id")).SimplePaginate(ctx, 1, 2)
+			if err != nil || len(first.Items) != 2 || !first.HasNext() {
+				t.Fatalf("page 1: %+v, %v", first, err)
+			}
+			second, err := db.Model[LockJob]().OrderBy(orm.Asc("id")).SimplePaginate(ctx, 2, 2)
+			if err != nil || len(second.Items) != 1 || second.HasNext() || second.Items[0].ID != 3 {
+				t.Fatalf("page 2: %+v, %v", second, err)
+			}
+		})
+	}
+}

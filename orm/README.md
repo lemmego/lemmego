@@ -296,6 +296,12 @@ page, err := db.Model[Article]().OrderBy(orm.Desc("created_at")).Paginate(ctx, 2
 // page.Items, page.Total, page.TotalPages, page.HasNext(), page.HasPrev()
 ```
 
+`SimplePaginate(ctx, page, perPage)` skips the count: it reads `perPage + 1`
+rows, keeps `perPage`, and reports `HasMore` — enough for "previous / next"
+links, at the cost of one query where `Paginate` makes two. Both encode as JSON
+with snake_case keys: `items`, `page`, `per_page`, then `total` and
+`total_pages`, or `has_more`.
+
 `Total` counts the whole result set, ignoring any limit or offset already on
 the query. Aggregates drop `ORDER BY`: it is meaningless for a count, and
 Postgres rejects `SELECT COUNT(*) ... ORDER BY id` outright.
