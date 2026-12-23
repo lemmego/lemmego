@@ -1069,7 +1069,9 @@ func ClearHistory(ctx context.Context) context.Context {
 // --- Props (via context, for middleware) ------------------------------------
 
 // SetProps stores props on the context. Props set this way are merged into
-// every page rendered during the request.
+// every page rendered during the request, under the page's own, and a value
+// wrapped in Optional, Defer, Always, Once, Merge or Scroll behaves as it does
+// among them.
 func SetProps(ctx context.Context, props map[string]any) context.Context {
 	return gonertia.SetProps(ctx, gonertia.Props(props))
 }
@@ -1132,7 +1134,14 @@ func (ir *InertiaResponse) Render(w io.Writer) error {
 	// The page's component, for the root template: with it, vitePreload can
 	// start the page's own code downloading alongside the application bundle.
 	r := ir.ctx.Request()
-	r = r.WithContext(gonertia.SetTemplateDatum(r.Context(), "inertiaComponent", ir.filePath))
+	ctx := gonertia.SetTemplateDatum(r.Context(), "inertiaComponent", ir.filePath)
+	// The props middleware set, translated as a page's are, so a wrapper among
+	// them means what it means on the page. Translated here rather than when
+	// they are set, so GetProps hands back what was set.
+	if props := gonertia.PropsFromContext(ctx); len(props) > 0 {
+		ctx = gonertia.SetProps(ctx, toGonertiaProps(props))
+	}
+	r = r.WithContext(ctx)
 	return ir.guardedRender(w.(http.ResponseWriter), r, ir.filePath,
 		func(target http.ResponseWriter) error {
 			return ir.inner.Render(target, r, ir.filePath, ir.gProps)
@@ -1153,9 +1162,11 @@ func (i *Inertia) ShareTemplateData(key string, val any) {
 	i.inner.ShareTemplateData(key, val)
 }
 
-// ShareProp shares a prop globally across all pages.
+// ShareProp shares a prop globally across all pages. A value wrapped in
+// Optional, Defer, Always, Once, Merge or Scroll behaves as it does among a
+// page's own props.
 func (i *Inertia) ShareProp(key string, val any) {
-	i.inner.ShareProp(key, val)
+	i.inner.ShareProp(key, toGonertiaProp(val))
 }
 
 // Middleware returns an HTTP middleware that handles Inertia request detection,
