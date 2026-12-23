@@ -92,7 +92,11 @@ redirect, by content negotiation. It used to be a 500, logged as a failed
 request. Any error with a `NotFound() bool` method returning true is treated
 the same way; one that already carries a status (`app.ErrForbidden`) keeps
 it. If a test asserts a 500 for a missing record, it now gets 404; a handler
-that checks `errors.Is(err, orm.ErrNotFound)` itself behaves as before.
+that checks `errors.Is(err, orm.ErrNotFound)` itself behaves as before. One
+place you may see it: the `POST /api/login` a scaffolded project ships
+answers an unknown email with 404 where it answered 500 — the repository's
+`FindByEmail` returns the error unchanged. Map it to the same 422 as a wrong
+password there if the difference matters to you.
 
 `orm.ErrNotFound` is no longer an `errors.New` value but one of its own type.
 `errors.Is` and `==` match it as before; only `%T` prints differently.
