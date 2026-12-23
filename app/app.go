@@ -569,6 +569,7 @@ func (a *application) registerRoutes() {
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := &ctx{app: a, request: r, writer: w, handlers: []Handler{func(_ Context) error { return ErrNotFound }}, index: -1}
 		if err := ctx.Next(); err != nil {
+			err = notFoundAsHTTP(err)
 			for e, h := range a.errMap {
 				if reflect.TypeOf(err) == reflect.TypeOf(e) {
 					ctx.Set("error", err)
@@ -613,6 +614,7 @@ func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
 		defer ctx.cleanupMultipartForm()
 
 		if err := ctx.Next(); err != nil {
+			err = notFoundAsHTTP(err)
 			for e, h := range app.errMap {
 				if reflect.TypeOf(err) == reflect.TypeOf(e) {
 					ctx.Set("error", err)

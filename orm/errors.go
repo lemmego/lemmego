@@ -7,12 +7,15 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("orm: record not found")
-	ErrClosed         = errors.New("orm: transaction is closed")
-	ErrUnsafeMutation = errors.New("orm: update or delete requires a predicate")
-	ErrUnsupported    = errors.New("orm: unsupported feature")
-	ErrNoRowsAffected = errors.New("orm: no rows affected")
-	ErrConstraint     = errors.New("orm: constraint violated")
+	// ErrNotFound is what Find, First and their relatives return when no
+	// row matches. It reports NotFound() true, which lemmego/app answers
+	// with 404 — wrapped or not — so a handler can return it as it is.
+	ErrNotFound       error = notFoundError{}
+	ErrClosed               = errors.New("orm: transaction is closed")
+	ErrUnsafeMutation       = errors.New("orm: update or delete requires a predicate")
+	ErrUnsupported          = errors.New("orm: unsupported feature")
+	ErrNoRowsAffected       = errors.New("orm: no rows affected")
+	ErrConstraint           = errors.New("orm: constraint violated")
 
 	// ErrAfterCommit means the transaction committed and something
 	// registered to run afterwards failed.
@@ -24,6 +27,16 @@ var (
 	// transaction.
 	ErrAfterCommit = errors.New("orm: the transaction committed but an after-commit callback failed")
 )
+
+// notFoundError is ErrNotFound's type: a comparable value, so errors.Is
+// and == both match it, and a NotFound method, so the HTTP layer can
+// recognise it without this package importing it.
+type notFoundError struct{}
+
+func (notFoundError) Error() string { return "orm: record not found" }
+
+// NotFound reports that what was asked for does not exist.
+func (notFoundError) NotFound() bool { return true }
 
 // ConstraintKind classifies a constraint violation reported by the driver.
 type ConstraintKind int

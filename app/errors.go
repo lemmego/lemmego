@@ -119,3 +119,25 @@ func (he *InternalServerError) GetHttpMessage() HttpMessage {
 }
 
 type ErrMap = map[error]Handler
+
+// notFound is an error saying that what a request asked for does not exist,
+// declared by a package that cannot import this one — orm.ErrNotFound is
+// one. A handler returning it, wrapped or not, is answered as if it had
+// returned ErrNotFound.
+type notFound interface{ NotFound() bool }
+
+// notFoundAsHTTP turns an error that reports NotFound() into ErrNotFound, so
+// the application's error map and content negotiation answer it as a 404
+// page, a JSON body or an Inertia redirect, the way they answer
+// ErrNotFound. An error that already carries an HTTP status keeps it.
+func notFoundAsHTTP(err error) error {
+	var httpErr HttpError
+	if errors.As(err, &httpErr) {
+		return err
+	}
+	var missing notFound
+	if errors.As(err, &missing) && missing.NotFound() {
+		return ErrNotFound
+	}
+	return err
+}
