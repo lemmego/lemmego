@@ -253,10 +253,11 @@ var (
 // in its row-locking clause; the connector picks it for DB_DRIVER=mariadb.
 func MariaDB() Dialect { return mariadbDialect{} }
 
-// lockedProjection wraps an aggregate over a locking read in a derived table:
-// SELECT COUNT(*) FROM (SELECT 1 … FOR UPDATE) AS "orm_locked". PostgreSQL
+// derivedAggregate takes an aggregate over a query as a derived table:
+// SELECT COUNT(*) FROM (SELECT 1 … FOR UPDATE) AS "orm_rows". PostgreSQL
 // refuses FOR UPDATE beside an aggregate, and the derived table locks the
-// same rows on every database that can lock them.
-func lockedAggregate(dialect Dialect, function, inner string) string {
-	return fmt.Sprintf("SELECT %s FROM (%s) AS %s", function, inner, dialect.Quote("orm_locked"))
+// same rows on every database that can lock them; a grouped or Distinct
+// query is counted the same way.
+func derivedAggregate(dialect Dialect, function, inner string) string {
+	return fmt.Sprintf("SELECT %s FROM (%s) AS %s", function, inner, dialect.Quote("orm_rows"))
 }

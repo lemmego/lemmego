@@ -83,6 +83,8 @@ func documentedQueryChain(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().Where(orm.Eq("id", 1)).First(ctx)
 	_, _ = db.Model[docUser]().Count(ctx)
 	_, _ = db.Model[docUser]().Exists(ctx)
+	_, _ = db.Model[docPost]().GroupBy("user_id").Count(ctx)
+	_, _ = db.Model[docPost]().Select("user_id").Distinct().Count(ctx)
 
 	// Generic methods on a concrete type, which is what lets the result type
 	// change — and the reason Query is concrete rather than an interface.

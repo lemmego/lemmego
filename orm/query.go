@@ -635,7 +635,7 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 		// over it: PostgreSQL refuses FOR UPDATE beside an aggregate.
 		value := quoteColumn(q.dialect, column) + " AS " + q.dialect.Quote("orm_value")
 		query, args, err = q.unordered().buildSelect(value)
-		query = lockedAggregate(q.dialect, function+"("+q.dialect.Quote("orm_value")+")", query)
+		query = derivedAggregate(q.dialect, function+"("+q.dialect.Quote("orm_value")+")", query)
 	} else {
 		projection := function + "(" + quoteColumn(q.dialect, column) + ")"
 		query, args, err = q.unordered().buildSelect(projection)
@@ -673,17 +673,27 @@ func (q *Query[T]) unordered() *Query[T] {
 	return next
 }
 
-// Count reports how many rows match. quoteColumn leaves "*" alone, so this
-// renders as COUNT(*).
+// Count reports how many rows the query returns. quoteColumn leaves "*"
+// alone, so a plain query renders as COUNT(*).
+//
+// A grouped or Distinct query is counted as a derived table, because COUNT(*)
+// beside GROUP BY counts each group's rows — and Count read the first
+// group's — while SELECT DISTINCT COUNT(*) counts every row. So
+// GroupBy("user_id").Count is the number of users, and Distinct().Count the
+// number of distinct rows, which is what Paginate's Total needs too.
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
-	if q.lock.Strength != LockNone {
+	switch {
+	case q.distinct:
+		return countDerived(ctx, q, "")
+	case len(q.groups) > 0, q.lock.Strength != LockNone:
 		return countDerived(ctx, q, "1")
 	}
 	return aggregate[T, int64](ctx, q, "COUNT", "*")
 }
 
 // countDerived counts the rows of the query as a derived table:
-// SELECT COUNT(*) FROM (SELECT <projection> …) AS "orm_locked".
+// SELECT COUNT(*) FROM (SELECT <projection> …) AS "orm_rows". An empty
+// projection is the query's own, which a Distinct query needs.
 func countDerived[T any](ctx context.Context, q *Query[T], projection string) (int64, error) {
 	if err := q.lockedRead(); err != nil {
 		return 0, err
@@ -692,7 +702,7 @@ func countDerived[T any](ctx context.Context, q *Query[T], projection string) (i
 	if err != nil {
 		return 0, err
 	}
-	rows, err := q.executor.QueryContext(ctx, lockedAggregate(q.dialect, "COUNT(*)", inner), args...)
+	rows, err := q.executor.QueryContext(ctx, derivedAggregate(q.dialect, "COUNT(*)", inner), args...)
 	if err != nil {
 		return 0, q.dialect.ClassifyError(err)
 	}

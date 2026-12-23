@@ -280,6 +280,12 @@ page, err := db.Model[Article]().OrderBy(orm.Desc("created_at")).Paginate(ctx, 2
 the query. Aggregates drop `ORDER BY`: it is meaningless for a count, and
 Postgres rejects `SELECT COUNT(*) ... ORDER BY id` outright.
 
+`Count`, and so `Total`, counts the rows the query returns. A grouped or
+`Distinct` query is counted as a derived table —
+`SELECT COUNT(*) FROM (SELECT 1 … GROUP BY …) AS "orm_rows"` — so
+`GroupBy("user_id").Count` is the number of groups and
+`Select("user_id").Distinct().Count` the number of distinct values.
+
 Scopes name a reusable filter and compose:
 
 ```go
