@@ -50,6 +50,13 @@ func TestValidateRefusesCombinationsThatCannotWork(t *testing.T) {
 			mutate: func(c *ProjectConfig) { c.SQLDriver = SQLNone; c.SessionDriver = SessionDatabase },
 			wants:  "database sessions need a database",
 		},
+		{
+			// The store is a blank import chosen per driver; a driver with
+			// none would scaffold an import of nothing.
+			name:   "database sessions on a driver with no store",
+			mutate: func(c *ProjectConfig) { c.SQLDriver = SQLDriver("oracle"); c.SessionDriver = SessionDatabase },
+			wants:  "database sessions have no store",
+		},
 	}
 
 	for _, tc := range cases {

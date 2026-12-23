@@ -9,6 +9,9 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	sessionprovider "lemmego.org/providers/session"
+	_ "lemmego.org/providers/session/mysqlstore"
+	_ "lemmego.org/providers/session/postgresstore"
+	_ "lemmego.org/providers/session/sqlite3store"
 	"lemmego.org/session"
 )
 
@@ -52,9 +55,10 @@ func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.AppEng
 	return a
 }
 
-// The three dialects scs ships a store for. One name in configuration, the
-// product supplied by whichever connector registered the connection — which is
-// the whole reason this driver is called "database" and not after one of them.
+// The three dialects scs ships a store for, each registered by importing its
+// package. One name in configuration, the product supplied by whichever
+// connector registered the connection — which is the whole reason this driver
+// is called "database" and not after one of them.
 func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
 	for _, dialect := range []db.Dialect{db.Postgres, db.MySQL, db.SQLite} {
 		t.Run(string(dialect), func(t *testing.T) {

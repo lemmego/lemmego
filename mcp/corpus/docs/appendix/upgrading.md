@@ -21,6 +21,23 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.5.0 — database sessions import their store
+
+With `SESSION_DRIVER=database`, the store for your database is now its own
+package, registered by importing it, so an application links only the store it
+uses. Add the one for your dialect next to your database driver's import, in
+`bootstrap/providers.go`:
+
+| Database | Import |
+| --- | --- |
+| PostgreSQL | `_ "lemmego.org/providers/session/postgresstore"` |
+| MySQL | `_ "lemmego.org/providers/session/mysqlstore"` |
+| SQLite or libSQL | `_ "lemmego.org/providers/session/sqlite3store"` |
+
+Without it the application fails to boot with an error naming the package to
+import. Nothing else changes: the table, the settings and the provider order
+are the same. See [the database driver](/docs/session#database).
+
 ### Framework v0.4.0 — typed configuration, and applications that share a process
 
 Configuration is typed and belongs to the application. Every framework module

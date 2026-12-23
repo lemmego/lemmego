@@ -24,7 +24,9 @@ const (
 	// DriverDatabase stores sessions in the application's own SQL database,
 	// in a `sessions` table the application migrates itself. The dialect
 	// comes from the registered connection, so this one name covers
-	// Postgres, MySQL and SQLite rather than naming a product.
+	// Postgres, MySQL and SQLite rather than naming a product. The store for
+	// the dialect is registered by importing its package, for example
+	// lemmego.org/providers/session/postgresstore.
 	//
 	// It exists because the two durable stores above each cost a deployment
 	// something: file needs a writable volume that outlives the container,

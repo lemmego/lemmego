@@ -2,18 +2,74 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"sort"
+	"sync"
 	"time"
 
-	"github.com/alexedwards/scs/mysqlstore"
-	"github.com/alexedwards/scs/postgresstore"
 	"github.com/alexedwards/scs/redisstore"
-	"github.com/alexedwards/scs/sqlite3store"
+	"github.com/alexedwards/scs/v2"
 	"github.com/gomodule/redigo/redis"
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/session"
 )
+
+// DatabaseStore builds the session store for one SQL dialect over the
+// application's pool. cleanupInterval is how often it sweeps expired rows.
+type DatabaseStore func(pool *sql.DB, cleanupInterval time.Duration) scs.Store
+
+var (
+	databaseStoresMu sync.RWMutex
+	databaseStores   = map[db.Dialect]DatabaseStore{}
+)
+
+// RegisterDatabaseStore makes SESSION_DRIVER=database available for one
+// dialect. The stores register themselves when imported, one package each:
+//
+//	import _ "lemmego.org/providers/session/postgresstore"
+//	import _ "lemmego.org/providers/session/mysqlstore"
+//	import _ "lemmego.org/providers/session/sqlite3store"
+//
+// Importing them here instead linked all three stores into every
+// application, including the SQLite one into an application that has never
+// opened a SQLite database, and the store is an application's choice in the
+// same way its database driver is.
+func RegisterDatabaseStore(dialect db.Dialect, store DatabaseStore) {
+	if store == nil {
+		panic("session: RegisterDatabaseStore with a nil store for " + string(dialect))
+	}
+	databaseStoresMu.Lock()
+	defer databaseStoresMu.Unlock()
+	databaseStores[dialect] = store
+}
+
+func databaseStore(dialect db.Dialect) (DatabaseStore, bool) {
+	databaseStoresMu.RLock()
+	defer databaseStoresMu.RUnlock()
+	store, ok := databaseStores[dialect]
+	return store, ok
+}
+
+func registeredDatabaseDialects() []string {
+	databaseStoresMu.RLock()
+	defer databaseStoresMu.RUnlock()
+	names := make([]string, 0, len(databaseStores))
+	for dialect := range databaseStores {
+		names = append(names, string(dialect))
+	}
+	sort.Strings(names)
+	return names
+}
+
+// storePackages names the package that registers each dialect's store, for
+// the error that tells an application which import it is missing.
+var storePackages = map[db.Dialect]string{
+	db.Postgres: "lemmego.org/providers/session/postgresstore",
+	db.MySQL:    "lemmego.org/providers/session/mysqlstore",
+	db.SQLite:   "lemmego.org/providers/session/sqlite3store",
+}
 
 type Provider struct {
 	// Configure changes the session configuration after it is read from
@@ -105,21 +161,21 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 		// change. Five minutes against a lifetime measured in hours leaves
 		// an expired row for at most a sweep, and costs one indexed DELETE.
 		const cleanupInterval = 5 * time.Minute
-		switch dialect := conn.Dialect(); dialect {
-		case db.Postgres:
-			sess = session.New(postgresstore.NewWithCleanupInterval(conn.SQLDB(), cleanupInterval), cookie)
-		case db.MySQL:
-			sess = session.New(mysqlstore.NewWithCleanupInterval(conn.SQLDB(), cleanupInterval), cookie)
-		case db.SQLite:
-			sess = session.New(sqlite3store.NewWithCleanupInterval(conn.SQLDB(), cleanupInterval), cookie)
-		default:
-			// SQLServer and DialectUnknown land here. Refusing at boot names
-			// the real mistake; the alternative is a store issuing another
-			// dialect's SQL and failing one request at a time.
+		dialect := conn.Dialect()
+		store, ok := databaseStore(dialect)
+		if !ok {
+			// Refusing at boot names the real mistake; the alternative is a
+			// store issuing another dialect's SQL and failing one request at
+			// a time. A dialect with a store package names the import.
+			if pkg, known := storePackages[dialect]; known {
+				return fmt.Errorf("session: driver %q has no store registered for the connection %q (dialect %q): "+
+					"import _ %q to register it", session.DriverDatabase, conn.Name(), dialect, pkg)
+			}
 			return fmt.Errorf("session: driver %q has no store for the registered connection %q (dialect %q): "+
-				"supported dialects are %q, %q and %q",
-				session.DriverDatabase, conn.Name(), dialect, db.Postgres, db.MySQL, db.SQLite)
+				"stores exist for %q, %q and %q; registered: %v",
+				session.DriverDatabase, conn.Name(), dialect, db.Postgres, db.MySQL, db.SQLite, registeredDatabaseDialects())
 		}
+		sess = session.New(store(conn.SQLDB(), cleanupInterval), cookie)
 
 	default:
 		return fmt.Errorf("session: unsupported driver %q (supported: %s, %s, %s, %s)",

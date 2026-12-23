@@ -73,6 +73,21 @@ func (d SQLDriver) DefaultPort() int {
 // DB_HOST and DB_PORT it cannot use.
 func (d SQLDriver) NeedsURL() bool { return d == SQLLibSQL }
 
+// SessionStorePackage is the package that registers SESSION_DRIVER=database's
+// store for this driver's dialect when imported, or "" when there is none.
+// libSQL registers its connection as SQLite, so it takes SQLite's store.
+func (d SQLDriver) SessionStorePackage() string {
+	switch d {
+	case SQLPostgres:
+		return "lemmego.org/providers/session/postgresstore"
+	case SQLMySQL:
+		return "lemmego.org/providers/session/mysqlstore"
+	case SQLSQLite, SQLLibSQL:
+		return "lemmego.org/providers/session/sqlite3store"
+	}
+	return ""
+}
+
 // CacheDriver is where cached values are kept.
 type CacheDriver string
 

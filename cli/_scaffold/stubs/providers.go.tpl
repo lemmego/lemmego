@@ -23,6 +23,13 @@ import (
 	{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
 	{{- end}}
+	{{- if eq (printf "%s" .SessionDriver) "database"}}
+	// SESSION_DRIVER=database's store for this dialect, registered by
+	// importing it. Each dialect's store is its own package, so the project
+	// links only this one; without the import the session provider refuses
+	// to boot and names the package.
+	_ "{{.SQLDriver.SessionStorePackage}}"
+	{{- end}}
 {{- end}}
 	{{- if eq .FilesystemDisk "s3"}}
 	// The S3 driver. fsys serves local from its root and every cloud driver

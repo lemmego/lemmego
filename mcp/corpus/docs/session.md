@@ -153,15 +153,27 @@ Sessions live in a `sessions` table in your own database. The driver takes its
 dialect from the connection your SQL connector registered, so the same setting
 works on **PostgreSQL, MySQL and SQLite**.
 
-Two things are required.
+Three things are required.
 
-**1. Register `&session.Provider{}` after your database connector.** It
+**1. Import the store for your dialect.** Each one is its own package, so an
+application links only the store it uses:
+
+```go
+import _ "lemmego.org/providers/session/postgresstore" // or mysqlstore, sqlite3store
+```
+
+A libSQL connection is SQLite to the session store, so it takes
+`sqlite3store`. A project made with `lemmego new --session database` has the
+import already. Without it the provider refuses to boot and names the package
+to import.
+
+**2. Register `&session.Provider{}` after your database connector.** It
 resolves the connection through `db.Resolve`, and providers run in
 `LoadProviders` order, so a session provider listed first finds nothing. It
 refuses to boot in that case and names the fix, rather than falling back to
 another store and signing everybody out.
 
-**2. Create the table yourself.** Each dialect reads `expiry` differently, so
+**3. Create the table yourself.** Each dialect reads `expiry` differently, so
 there is no portable definition:
 
 {{< tabs >}}
