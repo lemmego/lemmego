@@ -21,6 +21,27 @@ application imports.
 
 ## Breaking changes
 
+### Framework next release — shared props keep their wrappers, and `Prepend()` prepends
+
+**A wrapper on a shared prop used to be ignored.** A value wrapped in
+`inertia.Optional`, `Defer`, `Always`, `Once`, `Merge` or `Scroll` and passed
+to `ShareProp`, `SetProps` or `SetProp` was resolved as a plain value: sent
+on every visit and dropped from every partial reload that did not name it.
+It now behaves as it does among a page's props:
+
+- a shared `Optional` is no longer sent on a full visit, only when a partial
+  reload asks for it, and a shared `Defer` is loaded after the page;
+- a shared `Always` is sent with every partial reload;
+- a shared `Once` is left out of partial reloads, and a shared `Merge` or
+  `Scroll` is merged rather than replaced.
+
+If a page reads a shared `Optional` or `Defer` prop on its first render,
+share the plain value instead, or handle its absence.
+
+**`inertia.Merge(v).Prepend()` with no path appended the prop.** It now puts
+the whole value before the client's, as the name says. `Prepend("path")` and
+`Append` are unchanged.
+
 ### Framework next release — timestamps are stored in UTC
 
 **A scaffolded `models.User` stamped its timestamps in the machine's zone.**
@@ -831,7 +852,7 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
-### Framework next release — typed page props
+### Framework next release — typed page and shared props, in one order
 
 - **`inertia.Respond` takes a struct** — or a pointer to one — as well as a
   map: `inertia.Respond(c, "Articles/Show", ShowPage{...})`. Its `json` tags
@@ -845,6 +866,14 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   `inertia.Respond`'s old type, assigned somewhere, needs its type updated.
   `Respond` no longer writes `errors` into the map it was given. See
   [Typed props](/docs/frontend/inertia#typed-props).
+- **`inertia.SetProps` takes a struct** as well as a map, as `Respond` does.
+  Props it cannot read fail the request's page render with the error
+  `Respond` would return. See [Shared props](/docs/frontend/inertia#shared-props).
+- **A page's prop lists are sorted.** `mergeProps`, `prependProps`,
+  `deepMergeProps`, `matchPropsOn` and each group of `deferredProps` came out
+  in map order, so one page could render to different bytes each time; they
+  are sorted by key. The client reads each as a set, so nothing changes in
+  the browser.
 
 ### Framework next release — response DTOs, and a comparison with a subquery
 

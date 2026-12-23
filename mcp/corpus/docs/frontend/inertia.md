@@ -276,8 +276,18 @@ Also supports deep merging and append/prepend operations:
 inertia.DeepMerge(value)
 inertia.Merge(value).Append("items")
 inertia.Merge(value).Prepend("items")
+inertia.Merge(value).Prepend()       // the whole value goes before the client's
 inertia.Merge(value).MatchOn("page")
 ```
+
+A merge appends unless told otherwise. `Prepend()` with no path puts the
+whole new value before the client's, and `Append()` with none goes back to
+appending.
+
+The page lists the keys of its merging, prepending, deep-merging, matched
+and deferred props for the client. Each list is sorted by key, so a page
+renders to the same bytes every time — and a page given as a struct to the
+same bytes as the map with the same props.
 
 ### Scroll Props
 
@@ -513,6 +523,43 @@ server-rendered markup comes back:
 inertia.WithSSRProbeComponent("Health/Probe")
 ```
 
+## Shared props
+
+A prop every page needs — the signed-in user, the locale — is shared once
+rather than passed by each handler. `ShareProp` shares one with every page the
+application renders; `SetProps` and `SetProp`, usually from middleware, share
+props with the pages of one request:
+
+```go
+inertia.Get(a).ShareProp("appName", "Blog")
+
+type SharedProps struct {
+    Auth          users.User           `json:"auth"`
+    Notifications inertia.OptionalProp `json:"notifications"`
+}
+
+ctx := inertia.SetProps(c.RequestContext(), SharedProps{
+    Auth:          users.UserFrom(user),
+    Notifications: inertia.Optional(func() any { return unread(c) }),
+})
+c.SetRequest(c.Request().WithContext(ctx))
+```
+
+`SetProps` takes what `Respond` takes: a map, or a struct whose `json` tags
+name the props (see [Typed props](#typed-props)). It has no error to return,
+so props it cannot read make the page that request renders fail with the
+error `Respond` would have returned.
+
+Shared props merge under the page's own. On a clash the page's prop wins, and
+a prop from `SetProps` or `SetProp` wins over one from `ShareProp`.
+
+A shared value wrapped in `inertia.Optional`, `inertia.Defer`,
+`inertia.Always`, `inertia.Once`, `inertia.Merge` or `inertia.Scroll` behaves
+exactly as it does among the page's props: a shared `Always` is sent with a
+partial reload that did not ask for it, a shared `Optional` or `Defer` is
+evaluated only when the page asks for it, and so on. `GetProps` returns the
+props as they were set.
+
 ## Context Helpers
 
 Props, template data, and history settings use `context.Context` and return a new context:
@@ -520,7 +567,7 @@ Props, template data, and history settings use `context.Context` and return a ne
 ```go
 ctx := c.RequestContext()
 
-// Props
+// Props — see Shared props
 ctx = inertia.SetProps(ctx, map[string]any{"key": "value"})
 ctx = inertia.SetProp(ctx, "key", "value")
 props := inertia.GetProps(ctx)
