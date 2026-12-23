@@ -852,6 +852,31 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework next release — `<html lang>` prints the locale
+
+**`{{ .htmlLang }}` printed an address.** The datum `i18ninertia` shares is
+an `*i18ninertia.Lang`, and printed on its own — `{{ .htmlLang }}`, or behind
+`with` or `or` — html/template wrote the struct inside it:
+`<html lang="{0x6068c28df7b0}">`. It now prints the locale, as
+`{{ .htmlLang.Lang }}` always did. A `Lang` holding no translator, and the
+datum on a page rendered where the provider's middleware did not run, read
+the configured default locale; the first returned `""` and the second was
+missing.
+
+**A new project's root template prints it.** The `resources/views/root.html`
+`lemmego new` wrote said `lang="en"` whatever the locale. In an existing
+project with `i18ninertia`, write:
+
+```html
+<html lang="{{ or .htmlLang "en" }}"{{ with .htmlLang }} dir="{{ .Dir }}"{{ end }}>
+```
+
+A middleware of your own that set `htmlLang` to `c.Locale()` can go: one
+that skipped some requests, such as those preferring JSON, is what left them
+printing the address. Such a request — `Accept: application/json` and no
+`X-Inertia` — is answered the HTML page, as before; see
+[A request that asks for JSON](/docs/frontend/inertia#a-request-that-asks-for-json).
+
 ### Framework next release — typed page and shared props, in one order
 
 - **`inertia.Respond` takes a struct** — or a pointer to one — as well as a

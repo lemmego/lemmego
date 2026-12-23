@@ -113,6 +113,23 @@ The page component name corresponds to a file in `resources/js/Pages/`:
 resources/js/Pages/Users/Index.tsx
 ```
 
+### A request that asks for JSON
+
+`Respond` answers the page's JSON to an Inertia visit — a request with an
+`X-Inertia` header, which the Inertia client always sends — and the HTML page
+to anything else, as the Inertia protocol says. A request whose `Accept`
+prefers `application/json` but sends no `X-Inertia`, from `curl` or an API
+client, gets the HTML page, rendered exactly as a browser's is with the same
+root template data. Every page response carries `Vary: X-Inertia`, so a cache
+keeps the two apart; answering by `Accept` too would make one URL two
+documents that header cannot tell apart.
+
+`c.WantsJSON()` decides the framework's own answers, which have no page to
+render: an error, a failed validation, an unauthenticated request. So a
+middleware that sets template data or shared props should set them for every
+request that can reach a page, not skip the ones that prefer JSON, or those
+pages render without them.
+
 ## Typed props
 
 The props can be a struct instead of a map. Its `json` tags name the

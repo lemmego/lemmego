@@ -336,11 +336,25 @@ With Inertia, add one more provider **after** your Inertia one:
 ```
 
 Your pages now receive an `i18n` prop holding the active language and its
-whole message set. Add the language to the root template:
+whole message set, and the root template a `htmlLang` datum. A new project's
+`resources/views/root.html` already prints it:
 
 ```html
-<html lang="{{ .htmlLang.Lang }}" dir="{{ .htmlLang.Dir }}">
+<html lang="{{ or .htmlLang "en" }}"{{ with .htmlLang }} dir="{{ .Dir }}"{{ end }}>
 ```
+
+`{{ .htmlLang }}` prints the request's locale, `fr` or `pt-BR`, and
+`{{ .htmlLang.Dir }}` its direction, `ltr` or `rtl`; `{{ .htmlLang.Lang }}`
+is the locale too. The locale is read when the template runs, after the
+page's props, so the attribute and the page agree even when signing in
+changed the language. A page rendered where the provider's middleware did
+not run gets the configured default locale, never an empty attribute. The
+`or` and `with` are for a project without `i18ninertia`, which prints `en`.
+
+Do not set `htmlLang` to a string in a middleware of your own: the
+provider's datum already carries the locale, and a middleware that skips
+some requests — a JSON one, say — leaves those with a different value from
+the rest.
 
 `lang` and `dir` are rendered in Go rather than by a page component on
 purpose. If the server-side renderer fails, Inertia falls back to
