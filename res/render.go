@@ -15,8 +15,22 @@ import (
 
 var (
 	templateCacheMu sync.RWMutex
-	templateCache   map[string]*template.Template
+	templateCache   map[string]*cachedTemplate
 )
+
+// cachedTemplate is one page's parsed template set and the clones of it that
+// renders reuse. The pool lives beside the set it was cloned from, so
+// LoadTemplates replacing the cache drops the old clones with the old sets.
+type cachedTemplate struct {
+	// tmpl is parsed and never executed: html/template refuses to clone a
+	// set that has run, so every clone is taken from this one.
+	tmpl   *template.Template
+	clones sync.Pool // of *pooledClone
+}
+
+func newCachedTemplate(tmpl *template.Template) *cachedTemplate {
+	return &cachedTemplate{tmpl: tmpl}
+}
 
 // Renderer defines the interface for types that can render content.
 // csrfTokenKey is where the CSRF middleware stores its token, on both the
@@ -81,64 +95,77 @@ func (t *Template) WithValidationErrors(validationErrors shared.ValidationErrors
 
 func (t *Template) Render(w io.Writer) error {
 	templateCacheMu.RLock()
-	tmpl, ok := templateCache[t.File]
+	cached, ok := templateCache[t.File]
 	templateCacheMu.RUnlock()
 	if !ok {
 		return fmt.Errorf("template %s not found in cache", t.File)
 	}
-	// csrf is registered at parse time as a stub returning nothing, because a
-	// template calling an unregistered function will not parse. It has to be
-	// rebound here with the request's actual token, and until it was, {{ csrf }}
-	// rendered an empty string — a form using it posted no _token and was
-	// rejected with 419 at submit time, with nothing on the page to suggest
-	// why. A helper that silently produces nothing is worse than no helper.
-	perRender := template.FuncMap{"csrf": func() template.HTML { return "" }}
+
+	// The request's CSRF token, read once: it answers {{ csrf }} and fills
+	// the _token data key.
+	var token string
 	if t.ctx != nil {
-		if token, ok := t.ctx.Get(csrfTokenKey).(string); ok && token != "" {
-			field := template.HTML(`<input type="hidden" name="` + csrfTokenKey +
-				`" value="` + template.HTMLEscapeString(token) + `">`)
-			perRender["csrf"] = func() template.HTML { return field }
-		}
+		token, _ = t.ctx.Get(csrfTokenKey).(string)
 	}
 
-	// t and choice, bound to this request's locale.
-	//
-	// Registered unconditionally and falling back to the key, for the same
-	// reason csrf above is: a template function that exists in one
-	// configuration and not another fails at parse time, which takes the whole
-	// page down rather than losing one string. With no translator registered
-	// these answer with the framework's own English, which is what every
-	// template that does not mention a locale already gets.
-	perRender["t"] = func(key string, pairs ...any) string { return key }
-	perRender["choice"] = func(key string, n int, pairs ...any) string { return key }
-	if t.ctx != nil {
-		if translator := t.ctx.T(); translator != nil {
-			perRender["t"] = func(key string, pairs ...any) string {
-				return translator.Get(key, templateReplacements(pairs))
-			}
-			type chooser interface {
-				Choice(key string, n int, repl ...map[string]any) string
-			}
-			if c, ok := translator.(chooser); ok {
-				perRender["choice"] = func(key string, n int, pairs ...any) string {
-					return c.Choice(key, n, templateReplacements(pairs))
-				}
-			}
-		}
+	// A caller's FuncMap can replace any function for this render alone,
+	// which a clone shared between renders cannot honour, so such a render
+	// takes a clone of its own.
+	if len(t.funcMap) > 0 {
+		return t.renderOwnClone(w, cached.tmpl, token)
 	}
 
+	// Otherwise a clone that has rendered before is reused. html/template
+	// escapes a set the first time it executes, so a fresh clone per render
+	// paid for cloning the parse trees and for escaping them on every
+	// request; a reused clone pays for neither. Its csrf, t and choice read
+	// its scope, which this render fills and empties again however the
+	// render ends.
+	clone, _ := cached.clones.Get().(*pooledClone)
+	if clone == nil {
+		var err error
+		if clone, err = newPooledClone(cached.tmpl); err != nil {
+			return fmt.Errorf("clone template %s: %w", t.File, err)
+		}
+	}
+	clone.scope.bind(t.ctx, token)
+	rendered := false
+	defer func() {
+		clone.scope.reset()
+		// Only a clone whose render completed goes back. One that failed or
+		// panicked part-way is dropped rather than trusted with the next
+		// request.
+		if rendered {
+			cached.clones.Put(clone)
+		}
+	}()
+	if err := clone.tmpl.Execute(w, t.renderData(token)); err != nil {
+		return err
+	}
+	rendered = true
+	return nil
+}
+
+// renderOwnClone renders on a clone made for this render alone, with the
+// caller's functions over the per-request ones.
+func (t *Template) renderOwnClone(w io.Writer, tmpl *template.Template, token string) error {
+	scope := &renderScope{}
+	scope.bind(t.ctx, token)
+	funcs := scope.funcs()
 	for name, fn := range t.funcMap {
-		perRender[name] = fn
+		funcs[name] = fn
 	}
-
-	var err error
-	tmpl, err = tmpl.Clone()
+	clone, err := tmpl.Clone()
 	if err != nil {
 		return fmt.Errorf("clone template %s: %w", t.File, err)
 	}
-	tmpl = tmpl.Funcs(perRender)
-	vErrs := shared.ValidationErrors{}
+	return clone.Funcs(funcs).Execute(w, t.renderData(token))
+}
 
+// renderData is the caller's data plus errors and _token, in a map of its
+// own so the caller's is never written to.
+func (t *Template) renderData(token string) map[string]any {
+	vErrs := shared.ValidationErrors{}
 	if t.ctx != nil {
 		if val, ok := t.ctx.PopSession("errors").(shared.ValidationErrors); ok {
 			vErrs = val
@@ -161,13 +188,85 @@ func (t *Template) Render(w io.Writer) error {
 	// hand in each handler is easy to forget, and forgetting it produces a 419
 	// at submit time rather than anything visible while building the page.
 	// An explicit value wins, so a caller can still override it.
-	if _, ok := data[csrfTokenKey]; !ok && t.ctx != nil {
-		if token, ok := t.ctx.Get(csrfTokenKey).(string); ok && token != "" {
-			data[csrfTokenKey] = token
+	if _, ok := data[csrfTokenKey]; !ok && token != "" {
+		data[csrfTokenKey] = token
+	}
+	return data
+}
+
+// renderScope is what one render's csrf, t and choice answer from. A pooled
+// clone's functions are bound to its scope once, and each render fills it
+// and empties it again.
+//
+// csrf is registered at parse time as a stub returning nothing, because a
+// template calling an unregistered function will not parse. It answers here
+// with the request's actual token; until it did, {{ csrf }} rendered an empty
+// string — a form using it posted no _token and was rejected with 419 at
+// submit time, with nothing on the page to suggest why.
+//
+// t and choice are bound to the request's locale, and always present,
+// falling back to the key: a template function that exists in one
+// configuration and not another fails at parse time, which takes the whole
+// page down rather than losing one string. With no translator registered they
+// answer with the framework's own English, which is what every template that
+// does not mention a locale already gets.
+type renderScope struct {
+	csrfField  template.HTML
+	translator app.Translator
+	chooser    chooser
+}
+
+type chooser interface {
+	Choice(key string, n int, repl ...map[string]any) string
+}
+
+func (s *renderScope) bind(ctx app.Context, token string) {
+	if token != "" {
+		s.csrfField = template.HTML(`<input type="hidden" name="` + csrfTokenKey +
+			`" value="` + template.HTMLEscapeString(token) + `">`)
+	}
+	if ctx != nil {
+		if translator := ctx.T(); translator != nil {
+			s.translator = translator
+			s.chooser, _ = translator.(chooser)
 		}
 	}
+}
 
-	return tmpl.Execute(w, data)
+func (s *renderScope) reset() { *s = renderScope{} }
+
+func (s *renderScope) funcs() template.FuncMap {
+	return template.FuncMap{
+		"csrf": func() template.HTML { return s.csrfField },
+		"t": func(key string, pairs ...any) string {
+			if s.translator == nil {
+				return key
+			}
+			return s.translator.Get(key, templateReplacements(pairs))
+		},
+		"choice": func(key string, n int, pairs ...any) string {
+			if s.chooser == nil {
+				return key
+			}
+			return s.chooser.Choice(key, n, templateReplacements(pairs))
+		},
+	}
+}
+
+// pooledClone is a clone of a cached set with its per-request functions
+// bound to scope. One render uses it at a time.
+type pooledClone struct {
+	tmpl  *template.Template
+	scope *renderScope
+}
+
+func newPooledClone(pristine *template.Template) (*pooledClone, error) {
+	clone, err := pristine.Clone()
+	if err != nil {
+		return nil, err
+	}
+	scope := &renderScope{}
+	return &pooledClone{tmpl: clone.Funcs(scope.funcs()), scope: scope}, nil
 }
 
 // LoadTemplates parses page templates below dir and replaces the current cache.
@@ -196,8 +295,8 @@ func LoadTemplates(dir string) error {
 //	return t.Execute(w, data)
 //}
 
-func createTemplateCache(dir string) (map[string]*template.Template, error) {
-	myCache := map[string]*template.Template{}
+func createTemplateCache(dir string) (map[string]*cachedTemplate, error) {
+	myCache := map[string]*cachedTemplate{}
 
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -244,7 +343,7 @@ func createTemplateCache(dir string) (map[string]*template.Template, error) {
 			}
 		}
 
-		myCache[name] = ts
+		myCache[name] = newCachedTemplate(ts)
 		return nil
 	})
 

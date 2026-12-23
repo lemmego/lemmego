@@ -114,7 +114,7 @@ func (e *unexpectedOutput) Error() string { return "unexpected output: " + e.val
 func setTemplateCache(t *testing.T, tmpl *template.Template) {
 	t.Helper()
 	templateCacheMu.Lock()
-	templateCache = map[string]*template.Template{"page.page.gohtml": tmpl}
+	templateCache = map[string]*cachedTemplate{"page.page.gohtml": newCachedTemplate(tmpl)}
 	templateCacheMu.Unlock()
 }
 
