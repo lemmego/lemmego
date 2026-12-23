@@ -109,6 +109,21 @@ UserFields.CreatedAt.Asc()   UserFields.CreatedAt.Desc()
 UserFields.Email.Column()    // the underlying column name
 ```
 
+## Updating with them
+
+A descriptor also sets its column, for a bulk update whose values are checked by the compiler:
+
+```go
+_, err := db.Model[User]().
+    Where(UserFields.LastSeen.Lt(cutoff)).
+    UpdateSet(ctx,
+        UserFields.Active.Set(false),
+        UserFields.Logins.SetExpr(orm.Expr("logins + ?", 1)),
+    )
+```
+
+`Set` takes a value of the column's type, so `UserFields.Active.Set("no")` does not compile, and an assignment built from another model's descriptor is a compile error too. `SetExpr` takes an `orm.Expr`, `orm.Sub` or `orm.Inserted` for a value the database computes. `UpdateSet` follows `UpdateAll`'s rules — it needs a `Where`, and honours `Limit`, `OrderBy` and joins — and `UpdateAll` with a map still works.
+
 ## Writing them by hand
 
 Descriptors are ordinary Go values. Nothing stops you writing them yourself, which is worth doing for one or two models before committing to a generation step:

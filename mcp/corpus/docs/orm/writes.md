@@ -65,9 +65,38 @@ _, err := db.Model[Article]().
     UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
 ```
 
-MySQL and MariaDB take `ORDER BY` and `LIMIT` on an `UPDATE` or `DELETE` themselves. PostgreSQL, SQLite and libSQL do not, so there the statement picks its rows by primary key — `WHERE id IN (SELECT id … ORDER BY … LIMIT 5000)` — and a model without a primary key cannot be limited. A join, `GroupBy`, `Having` or `Offset` on a bulk write is refused with an error rather than ignored.
+MySQL and MariaDB take `ORDER BY` and `LIMIT` on an `UPDATE` or `DELETE` themselves. PostgreSQL, SQLite and libSQL do not, so there the statement picks its rows by primary key — `WHERE id IN (SELECT id … ORDER BY … LIMIT 5000)` — and a model without a primary key cannot be limited. A `GroupBy`, `Having` or `Offset` on a bulk write is refused with an error rather than ignored.
+
+A join narrows a bulk write to the rows that match it, and the joined table's columns can be used in the new values:
+
+```go
+_, err := db.Model[Order]().
+    Join[Customer](orm.ColEq("customers.id", "orders.customer_id")).
+    Where(orm.Eq("customers.region", "eu")).
+    UpdateAll(ctx, map[string]any{"currency": orm.Expr("customers.currency")})
+```
+
+Each database spells this differently, and the ORM writes the right form for yours: `UPDATE … JOIN` and `DELETE … FROM … JOIN` on MySQL and MariaDB, `UPDATE … FROM` and `DELETE … USING` on PostgreSQL, and `UPDATE … FROM` with a delete by `rowid` on SQLite. A few combinations cannot be expressed and return an error instead: a `LeftJoin` on PostgreSQL, and in a SQLite update, and `OrderBy` or `Limit` on a joined write in MySQL. Set only the columns of the table you are updating.
 
 `DeleteInBatches(ctx, size)` repeats `DeleteAll` with `Limit(size)` until a batch deletes fewer than `size` rows, and returns how many it deleted. Every batch is a statement of its own: on the connection each one commits as it goes, so no single statement holds locks on the whole set, and it stops between batches when `ctx` is cancelled. A soft-deletable model is soft-deleted, a batch at a time.
+
+## Copying rows with a query
+
+When the rows you want to insert already exist in another table — an archive, a snapshot, a fan-out to every member — you can copy them in one statement instead of reading them into Go first:
+
+```go
+_, err := orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total", "archived_at"},
+    tx.Model[Order]().
+        Select("id", "total").
+        SelectExpr(orm.Expr("?", time.Now().UTC())).
+        Where(orm.Lt("created_at", cutoff)),
+    orm.OnConflictDoNothing("order_id"),
+)
+```
+
+The query must select one value for each column you name, in the same order. Add `orm.OnConflictDoNothing(columns...)` to skip a row that collides with one already stored, or `orm.OnConflictUpdate(columns, update...)` to overwrite the named columns of the stored row instead.
+
+Because the rows never pass through Go, no hooks run and `CreatedAt` is not filled in — select a timestamp as a value, as above, if the table needs one. Build both queries from the same handle or transaction.
 
 ## Upserts
 
@@ -84,6 +113,18 @@ With no update columns named, every mapped column except the conflict columns an
 The three databases spell this differently and the dialect hides it: `ON CONFLICT (...) DO UPDATE` on PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` on MySQL. Two MySQL differences are worth knowing — it keys the conflict off *any* unique index rather than the columns you name, and it has no `DO NOTHING`, so `InsertIgnore` compiles to the conventional self-assignment no-op.
 
 An upsert does not write a generated key back: the statement may update an existing row rather than insert one, so there is no new key to report.
+
+To upsert many rows at once — a day's page views, say — use `UpsertBatch`. `orm.Inserted("views")` stands for the value the incoming row brought:
+
+```go
+_, err := db.Model[PageView]().UpsertBatch(ctx, views, []string{"day", "page"},
+    map[string]orm.SQLExpr{
+        "views":      orm.Inserted("views"),
+        "updated_at": orm.Expr("?", time.Now().UTC()),
+    })
+```
+
+Each database names the incoming row differently — `EXCLUDED.views` on PostgreSQL and SQLite, a row alias on MySQL, `VALUES(views)` on MariaDB — and `Inserted` writes the right one for yours. If two rows in one batch have the same conflict values, the last one is kept and the others dropped before the statement is sent, since PostgreSQL refuses to change one row twice in a statement. With no assignments, a row that already exists is left as it is.
 
 ## Soft deletes
 

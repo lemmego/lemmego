@@ -147,10 +147,16 @@ model with no primary key is now an error. Search for `.Limit(` on a chain
 that ends in `UpdateAll`, `DeleteAll` or `ForceDeleteAll`: if the code relied
 on the limit being ignored, remove it.
 
-**A join, `GroupBy`, `Having` or `Offset` on a bulk write is an error.** They
-were dropped, so a `Join` meant to narrow a `DeleteAll` widened it to every
-row matching the remaining predicates. Filter on the table's own columns
-instead; a joined bulk write is not supported yet.
+**A join on a bulk write narrows it.** It was dropped, so a `Join` meant to
+narrow a `DeleteAll` widened it to every row matching the remaining
+predicates. Each database's joined `UPDATE` and `DELETE` is now written for
+you; a `LeftJoin` on PostgreSQL, and in a SQLite update, and `OrderBy` or
+`Limit` on a joined write in MySQL, return an error. **A `GroupBy`, `Having`
+or `Offset` on a bulk write is an error**; they were dropped too.
+
+**Beside a join, the soft-delete filter names its table** —
+`"orders"."deleted_at" IS NULL` — as the tenant filter already did, so a
+joined table with a `deleted_at` of its own no longer makes it ambiguous.
 
 `DeleteInBatches(ctx, size)` is new: it deletes `size` rows per statement until
 a batch comes back short. See [Bulk writes](/docs/orm/writes#bulk-writes).
@@ -210,6 +216,45 @@ Nothing else here needs action:
   create` used the local clock. Existing versions stay as they are, and
   `migrate up` still runs every migration not yet applied, whatever its place
   in the order.
+
+### Framework next release — `orm.Page` encodes with snake_case keys
+
+**`orm.Page` has JSON tags.** Encoded as JSON it was
+`{"Items":…,"Page":…,"PerPage":…,"Total":…,"TotalPages":…}`, the Go field
+names; it is now `{"items":…,"page":…,"per_page":…,"total":…,"total_pages":…}`.
+A handler that returns a `Page` as it is — `c.JSON(page)` — answers the new
+keys, so update the client that reads them, or copy the fields into a map of
+your own with the old names. A page you build your own response from is
+unaffected. The new `SimplePaginate` returns a `SimplePage` with the same
+keys and `has_more` instead of the totals.
+
+### Framework next release — a column argument must be a column
+
+**The ORM's string arguments are column names, and only column names.** The
+column of a predicate (`orm.Eq`, `orm.Gt`, …, `orm.ColEq` on both sides),
+`Select`, `GroupBy`, `orm.Asc`/`orm.Desc`, `Pluck`, `Sum`, `Avg`, `Min`,
+`Max` and the keys of `UpdateAll` used to be written into the SQL as they
+were whenever they did not look like a column — so `Asc(sort)` with `sort`
+read from a request was an injection. Such a string is now refused with an
+error matching `orm.ErrInvalidIdentifier`. Each place has a way to write an
+expression deliberately:
+
+| Before | Now |
+| --- | --- |
+| `Having(orm.Gt("COUNT(*)", 5))` | `Having(orm.RawPredicate("COUNT(*) > ?", 5))` |
+| `Where(orm.Eq("lower(email)", e))` | `Where(orm.RawPredicate("lower(email) = ?", e))` |
+| `Select("count(*) AS n")` | `SelectExpr(orm.Expr("count(*) AS n"))` |
+| `GroupBy("date(created_at)")` | `GroupByExpr(orm.Expr("date(created_at)"))` |
+| `OrderBy(orm.Desc("lower(name)"))` | `OrderBy(orm.RawOrdering("lower(name) DESC"))` |
+| `Sum[int64](ctx, "price * qty")` | `SelectExpr(orm.Expr("SUM(price * qty) AS total"))` + `As[Row]().First(ctx)` |
+
+`Select("users.email AS contact")` — a column and a name — still works, both
+quoted. GPA's `Having("count(*)", …)` keeps working through the ORM adapter,
+which accepts an aggregate of a column or of `*` there and nothing else.
+
+To find the calls, search for `Having(orm.`, and for the methods above given
+a string with a parenthesis, a space or an operator in it. A test suite that
+runs those queries reports each one, by name, the first time it runs.
 
 ### Framework v0.6.0 — a smaller `App`, and `c.Validate` is generic
 
@@ -675,6 +720,52 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework next release — typed bulk updates
+
+- **`Field.Set(v)` and `Field.SetExpr(e)`** build an `orm.Assignment` from a
+  field descriptor, and **`UpdateSet(ctx, assignments...)`** applies them as
+  `UpdateAll` does, with the value's type and the model checked at compile
+  time. See [Updating with them](/docs/orm/field-descriptors#updating-with-them).
+
+### Framework next release — table aliases
+
+- **`Alias(name)`, `JoinAs[U](alias, on)`, `LeftJoinAs[U]`, `JoinTableAs(table,
+  alias, on)` and `LeftJoinTableAs`** name a table in a query, so a table
+  can be joined to itself; the tenant and soft-delete filters follow the
+  alias. See [Results that change type](/docs/orm/queries#results-that-change-type).
+
+### Framework next release — time budgets
+
+- **`MaxExecutionTime(d)`** on a query or a raw query stops its statement
+  once it has run for `d`, on the server where the database allows it, with
+  an error matching `orm.ErrStatementTimeout`. See
+  [Time budgets](/docs/orm/queries#time-budgets).
+
+### Framework next release — upserting a batch
+
+- **`UpsertBatch(ctx, entities, conflict, assignments)`** upserts many rows
+  in one statement, and **`orm.Inserted(column)`** names the incoming row's
+  value in each database's spelling — on MySQL through a row alias rather
+  than the deprecated `VALUES()`. It works in `UpsertExpr` too. See
+  [Upserts](/docs/orm/writes#upserts).
+
+### Framework next release — copying rows with a query
+
+- **`orm.InsertSelect(ctx, target, columns, source, conflict...)`** inserts the
+  rows a query selects, in one statement, with an optional
+  `OnConflictDoNothing` or `OnConflictUpdate`. See
+  [Copying rows with a query](/docs/orm/writes#copying-rows-with-a-query).
+
+### Framework next release — subqueries
+
+- **`orm.InQuery`, `orm.NotInQuery`, `orm.ExistsQuery` and
+  `orm.NotExistsQuery`** put a query inside a `Where`; **`orm.Sub(q)`** is a
+  query as a value for `SelectExpr` or an `UpdateAll` value, and
+  **`SQLExpr.As(alias)`** names a projected expression; **`FromSub(alias, q)`**
+  reads from a derived table. See [Subqueries](/docs/orm/queries#subqueries).
+  MySQL's restrictions on a `LIMIT` under `IN` and on reading the table being
+  changed are rewritten for you.
 
 ### Framework next release — row locks
 

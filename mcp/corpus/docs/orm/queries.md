@@ -91,6 +91,21 @@ db.Model[User]().Where(
 .Where(orm.RawPredicate(`"score" > (SELECT AVG(score) FROM "users")`))
 ```
 
+### Column names and expressions
+
+Wherever the builder takes a string — the column of a predicate, `Select`, `GroupBy`, `Asc` and `Desc`, `Pluck`, `Sum` and the other aggregates, and the keys of `UpdateAll` — that string must be a column name: `email`, or `users.email`. It is quoted, never pasted into the SQL, so a sort column taken from a request cannot change the statement. Anything else returns an error matching `orm.ErrInvalidIdentifier`, which names the method to use instead. `Select` also takes a column renamed with `AS`: `Select("users.email AS contact")`.
+
+When you do want an expression, say so:
+
+| For | Use |
+| --- | --- |
+| a condition | `orm.RawPredicate("lower(email) = ?", email)` |
+| a column of the result | `SelectExpr(orm.Expr("lower(email) AS email"))` |
+| a grouping | `GroupByExpr(orm.Expr("date(created_at)"))` |
+| an ordering | `orm.RawOrdering("lower(name) ASC")` |
+| an aggregate over an expression | `SelectExpr(orm.Expr("SUM(price * qty) AS total"))` with `As` |
+| a `Having` on an aggregate | `Having(orm.RawPredicate("COUNT(*) > ?", 5))` |
+
 ### Typed field descriptors
 
 The same query, checked at compile time:
@@ -149,6 +164,70 @@ Over a join, name the columns `As` reads. With no `Select`, every field of the r
 
 An aggregate over no rows is `NULL`, and reads back as the zero value rather than failing.
 
+When a query joins a table to itself — a category and its parent, say — each side needs a name of its own. Give the query's table one with `Alias`, and the joined one with `JoinAs` or `LeftJoinAs` (`JoinTableAs` and `LeftJoinTableAs` when you join by table name):
+
+```go
+rows, err := db.Model[Category]().Alias("c").
+    LeftJoinAs[Category]("parent", orm.ColEq("parent.id", "c.parent_id")).
+    SelectExpr(orm.Expr("c.name AS name"), orm.Expr("parent.name AS parent_name")).
+    As[CategoryRow]().
+    All(ctx)
+```
+
+Once you alias the table, use the alias everywhere in the query; the ORM's own tenant and soft-delete filters use it too. `Alias` is for reading — `UpdateAll` and `DeleteAll` return an error if you give them one.
+
+## Time budgets
+
+A search over a big table, or a report someone can filter freely, can run far longer than the request waiting for it. Give the statement a budget and the database stops it when the time is up:
+
+```go
+rows, err := db.Model[Event]().Where(filter).MaxExecutionTime(2 * time.Second).All(ctx)
+if errors.Is(err, orm.ErrStatementTimeout) {
+    // tell the person to narrow the search
+}
+```
+
+The database does the stopping wherever it can. MySQL takes a hint on a `SELECT` — it has none for an `UPDATE` or `DELETE`, so a budget on `UpdateAll` or `DeleteAll` returns an error there. MariaDB stops any statement. PostgreSQL uses `statement_timeout` for the one statement inside a transaction, and outside one the driver cancels the statement on the server when the deadline passes. SQLite is interrupted when the deadline passes.
+
+The budget covers every read — `All`, `First`, `Find`, `Pluck`, `Exists`, `Paginate`, `Count` and the other aggregates — and `UpdateAll` and `DeleteAll`. Raw queries take one too: `db.Raw[Row](sql).MaxExecutionTime(d)`.
+
+## Subqueries
+
+Sometimes the rows you want depend on another table — users who have placed an order, or the number of orders each one has. You can put one query inside another instead of writing the SQL by hand:
+
+```go
+// Users who have a paid order
+paying := db.Model[Order]().Select("user_id").Where(orm.Eq("paid", true))
+users, err := db.Model[User]().Where(orm.InQuery("id", paying)).All(ctx)
+
+// Users who have never ordered
+none, err := db.Model[User]().
+    Where(orm.NotExistsQuery(db.Model[Order]().Where(orm.ColEq("orders.user_id", "users.id")))).
+    All(ctx)
+```
+
+`InQuery` and `NotInQuery` compare a column with the values the inner query selects, so the inner query must select one column. `ExistsQuery` and `NotExistsQuery` ask whether it returns any row; compare a column of each table with `ColEq` to tie the inner query to the outer row.
+
+`Sub` turns a query into a single value, for a column of the result or for a bulk update:
+
+```go
+orders := db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("orders.user_id", "users.id"))
+
+rows, err := db.Model[User]().Select("id").SelectExpr(orm.Sub(orders).As("orders")).As[UserOrders]().All(ctx)
+
+_, err = db.Model[User]().Where(orm.Eq("active", true)).
+    UpdateAll(ctx, map[string]any{"order_count": orm.Sub(orders)})
+```
+
+`FromSub` reads from a query's results as if they were a table — useful when you want to filter on a total:
+
+```go
+totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS cents")).GroupBy("user_id")
+big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
+```
+
+The inner query's arguments are numbered together with the outer query's, so you write `?` as usual. On MySQL and MariaDB, a `Limit` inside `InQuery`, and a subquery that reads the table an `UpdateAll` or `DeleteAll` changes, are rewritten so the server accepts them. An `ExistsQuery` of the table being changed cannot be, and returns an error there; use `InQuery` on its key instead.
+
 ## Pagination
 
 ```go
@@ -165,6 +244,20 @@ page.HasPrev()
 ```
 
 `Total` counts the whole result set, ignoring any limit or offset already on the query. Aggregates drop `ORDER BY`, which is meaningless for a count and which PostgreSQL rejects outright.
+
+On a large table, counting every row can take longer than fetching the page. If your page only needs "previous" and "next" links, use `SimplePaginate`, which skips the count:
+
+```go
+page, err := db.Model[Post]().OrderBy(orm.Desc("created_at")).SimplePaginate(ctx, 2, 20)
+
+page.Items     // []Post
+page.HasNext() // there is at least one more row
+page.HasPrev()
+```
+
+It asks for one row more than the page holds, so it knows whether another page follows without counting.
+
+Both pages encode as JSON with snake_case keys, ready to return from a handler: `items`, `page`, `per_page`, then `total` and `total_pages` for `Paginate` or `has_more` for `SimplePaginate`.
 
 `Count`, and with it `Total`, counts the rows the query returns, so a grouped or distinct query is counted by its groups or distinct rows:
 
