@@ -75,6 +75,9 @@ type MergeProps struct {
 	matchOn        []string
 	appendAtPaths  []string
 	prependAtPaths []string
+	// prependRoot is whether the whole value is prepended rather than
+	// appended: Prepend with no path.
+	prependRoot bool
 }
 
 func (p MergeProps) Prop() any { return p.Value }
@@ -97,14 +100,22 @@ func (p MergeProps) MatchOn(keys ...string) MergeProps {
 	return p
 }
 
-// Append marks the prop as appended (additive merge).
+// Append appends the new value to the client's at each path, or — with no
+// path — the whole value, which is what a merge does unless told otherwise.
 func (p MergeProps) Append(paths ...string) MergeProps {
+	if len(paths) == 0 {
+		p.prependRoot = false
+	}
 	p.appendAtPaths = append(p.appendAtPaths, paths...)
 	return p
 }
 
-// Prepend marks the prop as prepended.
+// Prepend puts the new value before the client's at each path, or — with no
+// path — puts the whole value before it.
 func (p MergeProps) Prepend(paths ...string) MergeProps {
+	if len(paths) == 0 {
+		p.prependRoot = true
+	}
 	p.prependAtPaths = append(p.prependAtPaths, paths...)
 	return p
 }
@@ -206,6 +217,9 @@ func toGonertiaProp(v any) any {
 		}
 		if len(val.prependAtPaths) > 0 {
 			m = m.Prepend(val.prependAtPaths...)
+		}
+		if val.prependRoot {
+			m = m.Prepend()
 		}
 		return m
 	case ScrollProp:

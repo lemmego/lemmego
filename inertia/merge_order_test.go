@@ -119,3 +119,59 @@ func assertOneOrder(t *testing.T, opts []Option) {
 		})
 	}
 }
+
+// Prepend with no path prepends the whole prop, as Append with none appends
+// it. It did nothing, so the prop was appended.
+func TestPrependWithNoPathPrependsTheProp(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prop           MergeProps
+		merge, prepend []string
+	}{
+		"Prepend()":          {Merge([]int{1}).Prepend(), nil, []string{"feed"}},
+		"Prepend().Append()": {Merge([]int{1}).Prepend().Append(), []string{"feed"}, nil},
+		"Append()":           {Merge([]int{1}).Append(), []string{"feed"}, nil},
+		"Prepend(path)":      {Merge(map[string]any{"top": 1}).Prepend("top"), nil, []string{"feed.top"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page := renderOneProp(t, tc.prop)
+			if got := page.MergeProps(); !slices.Equal(got, tc.merge) {
+				t.Errorf("mergeProps = %v, want %v", got, tc.merge)
+			}
+			if got := page.PrependProps(); !slices.Equal(got, tc.prepend) {
+				t.Errorf("prependProps = %v, want %v", got, tc.prepend)
+			}
+		})
+	}
+}
+
+func renderOneProp(t *testing.T, prop any) Assertable {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll(filepath.Join(dir, "public", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "public", "build", "manifest.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "root.html")
+	if err := os.WriteFile(root, []byte("<!doctype html><html><body>{{ .inertia }}</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := app.Configure(app.WithEnv(map[string]string{"APP_NAME": "one", "APP_ENV": "test", EnvDevTools: "false", EnvSSR: "false", EnvSSRURL: ""}),
+		app.WithProviders([]app.Provider{&Provider{Configure: func(cfg *Config, _ *app.ConfigContext) { cfg.RootTemplate = root }}}),
+		app.WithRoutes([]app.RouteCallback{func(a app.App) {
+			a.Router().Get("/", func(c app.Context) error {
+				return Respond(c, "Feed", map[string]any{"feed": prop})
+			})
+		}}))
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d:\n%s", w.Code, w.Body)
+	}
+	return AssertFromString(t, w.Body.String())
+}
