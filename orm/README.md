@@ -59,7 +59,7 @@ handle around.
 |---|---|
 | Filter | `Where`, `Having`, `GroupBy`, `Distinct`, `Scope` |
 | Shape | `Select`, `OrderBy`, `Limit`, `Offset`, `Table` |
-| Join | `Join[U]`, `LeftJoin[U]`, `JoinTable`, `LeftJoinTable` |
+| Join | `Join[U]`, `LeftJoin[U]`, `JoinWithTrashed[U]`, `LeftJoinWithTrashed[U]`, `JoinTable`, `LeftJoinTable` |
 | Read | `All`, `First`, `Find`, `Count`, `Exists`, `Paginate` |
 | Lock | `ForUpdate`, `ForShare`, `ForUpdateOf`, `ForShareOf`, `SkipLocked`, `NoWait` |
 | Transaction | `DB.Transaction`, `DB.Begin`, `DB.BeginTx` |
@@ -305,6 +305,25 @@ default scope — combine it with `WithTrashed()` to purge everything.
 
 The soft-delete column is resolved once from the model and carried through
 `As[R]`, so a projection cannot accidentally read trashed rows.
+
+**A joined model's trashed rows do not match either.** `Join[U]`,
+`LeftJoin[U]`, `JoinAs[U]` and `LeftJoinAs[U]` on a soft-deletable `U` add
+`U`'s `deleted_at IS NULL` to the join's `ON`, named by its table or alias.
+In the `ON`, not the `WHERE`, so a left join stays one: a row whose joined
+row is trashed is kept, with `NULL`s for `U`'s columns, as a row with nothing
+to join is. `JoinWithTrashed[U]`, `LeftJoinWithTrashed[U]`,
+`JoinAsWithTrashed[U]` and `LeftJoinAsWithTrashed[U]` match trashed rows as
+well — a comment shown with the name of an author whose account was deleted:
+
+```go
+rows, err := db.Model[Comment]().
+    LeftJoinWithTrashed[User](orm.ColEq("users.id", "comments.user_id")).
+    SelectExpr(orm.Expr("comments.body AS body"), orm.Expr("users.name AS author")).
+    As[CommentRow]().All(ctx)
+```
+
+`WithTrashed()` is the query's own model's and leaves its joins alone.
+`JoinTable` names no model, so it adds no filter.
 
 ## Automatic timestamps
 

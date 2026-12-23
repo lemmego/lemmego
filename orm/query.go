@@ -236,12 +236,31 @@ func (q *Query[T]) With(paths ...string) *Query[T] {
 // Join adds an INNER JOIN against the table of U. LeftJoin adds a LEFT JOIN.
 // The type parameter supplies the joined table name, so the join stays in
 // sync with the model rather than a hand-written string.
+//
+// When U is soft-deletable, its soft-deleted rows do not match: the join's
+// ON clause carries U's deleted_at IS NULL, qualified by its table or alias.
+// It is in the ON clause rather than the WHERE so that a LeftJoin stays a
+// left join — a row whose joined row is deleted is kept, with NULLs for U's
+// columns, as a row with no joined row is. JoinWithTrashed and
+// LeftJoinWithTrashed match deleted rows too, the join's counterpart of
+// WithTrashed, which is the query's own model's and leaves joins alone.
 func (q *Query[T]) Join[U any](on Predicate) *Query[T] {
 	return q.addJoin(reflect.TypeFor[U](), "INNER", on)
 }
 
 func (q *Query[T]) LeftJoin[U any](on Predicate) *Query[T] {
 	return q.addJoin(reflect.TypeFor[U](), "LEFT", on)
+}
+
+// JoinWithTrashed and LeftJoinWithTrashed are Join and LeftJoin matching U's
+// soft-deleted rows as well — for a comment shown with the name of an author
+// whose account was deleted since.
+func (q *Query[T]) JoinWithTrashed[U any](on Predicate) *Query[T] {
+	return q.addModelJoin(reflect.TypeFor[U](), "INNER", "", on, true)
+}
+
+func (q *Query[T]) LeftJoinWithTrashed[U any](on Predicate) *Query[T] {
+	return q.addModelJoin(reflect.TypeFor[U](), "LEFT", "", on, true)
 }
 
 // JoinTable and LeftJoinTable join a table by name, for the cases where the
@@ -260,15 +279,29 @@ func (q *Query[T]) LeftJoinTable(table string, on Predicate) *Query[T] {
 }
 
 func (q *Query[T]) addJoin(target reflect.Type, kind string, on Predicate) *Query[T] {
-	return q.addJoinAs(target, kind, "", on)
+	return q.addModelJoin(target, kind, "", on, false)
 }
 
 func (q *Query[T]) addJoinAs(target reflect.Type, kind, alias string, on Predicate) *Query[T] {
+	return q.addModelJoin(target, kind, alias, on, false)
+}
+
+// addModelJoin joins target's table. Unless withTrashed, a soft-deletable
+// target's filter joins the ON condition, which every rendering of a join —
+// a read's, and each database's joined UPDATE and DELETE — already carries.
+func (q *Query[T]) addModelJoin(target reflect.Type, kind, alias string, on Predicate, withTrashed bool) *Query[T] {
 	next := q.clone()
 	info, err := modelInfoFor(target)
 	if err != nil {
 		next.err = err
 		return next
+	}
+	if info.SoftDelete != nil && !withTrashed {
+		reference := info.Table
+		if alias != "" {
+			reference = alias
+		}
+		on = And(on, IsNull(reference+"."+info.SoftDelete.Column))
 	}
 	return next.withJoin(kind, info.Table, alias, on)
 }
@@ -305,13 +338,23 @@ func (q *Query[T]) Alias(alias string) *Query[T] {
 
 // JoinAs and LeftJoinAs join U's table under an alias, which the on
 // predicate and the query's columns then use: a table joined twice, or to
-// itself, needs one.
+// itself, needs one. A soft-deletable U's filter names the alias.
 func (q *Query[T]) JoinAs[U any](alias string, on Predicate) *Query[T] {
 	return q.addJoinAs(reflect.TypeFor[U](), "INNER", alias, on)
 }
 
 func (q *Query[T]) LeftJoinAs[U any](alias string, on Predicate) *Query[T] {
 	return q.addJoinAs(reflect.TypeFor[U](), "LEFT", alias, on)
+}
+
+// JoinAsWithTrashed and LeftJoinAsWithTrashed are JoinAs and LeftJoinAs
+// matching U's soft-deleted rows as well.
+func (q *Query[T]) JoinAsWithTrashed[U any](alias string, on Predicate) *Query[T] {
+	return q.addModelJoin(reflect.TypeFor[U](), "INNER", alias, on, true)
+}
+
+func (q *Query[T]) LeftJoinAsWithTrashed[U any](alias string, on Predicate) *Query[T] {
+	return q.addModelJoin(reflect.TypeFor[U](), "LEFT", alias, on, true)
 }
 
 // JoinTableAs and LeftJoinTableAs join a table by name under an alias.
@@ -368,6 +411,8 @@ func (q *Query[T]) As[R any]() *Query[R] {
 }
 
 // WithTrashed includes soft-deleted rows. OnlyTrashed returns just those.
+// Both are about the query's own model; a joined model's deleted rows are
+// matched by JoinWithTrashed and its siblings.
 func (q *Query[T]) WithTrashed() *Query[T] {
 	next := q.clone()
 	next.withTrashed = true
