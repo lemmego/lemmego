@@ -84,6 +84,22 @@ func TestIntegrationLimitedMutations(t *testing.T) {
 				}
 			})
 
+			t.Run("TypedAssignments", func(t *testing.T) {
+				db := seed(t)
+				status := orm.NewField[LockJob, string]("status")
+				n := orm.NewField[LockJob, int]("n")
+				if _, err := db.Model[LockJob]().Where(n.Gte(6)).
+					UpdateSet(ctx, status.Set("late"), n.SetExpr(orm.Expr("n * ?", 10))); err != nil {
+					t.Fatal(err)
+				}
+				if got := ids(t, db, "late"); len(got) != 2 || got[0] != 6 {
+					t.Fatalf("late jobs %v, want [6 7]", got)
+				}
+				if job, err := db.Model[LockJob]().Find(ctx, 7); err != nil || job.N != 70 {
+					t.Fatalf("job 7: %+v, %v", job, err)
+				}
+			})
+
 			t.Run("JoinedWrites", func(t *testing.T) {
 				db := seed(t) // jobs 1-7; a note "first" on job 1
 				if _, err := db.Model[LockNote]().Create(ctx, &LockNote{JobID: 2, Body: "second"}); err != nil {

@@ -226,6 +226,13 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// field-descriptors.md, "Updating with them".
+func documentedUpdateSet(db *orm.DB, ctx context.Context) {
+	active := orm.NewField[docUser, bool]("active")
+	age := orm.NewField[docUser, int]("age")
+	_, _ = db.Model[docUser]().Where(age.Lt(18)).UpdateSet(ctx, active.Set(false), age.SetExpr(orm.Expr("age + ?", 1)))
+}
+
 // queries.md, "Results that change type": aliases.
 func documentedAliases(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().Alias("u").
@@ -288,4 +295,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedUpsertBatch
 	_ = documentedTimeBudget
 	_ = documentedAliases
+	_ = documentedUpdateSet
 }

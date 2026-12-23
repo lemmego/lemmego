@@ -136,6 +136,15 @@ descriptor always resolves to the same column the runtime does. It honours
 embedded structs, `orm:"-"`, the `db` tag fallback, and a literal
 `TableName()` override, and it skips relation fields.
 
+A descriptor sets its column too. `Set(v)` takes the column's type and
+`SetExpr(e)` an expression, and `UpdateSet` applies them as `UpdateAll` does,
+so a wrong type or another model's field does not compile:
+
+```go
+db.Model[User]().Where(UserFields.LastSeen.Lt(cutoff)).
+    UpdateSet(ctx, UserFields.Active.Set(false), UserFields.Logins.SetExpr(orm.Expr("logins + ?", 1)))
+```
+
 ### Result-type changes
 
 `Query[T]` is not locked to returning `[]T`:

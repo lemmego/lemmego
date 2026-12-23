@@ -167,7 +167,8 @@ edits.
     go run lemmego.org/orm/cmd/ormgen ./internal/models
 
 That generates typed field descriptors, so `UserFields.Active.Eq(true)`
-replaces `orm.Eq("active", true)` and a renamed column is a compile error. Both
+replaces `orm.Eq("active", true)` and a renamed column is a compile error.
+`UpdateSet(ctx, UserFields.Active.Set(false))` is the typed `UpdateAll`. Both
 produce a `Predicate`, so there is one `Where` signature.
 
 ## A missing row is a 404
