@@ -2,14 +2,18 @@ package middleware
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
-	"lemmego.org/app"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
+
+	"lemmego.org/app"
 )
 
 type LogOptions struct {
@@ -89,6 +93,14 @@ func (r *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func RequestLogger(opts ...*LogOptions) app.HTTPMiddleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Nothing is formatted for lines nobody will see. Both lines
+			// used to be built — headers marshalled and all — and then
+			// dropped by slog at LOG_LEVEL=warn, on every request.
+			if !standardLogWrites() {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			// Capture the start time to measure latency
 			start := time.Now()
 
@@ -124,4 +136,22 @@ func RequestLogger(opts ...*LogOptions) app.HTTPMiddleware {
 			)
 		})
 	}
+}
+
+// standardLogWrites reports whether a line given to the standard log package
+// now would be written.
+//
+// Once slog.SetDefault has run — lemmego/log runs it — log's output is slog's
+// own bridge, which hands each line to the default handler at
+// slog.LevelInfo and drops it when the handler is not enabled for that level,
+// after log has formatted it. That bridge is recognised by its type; any
+// other output (stderr before SetDefault, or a writer set with
+// log.SetOutput) writes every line, so the answer there is yes. An
+// application that moves the bridge's level with slog.SetLogLoggerLevel is
+// not accounted for; lemmego never does.
+func standardLogWrites() bool {
+	if reflect.TypeOf(log.Writer()).String() != "*slog.handlerWriter" {
+		return true
+	}
+	return slog.Default().Enabled(context.Background(), slog.LevelInfo)
 }
