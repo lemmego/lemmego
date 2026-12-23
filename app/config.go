@@ -176,7 +176,7 @@ var ErrConfigNotResolved = errors.New("configuration was never resolved")
 // When nothing resolved a *T, the error wraps ErrConfigNotResolved and says
 // why that happens, so a provider hidden from the configure phase fails the
 // boot instead of running on defaults nobody chose.
-func RequireConfig[T any](a App, module string) (*T, error) {
+func RequireConfig[T any](a ServiceSource, module string) (*T, error) {
 	if cfg, ok := Lookup[*T](a); ok && cfg != nil {
 		return cfg, nil
 	}

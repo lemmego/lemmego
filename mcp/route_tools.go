@@ -22,8 +22,14 @@ import (
 // crash, found by calling the tool rather than by reasoning about it.
 //
 // PopulateRoutes is itself idempotent; the Once only avoids the repeat call.
+// It is on AppEngine rather than App, so it is reached through the
+// application behind the App this server was given.
 func (s *Server) materialiseRouteTable() {
-	s.routesOnce.Do(s.app.PopulateRoutes)
+	s.routesOnce.Do(func() {
+		if p, ok := s.app.(app.RoutePopulator); ok {
+			p.PopulateRoutes()
+		}
+	})
 }
 
 type listRoutesInput struct {

@@ -100,11 +100,6 @@ type AppCore interface {
 	// Router returns the HTTP router for registering routes
 	Router() Router
 
-	// PopulateRoutes invokes the route callbacks so Router().Routes()
-	// reports the routing table, without serving or binding a port. Safe to
-	// call repeatedly.
-	PopulateRoutes()
-
 	// Session returns the session manager instance
 	Session() *session.Session
 
@@ -148,6 +143,17 @@ type App interface {
 type AppEngine interface {
 	Boot() error
 	Shutdown(context.Context) error
+
+	// PopulateRoutes invokes the route callbacks so Router().Routes()
+	// reports the routing table, without serving or binding a port. Safe to
+	// call repeatedly.
+	//
+	// It is part of the lifecycle, with Boot and Shutdown, rather than of
+	// App: a handler or a provider holding an App has no business building
+	// the routing table. Code that only reads the table and is handed an App
+	// — a console command — asserts it to RoutePopulator.
+	PopulateRoutes()
+
 	Bootstrapper
 	AppCore
 }

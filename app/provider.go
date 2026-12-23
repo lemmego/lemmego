@@ -77,11 +77,13 @@ func (f ProviderFunc) Provide(p *ProviderContext) error {
 	return f(p)
 }
 
-// Get returns a required service or panics with its lookup error.
-func Get[T any](a App) T { return a.Services().MustGet[T]() }
+// Get returns a required service or panics with its lookup error. a is an
+// App, a *ProviderContext or a Context.
+func Get[T any](a ServiceSource) T { return a.Services().MustGet[T]() }
 
-// Lookup returns a typed optional service.
-func Lookup[T any](a App) (T, bool) {
+// Lookup returns a typed optional service. a is an App, a *ProviderContext
+// or a Context; a nil one has no services.
+func Lookup[T any](a ServiceSource) (T, bool) {
 	if a == nil {
 		var zero T
 		return zero, false

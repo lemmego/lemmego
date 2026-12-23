@@ -451,7 +451,7 @@ func (c *Ctx) Config() *Config {
 
 // Services returns the service view for this request's application.
 func (c *Ctx) Services() ServiceView {
-	if c.app == nil {
+	if c == nil || c.app == nil {
 		return ServiceView{}
 	}
 	return c.app.Services()

@@ -28,6 +28,24 @@ func newServiceRegistry() *ServiceRegistry {
 	return &ServiceRegistry{services: make(map[reflect.Type]registeredService)}
 }
 
+// ServiceSource is anything that can hand over an application's services:
+// App, a provider's *ProviderContext, and a request's Context. Get, Lookup
+// and RequireConfig take one, so a handler can pass its Context as it is.
+type ServiceSource interface {
+	Services() ServiceView
+}
+
+// RoutePopulator is the one AppEngine method a console command that reads
+// the routing table needs. A command is handed an App, which no longer
+// carries it; the application behind that App does:
+//
+//	if p, ok := a.(app.RoutePopulator); ok {
+//	    p.PopulateRoutes()
+//	}
+type RoutePopulator interface {
+	PopulateRoutes()
+}
+
 // ServiceView gives consumers typed read access to the application's services.
 // Its zero value represents an empty registry.
 type ServiceView struct {

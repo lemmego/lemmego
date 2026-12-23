@@ -59,7 +59,9 @@ type eventPayload struct {
 // Each name is registered separately, because that is the only registration
 // the emitter has. An unknown name is not an error: an application may watch
 // an event a provider only dispatches under some configurations.
-func Watch(a app.App, recorder *observe.Recorder, events ...string) {
+//
+// a is the App, or anything else events are registered on.
+func Watch(a app.EventEmitter, recorder *observe.Recorder, events ...string) {
 	if a == nil || recorder == nil || len(events) == 0 {
 		return
 	}
