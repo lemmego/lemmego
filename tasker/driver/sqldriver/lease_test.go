@@ -45,7 +45,9 @@ func TestLeases(t *testing.T) {
 // serverDriver is a migrated driver on dsn whose tables are its own.
 func serverDriver(t *testing.T, driverName, dsn string) *Driver {
 	t.Helper()
-	prefix := fmt.Sprintf("lease%d_", time.Now().UnixNano())
+	// The process id as well as the time: two test processes on one server
+	// can read the same nanosecond, and then they share tables.
+	prefix := fmt.Sprintf("lease%d_%d_", os.Getpid(), time.Now().UnixNano())
 	d, err := NewDriver(Config{DSN: dsn, DriverName: driverName, TablePrefix: prefix, MaxOpenConns: 10, MaxIdleConns: 10})
 	if err != nil {
 		t.Fatal(err)

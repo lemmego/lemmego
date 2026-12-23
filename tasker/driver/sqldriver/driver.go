@@ -1294,20 +1294,64 @@ func (d *Driver) RequeueStale(ctx context.Context, timeout time.Duration) (int64
 		return failed, err
 	}
 
+	// The stale jobs are found with a plain read, which takes no row locks,
+	// and each is then put back by its primary key, with the whole condition
+	// checked again so a job renewed or finished in between is left alone.
+	//
+	// One UPDATE … WHERE state = 'running' AND … reaped them in one
+	// statement, and on MySQL that deadlocked with the workers. InnoDB
+	// locks every index record such an UPDATE examines, not only the rows it
+	// changes: it walked the state index, locking the entry of every running
+	// job, and then waited for each job's primary-key row. A worker putting a
+	// job back (ReleaseLeased), finishing it or failing it does the reverse —
+	// it locks the job's row by its key, then needs that job's state-index
+	// entry to move it out of 'running' — so the two waited on each other and
+	// InnoDB killed one. When the worker was the victim, a job that had only
+	// been waiting for its lock stayed running, unrenewed, until the next
+	// reap failed it as dead.
+	//
+	// By key, every statement here locks a row first and its index entries
+	// after, as every other statement on a job does, so they queue rather
+	// than deadlock.
+	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(`SELECT id FROM %s
+		WHERE state = 'running' AND attempt < max_attempts
+		  AND COALESCE(attempted_at, started_at) < %s`, d.table("jobs"), p(1)), cutoff)
+	if err != nil {
+		return failed, err
+	}
+	var stale []tasker.JobID
+	for rows.Next() {
+		var id tasker.JobID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return failed, err
+		}
+		stale = append(stale, id)
+	}
+	if err := rows.Close(); err != nil {
+		return failed, err
+	}
+
 	query := fmt.Sprintf(`
 		UPDATE %s
 		SET state = 'available', node_id = NULL, scheduled_at = %s,
 		    attempted_at = NULL, started_at = NULL
-		WHERE state = 'running' AND attempt < max_attempts
+		WHERE id = %s AND state = 'running' AND attempt < max_attempts
 		  AND COALESCE(attempted_at, started_at) < %s`,
-		d.table("jobs"), p(1), p(2))
-
-	result, err := d.db.ExecContext(ctx, query, now, cutoff)
-	if err != nil {
-		return failed, err
+		d.table("jobs"), p(1), p(2), p(3))
+	var requeued int64
+	for _, id := range stale {
+		result, err := d.db.ExecContext(ctx, query, now, id, cutoff)
+		if err != nil {
+			return failed + requeued, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return failed + requeued, err
+		}
+		requeued += n
 	}
-	requeued, err := result.RowsAffected()
-	return failed + requeued, err
+	return failed + requeued, nil
 }
 
 // failExpired fails the running jobs at their last attempt whose lease
