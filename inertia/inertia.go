@@ -930,19 +930,27 @@ func probeVitePort(startPort int) string {
 
 // Respond renders an Inertia page response. Validation errors from the
 // session are automatically merged into props.
-func Respond(c app.Context, filePath string, props map[string]any) error {
+//
+// props is a map with string keys, or a struct — or a pointer to one — whose
+// json tags name the page's top-level props, the same keys json.Marshal
+// would write for it. A struct field holding Optional, Defer, Always, Once,
+// Merge or Scroll, or a func, behaves exactly as the same value under that
+// key in a map. nil is a page with no props of its own.
+func Respond(c app.Context, filePath string, props any) error {
 	return Get(c.App()).Respond(c, filePath, props)
 }
 
-// Respond renders an Inertia page response for the given context.
-func (i *Inertia) Respond(c app.Context, filePath string, props map[string]any) error {
-	if errs := c.PopSession("errors"); errs != nil {
-		if props == nil {
-			props = map[string]any{}
-		}
-		props["errors"] = errs
+// Respond renders an Inertia page response for the given context. props is
+// what the package-level Respond takes.
+func (i *Inertia) Respond(c app.Context, filePath string, props any) error {
+	gProps, err := pageProps(props)
+	if err != nil {
+		return err
 	}
-	ir := &InertiaResponse{Inertia: i, ctx: c, filePath: filePath, gProps: toGonertiaProps(props)}
+	if errs := c.PopSession("errors"); errs != nil {
+		gProps["errors"] = errs
+	}
+	ir := &InertiaResponse{Inertia: i, ctx: c, filePath: filePath, gProps: gProps}
 	return c.Render(ir)
 }
 
