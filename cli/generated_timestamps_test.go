@@ -42,8 +42,16 @@ func TestScaffoldedCodeReadsTheClockInUTC(t *testing.T) {
 					t.Errorf("models.User.%s is %s, want time.Time", field, got)
 				}
 			}
-			if !strings.Contains(readGenerated(t, root, "internal/routes/routes_test.go"), "func TestARegistrationIsStampedInUTC(") {
+			routesTest := readGenerated(t, root, "internal/routes/routes_test.go")
+			if !strings.Contains(routesTest, "func TestARegistrationIsStampedInUTC(") {
 				t.Error("the generated route tests do not check that a registration is stamped in UTC")
+			}
+			if !strings.Contains(routesTest, "func TestARegistrationAnswersTheStoredID(") {
+				t.Error("the generated route tests do not check the id a registration answers")
+			}
+			// Bun reads a generated key back only for a field it knows is one.
+			if cfg.ORM == OrmBun && !strings.Contains(user, `bun:"id,pk,autoincrement"`) {
+				t.Error("models.User.ID is not tagged as Bun's autoincrement key, so a registration answers id 0")
 			}
 		})
 	}

@@ -8,8 +8,10 @@ import (
 	"lemmego.org/utils"
 )
 
+// The bun tag marks the generated key, which Bun needs in order to read the
+// new id back after an insert; without it a registration answered id 0.
 type User struct {
-	ID        uint64    `json:"id" db:"id,omitempty"`
+	ID        uint64    `json:"id" db:"id,omitempty" bun:"id,pk,autoincrement"`
 	Email     string    `json:"email" db:"email"`
 	Name      string    `json:"name" db:"name"`
 	Password  string    `json:"-" db:"password"`

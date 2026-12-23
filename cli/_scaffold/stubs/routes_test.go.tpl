@@ -55,6 +55,13 @@ func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }
 // process-wide default it installs itself (cache.SetGlobal, slog.SetDefault,
 // ratelimit.TrustProxies), the clock, or fixtures it shares with other tests
 // on one database server — WithScratchLibSQL empties a shared server.
+{{- if .EnableGPA}}
+//
+// With GPA the database tests stay sequential too: repositories find their
+// provider through GPA's process-wide registry, so every App in the process
+// uses the first one registered, and a test that ends closes it under the
+// others.
+{{- end}}
 func TestTheAPIAnswersAPing(t *testing.T) {
 	t.Parallel()
 	a := apptest.New(t,
@@ -91,7 +98,7 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 // databases are created on it and dropped when each test ends.
 {{- end}}
 func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
-	{{- if ne (printf "%s" .SQLDriver) "libsql"}}
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
 	t.Parallel()
 	{{- end}}
 	a := apptest.New(t,
@@ -137,7 +144,7 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 // password — same status, same body — so it cannot be used to find out which
 // emails have accounts.
 func TestALoginDoesNotSayWhichEmailsHaveAccounts(t *testing.T) {
-	{{- if ne (printf "%s" .SQLDriver) "libsql"}}
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
 	t.Parallel()
 	{{- end}}
 	a := apptest.New(t,
@@ -242,6 +249,55 @@ func TestARegistrationIsStampedInUTC(t *testing.T) {
 		t.Fatal(err)
 	}
 	within("the stored created_at", storedTime(t, stored))
+}
+
+// A registration answers the id the database gave the new account. On MySQL
+// a model whose generated key Bun could not see answered "id":0.
+func TestARegistrationAnswersTheStoredID(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := apptest.New(t,
+		apptest.WithSettings(configs.New),
+		apptest.WithProviders(bootstrap.LoadProviders()...),
+		apptest.WithRoutes(bootstrap.LoadRoutes()...),
+		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
+		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
+		apptest.WithErrMap(bootstrap.LoadErrMap()),
+		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
+		apptest.WithScratchSQLite(),
+		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
+		apptest.WithScratchLibSQL(),
+		{{- else}}
+		apptest.WithScratchDB(),
+		{{- end}}
+	)
+	registered := a.Post("/api/register").JSON(map[string]any{
+		"name": "Ida", "email": "ida@example.com",
+		"password": "correct horse", "password_confirmation": "correct horse",
+	}).Send()
+	registered.AssertStatus(200)
+
+	var answer struct {
+		User struct {
+			ID int64 `json:"id"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(registered.Body, &answer); err != nil {
+		t.Fatalf("%v: %s", err, registered.Body)
+	}
+	conn, ok := db.Resolve(a.App())
+	if !ok {
+		t.Fatal("the application has no database connection")
+	}
+	var stored int64
+	query := "SELECT id FROM users WHERE email = " + db.Placeholder(conn.Dialect(), 1)
+	if err := conn.SQLDB().QueryRowContext(a.Ctx(), query, "ida@example.com").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if answer.User.ID == 0 || answer.User.ID != stored {
+		t.Errorf("the registration answered id %d; the row's id is %d", answer.User.ID, stored)
+	}
 }
 
 // createdAt reads user.created_at out of a JSON response.
