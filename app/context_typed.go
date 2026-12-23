@@ -105,14 +105,8 @@ type TextValue[T any] interface {
 }
 
 // ErrMissingParam is wrapped by the ParamError that ParamAs, QueryAs,
-// ParamText and QueryText return for a value that is absent or empty:
-//
-//	page, err := c.QueryAs[int]("page")
-//	if errors.Is(err, app.ErrMissingParam) {
-//	    page = 1
-//	} else if err != nil {
-//	    return err
-//	}
+// ParamText and QueryText return for a value that is absent or empty. For a
+// query parameter with a default, QueryOr and QueryTextOr say so in one call.
 var ErrMissingParam = errors.New("missing")
 
 // ParamError is a path or query parameter that is missing or cannot be read
@@ -173,6 +167,23 @@ func (c *Ctx) QueryAs[T ParamValue](key string) (T, error) {
 	return parseParam[T]("query", key, c.Query(key))
 }
 
+// QueryOr is QueryAs with a default: an absent or empty query parameter is
+// fallback and no error. A value that is there but cannot be read as T is
+// still the *ParamError QueryAs returns, answering 400 — ?limit=abc is a
+// mistake to report, not a request for the default.
+//
+//	limit, err := c.QueryOr[int]("limit", 20)
+//
+// There is no ParamOr: a route that matched has every parameter its pattern
+// names.
+func (c *Ctx) QueryOr[T ParamValue](key string, fallback T) (T, error) {
+	raw := c.Query(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	return parseParam[T]("query", key, raw)
+}
+
 // ParamText reads the path parameter key into a T through its
 // UnmarshalText, as flag.TextVar reads a flag: a UUID, a time.Time, a
 // netip.Addr. Its errors are ParamAs's.
@@ -188,6 +199,17 @@ func (c *Ctx) ParamText[T any, P TextValue[T]](key string) (T, error) {
 //	since, err := c.QueryText[time.Time]("since")
 func (c *Ctx) QueryText[T any, P TextValue[T]](key string) (T, error) {
 	return parseText[T, P]("query", key, c.Query(key))
+}
+
+// QueryTextOr is QueryText with a default, as QueryOr is QueryAs with one.
+//
+//	since, err := c.QueryTextOr[time.Time]("since", time.Now().AddDate(0, 0, -30))
+func (c *Ctx) QueryTextOr[T any, P TextValue[T]](key string, fallback T) (T, error) {
+	raw := c.Query(key)
+	if raw == "" {
+		return fallback, nil
+	}
+	return parseText[T, P]("query", key, raw)
 }
 
 func parseText[T any, P TextValue[T]](in, key, raw string) (T, error) {

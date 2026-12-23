@@ -94,6 +94,8 @@ func documentedContextCalls(c app.Context) {
 	_, _ = c.QueryAs[int]("page")
 	_, _ = c.ParamText[netip.Addr]("addr")
 	_, _ = c.QueryText[time.Time]("since")
+	_, _ = c.QueryOr[int]("limit", 20)
+	_, _ = c.QueryTextOr[time.Time]("since", time.Time{})
 	_, _ = c.Validate[myInput]()
 	_, _ = c.Memo[string]("settings", func() (string, error) { return "", nil })
 	_ = errors.Is(nil, app.ErrMissingParam)

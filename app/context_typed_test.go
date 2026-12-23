@@ -451,3 +451,65 @@ func TestMemoMethodLoadsOncePerRequest(t *testing.T) {
 		t.Fatalf("a second request made %d loads in all, want its own", loads)
 	}
 }
+
+func TestQueryOrFallsBackOnlyWhenTheValueIsAbsent(t *testing.T) {
+	c := queryContext("limit=50&empty=&bad=abc&status=open&since=2026-12-01T10:00:00Z&late=yesterday")
+
+	if got, err := c.QueryOr[int]("limit", 20); err != nil || got != 50 {
+		t.Errorf("present: %d, %v; want 50", got, err)
+	}
+	if got, err := c.QueryOr[int]("absent", 20); err != nil || got != 20 {
+		t.Errorf("absent: %d, %v; want the fallback 20 and no error", got, err)
+	}
+	if got, err := c.QueryOr[int]("empty", 20); err != nil || got != 20 {
+		t.Errorf("empty: %d, %v; want the fallback 20 and no error", got, err)
+	}
+	if got, err := c.QueryOr[paramStatus]("status", "closed"); err != nil || got != "open" {
+		t.Errorf("named string: %q, %v", got, err)
+	}
+	// Malformed is not absent: the same 400 QueryAs gives, and zero rather
+	// than the fallback, so nothing is served on a value nobody asked for.
+	got, err := c.QueryOr[int]("bad", 20)
+	var perr *ParamError
+	if !errors.As(err, &perr) || got != 0 || errors.Is(err, ErrMissingParam) ||
+		err.Error() != `query parameter "bad" must be an integer` || perr.GetHttpMessage().Status != http.StatusBadRequest {
+		t.Errorf("malformed: %d, %v; want zero and the 400 ParamError", got, err)
+	}
+
+	fallback := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got, err := c.QueryTextOr[time.Time]("since", fallback); err != nil || !got.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("QueryTextOr present: %v, %v", got, err)
+	}
+	if got, err := c.QueryTextOr[time.Time]("absent", fallback); err != nil || !got.Equal(fallback) {
+		t.Errorf("QueryTextOr absent: %v, %v; want the fallback", got, err)
+	}
+	if _, err := c.QueryTextOr[time.Time]("late", fallback); !errors.As(err, &perr) || err.Error() != `query parameter "late" must be a valid time.Time` {
+		t.Errorf("QueryTextOr malformed: %v", err)
+	}
+}
+
+func TestQueryOrThroughARoute(t *testing.T) {
+	a := testErrorHandlerApp(t, false)
+	a.Router().Get("/feedback", func(c Context) error {
+		limit, err := c.QueryOr[int]("limit", 20)
+		if err != nil {
+			return err
+		}
+		return c.JSON(M{"limit": limit})
+	})
+	handler := a.serveHandler()
+	for path, want := range map[string]string{
+		"/feedback":           `200 {"limit":20}`,
+		"/feedback?limit=":    `200 {"limit":20}`,
+		"/feedback?limit=5":   `200 {"limit":5}`,
+		"/feedback?limit=all": `400 {"message":"query parameter \"limit\" must be an integer"}`,
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Accept", "application/json")
+		handler.ServeHTTP(w, r)
+		if got := fmt.Sprintf("%d %s", w.Code, strings.TrimSpace(w.Body.String())); got != want {
+			t.Errorf("%s: %s; want %s", path, got, want)
+		}
+	}
+}
