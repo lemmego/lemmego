@@ -90,6 +90,15 @@ type Query[T any] struct {
 func newQuery[T any](db *DB, exec executor) *Query[T] {
 	query := &Query[T]{db: db, executor: exec, dialect: db.dialect}
 	info, err := modelInfoFor(reflect.TypeFor[T]())
+	if errors.Is(err, errNoMappableFields) {
+		// A table-only query: Model[struct{}]().Table("sessions") deletes,
+		// updates, counts and checks rows without a struct to hold them.
+		// What reads a row into T, or writes one from it, still needs the
+		// fields and says so then. A struct with no fields has no tenant
+		// key or soft-delete column either, so neither filter applies.
+		query.table = resolveTableName(reflect.TypeFor[T]())
+		return query
+	}
 	if err != nil {
 		query.err = err
 		return query
@@ -1781,16 +1790,9 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 		return " WHERE " + where, args, nil
 	}
 
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	keys, err := q.limitKeys(operation)
 	if err != nil {
 		return "", nil, err
-	}
-	if len(info.PrimaryKeys) == 0 {
-		return "", nil, fmt.Errorf("orm: a Limit on %s addresses rows by primary key, and %s has none", operation, info.Type)
-	}
-	keys := make([]string, len(info.PrimaryKeys))
-	for i, key := range info.PrimaryKeys {
-		keys[i] = q.dialect.Quote(key.Column)
 	}
 	list := strings.Join(keys, ", ")
 	target := list
@@ -1801,6 +1803,49 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 		q.orderByClause() + " LIMIT " + nextPlaceholder(q.dialect, next)
 	args = append(args, q.limit)
 	return " WHERE " + target + " IN (" + inner + ")", args, nil
+}
+
+// limitKeys are the columns a limited UPDATE or DELETE on PostgreSQL, SQLite
+// or libSQL addresses its rows by: the model's primary key, or — for a
+// table-only query, whose struct names no key — the row's own address.
+func (q *Query[T]) limitKeys(operation string) ([]string, error) {
+	info, err := modelInfoFor(reflect.TypeFor[T]())
+	if errors.Is(err, errNoMappableFields) {
+		if address, ok := rowAddress(q.dialect); ok {
+			return address, nil
+		}
+		return nil, fmt.Errorf("orm: a Limit on %s of a table-only query addresses rows by their physical "+
+			"address, which %s has none of; give the model its primary key", operation, q.dialect.Name())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(info.PrimaryKeys) == 0 {
+		return nil, fmt.Errorf("orm: a Limit on %s addresses rows by primary key, and %s has none", operation, info.Type)
+	}
+	keys := make([]string, len(info.PrimaryKeys))
+	for i, key := range info.PrimaryKeys {
+		keys[i] = q.dialect.Quote(key.Column)
+	}
+	return keys, nil
+}
+
+// rowAddress is how a dialect names one row without a key: PostgreSQL's
+// ctid, with the tableoid beside it because a ctid is unique only within one
+// table and a partitioned or inherited table spans several, and SQLite's
+// rowid. Within one statement the address is stable, and PostgreSQL
+// answers ctid = … with a TID scan, so the batch costs what a key would.
+func rowAddress(dialect Dialect) ([]string, bool) {
+	if marks, ok := dialect.(questionMarks); ok {
+		dialect = marks.Dialect
+	}
+	switch dialect.(type) {
+	case postgresDialect:
+		return []string{"tableoid", "ctid"}, true
+	case sqliteDialect, libsqlDialect:
+		return []string{"rowid"}, true
+	}
+	return nil, false
 }
 
 // UpdateAll applies a column/value map to every matching row — or, with a
@@ -1823,8 +1868,8 @@ func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Re
 // UpdateAllSQL renders UpdateAll without executing it. It refuses an unfiltered
 // mutation for the same reason UpdateAll does.
 func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
-	if q.err != nil {
-		return "", nil, q.err
+	if err := q.targetErr(); err != nil {
+		return "", nil, err
 	}
 	if len(q.preds) == 0 {
 		return "", nil, ErrUnsafeMutation
@@ -1930,8 +1975,8 @@ func (q *Query[T]) forceDeleteAll(ctx context.Context) (sql.Result, error) {
 // DeleteAllSQL renders the DELETE that ForceDeleteAll runs, and that DeleteAll
 // runs for a model without soft deletes. It refuses an unfiltered delete.
 func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
-	if q.err != nil {
-		return "", nil, q.err
+	if err := q.targetErr(); err != nil {
+		return "", nil, err
 	}
 	if len(q.preds) == 0 {
 		return "", nil, ErrUnsafeMutation
@@ -1945,6 +1990,19 @@ func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
 		return "", nil, err
 	}
 	return "DELETE FROM " + q.dialect.Quote(q.table) + clause, args, nil
+}
+
+// targetErr is why a bulk mutation has nothing to change: the error the
+// query was built with, or no table — a table-only query on an unnamed
+// struct that was never given one with Table.
+func (q *Query[T]) targetErr() error {
+	if q.err != nil {
+		return q.err
+	}
+	if q.table == "" {
+		return fmt.Errorf("orm: no table for %s; name it with Table", reflect.TypeFor[T]())
+	}
+	return nil
 }
 
 // DeleteInBatches deletes the matching rows size at a time, in the query's

@@ -858,6 +858,22 @@ batch deletes fewer than `size` rows, and reports the total. Each batch is its
 own statement — on the connection each commits as it goes — and it stops
 between batches when `ctx` is done.
 
+A bulk write needs no model at all. `Model[struct{}]().Table(name)` is a
+table-only query: `Count`, `Exists`, `Pluck`, the aggregates, `UpdateAll`,
+`DeleteAll` and `DeleteInBatches` work on it, and what reads a row into the
+struct or writes one from it — `All`, `First`, `Paginate`, `Create` — is
+refused, saying so. A struct with no fields has no tenant key and no
+soft-delete column, so neither filter applies. A `Limit` on PostgreSQL,
+SQLite and libSQL addresses rows through the key the struct does not
+have, so there it uses the row's own address — `(tableoid, ctid)` and
+`rowid` — and MySQL limits natively:
+
+```go
+_, err := db.Model[struct{}]().Table("sessions").
+    Where(orm.Lt("last_seen_at", cutoff)).
+    DeleteInBatches(ctx, 5000)
+```
+
 Lifecycle order:
 
 ```text

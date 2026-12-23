@@ -3,6 +3,7 @@ package orm
 import (
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -154,6 +155,11 @@ var (
 	bytesType    = reflect.TypeFor[[]byte]()
 )
 
+// errNoMappableFields is why a struct with no column fields cannot be a
+// model. It is not why it cannot be a query: newQuery takes one for a
+// table-only query, and only what reads or writes a T needs the fields.
+var errNoMappableFields = errors.New("has no mappable fields")
+
 func ModelInfoFor[T any]() (*ModelInfo, error) {
 	return modelInfoFor(reflect.TypeFor[T]())
 }
@@ -180,7 +186,9 @@ func modelInfoFor(typ reflect.Type) (*ModelInfo, error) {
 		return nil, err
 	}
 	if len(info.Fields) == 0 {
-		return nil, fmt.Errorf("orm: model %s has no mappable fields", typ)
+		return nil, fmt.Errorf("orm: model %s %w, so there is nothing to read a row into or write one from; "+
+			"a table-only query — Table(name) with Count, Exists, Pluck, UpdateAll or DeleteAll — needs none",
+			typ, errNoMappableFields)
 	}
 	for i := range info.Fields {
 		if info.Fields[i].PrimaryKey {
