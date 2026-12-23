@@ -650,3 +650,37 @@ func TestHavingTakesAnAggregate(t *testing.T) {
 		t.Fatal("an expression other than an aggregate was accepted in Having")
 	}
 }
+
+// GPA's Fields, GroupBy, OrderBy and condition fields reach the ORM's
+// Select, GroupBy, Asc/Desc and predicates as written, after a Go field name
+// is mapped to its column; so the ORM's rule holds here too. A column, a
+// renamed column and a star are taken, and an expression is refused with an
+// error whose cause is orm.ErrInvalidIdentifier.
+func TestFieldsGroupsOrdersAndConditionsTakeColumns(t *testing.T) {
+	repo := GetRepository[User](newProvider(t))
+	ctx := context.Background()
+	seedUsers(t, repo, 3)
+
+	for name, opts := range map[string][]gpa.QueryOption{
+		"Fields(*)":         {gpa.Fields("*")},
+		"Fields(users.*)":   {gpa.Fields("users.*")},
+		"Fields(Email)":     {gpa.Fields("ID", "Email", "Age")},
+		"OrderBy(Email)":    {gpa.OrderBy("Email", gpa.OrderDesc)},
+		"Where(users.age)":  {gpa.Where("users.age", gpa.OpGreaterThanOrEqual, 0)},
+		"GroupBy(age) + AS": {gpa.Fields("age AS age"), gpa.GroupBy("age")},
+	} {
+		if users, err := repo.Query(ctx, opts...); err != nil || len(users) != 3 {
+			t.Errorf("%s: got %d users, %v", name, len(users), err)
+		}
+	}
+	for name, opts := range map[string][]gpa.QueryOption{
+		"Fields":  {gpa.Fields("count(*) AS age")},
+		"GroupBy": {gpa.Fields("age"), gpa.GroupBy("age % 2")},
+		"OrderBy": {gpa.OrderBy("lower(email_address)", gpa.OrderAsc)},
+		"Where":   {gpa.Where("lower(email_address)", gpa.OpEqual, "x")},
+	} {
+		if _, err := repo.Query(ctx, opts...); !errors.Is(err, orm.ErrInvalidIdentifier) {
+			t.Errorf("%s: got %v, want an error whose cause is orm.ErrInvalidIdentifier", name, err)
+		}
+	}
+}
