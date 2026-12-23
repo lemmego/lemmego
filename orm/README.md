@@ -355,6 +355,24 @@ error. `InsertIgnoreReturning` is available on dialects with `RETURNING` and
 reports inserted versus already-present rows without relying on
 `RowsAffected` semantics.
 
+`UpsertBatch` upserts many rows in one statement. `orm.Inserted("col")` is
+the value the incoming row proposed — `EXCLUDED.col` on Postgres and SQLite,
+the row alias's column on MySQL (whose `VALUES(col)` is deprecated from
+8.0.20), and `VALUES(col)` on MariaDB, which has no row alias:
+
+```go
+_, err := db.Model[PageView]().UpsertBatch(ctx, views, []string{"day", "page"},
+    map[string]orm.SQLExpr{
+        "views":      orm.Inserted("views"),
+        "updated_at": orm.Expr("?", time.Now().UTC()),
+    })
+```
+
+Postgres refuses a statement that touches one row twice, so rows with the
+same conflict values are collapsed first, the last one winning — what every
+database reaches by applying them in order anyway. With no assignments a
+conflicting row is left alone. `Inserted` works in `UpsertExpr` too.
+
 ## Conditional inserts
 
 `CreateIf` builds one `INSERT ... SELECT ... WHERE EXISTS (...)` statement

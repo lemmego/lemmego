@@ -1154,6 +1154,15 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	if err != nil {
 		return nil, err
 	}
+	if _, mariadb := q.dialect.(mariadbDialect); mysqlFamily(q.dialect) && !mariadb {
+		for _, expression := range assignments {
+			if expression.inserted != "" {
+				// orm.Inserted names MySQL's row alias.
+				query += " AS " + q.dialect.Quote(rowAlias)
+				break
+			}
+		}
+	}
 	result, err := q.executor.ExecContext(ctx, query+" "+clause, args...)
 	if err != nil {
 		return nil, q.dialect.ClassifyError(err)
@@ -1284,16 +1293,40 @@ func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, 
 	if len(entities) == 0 {
 		return nil, nil
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	query, args, _, err := q.prepareBatch(ctx, entities)
 	if err != nil {
 		return nil, err
 	}
+	result, err := q.executor.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, q.dialect.ClassifyError(err)
+	}
 	for _, entity := range entities {
-		if err := runBeforeCreate(ctx, entity); err != nil {
+		if err := runAfterCreate(ctx, entity); err != nil {
 			return nil, err
 		}
+		q.observe(ctx, ChangeCreate, entity)
+	}
+	return result, nil
+}
+
+// prepareBatch runs each entity's BeforeCreate hook, stamps its timestamps
+// and tenant, and renders one multi-row INSERT. It reports how many
+// placeholders the statement used, for a clause appended after it.
+func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []any, int, error) {
+	info, err := modelInfoFor(reflect.TypeFor[T]())
+	if err != nil {
+		return "", nil, 0, err
+	}
+	for _, entity := range entities {
+		if entity == nil {
+			return "", nil, 0, fmt.Errorf("orm: cannot insert a nil %s", info.Type)
+		}
+		if err := runBeforeCreate(ctx, entity); err != nil {
+			return "", nil, 0, err
+		}
 		if err := applyCreateTimestamps(info, entity); err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 	}
 
@@ -1309,26 +1342,22 @@ func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, 
 		fields = append(fields, field)
 	}
 	if len(columns) == 0 {
-		return nil, fmt.Errorf("orm: cannot batch insert %s without fields", info.Type)
+		return "", nil, 0, fmt.Errorf("orm: cannot batch insert %s without fields", info.Type)
 	}
 
 	args := make([]any, 0, len(entities)*len(fields))
 	tuples := make([]string, 0, len(entities))
 	next := 0
 	for _, entity := range entities {
-		value := reflect.ValueOf(entity)
-		if value.IsNil() {
-			return nil, fmt.Errorf("orm: cannot insert a nil %s", info.Type)
-		}
-		value = value.Elem()
+		value := reflect.ValueOf(entity).Elem()
 		if err := q.stampTenant(info, value); err != nil {
-			return nil, err
+			return "", nil, 0, err
 		}
 		placeholders := make([]string, len(fields))
 		for i, field := range fields {
 			fieldValue, err := fieldByIndex(value, field.Index)
 			if err != nil {
-				return nil, err
+				return "", nil, 0, err
 			}
 			placeholders[i] = nextPlaceholder(q.dialect, &next)
 			args = append(args, fieldValue.Interface())
@@ -1338,17 +1367,7 @@ func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, 
 
 	query := "INSERT INTO " + q.dialect.Quote(info.Table) +
 		" (" + strings.Join(columns, ", ") + ") VALUES " + strings.Join(tuples, ", ")
-	result, err := q.executor.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, q.dialect.ClassifyError(err)
-	}
-	for _, entity := range entities {
-		if err := runAfterCreate(ctx, entity); err != nil {
-			return nil, err
-		}
-		q.observe(ctx, ChangeCreate, entity)
-	}
-	return result, nil
+	return query, args, next, nil
 }
 
 func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {

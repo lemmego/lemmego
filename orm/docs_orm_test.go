@@ -220,6 +220,12 @@ func documentedRowLocks(db *orm.DB, ctx context.Context) {
 	_ = orm.MariaDB()
 }
 
+// writes.md, "Upserts".
+func documentedUpsertBatch(db *orm.DB, ctx context.Context) {
+	_, _ = db.Model[docUser]().UpsertBatch(ctx, []*docUser{{Email: "ada@example.test"}}, []string{"email"},
+		map[string]orm.SQLExpr{"name": orm.Inserted("name"), "created_at": orm.Expr("?", time.Now().UTC())})
+}
+
 // writes.md, "Copying rows with a query".
 func documentedInsertSelect(db *orm.DB, ctx context.Context) {
 	_, _ = orm.InsertSelect(ctx, db.Model[docGuard](), []string{"user_id"},
@@ -255,4 +261,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedRowLocks
 	_ = documentedSubqueries
 	_ = documentedInsertSelect
+	_ = documentedUpsertBatch
 }

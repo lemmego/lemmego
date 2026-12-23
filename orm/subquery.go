@@ -157,6 +157,9 @@ func (e SQLExpr) As(alias string) SQLExpr {
 // render writes the expression for dialect, renumbering its placeholders.
 func (e SQLExpr) render(dialect Dialect, next *int, wrapped bool) string {
 	sql := e.SQL
+	if e.inserted != "" {
+		sql = insertedRef(dialect, e.inserted)
+	}
 	if e.sub != nil {
 		sql = e.sub.render(dialect, wrapped)
 	}

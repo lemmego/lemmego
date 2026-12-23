@@ -87,6 +87,14 @@ Placeholders are numbered for you. MySQL's LIMIT-in-IN and own-table
 restrictions are rewritten; an `ExistsQuery` of the table being updated is
 refused there.
 
+## Upsert many rows with UpsertBatch
+
+    q.UpsertBatch(ctx, rows, []string{"day", "page"}, map[string]orm.SQLExpr{"views": orm.Inserted("views")})
+
+`orm.Inserted` is the proposed row's value in each dialect's spelling — not
+`VALUES()` on MySQL, which is deprecated. Duplicate conflict keys in one
+batch are collapsed, last wins, because Postgres refuses them.
+
 ## Copy rows with InsertSelect
 
     orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total"},

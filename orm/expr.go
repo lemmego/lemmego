@@ -108,10 +108,12 @@ type SQLExpr struct {
 	SQL  string
 	Args []any
 
-	// sub, alias and err are set by Sub and As; see subquery.go.
-	sub   *subquery
-	alias string
-	err   error
+	// sub, alias and err are set by Sub and As; see subquery.go. inserted
+	// is set by Inserted; see upsert_batch.go.
+	sub      *subquery
+	alias    string
+	err      error
+	inserted string
 }
 
 // Expr constructs a SQL expression with optional bound arguments. Placeholders
