@@ -21,6 +21,31 @@ application imports.
 
 ## Breaking changes
 
+### Framework next release — a join leaves a soft-deletable model's trashed rows out
+
+**`Join[U]`, `LeftJoin[U]`, `JoinAs[U]` and `LeftJoinAs[U]` used no filter
+for `U`.** The query's own model's `deleted_at IS NULL` was in the `WHERE`,
+as it still is, but a soft-deletable joined model's trashed rows matched like
+any other. They are now left out by a condition in the join's `ON`:
+
+- an inner join no longer returns a row joined to a trashed one, so a
+  `Count`, `Paginate` or `UpdateAll`/`DeleteAll` with such a join can come
+  back smaller;
+- a left join still returns the row, with `NULL` for the joined model's
+  columns where its row is trashed — the condition is in the `ON`, so the
+  base row is kept as one with nothing to join is.
+
+Where a query must still match trashed rows — a comment by a user deleted
+since, a report over every order's customer — use `JoinWithTrashed[U]`,
+`LeftJoinWithTrashed[U]`, `JoinAsWithTrashed[U]` or
+`LeftJoinAsWithTrashed[U]`. A join by table name (`JoinTable`,
+`JoinTableAs`) adds no filter and is unchanged, so code that switched to one
+to see trashed rows can go back to the typed join with `WithTrashed` in its
+name. Search for `Join[`, `LeftJoin[`, `JoinAs[` and `LeftJoinAs[` whose
+joined model has a `DeletedAt`, and for a hand-written
+`deleted_at IS NULL` on a joined table, which is now said twice and can go.
+See [Joining a soft-deletable model](/docs/orm/queries#joining-a-soft-deletable-model).
+
 ### Framework next release — shared props keep their wrappers, and `Prepend()` prepends
 
 **A wrapper on a shared prop used to be ignored.** A value wrapped in

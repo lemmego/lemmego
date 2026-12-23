@@ -170,7 +170,7 @@ db.Model[Post]().ForceDelete(ctx, &post)  // really removes the row
 
 `DeleteAll` soft-deletes. `ForceDeleteAll` removes rows, but still honours the default scope — combine it with `WithTrashed()` to purge everything.
 
-Soft-deleted rows are also excluded from [relationships](/docs/orm/relationships), so "deleted" does not depend on how you reach the row.
+Soft-deleted rows are also excluded from [relationships](/docs/orm/relationships) and from [joins](/docs/orm/queries#joining-a-soft-deletable-model), so "deleted" does not depend on how you reach the row. A joined write narrows to the joined model's visible rows the same way; `JoinWithTrashed` includes the trashed ones.
 
 ## Automatic timestamps
 

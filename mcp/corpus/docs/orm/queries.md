@@ -38,7 +38,7 @@ count, _ := base.Count(ctx)     // base is unchanged
 |---|---|
 | Filter | `Where`, `Having`, `GroupBy`, `Distinct`, `Scope` |
 | Shape | `Select`, `OrderBy`, `Limit`, `Offset`, `Table` |
-| Join | `Join[U]`, `LeftJoin[U]`, `JoinTable`, `LeftJoinTable` |
+| Join | `Join[U]`, `LeftJoin[U]`, `JoinWithTrashed[U]`, `LeftJoinWithTrashed[U]`, `JoinTable`, `LeftJoinTable` |
 | Read | `All`, `First`, `Find`, `Count`, `Exists`, `Paginate` |
 | Typed read | `Pluck[V]`, `As[R]`, `Sum[V]`, `Avg[V]`, `Min[V]`, `Max[V]` |
 | Relations | `With`, and `db.Relation[P, C]` |
@@ -186,6 +186,28 @@ rows, err := db.Model[Category]().Alias("c").
 ```
 
 Once you alias the table, use the alias everywhere in the query; the ORM's own tenant and soft-delete filters use it too. `Alias` is for reading — `UpdateAll` and `DeleteAll` return an error if you give them one.
+
+### Joining a soft-deletable model
+
+A join to a [soft-deletable](/docs/orm/writes#soft-deletes) model leaves its trashed rows out, as reading the model does. The ORM adds the joined model's `deleted_at IS NULL` to the join's `ON` condition, named by its table or its alias:
+
+```sql
+LEFT JOIN "users" ON ("users"."id" = "comments"."user_id") AND ("users"."deleted_at" IS NULL)
+```
+
+It goes in the `ON` rather than the `WHERE` so that a `LeftJoin` stays a left join. A comment whose author is trashed is still returned, with `NULL` for the author's columns, exactly like a comment with no author at all; in the `WHERE`, the same condition would drop the comment and make the join an inner one. A `Join` drops it, since an inner join keeps only the rows that match.
+
+To match trashed rows as well — a comment shown with the name its author had before the account was deleted — use the `WithTrashed` form of the join:
+
+```go
+rows, err := db.Model[Comment]().
+    LeftJoinWithTrashed[User](orm.ColEq("users.id", "comments.user_id")).
+    SelectExpr(orm.Expr("comments.body AS body"), orm.Expr("users.name AS author")).
+    As[CommentRow]().
+    All(ctx)
+```
+
+`JoinWithTrashed`, `LeftJoinWithTrashed`, `JoinAsWithTrashed` and `LeftJoinAsWithTrashed` mirror `Join`, `LeftJoin`, `JoinAs` and `LeftJoinAs`. The query's own `WithTrashed()` is about the query's model and leaves its joins as they are, so `db.Model[Comment]().WithTrashed().LeftJoin[User](on)` returns trashed comments and still hides trashed users. `JoinTable` and `JoinTableAs` name no model, so they add no filter.
 
 ## Time budgets
 
