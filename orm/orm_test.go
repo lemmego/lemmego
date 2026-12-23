@@ -229,7 +229,7 @@ func TestGroupByAndHaving(t *testing.T) {
 	query, args := testDB(Postgres()).Model[User]().
 		Select("created_at").
 		GroupBy("created_at").
-		Having(Gt("COUNT(*)", 2)).
+		Having(RawPredicate("COUNT(*) > ?", 2)).
 		SQL()
 	want := `SELECT "created_at" FROM "users" GROUP BY "created_at" HAVING COUNT(*) > $1`
 	if query != want {

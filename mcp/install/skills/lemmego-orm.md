@@ -85,6 +85,14 @@ refused), MariaDB's SET STATEMENT, PostgreSQL's statement_timeout in a
 transaction, else the context deadline. The error matches
 `orm.ErrStatementTimeout`.
 
+## String arguments are column names only
+
+`Eq`/`Gt`/…, `Select`, `GroupBy`, `Asc`/`Desc`, `Pluck`, `Sum`… and
+`UpdateAll` keys take a column (`email`, `users.email`) and quote it;
+anything else is `ErrInvalidIdentifier`. Write expressions explicitly:
+`orm.RawPredicate("COUNT(*) > ?", 5)` in `Having`, `SelectExpr(orm.Expr(…))`,
+`GroupByExpr(orm.Expr(…))`, `orm.RawOrdering(…)`. `Select("a AS b")` is fine.
+
 ## Subqueries compose
 
     db.Model[User]().Where(orm.InQuery("id", db.Model[Order]().Select("user_id")))

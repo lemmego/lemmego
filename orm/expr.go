@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 )
@@ -328,6 +329,76 @@ func expandPlaceholders(dialect Dialect, sql string, next *int) string {
 
 // quoteColumn quotes a plain identifier or dotted identifier path and leaves
 // anything else (function calls, expressions, *) alone.
+// checkColumn reports a name that is not a column: the builder's string
+// arguments are identifiers — "email", "users.email" — and are quoted, never
+// written into the SQL as they are. An expression goes through the methods
+// that take one.
+func checkColumn(column, use string) error {
+	if isIdentifierPath(column) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s takes a column, and %q is not one; write an expression with %s",
+		ErrInvalidIdentifier, use, column, expressionHint(use))
+}
+
+func expressionHint(use string) string {
+	switch use {
+	case "Select":
+		return `SelectExpr(orm.Expr("…"))`
+	case "GroupBy":
+		return `GroupByExpr(orm.Expr("…"))`
+	case "Asc", "Desc":
+		return `orm.RawOrdering("…")`
+	case "UpdateAll":
+		return "a column name as the key and orm.Expr as the value"
+	case "Pluck", "Sum", "Avg", "Min", "Max":
+		return `SelectExpr(orm.Expr("…")) and As`
+	}
+	return `orm.RawPredicate("… = ?", value)`
+}
+
+// selectedColumn quotes a Select argument: a column, or a column renamed
+// with AS — "users.email AS contact" — whose parts are both identifiers.
+func selectedColumn(dialect Dialect, column string) (string, error) {
+	fields := strings.Fields(column)
+	if len(fields) == 3 && strings.EqualFold(fields[1], "AS") && isIdentifierPath(fields[0]) && isIdentifierPath(fields[2]) &&
+		!strings.Contains(fields[2], ".") {
+		return quoteColumn(dialect, fields[0]) + " AS " + dialect.Quote(fields[2]), nil
+	}
+	if err := checkColumn(column, "Select"); err != nil {
+		return "", err
+	}
+	return quoteColumn(dialect, column), nil
+}
+
+// columnsErr is the first name among a predicate tree's columns that is not
+// a column.
+func columnsErr(predicates []Predicate) error {
+	for _, predicate := range predicates {
+		switch predicate.kind {
+		case predicateSimple:
+			if err := checkColumn(predicate.col, "a predicate"); err != nil {
+				return err
+			}
+			if strings.HasPrefix(predicate.op, "COLUMN ") && len(predicate.args) == 1 {
+				if right, ok := predicate.args[0].(string); !ok || !isIdentifierPath(right) {
+					return checkColumn(fmt.Sprint(predicate.args[0]), "a column comparison")
+				}
+			}
+		case predicateSubquery:
+			if predicate.col != "" {
+				if err := checkColumn(predicate.col, "a predicate"); err != nil {
+					return err
+				}
+			}
+		}
+		if err := columnsErr(predicate.parts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func quoteColumn(dialect Dialect, column string) string {
 	if column == "" || column == "*" || !isIdentifierPath(column) {
 		return column

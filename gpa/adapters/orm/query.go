@@ -3,6 +3,8 @@ package gpaorm
 import (
 	"fmt"
 	"reflect"
+	"regexp"
+	"strings"
 
 	"lemmego.org/gpa"
 	"lemmego.org/orm"
@@ -77,7 +79,7 @@ func buildQuery[T any](query *orm.Query[T], info *orm.ModelInfo, opts ...gpa.Que
 	}
 
 	for _, having := range spec.Having {
-		predicate, err := translateCondition(names, having)
+		predicate, err := translateHaving(names, having)
 		if err != nil {
 			return nil, err
 		}
@@ -249,4 +251,37 @@ func expandValues(value any) ([]any, error) {
 		values[i] = reflected.Index(i).Interface()
 	}
 	return values, nil
+}
+
+// aggregateField matches the one expression GPA's Having is documented with:
+// an aggregate of a column or of every row — count(*), sum(amount).
+var aggregateField = regexp.MustCompile(`^(?i)(count|sum|avg|min|max)\((\*|[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?)\)$`)
+
+var havingOperators = map[gpa.Operator]string{
+	gpa.OpEqual: "=", "": "=", gpa.OpNotEqual: "<>", gpa.OpGreaterThan: ">",
+	gpa.OpGreaterThanOrEqual: ">=", gpa.OpLessThan: "<", gpa.OpLessThanOrEqual: "<=",
+}
+
+// translateHaving is translateCondition for a HAVING, where a field may be
+// an aggregate. The ORM takes column names only in its predicates, so an
+// aggregate — checked to be FUNC(column) or FUNC(*) and nothing more — is
+// written as a raw predicate here.
+func translateHaving(names resolver, condition gpa.Condition) (orm.Predicate, error) {
+	basic, ok := condition.(gpa.BasicCondition)
+	if !ok {
+		return translateCondition(names, condition)
+	}
+	match := aggregateField.FindStringSubmatch(strings.TrimSpace(basic.FieldName))
+	if match == nil {
+		return translateCondition(names, condition)
+	}
+	operator, ok := havingOperators[basic.Op]
+	if !ok {
+		return orm.Predicate{}, unsupported("HAVING " + match[0] + " " + string(basic.Op))
+	}
+	argument := match[2]
+	if argument != "*" {
+		argument = names.column(argument)
+	}
+	return orm.RawPredicate(strings.ToUpper(match[1])+"("+argument+") "+operator+" ?", basic.Val), nil
 }

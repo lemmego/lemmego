@@ -194,8 +194,11 @@ func predicateTables(predicates []Predicate) []string {
 }
 
 // predicatesErr is the first construction error in predicates, such as a
-// subquery whose query could not be built.
+// subquery whose query could not be built or a name that is not a column.
 func predicatesErr(predicates []Predicate) error {
+	if err := columnsErr(predicates); err != nil {
+		return err
+	}
 	for _, predicate := range predicates {
 		if predicate.sub != nil && predicate.sub.err != nil {
 			return predicate.sub.err

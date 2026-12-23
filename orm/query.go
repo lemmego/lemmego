@@ -38,6 +38,7 @@ type Query[T any] struct {
 	preds       []Predicate
 	joins       []joinClause
 	groups      []string
+	groupExprs  []SQLExpr
 	having      []Predicate
 	orders      []Ordering
 	withs       []string
@@ -127,6 +128,7 @@ func (q *Query[T]) clone() *Query[T] {
 	next.preds = append([]Predicate(nil), q.preds...)
 	next.joins = append([]joinClause(nil), q.joins...)
 	next.groups = append([]string(nil), q.groups...)
+	next.groupExprs = append([]SQLExpr(nil), q.groupExprs...)
 	next.having = append([]Predicate(nil), q.having...)
 	next.orders = append([]Ordering(nil), q.orders...)
 	next.withs = append([]string(nil), q.withs...)
@@ -182,6 +184,14 @@ func (q *Query[T]) OrderBy(orderings ...Ordering) *Query[T] {
 func (q *Query[T]) GroupBy(columns ...string) *Query[T] {
 	next := q.clone()
 	next.groups = append(next.groups, columns...)
+	return next
+}
+
+// GroupByExpr groups by expressions — orm.Expr("date(created_at)") — where
+// GroupBy takes column names only.
+func (q *Query[T]) GroupByExpr(expressions ...SQLExpr) *Query[T] {
+	next := q.clone()
+	next.groupExprs = append(next.groupExprs, expressions...)
 	return next
 }
 
@@ -328,6 +338,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		preds:            append([]Predicate(nil), q.preds...),
 		joins:            append([]joinClause(nil), q.joins...),
 		groups:           append([]string(nil), q.groups...),
+		groupExprs:       append([]SQLExpr(nil), q.groupExprs...),
 		having:           append([]Predicate(nil), q.having...),
 		orders:           append([]Ordering(nil), q.orders...),
 		limit:            q.limit,
@@ -484,10 +495,14 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		args = append(args, clauseArgs...)
 	}
 
-	if len(q.groups) > 0 {
-		grouped := make([]string, len(q.groups))
-		for i, column := range q.groups {
-			grouped[i] = quoteColumn(q.dialect, column)
+	if len(q.groups)+len(q.groupExprs) > 0 {
+		grouped := make([]string, 0, len(q.groups)+len(q.groupExprs))
+		for _, column := range q.groups {
+			grouped = append(grouped, quoteColumn(q.dialect, column))
+		}
+		for _, expression := range q.groupExprs {
+			grouped = append(grouped, expression.render(q.dialect, next, false))
+			args = append(args, expression.Args...)
 		}
 		builder.WriteString(" GROUP BY " + strings.Join(grouped, ", "))
 	}
@@ -526,6 +541,32 @@ func (q *Query[T]) constructionErr() error {
 	if q.from != nil && q.from.err != nil {
 		return q.from.err
 	}
+	for _, column := range q.columns {
+		if _, err := selectedColumn(q.dialect, column); err != nil {
+			return err
+		}
+	}
+	for _, column := range q.groups {
+		if err := checkColumn(column, "GroupBy"); err != nil {
+			return err
+		}
+	}
+	for _, expression := range q.groupExprs {
+		if err := expression.failure(); err != nil {
+			return err
+		}
+	}
+	for _, ordering := range q.orders {
+		if ordering.raw == "" && ordering.column != "" {
+			use := "Asc"
+			if ordering.direction == "DESC" {
+				use = "Desc"
+			}
+			if err := checkColumn(ordering.column, use); err != nil {
+				return err
+			}
+		}
+	}
 	for _, expression := range q.selectExprs {
 		if err := expression.failure(); err != nil {
 			return err
@@ -553,9 +594,12 @@ func (q *Query[T]) projection(next *int) (string, []any, error) {
 	if len(q.columns) > 0 || len(q.selectExprs) > 0 {
 		quoted := make([]string, 0, len(q.columns)+len(q.selectExprs))
 		args := make([]any, 0)
-		for i, column := range q.columns {
-			_ = i
-			quoted = append(quoted, quoteColumn(q.dialect, column))
+		for _, column := range q.columns {
+			selected, err := selectedColumn(q.dialect, column)
+			if err != nil {
+				return "", nil, err
+			}
+			quoted = append(quoted, selected)
 		}
 		for _, expression := range q.selectExprs {
 			quoted = append(quoted, expression.render(q.dialect, next, false))
@@ -741,6 +785,9 @@ func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error)
 	if err := q.lockedRead(); err != nil {
 		return nil, err
 	}
+	if err := checkColumn(column, "Pluck"); err != nil {
+		return nil, err
+	}
 	query, args, err := q.buildSelect(quoteColumn(q.dialect, column))
 	if err != nil {
 		return nil, err
@@ -812,6 +859,12 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 //     Max are the same with or without DISTINCT.
 //   - Locked: PostgreSQL refuses FOR UPDATE beside an aggregate.
 func (q *Query[T]) aggregateSQL(function, column string) (string, []any, error) {
+	if column != "*" || function != "COUNT" {
+		use := strings.ToUpper(function[:1]) + strings.ToLower(function[1:])
+		if err := checkColumn(column, use); err != nil {
+			return "", nil, err
+		}
+	}
 	plain := q.unordered()
 	value := q.dialect.Quote("orm_value")
 	outer := function + "(" + value + ")"
@@ -1701,7 +1754,7 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 	case q.alias != "":
 		return "", nil, fmt.Errorf("orm: %s does not take an Alias; name the table itself", operation)
 	}
-	if err := predicatesErr(q.preds); err != nil {
+	if err := q.constructionErr(); err != nil {
 		return "", nil, err
 	}
 	predicates, err := forMutationOf(q.dialect, q.table, q.scopedPredicates())
@@ -1812,6 +1865,9 @@ func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (st
 	sets := make([]string, len(columns))
 	args := make([]any, 0, len(columns))
 	for i, column := range columns {
+		if err := checkColumn(column, "UpdateAll"); err != nil {
+			return "", nil, err
+		}
 		target := quoteColumn(q.dialect, column)
 		if qualify && !strings.Contains(column, ".") {
 			target = q.dialect.Quote(q.table) + "." + target

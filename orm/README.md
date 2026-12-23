@@ -69,6 +69,16 @@ handle around.
 | Soft delete | `WithTrashed`, `OnlyTrashed`, `Restore`, `ForceDelete`, `ForceDeleteAll` |
 | Relations | `With`, and `db.Relation[P, C]` |
 
+### Column names and expressions
+
+Every string argument — a predicate's column, `Select`, `GroupBy`,
+`Asc`/`Desc`, `Pluck`, the aggregates, `UpdateAll`'s keys — is a column name,
+`email` or `users.email`, and is quoted. Anything else is refused with
+`ErrInvalidIdentifier`, so a sort column read from a request cannot change
+the statement. An expression is written deliberately: `orm.RawPredicate`,
+`SelectExpr(orm.Expr(…))`, `GroupByExpr(orm.Expr(…))`, `orm.RawOrdering`.
+`Select("users.email AS contact")` takes a column and a name.
+
 ### Predicates
 
 Two ways to build the same `Predicate`, producing byte-identical SQL:

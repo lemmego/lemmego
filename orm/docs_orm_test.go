@@ -233,6 +233,17 @@ func documentedUpdateSet(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().Where(age.Lt(18)).UpdateSet(ctx, active.Set(false), age.SetExpr(orm.Expr("age + ?", 1)))
 }
 
+// queries.md, "Column names and expressions".
+func documentedExpressions(db *orm.DB, ctx context.Context) {
+	_, _ = db.Model[docUser]().Where(orm.RawPredicate("lower(email) = ?", "x")).All(ctx)
+	_, _ = db.Model[docUser]().SelectExpr(orm.Expr("lower(email) AS email")).As[docUser]().All(ctx)
+	_, _ = db.Model[docUser]().Select("age").GroupByExpr(orm.Expr("date(created_at)")).All(ctx)
+	_, _ = db.Model[docUser]().OrderBy(orm.RawOrdering("lower(name) ASC")).All(ctx)
+	_, _ = db.Model[docUser]().Select("age").GroupBy("age").Having(orm.RawPredicate("COUNT(*) > ?", 5)).All(ctx)
+	_, _ = db.Model[docUser]().Select("email AS contact").All(ctx)
+	_ = errors.Is(nil, orm.ErrInvalidIdentifier)
+}
+
 // queries.md, "Results that change type": aliases.
 func documentedAliases(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docUser]().Alias("u").
@@ -296,4 +307,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedTimeBudget
 	_ = documentedAliases
 	_ = documentedUpdateSet
+	_ = documentedExpressions
 }

@@ -629,3 +629,24 @@ func TestCompositeKeyIsReportedClearly(t *testing.T) {
 		t.Fatalf("expected both key columns, got %#v", info.PrimaryKey)
 	}
 }
+
+// GPA's Having takes an aggregate as its field — count(*) — which the ORM's
+// column-only predicates refuse, so the adapter writes that one shape as a
+// raw predicate after checking it, and refuses any other expression.
+func TestHavingTakesAnAggregate(t *testing.T) {
+	repo := GetRepository[User](newProvider(t))
+	ctx := context.Background()
+	seedUsers(t, repo, 3)
+
+	grouped, err := repo.Query(ctx, gpa.Fields("age"), gpa.GroupBy("age"), gpa.Having("count(*)", gpa.OpGreaterThan, 0))
+	if err != nil || len(grouped) != 3 {
+		t.Fatalf("got %d groups, %v", len(grouped), err)
+	}
+	none, err := repo.Query(ctx, gpa.Fields("age"), gpa.GroupBy("age"), gpa.Having("COUNT(age)", gpa.OpGreaterThan, 1))
+	if err != nil || len(none) != 0 {
+		t.Fatalf("got %d groups, %v", len(none), err)
+	}
+	if _, err := repo.Query(ctx, gpa.GroupBy("age"), gpa.Having("lower(email)", gpa.OpEqual, "x")); err == nil {
+		t.Fatal("an expression other than an aggregate was accepted in Having")
+	}
+}
