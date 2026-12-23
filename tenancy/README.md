@@ -91,6 +91,40 @@ apart: a user lookup needs a tenant (the users table is scoped), and
 authorising needs the user that lookup produces. Resolve the host first,
 authorise after, with nothing bound in between.
 
+## A tenant that does not serve
+
+`Status.Serves` decides which tenants answer requests: active, delinquent
+(an unpaid customer still signs in and is sent to its billing page) and
+provisioning. A suspended or archived tenant does not, and it is refused at
+**resolution**, on every path that can name it — its subdomain, a verified
+custom domain, or a header — with the same 404 as a tenant that never
+existed. Resolution is the place, not `Scoped`, because a host-named tenant
+reaches every route outside `Scoped` — the sign-in page, a public board, a
+sitemap — on the strength of the selection alone. And it is the same 404,
+because a distinct answer would confirm that the host was once a customer.
+
+`Select`, `Confirm` and `Authorize` all return `ErrUnavailable` for one.
+The opt-in, for the few paths that must reach such a tenant, is explicit:
+
+- **On the tenant's own host**, `Provider.AdmitUnavailable` is asked about
+  each request for a tenant that does not serve, and `true` lets it through:
+  the owner's reactivation or billing page. `Selected` carries the tenant and
+  `Scoped` still checks membership. Admit only routes that are behind
+  authentication and `Scoped`.
+
+  ```go
+  AdmitUnavailable: func(r *http.Request, t tenancy.Tenant) bool {
+      return t.Status == tenancy.StatusSuspended && strings.HasPrefix(r.URL.Path, "/billing")
+  },
+  ```
+
+- **Anywhere else** — an operator console on the platform surface, a job
+  that deletes an archived tenant, a billing webhook for a suspended one —
+  nothing arrives on the tenant's host, so nothing is resolved for it.
+  Resolve it yourself with `tenancy.SelectAnyStatus`, and authorise it with
+  `tenancy.ConfirmAnyStatus`, which checks everything `Confirm` does except
+  the status.
+
 ## Surfaces
 
 `hostname` compares **label depth** against one configured domain, so

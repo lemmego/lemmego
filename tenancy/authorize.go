@@ -93,7 +93,11 @@ var (
 	// is not a member of it. One error for both, on purpose: see Authorize.
 	ErrNoTenant = errors.New("tenancy: no such tenant")
 
-	// ErrUnavailable means the tenant exists but is not serving requests.
+	// ErrUnavailable means the tenant exists but its Status does not serve
+	// requests — it is suspended or archived. Select, Confirm and Authorize
+	// all return it, and the provider answers it with the same 404 as
+	// ErrNoTenant, so an archived tenant looks exactly like a missing one.
+	// SelectAnyStatus and ConfirmAnyStatus are the explicit way past it.
 	ErrUnavailable = errors.New("tenancy: tenant is not available")
 
 	// ErrNoPrincipal means a tenant was named by a header with nobody
@@ -132,15 +136,56 @@ type Binding struct {
 // Selecting is not granting. Nothing may be read or written on the strength
 // of a Select: it answers "which tenant is this request about", and
 // Confirm answers "may this caller have it".
+//
+// A tenant whose Status does not serve is refused here, with ErrUnavailable,
+// and not only by Confirm: a request that names a suspended or archived
+// tenant by its host reaches every route that is not behind the provider's
+// Scoped — the sign-in page, a public board, a sitemap — on the strength of
+// the Select alone, and an archived tenant must not answer any of them.
 func Select(ctx context.Context, reg Registry, ident Identification) (Tenant, error) {
+	tenant, err := SelectAnyStatus(ctx, reg, ident)
+	if err != nil {
+		return Tenant{}, err
+	}
+	if !tenant.Status.Serves() {
+		return Tenant{}, unavailable(tenant)
+	}
+	return tenant, nil
+}
+
+// SelectAnyStatus is Select without the lifecycle check: it resolves a
+// suspended or archived tenant too.
+//
+// It is the explicit opt-in for the few callers that must reach a tenant
+// whatever its state — the owner's page that reactivates it, an operator
+// console, a deletion or billing job — and it is never the default: a
+// caller that reaches for it has decided that this one path serves a tenant
+// that every other path treats as gone. Pair it with ConfirmAnyStatus.
+func SelectAnyStatus(ctx context.Context, reg Registry, ident Identification) (Tenant, error) {
 	if ident.Tenant.IsZero() {
 		return Tenant{}, ErrNoTenant
 	}
 	return reg.Lookup(ctx, ident.Tenant)
 }
 
-// Confirm authorises an already-selected tenant for a principal.
+func unavailable(tenant Tenant) error {
+	return fmt.Errorf("%w: %s is %s", ErrUnavailable, tenant.Slug, tenant.Status)
+}
+
+// Confirm authorises an already-selected tenant for a principal. A tenant
+// whose Status does not serve is refused with ErrUnavailable.
 func Confirm(ctx context.Context, reg Registry, tenant Tenant, ident Identification, principal Principal) (Binding, error) {
+	if !tenant.Status.Serves() {
+		return Binding{}, unavailable(tenant)
+	}
+	return ConfirmAnyStatus(ctx, reg, tenant, ident, principal)
+}
+
+// ConfirmAnyStatus is Confirm without the lifecycle check, for a tenant
+// selected through SelectAnyStatus. Everything else is checked as Confirm
+// checks it: a header needs a principal, an id header must agree with the
+// host, and the principal must be a member.
+func ConfirmAnyStatus(ctx context.Context, reg Registry, tenant Tenant, ident Identification, principal Principal) (Binding, error) {
 	if ident.Tenant.Source == SourceHeader && principal == nil {
 		return Binding{}, ErrNoPrincipal
 	}
@@ -154,10 +199,6 @@ func Confirm(ctx context.Context, reg Registry, tenant Tenant, ident Identificat
 		// application called it, and the request's own log line carries it.
 		return Binding{}, fmt.Errorf("%w: the host resolves to %s and the id header says %s",
 			ErrAmbiguous, tenant.ID, want)
-	}
-
-	if !tenant.Status.Serves() {
-		return Binding{}, fmt.Errorf("%w: %s is %s", ErrUnavailable, tenant.Slug, tenant.Status)
 	}
 
 	// The check that makes a client-supplied identifier safe.

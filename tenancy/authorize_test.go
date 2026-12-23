@@ -178,3 +178,70 @@ func TestNamingNoTenantIsRefused(t *testing.T) {
 		t.Fatalf("want ErrNoTenant, got %v", err)
 	}
 }
+
+// Select refuses a tenant that does not serve, whether it is named by its
+// host or by a header, by slug or by id — so a route that runs on a Select
+// alone cannot serve an archived tenant.
+func TestSelectRefusesATenantThatDoesNotServe(t *testing.T) {
+	reg := newFakeRegistry()
+	reg.tenants = append(reg.tenants,
+		Tenant{ID: "44444444-4444-4444-4444-444444444444", Slug: "gone", Status: StatusArchived})
+	for name, ident := range map[string]Identification{
+		"suspended, by host":   {Tenant: Identifier{Kind: KindSlug, Value: "dormant", Source: SourceHost}},
+		"archived, by host":    {Tenant: Identifier{Kind: KindSlug, Value: "gone", Source: SourceHost}},
+		"suspended, by header": headerIdent("33333333-3333-3333-3333-333333333333", KindID),
+		"archived, by header":  headerIdent("gone", KindSlug),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Select(context.Background(), reg, ident); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("Select = %v, want ErrUnavailable", err)
+			}
+			tenant, err := SelectAnyStatus(context.Background(), reg, ident)
+			if err != nil || tenant.Status.Serves() {
+				t.Fatalf("SelectAnyStatus = %+v, %v; want the tenant whatever its state", tenant, err)
+			}
+		})
+	}
+}
+
+// And it selects every state that serves: delinquent, so an unpaid customer
+// reaches the page that takes their money, and provisioning.
+func TestSelectServesEveryStateThatServes(t *testing.T) {
+	for _, status := range []Status{StatusActive, StatusDelinquent, StatusProvisioning} {
+		t.Run(string(status), func(t *testing.T) {
+			reg := newFakeRegistry()
+			reg.tenants[0].Status = status
+			ident := Identification{Tenant: Identifier{Kind: KindSlug, Value: "acme", Source: SourceHost}}
+			if tenant, err := Select(context.Background(), reg, ident); err != nil || tenant.Slug != "acme" {
+				t.Fatalf("Select = %+v, %v", tenant, err)
+			}
+		})
+	}
+}
+
+// ConfirmAnyStatus skips the lifecycle check and nothing else: a member of
+// a suspended tenant is bound, a non-member is refused as for any tenant.
+func TestConfirmAnyStatusStillRequiresMembership(t *testing.T) {
+	reg := newFakeRegistry()
+	reg.members["33333333-3333-3333-3333-333333333333"] = []string{"ada"}
+	ident := headerIdent("dormant", KindSlug)
+	ctx := context.Background()
+
+	dormant, err := SelectAnyStatus(ctx, reg, ident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Confirm(ctx, reg, dormant, ident, user("ada")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Confirm = %v, want ErrUnavailable", err)
+	}
+	binding, err := ConfirmAnyStatus(ctx, reg, dormant, ident, user("ada"))
+	if err != nil || binding.Tenant.ID != dormant.ID {
+		t.Fatalf("ConfirmAnyStatus for a member = %+v, %v", binding, err)
+	}
+	if _, err := ConfirmAnyStatus(ctx, reg, dormant, ident, user("grace")); !errors.Is(err, ErrNoTenant) {
+		t.Fatalf("ConfirmAnyStatus for a non-member = %v, want ErrNoTenant", err)
+	}
+	if _, err := ConfirmAnyStatus(ctx, reg, dormant, ident, nil); !errors.Is(err, ErrNoPrincipal) {
+		t.Fatalf("ConfirmAnyStatus for a header with nobody = %v, want ErrNoPrincipal", err)
+	}
+}

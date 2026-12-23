@@ -46,6 +46,7 @@ const (
 	keySelected
 	keyBinding
 	keyTx
+	keyAdmitted
 )
 
 // Provider installs tenant resolution.
@@ -71,6 +72,25 @@ type Provider struct {
 	// The registry still loads the tenant, checks its lifecycle state and
 	// authorises membership; this callback identifies the host only.
 	HostResolver tenancy.HostResolver
+
+	// AdmitUnavailable is the one way a request reaches a tenant whose
+	// Status does not serve — suspended, archived. Without it every such
+	// request is refused with the same 404 as a host that names no tenant,
+	// on every route, so an archived workspace looks exactly like a missing
+	// one.
+	//
+	// It is asked only about a tenant that does not serve, after the
+	// registry has found it and before anybody is authenticated, and true
+	// lets this request through: Selected carries the tenant, and Scoped
+	// confirms membership as it does for any other. Admit the routes that
+	// exist for that state — the owner's reactivation or billing page — and
+	// keep them behind authentication and Scoped, since an admitted route
+	// that is not is open to anybody who knows the host.
+	//
+	// Work that never arrives on a tenant's host — an operator console, a
+	// deletion job, a billing webhook — does not pass through here at all;
+	// it resolves the tenant itself with tenancy.SelectAnyStatus.
+	AdmitUnavailable func(r *http.Request, tenant tenancy.Tenant) bool
 
 	// DB is the handle tenant transactions are opened on.
 	DB *orm.DB
@@ -233,12 +253,18 @@ func (p *Provider) resolve() app.HTTPMiddleware {
 			// one and something else for the other, which is the
 			// enumeration oracle this design exists to avoid.
 			if identification.Tenant.Source == tenancy.SourceHost {
-				tenant, err := tenancy.Select(ctx, p.Registry, identification)
+				tenant, admitted, err := p.selectTenant(r.WithContext(ctx), identification)
 				switch {
 				case err == nil:
 					ctx = context.WithValue(ctx, keySelected, tenant)
-				case errors.Is(err, tenancy.ErrNoTenant):
-					// An unknown subdomain, which is what it genuinely is.
+					if admitted {
+						ctx = context.WithValue(ctx, keyAdmitted, true)
+					}
+				case errors.Is(err, tenancy.ErrNoTenant), errors.Is(err, tenancy.ErrUnavailable):
+					// An unknown subdomain, which is what it genuinely is
+					// — or a suspended or archived tenant's, which answers
+					// the same, so its host does not confirm that it was
+					// ever a customer.
 					http.NotFound(w, r)
 					return
 				default:
@@ -279,30 +305,16 @@ func (p *Provider) Scoped(c app.Context) error {
 		}
 	}
 
-	// Confirm when Resolve already selected, Authorize when it could not.
-	// Two lookups of the same tenant per request would be wasteful and,
-	// worse, could disagree with each other if the row changed in between.
-	var binding tenancy.Binding
-	var err error
-	if selected, ok := Selected(c.RequestContext()); ok {
-		binding, err = tenancy.Confirm(c.RequestContext(), p.Registry, selected, identification, principal)
-	} else {
-		binding, err = tenancy.Authorize(c.RequestContext(), p.Registry, identification, principal)
-	}
+	binding, err := p.bind(c.Request(), identification, principal)
 	if err != nil {
-		switch {
-		case errors.Is(err, tenancy.ErrNoTenant):
-			// The same answer for "no such tenant" and "not yours", so
-			// the response cannot be used to enumerate which companies are
-			// customers.
+		switch refusal(err) {
+		case http.StatusNotFound:
 			return c.NotFound(err)
-		case errors.Is(err, tenancy.ErrNoPrincipal):
+		case http.StatusUnauthorized:
 			return c.Unauthorized(err)
-		case errors.Is(err, tenancy.ErrUnavailable), errors.Is(err, tenancy.ErrAmbiguous):
+		case http.StatusBadRequest:
 			return c.BadRequest(err)
 		default:
-			// A registry failure is NOT a 404. A database that is down must
-			// not look like a tenant that does not exist.
 			return c.InternalServerError(err)
 		}
 	}
@@ -325,6 +337,74 @@ func (p *Provider) Scoped(c app.Context) error {
 			c.SetRequest(request.WithContext(ctx))
 			return c.Next()
 		})
+}
+
+// selectTenant resolves the request's tenant and refuses one whose Status
+// does not serve, unless AdmitUnavailable lets this request have it; admitted
+// reports that it did.
+func (p *Provider) selectTenant(r *http.Request, identification tenancy.Identification) (tenancy.Tenant, bool, error) {
+	tenant, err := tenancy.SelectAnyStatus(r.Context(), p.Registry, identification)
+	if err != nil {
+		return tenancy.Tenant{}, false, err
+	}
+	if tenant.Status.Serves() {
+		return tenant, false, nil
+	}
+	if p.AdmitUnavailable != nil && p.AdmitUnavailable(r, tenant) {
+		return tenant, true, nil
+	}
+	return tenancy.Tenant{}, false, fmt.Errorf("%w: %s is %s", tenancy.ErrUnavailable, tenant.Slug, tenant.Status)
+}
+
+// bind authorises the request's tenant for principal: Confirm when Resolve
+// already selected it from the host, and a selection of its own first when
+// a header named it. Two lookups of the same tenant per request would be
+// wasteful and, worse, could disagree with each other if the row changed in
+// between.
+func (p *Provider) bind(r *http.Request, identification tenancy.Identification, principal tenancy.Principal) (tenancy.Binding, error) {
+	ctx := r.Context()
+	if selected, ok := Selected(ctx); ok {
+		if admitted, _ := ctx.Value(keyAdmitted).(bool); admitted {
+			return tenancy.ConfirmAnyStatus(ctx, p.Registry, selected, identification, principal)
+		}
+		return tenancy.Confirm(ctx, p.Registry, selected, identification, principal)
+	}
+
+	// Authorize's order: nothing is looked up for a request that names no
+	// tenant, or names one by header with nobody behind it.
+	if identification.Tenant.IsZero() {
+		return tenancy.Binding{}, tenancy.ErrNoTenant
+	}
+	if identification.Tenant.Source == tenancy.SourceHeader && principal == nil {
+		return tenancy.Binding{}, tenancy.ErrNoPrincipal
+	}
+	tenant, admitted, err := p.selectTenant(r, identification)
+	if err != nil {
+		return tenancy.Binding{}, err
+	}
+	if admitted {
+		return tenancy.ConfirmAnyStatus(ctx, p.Registry, tenant, identification, principal)
+	}
+	return tenancy.Confirm(ctx, p.Registry, tenant, identification, principal)
+}
+
+// refusal is the status Scoped answers an authorisation failure with.
+func refusal(err error) int {
+	switch {
+	case errors.Is(err, tenancy.ErrNoTenant), errors.Is(err, tenancy.ErrUnavailable):
+		// The same answer for "no such tenant", "not yours" and "no longer
+		// serving", so the response cannot be used to enumerate which
+		// companies are, or were, customers.
+		return http.StatusNotFound
+	case errors.Is(err, tenancy.ErrNoPrincipal):
+		return http.StatusUnauthorized
+	case errors.Is(err, tenancy.ErrAmbiguous):
+		return http.StatusBadRequest
+	default:
+		// A registry failure is NOT a 404. A database that is down must not
+		// look like a tenant that does not exist.
+		return http.StatusInternalServerError
+	}
 }
 
 // readOnlyOptions makes a read-only transaction for a safe method.
@@ -367,6 +447,9 @@ func Identified(ctx context.Context) (tenancy.Identification, bool) {
 // It is NOT an authorisation. It says which tenant the request is about,
 // which is what a user lookup needs in order to find anybody at all —
 // Current is the one that means the caller may have it.
+//
+// The tenant's Status serves, unless AdmitUnavailable let this request
+// through for one that does not; a request it refused never got this far.
 func Selected(ctx context.Context) (tenancy.Tenant, bool) {
 	tenant, ok := ctx.Value(keySelected).(tenancy.Tenant)
 	return tenant, ok
