@@ -99,8 +99,11 @@ automatic timestamps run, so select a timestamp as a value if one is needed.
 ## Bulk writes take a limit
 
 `UpdateAll` and `DeleteAll` honour `Limit` and `OrderBy` — natively on MySQL,
-by primary key elsewhere — and refuse a join, `GroupBy` or `Offset` rather
-than dropping it. To clear a large set without one long statement, use
+by primary key elsewhere — and refuse a `GroupBy` or `Offset` rather than
+dropping it. A join is compiled per dialect (`UPDATE … JOIN` on MySQL,
+`UPDATE … FROM`/`DELETE … USING` on PostgreSQL, rowid on a SQLite delete);
+PostgreSQL and SQLite updates take inner joins only, and MySQL cannot limit a
+joined write. To clear a large set without one long statement, use
 `DeleteInBatches(ctx, 5000)`, which deletes a batch per statement until one
 comes back short.
 
@@ -124,13 +127,12 @@ because the lock would end with the statement. SQLite and libSQL return
 An `orm.Expr` value is written into the `SET` as SQL with its own arguments,
 so `col = col + 1` needs no read first and no raw SQL.
 
-## Three things the ORM does not do
+## Two things the ORM does not do
 
 Do not spend time looking for these; write raw SQL and move on:
 
 - **Keyset pagination.** `Paginate` is offset-based, so a cursor is
   hand-rolled raw SQL at the call site.
-- **A joined bulk write.** `UpdateAll` and `DeleteAll` refuse a join.
 - **Ordered eager loading** — see `With` above.
 
 ## Naming

@@ -84,15 +84,56 @@ func TestIntegrationLimitedMutations(t *testing.T) {
 				}
 			})
 
-			t.Run("AJoinIsRefused", func(t *testing.T) {
-				db := seed(t)
-				_, err := db.Model[LockJob]().Join[LockNote](orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id")).
-					Where(orm.Eq("orm_lock_jobs.status", "queued")).DeleteAll(ctx)
-				if err == nil {
-					t.Fatal("a joined DeleteAll ran")
+			t.Run("JoinedWrites", func(t *testing.T) {
+				db := seed(t) // jobs 1-7; a note "first" on job 1
+				if _, err := db.Model[LockNote]().Create(ctx, &LockNote{JobID: 2, Body: "second"}); err != nil {
+					t.Fatal(err)
 				}
-				if got := ids(t, db, "queued"); len(got) != 7 {
-					t.Fatalf("left %v, want all 7", got)
+				joined := func() *orm.Query[LockJob] {
+					return db.Model[LockJob]().Join[LockNote](orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id"))
+				}
+				if _, err := joined().Where(orm.Eq("orm_lock_notes.body", "first")).
+					UpdateAll(ctx, map[string]any{"status": orm.Expr("orm_lock_notes.body")}); err != nil {
+					t.Fatal(err)
+				}
+				if got := ids(t, db, "first"); len(got) != 1 || got[0] != 1 {
+					t.Fatalf("updated %v, want [1]", got)
+				}
+				if _, err := joined().Where(orm.Eq("orm_lock_notes.body", "second")).DeleteAll(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if got := ids(t, db, "queued"); len(got) != 5 || got[0] != 3 {
+					t.Fatalf("left %v, want [3 4 5 6 7]", got)
+				}
+
+				limited := joined().Where(orm.Gte("orm_lock_jobs.id", 1)).OrderBy(orm.Asc("orm_lock_jobs.id")).Limit(1)
+				_, err := limited.DeleteAll(ctx)
+				outer := db.Model[LockJob]().LeftJoin[LockNote](orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id")).
+					Where(orm.IsNull("orm_lock_notes.id"), orm.Gte("orm_lock_jobs.n", 6))
+				_, outerErr := outer.DeleteAll(ctx)
+				switch b.name {
+				case "mysql":
+					// No ORDER BY or LIMIT on a multi-table delete; a LEFT JOIN is fine.
+					if err == nil {
+						t.Error("MySQL limited a joined delete")
+					}
+					if outerErr != nil {
+						t.Fatalf("LEFT JOIN delete: %v", outerErr)
+					}
+					if got := ids(t, db, "queued"); len(got) != 3 {
+						t.Errorf("left %v, want [3 4 5]", got)
+					}
+				case "postgres":
+					// A limit through the key; a LEFT JOIN cannot be USING.
+					if err != nil {
+						t.Fatalf("limited joined delete: %v", err)
+					}
+					if got := ids(t, db, "first"); len(got) != 0 {
+						t.Errorf("job 1 is still there: %v", got)
+					}
+					if outerErr == nil {
+						t.Error("PostgreSQL ran a LEFT JOIN delete")
+					}
 				}
 			})
 		})

@@ -328,9 +328,15 @@ func (q *Query[T]) scopedPredicates() []Predicate {
 	}
 
 	if q.softDeleteColumn != "" && !q.withTrashed {
-		filter := IsNull(q.softDeleteColumn)
+		// Qualified beside a join, like the tenant column, so a joined table
+		// with its own deleted_at does not make the filter ambiguous.
+		column := q.softDeleteColumn
+		if len(q.joins) > 0 && q.table != "" {
+			column = q.table + "." + column
+		}
+		filter := IsNull(column)
 		if q.onlyTrashed {
-			filter = IsNotNull(q.softDeleteColumn)
+			filter = IsNotNull(column)
 		}
 		implicit = append(implicit, filter)
 	}
@@ -1560,8 +1566,6 @@ func (mysqlDialect) nativeMutationLimit() {}
 // than dropped.
 func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, error) {
 	switch {
-	case len(q.joins) > 0:
-		return "", nil, fmt.Errorf("orm: %s does not apply joins; filter with a predicate on this table's own columns", operation)
 	case len(q.groups) > 0 || len(q.having) > 0:
 		return "", nil, fmt.Errorf("orm: %s cannot apply GroupBy or Having", operation)
 	case q.offset > 0:
@@ -1652,17 +1656,43 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 		return "", nil, fmt.Errorf("orm: UpdateAll requires at least one column")
 	}
 
+	if len(q.joins) > 0 {
+		return q.joinedUpdateSQL(values)
+	}
+	next := 0
+	sets, args, err := q.setClause(values, &next, false)
+	if err != nil {
+		return "", nil, err
+	}
+
+	clause, clauseArgs, err := q.mutationScope("UpdateAll", &next)
+	if err != nil {
+		return "", nil, err
+	}
+	query := "UPDATE " + q.dialect.Quote(q.table) + " SET " + sets + clause
+	args = append(args, clauseArgs...)
+
+	return query, args, nil
+}
+
+// setClause renders an UPDATE's assignments, columns sorted so the
+// statement is the same on every run. qualify names every column with the
+// target table, which MySQL needs beside a join.
+func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (string, []any, error) {
 	columns := make([]string, 0, len(values))
 	for column := range values {
 		columns = append(columns, column)
 	}
 	sort.Strings(columns)
 
-	next := 0
 	sets := make([]string, len(columns))
 	args := make([]any, 0, len(columns))
 	for i, column := range columns {
-		sets[i] = quoteColumn(q.dialect, column) + " = "
+		target := quoteColumn(q.dialect, column)
+		if qualify && !strings.Contains(column, ".") {
+			target = q.dialect.Quote(q.table) + "." + target
+		}
+		sets[i] = target + " = "
 		switch value := values[column].(type) {
 		case SQLExpr:
 			if err := value.failure(); err != nil {
@@ -1671,22 +1701,14 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 			// MySQL reads the table it updates only from a derived table
 			// (error 1093 otherwise).
 			wrapped := value.sub != nil && mysqlFamily(q.dialect) && value.sub.reads(q.table)
-			sets[i] += value.render(q.dialect, &next, wrapped)
+			sets[i] += value.render(q.dialect, next, wrapped)
 			args = append(args, value.Args...)
 		default:
-			sets[i] += nextPlaceholder(q.dialect, &next)
+			sets[i] += nextPlaceholder(q.dialect, next)
 			args = append(args, value)
 		}
 	}
-
-	clause, clauseArgs, err := q.mutationScope("UpdateAll", &next)
-	if err != nil {
-		return "", nil, err
-	}
-	query := "UPDATE " + q.dialect.Quote(q.table) + " SET " + strings.Join(sets, ", ") + clause
-	args = append(args, clauseArgs...)
-
-	return query, args, nil
+	return strings.Join(sets, ", "), args, nil
 }
 
 // DeleteAll removes every matching row — or, with a Limit, the first that
@@ -1737,6 +1759,9 @@ func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
 	}
 	if len(q.preds) == 0 {
 		return "", nil, ErrUnsafeMutation
+	}
+	if len(q.joins) > 0 {
+		return q.joinedDeleteSQL()
 	}
 	next := 0
 	clause, args, err := q.mutationScope("DeleteAll", &next)

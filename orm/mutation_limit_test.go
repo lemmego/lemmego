@@ -51,14 +51,13 @@ func TestUpdateAllHonoursLimitAndOrder(t *testing.T) {
 }
 
 // What a mutation cannot apply is refused, rather than dropped as the limit
-// was.
+// was. (A join is applied; see mutation_join_test.go.)
 func TestMutationsRefuseWhatTheyCannotApply(t *testing.T) {
 	db, ctx := openTestDB(t), context.Background()
 	seedUsersWithPosts(t, db, 3, 1, 0)
 	base := db.Model[User]().Where(Gte("created_at", 0))
 
 	for name, query := range map[string]*Query[User]{
-		"join":     base.Join[Post](ColEq("posts.user_id", "users.id")),
 		"group by": base.GroupBy("email_address"),
 		"having":   base.Having(Gt("created_at", 0)),
 		"offset":   base.Limit(1).Offset(1),

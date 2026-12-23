@@ -731,8 +731,29 @@ where the dialect supports it and `LastInsertId` where it does not.
 `ErrUnsafeMutation`. They honour `Limit` and `OrderBy` — change the first n
 rows in that order — natively on MySQL and MariaDB, and on PostgreSQL, SQLite
 and libSQL as `WHERE id IN (SELECT id … ORDER BY … LIMIT n)`, which needs a
-primary key. A join, `GroupBy`, `Having` or `Offset` on either is refused
-rather than dropped.
+primary key. A `GroupBy`, `Having` or `Offset` on either is refused rather
+than dropped.
+
+A join narrows a bulk write, and its columns can be read in the values:
+
+```go
+_, err := db.Model[Order]().
+    Join[Customer](orm.ColEq("customers.id", "orders.customer_id")).
+    Where(orm.Eq("customers.region", "eu")).
+    UpdateAll(ctx, map[string]any{"currency": orm.Expr("customers.currency")})
+```
+
+| | `UpdateAll` | `DeleteAll` |
+| --- | --- | --- |
+| MySQL, MariaDB | `UPDATE a JOIN b ON … SET …` | `DELETE a FROM a JOIN b ON …` |
+| PostgreSQL | `UPDATE a SET … FROM b WHERE …` | `DELETE FROM a USING b WHERE …` |
+| SQLite, libSQL | `UPDATE a SET … FROM b WHERE …` | `DELETE FROM a WHERE rowid IN (SELECT …)` |
+
+PostgreSQL's `FROM` and `USING`, and SQLite's `UPDATE … FROM`, are inner
+joins, so a `LeftJoin` there is refused; MySQL takes either, and a SQLite
+delete takes either through its rowid subquery. MySQL cannot order or limit
+a multi-table write, so a joined one with `OrderBy` or `Limit` is refused;
+the others limit it through the key. Set only the target table's columns.
 
 ```go
 // The 5,000 oldest, then stop.
@@ -823,8 +844,7 @@ rather than guessing.
 ## Not implemented yet
 
 Subqueries through the GPA adapter, which reports them as unsupported rather
-than ignoring them. Keyset pagination, joined bulk writes,
-and ordered or limited eager loading.
+than ignoring them. Keyset pagination, and ordered or limited eager loading.
 
 `Observe` does not report the *old* value of a changed row, so "what became
 false" is not answerable from it. An observer that needs that reads the row

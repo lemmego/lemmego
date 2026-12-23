@@ -125,6 +125,12 @@ func documentedWrites(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docPost]().Where(orm.Eq("id", 1)).
 		UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
 
+	// A joined bulk write.
+	_, _ = db.Model[docUser]().
+		Join[docPost](orm.ColEq("doc_posts.user_id", "doc_users.id")).
+		Where(orm.Eq("doc_posts.published", true)).
+		UpdateAll(ctx, map[string]any{"name": orm.Expr("doc_posts.title")})
+
 	// Limited bulk writes, and deleting in batches.
 	_, _ = db.Model[docUser]().
 		Where(orm.Lt("created_at", time.Now())).
