@@ -21,7 +21,29 @@ application imports.
 
 ## Breaking changes
 
-### Framework next release — `Table` names the table every write goes to
+### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
+
+**`c.Input`, `c.SessionString`, `c.PopSessionString` and
+`App.GetHealthChecker` are gone**, as v0.6.0 announced. `Input`,
+`SessionString` and `PopSessionString` also leave the `app.InputDecoder` and
+`app.SessionGetSetter` interfaces, so a test double implementing either may
+drop them. Code still calling one no longer compiles; each has a replacement:
+
+| Removed | Use |
+| --- | --- |
+| `in := c.Input(&CreateUserInput{}).(*CreateUserInput)` | `in, err := c.Validate[CreateUserInput]()` to bind and validate, or `var in CreateUserInput; err := c.ParseInput(&in)` to bind alone — both return the decode error `Input` discarded |
+| `s := c.SessionString("key")` | `s, ok := c.SessionAs[string]("key")` |
+| `notice := c.PopSessionString("notice")` | `notice, ok := c.PopSessionAs[string]("notice")` |
+| `a.GetHealthChecker()` | `a.HealthChecker()` |
+
+`SessionAs` and `PopSessionAs` report `false` where the old methods returned
+`""` — for a missing key, a value that is not a string, or an application
+without a session — so `s, _ := c.SessionAs[string]("key")` behaves as
+`SessionString` did. Search for `.Input(`, `SessionString(` and
+`GetHealthChecker(`; a project generated before v0.6.0 calls
+`GetHealthChecker` in `internal/routes/health.go`.
+
+### Framework v0.7.0 — `Table` names the table every write goes to
 
 **`Create`, `CreateBatch`, `CreateIf`, `Upsert`, `UpsertExpr`,
 `UpsertBatch`, `InsertIgnore`, `Update`, `Delete`, `ForceDelete` and
@@ -41,7 +63,7 @@ already did; these four addressed the row by its key alone and changed it in
 whichever tenant it belonged to. Open the write inside `db.TenantTx`, as
 every other terminal requires.
 
-### Framework next release — a join leaves a soft-deletable model's trashed rows out
+### Framework v0.7.0 — a join leaves a soft-deletable model's trashed rows out
 
 **`Join[U]`, `LeftJoin[U]`, `JoinAs[U]` and `LeftJoinAs[U]` used no filter
 for `U`.** The query's own model's `deleted_at IS NULL` was in the `WHERE`,
@@ -66,7 +88,7 @@ joined model has a `DeletedAt`, and for a hand-written
 `deleted_at IS NULL` on a joined table, which is now said twice and can go.
 See [Joining a soft-deletable model](/docs/orm/queries#joining-a-soft-deletable-model).
 
-### Framework next release — shared props keep their wrappers, and `Prepend()` prepends
+### Framework v0.7.0 — shared props keep their wrappers, and `Prepend()` prepends
 
 **A wrapper on a shared prop used to be ignored.** A value wrapped in
 `inertia.Optional`, `Defer`, `Always`, `Once`, `Merge` or `Scroll` and passed
@@ -87,7 +109,7 @@ share the plain value instead, or handle its absence.
 the whole value before the client's, as the name says. `Prepend("path")` and
 `Append` are unchanged.
 
-### Framework next release — timestamps are stored in UTC
+### Framework v0.7.0 — timestamps are stored in UTC
 
 **A scaffolded `models.User` stamped its timestamps in the machine's zone.**
 Every project generated so far sets `CreatedAt` and `UpdatedAt` to
@@ -202,7 +224,7 @@ timestamps GORM filled on Postgres hold that machine's wall clock: correct
 them as above, with the application machine's zone. To keep reading MySQL
 in local time with GORM, put `loc=Local` in a `DB_URL` of your own.
 
-### Framework next release — a limit on a bulk write is applied
+### Framework v0.7.0 — a limit on a bulk write is applied
 
 **`UpdateAll` and `DeleteAll` used to ignore `Limit` and `OrderBy`, and now
 apply them.** `Limit(5000).DeleteAll(ctx)` deleted every matching row; it now
@@ -227,7 +249,7 @@ joined table with a `deleted_at` of its own no longer makes it ambiguous.
 `DeleteInBatches(ctx, size)` is new: it deletes `size` rows per statement until
 a batch comes back short. See [Bulk writes](/docs/orm/writes#bulk-writes).
 
-### Framework next release — `Count` of a grouped or distinct query
+### Framework v0.7.0 — `Count` of a grouped or distinct query
 
 **`Count`, and `Paginate`'s `Total`, count the rows a grouped or `Distinct`
 query returns.** A grouped query rendered `SELECT COUNT(*) … GROUP BY`, which
@@ -246,7 +268,7 @@ so select `AVG(…)` per group through `SelectExpr` and `As`, or divide a `Sum`
 by a `Count`. **`Sum` and `Avg` of a `Distinct` query count each distinct
 value once**; they counted every row.
 
-### Framework next release — GPA locks, Bun ids, and connection strings
+### Framework v0.7.0 — GPA locks, Bun ids, and connection strings
 
 **`gpa.Lock` is applied by every SQL adapter.** The GORM and Bun adapters
 ignored it, so a read asked to lock its rows ran unlocked; the ORM adapter
@@ -283,7 +305,7 @@ Nothing else here needs action:
   `migrate up` still runs every migration not yet applied, whatever its place
   in the order.
 
-### Framework next release — `orm.Page` encodes with snake_case keys
+### Framework v0.7.0 — `orm.Page` encodes with snake_case keys
 
 **`orm.Page` has JSON tags.** Encoded as JSON it was
 `{"Items":…,"Page":…,"PerPage":…,"Total":…,"TotalPages":…}`, the Go field
@@ -294,7 +316,7 @@ your own with the old names. A page you build your own response from is
 unaffected. The new `SimplePaginate` returns a `SimplePage` with the same
 keys and `has_more` instead of the totals.
 
-### Framework next release — a column argument must be a column
+### Framework v0.7.0 — a column argument must be a column
 
 **The ORM's string arguments are column names, and only column names.** Each
 of these used to write its string into the SQL as it was whenever it did not
@@ -350,7 +372,7 @@ To find the calls, search for `Having(orm.`, and for the methods above — and
 given a string with a parenthesis, a space or an operator in it. A test suite
 that runs those queries reports each one, by name, the first time it runs.
 
-### Framework next release — `lemmego cache-clean` and `LEMMEGO_SCAFFOLD_SOURCE` are removed
+### Framework v0.7.0 — `lemmego cache-clean` and `LEMMEGO_SCAFFOLD_SOURCE` are removed
 
 **The CLI has no scaffold cache, so the command that cleared it is gone.**
 `lemmego new` generates from the scaffold compiled into the CLI, and has
@@ -367,7 +389,7 @@ everything that served it:
 
 A new scaffold reaches you with a new CLI: `lemmego upgrade`.
 
-### Framework next release — a suspended or archived tenant answers 404
+### Framework v0.7.0 — a suspended or archived tenant answers 404
 
 **A tenant whose status does not serve was still served from its host.**
 `Status.Serves` was checked only when `Scoped` authorised a caller, so a
@@ -397,7 +419,7 @@ If something of yours must still reach such a tenant:
 
 See [Suspended and archived tenants](/docs/tenancy/#suspended-and-archived-tenants).
 
-### Framework next release — `UpdateAll` reads the old row on MySQL too
+### Framework v0.7.0 — `UpdateAll` reads the old row on MySQL too
 
 **On MySQL and MariaDB an `UpdateAll` expression could read a value the same
 statement had just written.** MySQL applies assignments left to right and the
@@ -412,7 +434,7 @@ that way, and now return an error on MySQL instead of running; split them
 into two statements. If you relied on MySQL reading the new value, write the
 new value's expression out instead. `UpdateSet` is the same.
 
-### Framework next release — name the connector and GPA adapter imports
+### Framework v0.7.0 — name the connector and GPA adapter imports
 
 **Import `lemmego.org/connectors/orm` as `ormconnector`.** Its package name
 is not its path's last element, and goimports treats an unnamed import as
@@ -491,7 +513,7 @@ the framework called them. Their replacements:
 A test double implementing `app.App` may drop all three.
 
 **`GetHealthChecker()` is now `HealthChecker()`.** The old name still works on
-`app.App` in v0.6.0 and is deprecated; it will be removed in v0.7.0. Rename the
+`app.App` in v0.6.0 and is deprecated; v0.7.0 removes it. Rename the
 call in `internal/routes/health.go`:
 
 ```go
@@ -897,7 +919,7 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
-### Framework next release — a bare column in an upsert's expression reads the stored row
+### Framework v0.7.0 — a bare column in an upsert's expression reads the stored row
 
 - **A bare column in an upsert's expression means the stored row on every
   database.** `orm.Expr("consecutive_failures + 1")` in `UpsertExpr`,
@@ -907,7 +929,7 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
   itself; a qualified name still works, and `orm.Inserted` still means the
   incoming value. See [Upserts](/docs/orm/writes#upserts).
 
-### Framework next release — `<html lang>` prints the locale
+### Framework v0.7.0 — `<html lang>` prints the locale
 
 **`{{ .htmlLang }}` printed an address.** The datum `i18ninertia` shares is
 an `*i18ninertia.Lang`, and printed on its own — `{{ .htmlLang }}`, or behind
@@ -932,7 +954,7 @@ printing the address. Such a request — `Accept: application/json` and no
 `X-Inertia` — is answered the HTML page, as before; see
 [A request that asks for JSON](/docs/frontend/inertia#a-request-that-asks-for-json).
 
-### Framework next release — typed page and shared props, in one order
+### Framework v0.7.0 — typed page and shared props, in one order
 
 - **`inertia.Respond` takes a struct** — or a pointer to one — as well as a
   map: `inertia.Respond(c, "Articles/Show", ShowPage{...})`. Its `json` tags
@@ -955,7 +977,7 @@ printing the address. Such a request — `Accept: application/json` and no
   are sorted by key. The client reads each as a set, so nothing changes in
   the browser.
 
-### Framework next release — response DTOs, and a comparison with a subquery
+### Framework v0.7.0 — response DTOs, and a comparison with a subquery
 
 - **`lemmego gen dto <name>`** writes a JSON-tagged response struct into
   `internal/dto/<resource>/` with `--dir`, its fields from `--field
@@ -971,7 +993,7 @@ printing the address. Such a request — `Accept: application/json` and no
   It failed with "Duplicate column name '?'"; each value is now named after
   the column it fills.
 
-### Framework next release — bulk writes without a model, and orderings with arguments
+### Framework v0.7.0 — bulk writes without a model, and orderings with arguments
 
 - **`Model[struct{}]().Table(name)`** is a table-only query: `Count`,
   `Exists`, `Pluck`, `UpdateAll`, `DeleteAll` and `DeleteInBatches` run on
@@ -984,14 +1006,14 @@ printing the address. Such a request — `Accept: application/json` and no
   every database. Existing calls compile and render unchanged. See
   [Column names and expressions](/docs/orm/queries#column-names-and-expressions).
 
-### Framework next release — typed bulk updates
+### Framework v0.7.0 — typed bulk updates
 
 - **`Field.Set(v)` and `Field.SetExpr(e)`** build an `orm.Assignment` from a
   field descriptor, and **`UpdateSet(ctx, assignments...)`** applies them as
   `UpdateAll` does, with the value's type and the model checked at compile
   time. See [Updating with them](/docs/orm/field-descriptors#updating-with-them).
 
-### Framework next release — `make test` and the SQLite file in a new project
+### Framework v0.7.0 — `make test` and the SQLite file in a new project
 
 - **A new project's `make test` names `.env.test`.** It told you to export
   `APPTEST_POSTGRES_DSN`, which nothing reads: a test that needs a database
@@ -1004,14 +1026,14 @@ printing the address. Such a request — `Accept: application/json` and no
   only.** A MySQL, PostgreSQL or libSQL project got an empty one, which
   nothing reads; delete it if yours has it.
 
-### Framework next release — grouping by an expression
+### Framework v0.7.0 — grouping by an expression
 
 - **`GroupByExpr(orm.Expr(…))`** groups by an expression —
   `GroupByExpr(orm.Expr("date(created_at)"))` — where `GroupBy` takes column
   names only. Its arguments are bound like any `orm.Expr`'s. See
   [Column names and expressions](/docs/orm/queries#column-names-and-expressions).
 
-### Framework next release — pages without a count
+### Framework v0.7.0 — pages without a count
 
 - **`SimplePaginate(ctx, page, perPage)`** returns an `orm.SimplePage`: one
   page and whether another follows, read as `perPage+1` rows with no `COUNT`,
@@ -1019,7 +1041,7 @@ printing the address. Such a request — `Accept: application/json` and no
   request. It encodes as JSON with `items`, `page`, `per_page` and
   `has_more`. See [Pagination](/docs/orm/queries#pagination).
 
-### Framework next release — deleting in batches
+### Framework v0.7.0 — deleting in batches
 
 - **`DeleteInBatches(ctx, size)`** deletes the matching rows `size` at a time,
   in the query's order, one statement per batch, until a batch comes back
@@ -1028,7 +1050,7 @@ printing the address. Such a request — `Accept: application/json` and no
   between batches when the context is done. A soft-deletable model is
   soft-deleted, as with `DeleteAll`. See [Bulk writes](/docs/orm/writes#bulk-writes).
 
-### Framework next release — table aliases
+### Framework v0.7.0 — table aliases
 
 - **`Alias(name)`, `JoinAs[U](alias, on)`, `LeftJoinAs[U]`, `JoinTableAs(table,
   alias, on)` and `LeftJoinTableAs`** name a table in a query, so a table
@@ -1038,7 +1060,7 @@ printing the address. Such a request — `Accept: application/json` and no
   query that has one. Name the table itself there; a join on a bulk write is
   still taken.
 
-### Framework next release — time budgets
+### Framework v0.7.0 — time budgets
 
 - **`MaxExecutionTime(d)`** on a query or a raw query stops its statement
   once it has run for `d`, on the server where the database allows it, with
@@ -1053,7 +1075,7 @@ printing the address. Such a request — `Accept: application/json` and no
   give such a statement a context deadline instead. MariaDB, PostgreSQL and
   SQLite take a budget on any statement.
 
-### Framework next release — upserting a batch
+### Framework v0.7.0 — upserting a batch
 
 - **`UpsertBatch(ctx, entities, conflict, assignments)`** upserts many rows
   in one statement, and **`orm.Inserted(column)`** names the incoming row's
@@ -1065,14 +1087,14 @@ printing the address. Such a request — `Accept: application/json` and no
   there is no new key to report. Read the rows back by their conflict
   columns if you need their ids.
 
-### Framework next release — copying rows with a query
+### Framework v0.7.0 — copying rows with a query
 
 - **`orm.InsertSelect(ctx, target, columns, source, conflict...)`** inserts the
   rows a query selects, in one statement, with an optional
   `OnConflictDoNothing` or `OnConflictUpdate`. See
   [Copying rows with a query](/docs/orm/writes#copying-rows-with-a-query).
 
-### Framework next release — subqueries
+### Framework v0.7.0 — subqueries
 
 - **`orm.InQuery`, `orm.NotInQuery`, `orm.ExistsQuery` and
   `orm.NotExistsQuery`** put a query inside a `Where`; **`orm.Sub(q)`** is a
@@ -1082,7 +1104,7 @@ printing the address. Such a request — `Accept: application/json` and no
   MySQL's restrictions on a `LIMIT` under `IN` and on reading the table being
   changed are rewritten for you.
 
-### Framework next release — row locks
+### Framework v0.7.0 — row locks
 
 - **`ForUpdate()`, `ForShare()`, `SkipLocked()`, `NoWait()`,
   `ForUpdateOf(tables...)` and `ForShareOf(tables...)`** on `Query[T]` lock the
@@ -1141,12 +1163,13 @@ Deadlock found`. The reap now locks one job at a time, by key, in the order
 every other write takes. Postgres and SQLite were not affected. Nothing to
 change.
 
-These are deprecated, still work, and are left for a later release to remove:
+These were deprecated in v0.6.0 and are removed in v0.7.0 (see
+[the removals](#framework-v070--the-apis-deprecated-in-v060-are-removed)):
 `c.Input` (use `c.Validate[T]()`, or `c.ParseInput(&x)` to bind without
 validating — both return the decode error `Input` discards),
 `c.SessionString` and `c.PopSessionString` (use `SessionAs[string]` and
-`PopSessionAs[string]`), and `App.GetHealthChecker` (use `HealthChecker`;
-removed in v0.7.0). The free functions — `app.Memo`, `auth.UserAs`,
+`PopSessionAs[string]`), and `App.GetHealthChecker` (use `HealthChecker`).
+The free functions — `app.Memo`, `auth.UserAs`,
 `authz.Can` — stay as they are.
 
 ### Framework v0.5.0 — prepared statements, faster reads, and cheaper page renders

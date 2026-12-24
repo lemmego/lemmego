@@ -87,7 +87,6 @@ notice, ok := c.PopSessionAs[string]("notice")
 `SessionAs` and `PopSessionAs` report false for a missing key, a value of
 another type and an application without a session, instead of panicking on a
 type assertion. `PopSessionAs` removes the value whatever its type.
-`SessionString` and `PopSessionString` still work and are deprecated.
 
 Outside a request, or for operations on the session itself, reach the manager:
 

@@ -135,9 +135,7 @@ input, err := c.Validate[MyInput]()
 ```
 
 `c.Validate[T]()` is `c.Inputs().Validate[T]()`; see
-[Request handling](/docs/http/request-handling#input-structs-and-validation). `c.Input(&x)` is
-deprecated: it returns an `any` to assert and drops the decode error, where
-`ParseInput` and `Validate` return it.
+[Request handling](/docs/http/request-handling#input-structs-and-validation).
 
 ## Content Negotiation
 
@@ -214,8 +212,7 @@ notice, ok := c.PopSessionAs[string]("notice")
 
 The typed reads report false for a missing key, a value of another type, or an
 application without a session. `PopSessionAs` removes the value whatever its
-type. `SessionString` and `PopSessionString` are deprecated in favour of
-`SessionAs[string]` and `PopSessionAs[string]`.
+type.
 
 ## Cookie Management
 
@@ -458,7 +455,7 @@ type GetSetter interface {
 
 type HttpProvider interface {
     ParamQueryResolver      // Param, Query
-    InputDecoder            // ParseInput, Input, DecodeJSON
+    InputDecoder            // ParseInput, DecodeJSON
     BodyParser              // Body, Form, FormFile, HasFile, HasMultiPartRequest,
                             // HasFormDataRequest, HasFormURLEncodedRequest, HasJSONRequest
     RequestBodyValidator    // Validator
@@ -467,7 +464,7 @@ type HttpProvider interface {
     RequestGetSetter        // Request, SetRequest
     RequestResponseResolver // Request, ResponseWriter, RequestContext
     CookieGetSetter         // Cookie, SetCookie
-    SessionGetSetter        // Session, SessionString, PopSession, PopSessionString, PutSession
+    SessionGetSetter        // Session, PopSession, PutSession
     HttpResponder           // JSON, XML, Text, HTML, Templ, Redirect, Back, File,
                             // StorageFile, StreamFile, Download, Write, Render
     Downloader              // Download

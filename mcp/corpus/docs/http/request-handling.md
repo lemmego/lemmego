@@ -183,10 +183,6 @@ func UserStore(c app.Context) error {
 }
 ```
 
-`c.Input(&CreateUserInput{})` is deprecated: it returns an `any` to assert, and
-`nil` with the error thrown away when the body cannot be read. Use
-`c.ParseInput`, above, or `c.Validate[T]()`, below.
-
 `c.Validate[T]()` binds and validates in one call. `T` must be a
 struct whose pointer implements `app.RequestInputValidator` (typically by
 defining `Validate(app.Context) error`) or has a `Validate() error`. The
