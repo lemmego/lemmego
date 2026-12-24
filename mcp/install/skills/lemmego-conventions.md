@@ -159,7 +159,10 @@ hand — a malformed value is then an error that answers 400 when returned:
     user, ok := ctx.GetAs[*models.User]("user")   // not ctx.Get("user").(*models.User)
     notice, ok := ctx.PopSessionAs[string]("notice")
 
-`ctx.Input`, `ctx.SessionString` and `ctx.PopSessionString` are deprecated.
+There is no `ctx.Input`, `ctx.SessionString` or `ctx.PopSessionString`: v0.7.0
+removed them. Bind with `ctx.Validate[T]()` (or `ctx.ParseInput(&in)` to skip
+validation) and read the session with `ctx.SessionAs[string]` and
+`ctx.PopSessionAs[string]`.
 
 What must **not** be in a handler:
 
