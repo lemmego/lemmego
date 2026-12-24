@@ -30,6 +30,7 @@ import (
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 	"github.com/uptrace/bun/extra/bundebug"
 	"github.com/uptrace/bun/schema"
+	"lemmego.org/db/dbserver"
 	"lemmego.org/gpa"
 )
 
@@ -59,7 +60,7 @@ func NewProvider(config gpa.Config) (*Provider, error) {
 	switch strings.ToLower(config.Driver) {
 	case "postgres", "postgresql":
 		sqlDB, err = createPostgresConnection(config)
-	case "mysql":
+	case "mysql", "mariadb":
 		sqlDB, err = createMySQLConnection(config)
 	case "sqlite", "sqlite3":
 		sqlDB, err = createSQLiteConnection(config)
@@ -69,6 +70,13 @@ func NewProvider(config gpa.Config) (*Provider, error) {
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	// A MariaDB server opened as mysql, or a MySQL one as mariadb, is
+	// refused here rather than on the queries the two spell differently.
+	if err := dbserver.Verify(context.Background(), sqlDB, config.Driver); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("gpabun: %w", err)
 	}
 
 	// Configure connection pool
@@ -92,6 +100,8 @@ func NewProvider(config gpa.Config) (*Provider, error) {
 		bunDB = bun.NewDB(sqlDB, pgdialect.New())
 	case "mysql":
 		bunDB = bun.NewDB(sqlDB, mysqldialect.New(mysqldialect.WithTimeLocation(mysqlTimeLocation(config))))
+	case "mariadb":
+		bunDB = bun.NewDB(sqlDB, mariadbDialect{mysqldialect.New(mysqldialect.WithTimeLocation(mysqlTimeLocation(config)))})
 	case "sqlite", "sqlite3":
 		bunDB = bun.NewDB(sqlDB, sqlitedialect.New())
 	}
@@ -394,9 +404,13 @@ func (r *Repository[T]) FindByID(ctx context.Context, id interface{}) (*T, error
 // FindAll retrieves all entities
 func (r *Repository[T]) FindAll(ctx context.Context, opts ...gpa.QueryOption) ([]*T, error) {
 	var entities []*T
-	query := r.db.NewSelect().Model(&entities)
-	query = applyQueryOptions(query, inTransaction(r.db), opts...)
-	err := query.Scan(ctx)
+	query, shareMode := applyQueryOptions(r.db.NewSelect().Model(&entities), inTransaction(r.db), opts...)
+	var err error
+	if shareMode {
+		err = scanInShareMode(ctx, query, &entities)
+	} else {
+		err = query.Scan(ctx)
+	}
 	if err != nil {
 		return nil, convertBunError(err)
 	}
@@ -504,7 +518,9 @@ func (r *Repository[T]) DeleteByCondition(ctx context.Context, condition gpa.Con
 	return convertBunError(err)
 }
 
-func applyQueryOptions(query *bun.SelectQuery, inTx bool, opts ...gpa.QueryOption) *bun.SelectQuery {
+// applyQueryOptions adds opts to query. shareMode reports a shared lock on
+// MariaDB, which the query does not carry: see scanInShareMode.
+func applyQueryOptions(query *bun.SelectQuery, inTx bool, opts ...gpa.QueryOption) (_ *bun.SelectQuery, shareMode bool) {
 	parsed := &gpa.Query{}
 	for _, opt := range opts {
 		opt.Apply(parsed)
@@ -525,15 +541,38 @@ func applyQueryOptions(query *bun.SelectQuery, inTx bool, opts ...gpa.QueryOptio
 	return applyLock(query, parsed.Lock, inTx)
 }
 
+// mariadbDialect is Bun's MySQL dialect for a MariaDB server: the same SQL,
+// marked so that a shared lock is written MariaDB's way.
+type mariadbDialect struct{ *mysqldialect.Dialect }
+
+// isMariaDB reports whether query runs on a provider opened as mariadb.
+func isMariaDB(query *bun.SelectQuery) bool {
+	_, ok := query.Dialect().(mariadbDialect)
+	return ok
+}
+
+// scanInShareMode runs query with MariaDB's shared lock, LOCK IN SHARE MODE.
+// MariaDB has no FOR SHARE, and Bun writes every lock as FOR followed by
+// SelectQuery.For's text, so the clause cannot be added through it: the
+// query is rendered — Bun inlines its arguments — and run with the clause
+// after it, on the query's own connection or transaction.
+func scanInShareMode[T any](ctx context.Context, query *bun.SelectQuery, dest *[]*T) error {
+	text, err := query.AppendQuery(query.DB().QueryGen(), nil)
+	if err != nil {
+		return err
+	}
+	return query.NewRaw("? LOCK IN SHARE MODE", bun.Safe(string(text))).Scan(ctx, dest)
+}
+
 // applyLock adds the query's row lock. It used to be ignored, so a read
 // asked to lock its rows ran unlocked and said nothing. SQLite has no row
 // locks, and outside a transaction the lock would end with the statement, so
 // both are refused rather than run unlocked.
-func applyLock(query *bun.SelectQuery, lock gpa.LockType, inTx bool) *bun.SelectQuery {
+func applyLock(query *bun.SelectQuery, lock gpa.LockType, inTx bool) (*bun.SelectQuery, bool) {
 	var clause string
 	switch lock {
 	case "", gpa.LockNone:
-		return query
+		return query, false
 	case gpa.LockForUpdate, gpa.LockExclusive:
 		clause = "UPDATE"
 	case gpa.LockUpdateNoWait:
@@ -541,15 +580,18 @@ func applyLock(query *bun.SelectQuery, lock gpa.LockType, inTx bool) *bun.Select
 	case gpa.LockForShare, gpa.LockShared:
 		clause = "SHARE"
 	default:
-		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: lock type "+string(lock)+" is not one GPA defines"))
+		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: lock type "+string(lock)+" is not one GPA defines")), false
 	}
 	if query.Dialect().Name() == dialect.SQLite {
-		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: SQLite has no row locks"))
+		return query.Err(gpa.NewError(gpa.ErrorTypeUnsupported, "gpabun: SQLite has no row locks")), false
 	}
 	if !inTx {
-		return query.Err(gpa.NewError(gpa.ErrorTypeTransaction, "gpabun: a locking read must run inside a transaction"))
+		return query.Err(gpa.NewError(gpa.ErrorTypeTransaction, "gpabun: a locking read must run inside a transaction")), false
 	}
-	return query.For(clause)
+	if clause == "SHARE" && isMariaDB(query) {
+		return query, true
+	}
+	return query.For(clause), false
 }
 
 // inTransaction reports whether a repository's handle is a transaction.
@@ -585,7 +627,8 @@ func (r *Repository[T]) QueryOne(ctx context.Context, opts ...gpa.QueryOption) (
 func (r *Repository[T]) Count(ctx context.Context, opts ...gpa.QueryOption) (int64, error) {
 	var entity T
 	query := r.db.NewSelect().Model(&entity)
-	query = applyQueryOptions(query, inTransaction(r.db), opts...)
+	// Bun counts without a locking clause, so shareMode changes nothing.
+	query, _ = applyQueryOptions(query, inTransaction(r.db), opts...)
 	count, err := query.Count(ctx)
 	return int64(count), convertBunError(err)
 }

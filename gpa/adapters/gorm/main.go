@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
+	"lemmego.org/db/dbserver"
 	"lemmego.org/gpa"
 )
 
@@ -81,6 +82,12 @@ func NewProvider(config gpa.Config) (*Provider, error) {
 		dialector = postgres.Open(buildPostgresDSN(config))
 	case "mysql":
 		dialector = mysql.Open(buildMySQLDSN(config))
+	case "mariadb":
+		// GORM's MySQL dialector writes LOCK IN SHARE MODE for a shared
+		// lock when it is told the server has no FOR SHARE, which MariaDB
+		// has not. It also guesses as much from a VERSION() that says
+		// MariaDB; this does not depend on the guess.
+		dialector = mysql.New(mysql.Config{DSN: buildMySQLDSN(config), DontSupportForShareClause: true})
 	case "sqlite", "sqlite3":
 		dialector = sqlite.Open(config.Database)
 	case "sqlserver", "mssql":
@@ -98,6 +105,13 @@ func NewProvider(config gpa.Config) (*Provider, error) {
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get underlying sql.DB: %w", err)
+	}
+
+	// A MariaDB server opened as mysql, or a MySQL one as mariadb, is
+	// refused here rather than on the queries the two spell differently.
+	if err := dbserver.Verify(context.Background(), sqlDB, config.Driver); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("gpagorm: %w", err)
 	}
 
 	if config.MaxOpenConns > 0 {
@@ -356,5 +370,5 @@ func buildSQLServerDSN(config gpa.Config) string {
 
 // SupportedDrivers returns the list of supported database drivers
 func SupportedDrivers() []string {
-	return []string{"postgres", "postgresql", "mysql", "sqlite", "sqlite3", "sqlserver", "mssql"}
+	return []string{"postgres", "postgresql", "mysql", "mariadb", "sqlite", "sqlite3", "sqlserver", "mssql"}
 }

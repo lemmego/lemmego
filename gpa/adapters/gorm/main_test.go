@@ -253,7 +253,7 @@ func TestBuildSQLServerDSN(t *testing.T) {
 
 func TestSupportedDrivers(t *testing.T) {
 	drivers := SupportedDrivers()
-	expectedDrivers := []string{"postgres", "postgresql", "mysql", "sqlite", "sqlite3", "sqlserver", "mssql"}
+	expectedDrivers := []string{"postgres", "postgresql", "mysql", "mariadb", "sqlite", "sqlite3", "sqlserver", "mssql"}
 
 	if len(drivers) != len(expectedDrivers) {
 		t.Errorf("Expected %d drivers, got %d", len(expectedDrivers), len(drivers))

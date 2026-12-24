@@ -21,6 +21,8 @@ var serverMatrix = []struct {
 	refused             string // what the boot error says, or "" for a boot
 }{
 	{"mysql", "ORM_MYSQL_DSN", "mysql", ""},
+	{"mysql", "ORM_MYSQL_DSN", "mariadb", "the database server is MySQL 8"},
+	{"mariadb", "ORM_MARIADB_DSN", "mariadb", ""},
 	{"mariadb", "ORM_MARIADB_DSN", "mysql", "the database server is MariaDB 1"},
 }
 

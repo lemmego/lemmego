@@ -124,9 +124,12 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 
 	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
 	// mariadb, would boot and then fail on the particular queries whose SQL
-	// the two spell differently. See dbserver.
-	if err := dbserver.Verify(context.Background(), g.sqlDB, dbConfig.Driver); err != nil {
-		return fmt.Errorf("gormconnector: connection %q: %w", connName, err)
+	// the two spell differently. See dbserver. The GPA provider has asked
+	// already, when it opened.
+	if g.gpaProvider == nil {
+		if err := dbserver.Verify(context.Background(), g.sqlDB, dbConfig.Driver); err != nil {
+			return fmt.Errorf("gormconnector: connection %q: %w", connName, err)
+		}
 	}
 
 	g.connName = connName
@@ -194,6 +197,9 @@ func NewGormConnection(config gpa.Config) (*gorm.DB, error) {
 		dialector = postgres.Open(buildPostgresDSN(config))
 	case "mysql":
 		dialector = mysql.Open(buildMySQLDSN(config))
+	case "mariadb":
+		// LOCK IN SHARE MODE for a shared lock: MariaDB has no FOR SHARE.
+		dialector = mysql.New(mysql.Config{DSN: buildMySQLDSN(config), DontSupportForShareClause: true})
 	case "sqlite", "sqlite3":
 		dialector = sqlite.Open(config.Database)
 	case "sqlserver", "mssql":

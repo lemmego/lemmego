@@ -116,9 +116,12 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 
 	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
 	// mariadb, would boot and then fail on the particular queries whose SQL
-	// the two spell differently. See dbserver.
-	if err := dbserver.Verify(context.Background(), b.sqlDB, dbConfig.Driver); err != nil {
-		return fmt.Errorf("bunconnector: connection %q: %w", connName, err)
+	// the two spell differently. See dbserver. The GPA provider has asked
+	// already, when it opened.
+	if b.gpaProvider == nil {
+		if err := dbserver.Verify(context.Background(), b.sqlDB, dbConfig.Driver); err != nil {
+			return fmt.Errorf("bunconnector: connection %q: %w", connName, err)
+		}
 	}
 
 	b.connName = connName
@@ -150,7 +153,7 @@ func NewBunConnection(config gpa.Config) (*bun.DB, error) {
 	switch strings.ToLower(config.Driver) {
 	case "postgres", "postgresql":
 		sqlDB = sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(buildPostgresDSN(config))))
-	case "mysql":
+	case "mysql", "mariadb":
 		sqlDB, err = openMySQL(config)
 	case "sqlite", "sqlite3":
 		sqlDB, err = openSQLite(config)
@@ -179,7 +182,7 @@ func NewBunConnection(config gpa.Config) (*bun.DB, error) {
 	switch strings.ToLower(config.Driver) {
 	case "postgres", "postgresql":
 		bunDB = bun.NewDB(sqlDB, pgdialect.New())
-	case "mysql":
+	case "mysql", "mariadb":
 		bunDB = bun.NewDB(sqlDB, mysqldialect.New(mysqldialect.WithTimeLocation(mysqlTimeLocation(config))))
 	case "sqlite", "sqlite3":
 		bunDB = bun.NewDB(sqlDB, sqlitedialect.New())

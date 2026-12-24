@@ -30,8 +30,9 @@ func TestIntegrationLockOptionHoldsTheRow(t *testing.T) {
 	for _, b := range []struct{ name, env, driver string }{
 		{"postgres", "ORM_POSTGRES_DSN", "postgres"},
 		{"mysql", "ORM_MYSQL_DSN", "mysql"},
-		// A MariaDB server, through the MySQL driver and its DDL.
-		{"mariadb", "ORM_MARIADB_DSN", "mysql"},
+		// A MariaDB server, through the MySQL driver and its DDL, with the
+		// MariaDB dialect: opened as mysql, the adapter refuses it.
+		{"mariadb", "ORM_MARIADB_DSN", "mariadb"},
 	} {
 		t.Run(b.name, func(t *testing.T) {
 			dsn := os.Getenv(b.env)
@@ -41,7 +42,7 @@ func TestIntegrationLockOptionHoldsTheRow(t *testing.T) {
 			ctx := context.Background()
 			repo, exec := openBunLockRepo(t, b.driver, dsn)
 			t.Cleanup(func() { exec("DROP TABLE IF EXISTS gpa_bun_locks") })
-			for _, statement := range append(gpaLockDDL[b.driver], "INSERT INTO gpa_bun_locks (status) VALUES ('queued'), ('queued')") {
+			for _, statement := range append(gpaLockDDL[ddlFamily(b.driver)], "INSERT INTO gpa_bun_locks (status) VALUES ('queued'), ('queued')") {
 				exec(statement)
 			}
 
@@ -108,5 +109,62 @@ func TestLockOptionIsRefusedOnSQLite(t *testing.T) {
 	})
 	if !gpa.IsErrorType(err, gpa.ErrorTypeUnsupported) {
 		t.Fatalf("a lock on SQLite answered %v, want unsupported", err)
+	}
+}
+
+// ddlFamily is the DDL a driver's server takes: MariaDB's is MySQL's.
+func ddlFamily(driver string) string {
+	if driver == "mariadb" {
+		return "mysql"
+	}
+	return driver
+}
+
+// A shared lock is FOR SHARE on PostgreSQL and MySQL, and LOCK IN SHARE MODE
+// on MariaDB, which refuses FOR SHARE as a syntax error. Inside a
+// transaction it holds the row against a writer — a NOWAIT FOR UPDATE read
+// of it fails — and not against another shared lock.
+func TestIntegrationShareLockHoldsTheRowOnEveryServer(t *testing.T) {
+	for _, b := range []struct{ name, env, driver string }{
+		{"postgres", "ORM_POSTGRES_DSN", "postgres"},
+		{"mysql", "ORM_MYSQL_DSN", "mysql"},
+		{"mariadb", "ORM_MARIADB_DSN", "mariadb"},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			dsn := os.Getenv(b.env)
+			if dsn == "" {
+				t.Skipf("set %s to run the %s integration tests", b.env, b.name)
+			}
+			ctx := context.Background()
+			repo, exec := openBunLockRepo(t, b.driver, dsn)
+			t.Cleanup(func() { exec("DROP TABLE IF EXISTS gpa_bun_locks") })
+			for _, statement := range append(gpaLockDDL[ddlFamily(b.driver)], "INSERT INTO gpa_bun_locks (status) VALUES ('queued'), ('queued')") {
+				exec(statement)
+			}
+
+			err := repo.Transaction(ctx, func(tx gpa.Transaction[GpaBunLock]) error {
+				held, err := tx.Query(ctx, gpa.Where("id", gpa.OpEqual, 1), gpa.Lock(gpa.LockForShare))
+				if err != nil || len(held) != 1 {
+					t.Fatalf("shared locking read: %v, %d rows", err, len(held))
+				}
+				if err := repo.Transaction(ctx, func(other gpa.Transaction[GpaBunLock]) error {
+					_, err := other.Query(ctx, gpa.Where("id", gpa.OpEqual, 1), gpa.Lock(gpa.LockShared))
+					return err
+				}); err != nil {
+					t.Errorf("a second shared lock of the row failed: %v", err)
+				}
+				taken := repo.Transaction(ctx, func(other gpa.Transaction[GpaBunLock]) error {
+					_, err := other.Query(ctx, gpa.Where("id", gpa.OpEqual, 1), gpa.Lock(gpa.LockUpdateNoWait))
+					return err
+				})
+				if taken == nil {
+					t.Error("a NOWAIT FOR UPDATE read took a row another transaction holds with a shared lock")
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
