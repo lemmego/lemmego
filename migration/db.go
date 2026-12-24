@@ -1,12 +1,16 @@
 package migration
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+
+	"lemmego.org/db/dbserver"
 )
 
 // NewDB creates a new database connection.
@@ -27,13 +31,20 @@ func NewDB(dsn string, driverName string) *sql.DB {
 	fmt.Println("Connecting to database...")
 	fmt.Println("DSN:", RedactDSN(dsn))
 
-	db, err := sql.Open(driverName, dsn)
+	db, err := sql.Open(registeredName(driverName), dsn)
 	if err != nil {
 		log.Fatal("Unable to connect to database: ", err.Error())
 	}
 
 	if err := db.Ping(); err != nil {
 		log.Fatal("Unable to ping the database: ", err.Error())
+	}
+
+	// The application refuses to boot on a MariaDB server configured as
+	// mysql, or the reverse; a deploy that migrates first should stop here,
+	// with the same instruction, rather than migrate and then fail to boot.
+	if err := dbserver.Verify(context.Background(), db, driverName); err != nil {
+		log.Fatal("Refusing to migrate: ", err.Error())
 	}
 
 	fmt.Println("Database connected!")
@@ -82,4 +93,19 @@ func RedactDSN(dsn string) string {
 		redacted += "?" + params
 	}
 	return redacted
+}
+
+// registeredName is the name to open driver through. A name database/sql
+// knows is used as it is; an alias it does not is opened through the
+// driver its dialect's canonical name registers — DB_DRIVER=mariadb through
+// the MySQL driver's "mysql", pgsql through "postgres". It used to be passed
+// as it was, and sql.Open refused the alias as an unknown driver.
+func registeredName(driver string) string {
+	if slices.Contains(sql.Drivers(), driver) {
+		return driver
+	}
+	if dialect, ok := NormaliseDialect(driver); ok && !strings.EqualFold(strings.TrimSpace(driver), "libsql") {
+		return dialect
+	}
+	return driver
 }

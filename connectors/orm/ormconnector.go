@@ -18,6 +18,7 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/db/dbserver"
 	"lemmego.org/db/stmtcache"
 	"lemmego.org/gpa"
 	gpaorm "lemmego.org/gpa/adapters/orm"
@@ -93,6 +94,13 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	ormDB, err := ConnectWith(settings, p.Driver, p.Options...)
 	if err != nil {
 		return err
+	}
+	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
+	// mariadb, would boot and then fail on the particular queries whose SQL
+	// the two spell differently. See dbserver.
+	if err := dbserver.Verify(context.Background(), ormDB.SQLDB(), settings.Driver); err != nil {
+		_ = ormDB.Close()
+		return fmt.Errorf("ormconnector: connection %q: %w", connName, err)
 	}
 	p.db = ormDB
 	p.sqlDB = ormDB.SQLDB()

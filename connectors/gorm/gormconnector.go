@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm/schema"
 	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/db/dbserver"
 	"lemmego.org/gpa"
 	gpagorm "lemmego.org/gpa/adapters/gorm"
 )
@@ -119,6 +120,13 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(gormDB); err != nil {
 			return err
 		}
+	}
+
+	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
+	// mariadb, would boot and then fail on the particular queries whose SQL
+	// the two spell differently. See dbserver.
+	if err := dbserver.Verify(context.Background(), g.sqlDB, dbConfig.Driver); err != nil {
+		return fmt.Errorf("gormconnector: connection %q: %w", connName, err)
 	}
 
 	g.connName = connName

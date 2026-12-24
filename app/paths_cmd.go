@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,19 @@ func pathsCommand(a App) *cobra.Command {
 	}
 }
 
+// ServerChecker is a resolved configuration that can ask the servers it names
+// whether they are what it says. config:check calls it once the configuration
+// itself is valid: *db.Config asks a MySQL-family server whether it is MySQL
+// or MariaDB, which DB_DRIVER must name.
+//
+// A problem is an error, config.Problems keyed on the variable that fixes
+// it, and fails the check; a server that could not be asked is a warning,
+// printed and not failed, since config:check runs where the database may not
+// be reachable.
+type ServerChecker interface {
+	CheckServers(ctx context.Context) (warnings []string, err error)
+}
+
 // configCheckUse is config:check's name, which the pre-boot dispatcher
 // recognises: it is the one command that reports problems itself.
 const configCheckUse = "config:check"
@@ -69,7 +83,6 @@ func configCheckCommand(a App) *cobra.Command {
 		Short:         "Check the configuration without starting the application",
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			resolved := Configs(a)
 			if impl, ok := a.(interface{ configure() error }); ok {
 				if err := impl.configure(); err != nil {
 					var problems config.Problems
@@ -79,6 +92,25 @@ func configCheckCommand(a App) *cobra.Command {
 					fmt.Fprint(cmd.ErrOrStderr(), problems.Report())
 					return errConfigCheckFailed
 				}
+			}
+			resolved := Configs(a)
+			var problems config.Problems
+			for _, cfg := range resolved {
+				checker, ok := cfg.(ServerChecker)
+				if !ok {
+					continue
+				}
+				warnings, err := checker.CheckServers(cmd.Context())
+				for _, warning := range warnings {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
+				}
+				if err != nil {
+					problems = append(problems, config.AsProblems(err, "")...)
+				}
+			}
+			if len(problems) > 0 {
+				fmt.Fprint(cmd.ErrOrStderr(), problems.Report())
+				return errConfigCheckFailed
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "The configuration is valid: %d configurations resolved.\n", len(resolved))
 			return nil

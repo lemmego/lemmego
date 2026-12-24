@@ -24,6 +24,7 @@ import (
 	"github.com/uptrace/bun/driver/pgdriver"
 	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/db/dbserver"
 	"lemmego.org/gpa"
 	gpabun "lemmego.org/gpa/adapters/bun"
 )
@@ -111,6 +112,13 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(bunDB); err != nil {
 			return err
 		}
+	}
+
+	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
+	// mariadb, would boot and then fail on the particular queries whose SQL
+	// the two spell differently. See dbserver.
+	if err := dbserver.Verify(context.Background(), b.sqlDB, dbConfig.Driver); err != nil {
+		return fmt.Errorf("bunconnector: connection %q: %w", connName, err)
 	}
 
 	b.connName = connName
