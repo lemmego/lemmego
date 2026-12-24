@@ -33,7 +33,6 @@ func documentedContextCalls(c app.Context) {
 	// request-handling.md
 	_ = c.Param("id")
 	_ = c.Query("page")
-	_ = c.Input(&struct{}{})
 	_ = c.Get(app.HTTPInKey)
 	_ = c.ParseInput(&struct{}{})
 	_, _, _ = c.FormFile("avatar")
@@ -79,9 +78,7 @@ func documentedContextCalls(c app.Context) {
 	_ = c.Cookie("pref")
 	_ = c.PutSession("user_id", 1)
 	_ = c.Session("user_id")
-	_ = c.SessionString("flash")
 	_ = c.PopSession("flash")
-	_ = c.PopSessionString("flash")
 
 	// The typed reads context.md, request-handling.md, routing.md and
 	// session.md show, with the types they show them with.

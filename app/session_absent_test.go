@@ -17,11 +17,11 @@ func TestSessionAccessorsWithoutASession(t *testing.T) {
 	c := &Ctx{app: a.(*application), request: request, writer: httptest.NewRecorder()}
 
 	tests := map[string]func(){
-		"PutSession":       func() { c.PutSession("k", "v") },
-		"PopSession":       func() { c.PopSession("k") },
-		"PopSessionString": func() { c.PopSessionString("k") },
-		"Session":          func() { c.Session("k") },
-		"SessionString":    func() { c.SessionString("k") },
+		"PutSession":   func() { c.PutSession("k", "v") },
+		"PopSession":   func() { c.PopSession("k") },
+		"PopSessionAs": func() { c.PopSessionAs[string]("k") },
+		"Session":      func() { c.Session("k") },
+		"SessionAs":    func() { c.SessionAs[string]("k") },
 	}
 
 	for name, call := range tests {

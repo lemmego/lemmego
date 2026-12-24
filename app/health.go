@@ -425,11 +425,6 @@ func (a *application) HealthChecker() *HealthChecker {
 	return a.healthChecker
 }
 
-// GetHealthChecker is HealthChecker under its old name.
-//
-// Deprecated: use HealthChecker. GetHealthChecker will be removed in v0.7.0.
-func (a *application) GetHealthChecker() *HealthChecker { return a.HealthChecker() }
-
 // runCheck calls a health check and turns a panic into a failed check.
 //
 // Checks run in their own goroutines, so a panic in one is not reached by the

@@ -115,17 +115,6 @@ func TestContextInputValidationAndJSONDecoding(t *testing.T) {
 		t.Fatalf("Validate = %+v, %v", validated, err)
 	}
 
-	c = newFormContext()
-	if got := c.Input(&input{}); got == nil {
-		t.Fatal("Input did not return the parsed input")
-	}
-	badJSON := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{"))
-	badJSON.Header.Set("Content-Type", "application/json")
-	c = NewContext(nil, httptest.NewRecorder(), badJSON)
-	if got := c.Input(&input{}); got != nil {
-		t.Fatalf("Input on malformed body = %v, want nil", got)
-	}
-
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"Ada"}`))
 	r.Header.Set("Content-Type", "application/json")
 	c = NewContext(nil, httptest.NewRecorder(), r)

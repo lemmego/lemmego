@@ -29,7 +29,7 @@ func TestZeroValueHealthCheckerIsUsable(t *testing.T) {
 // TestTheHealthCheckerIsOneObject is the regression for a subsystem that was
 // inert.
 //
-// GetHealthChecker built a new HealthChecker on every call, so a provider
+// The health checker was built anew on every call, so a provider
 // registering a check wrote into a throwaway and the HTTP handler served a
 // different, empty one. /health answered "healthy" having checked nothing,
 // which is worse than not having the endpoint — it is a monitoring signal
@@ -42,11 +42,6 @@ func TestTheHealthCheckerIsOneObject(t *testing.T) {
 	if first != second {
 		t.Fatal("HealthChecker returned two different checkers, so a registered check is invisible to the handler")
 	}
-	// The deprecated name is the same checker, not a second one.
-	if application.GetHealthChecker() != first {
-		t.Fatal("GetHealthChecker returned a different checker from HealthChecker")
-	}
-
 	// A check registered through one accessor is run by another.
 	application.HealthChecker().RegisterCheck("canary", HealthCheck{
 		Name:      "canary",
@@ -65,8 +60,7 @@ func TestTheHealthCheckerIsOneObject(t *testing.T) {
 
 // TestHealthCheckerIsOnTheInterface: it was only on the concrete type, so
 // no provider and no route callback — which both receive App — could reach
-// the health subsystem at all. The deprecated GetHealthChecker stays on App
-// for v0.6.0, so code calling it compiles unchanged.
+// the health subsystem at all.
 func TestHealthCheckerIsOnTheInterface(t *testing.T) {
 	var reachable interface {
 		HealthChecker() *HealthChecker
@@ -79,7 +73,6 @@ func TestHealthCheckerIsOnTheInterface(t *testing.T) {
 	// And through App itself, which is what a provider is handed.
 	var _ interface {
 		HealthChecker() *HealthChecker
-		GetHealthChecker() *HealthChecker
 	} = App(nil)
 }
 

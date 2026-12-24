@@ -119,12 +119,6 @@ type AppCore interface {
 	// the same check the HTTP handler runs. See health.go.
 	HealthChecker() *HealthChecker
 
-	// GetHealthChecker is HealthChecker under its old name.
-	//
-	// Deprecated: use HealthChecker. GetHealthChecker will be removed in
-	// v0.7.0.
-	GetHealthChecker() *HealthChecker
-
 	// EventEmitter provides event publishing and subscription capabilities
 	EventEmitter
 }
