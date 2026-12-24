@@ -2,10 +2,12 @@ package apptest
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/lib/pq"
 	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/migration"
@@ -306,5 +308,28 @@ func TestPointAtRewritesAPostgresURL(t *testing.T) {
 	conn := cfg.Connections["pg"]
 	if conn.Database != "apptest_x" || conn.URL != "postgres://ada@db.internal:5432/apptest_x?sslmode=disable" {
 		t.Fatalf("pointed connection = %+v", conn)
+	}
+}
+
+// A PostgreSQL connection is always to a database, so one DB_DATABASE names
+// that the server does not have cannot make a scratch database — and the
+// failure says so, rather than calling a server that answered unreachable.
+func TestAScratchDatabaseBesideAMissingPostgresDatabaseSaysItIsMissing(t *testing.T) {
+	skipWithoutPostgres(t)
+	absent := scratchName() + "_absent"
+	env := postgresEnv()
+	env["DB_DATABASE"] = absent
+	cfg := db.ConfigFromEnv(config.MapEnv(env))
+
+	scratch, err := createScratchFor(migration.DriverPostgres, serverDSN(t, cfg.Default, "postgres", cfg.Connections[cfg.Default]))
+	if err == nil {
+		unregisterScratch(scratch)
+		_ = dropScratch(scratch)
+		t.Fatalf("a scratch database was made beside %s, which does not exist", absent)
+	}
+	var pqErr *pq.Error
+	if !strings.Contains(err.Error(), `database "`+absent+`" the connection names does not exist`) ||
+		strings.Contains(err.Error(), "unreachable") || !errors.As(err, &pqErr) || pqErr.Code != "3D000" {
+		t.Fatalf("got %v; want it to say %s does not exist, with the server's 3D000 underneath", err, absent)
 	}
 }

@@ -45,6 +45,17 @@ func mysqlDSN(dsn, database string) (string, error) {
 	return cfg.FormatDSN(), nil
 }
 
+// mysqlWithoutDatabase is a driver DSN with no database selected, which is
+// how the server is asked to create and drop one.
+func mysqlWithoutDatabase(dsn string) (string, error) {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return "", err
+	}
+	cfg.DBName = ""
+	return cfg.FormatDSN(), nil
+}
+
 // parseMySQL hands the query to the driver's own parser, so parseTime, loc and
 // the rest are typed as the driver types them, then asks for parseTime when
 // the query did not say.

@@ -4,11 +4,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
 
+	"github.com/go-sql-driver/mysql"
 	"lemmego.org/db"
 	"lemmego.org/migration"
 
@@ -28,7 +31,7 @@ import (
 	// MySQL and Postgres, and v0.6.0 registers none. Without this the helper
 	// reported "no postgres reachable" and every scratch-database test
 	// skipped — green, and testing nothing.
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 // WithScratchDB gives the test its own database, migrated and then dropped.
@@ -145,6 +148,19 @@ func (a *App) setUpServerScratch(o *options, cfg *db.Config) func(*db.Config) {
 	adminDSN := o.adminDSN
 	if adminDSN == "" {
 		adminDSN = appDSN
+		if driver == migration.DriverMySQL {
+			// MySQL creates and drops a database over a connection with none
+			// selected, so the one DB_DATABASE names need not exist: a server
+			// that has only the scratch databases is enough, as a fresh CI
+			// service container is. Selecting it failed with error 1049.
+			// PostgreSQL has no such connection; there it must exist.
+			server, err := mysqlWithoutDatabase(appDSN)
+			if err != nil {
+				a.t.Fatalf("apptest: connection %q: %v", connName, err)
+				return nil
+			}
+			adminDSN = server
+		}
 	}
 	point := func(cfg *db.Config, name string) func(*db.Config) {
 		pointAt(a.t, cfg, driver, name)
@@ -217,7 +233,7 @@ func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
 	}
 	defer admin.Close()
 	if err := admin.Ping(); err != nil {
-		return nil, fmt.Errorf("the configured database server is unreachable: %w", err)
+		return nil, connectError(driver, adminDSN, err)
 	}
 
 	name := scratchName()
@@ -230,6 +246,38 @@ func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
 	scratch := &scratchDB{adminDSN: adminDSN, name: name, driver: driver}
 	registerScratch(scratch)
 	return scratch, nil
+}
+
+// connectError says why the server could not be used, which is not always
+// that it is unreachable: a server that answered to refuse a database it does
+// not have — PostgreSQL's 3D000, MySQL's 1049 — needs that database created.
+func connectError(driver, dsn string, err error) error {
+	var pqErr *pq.Error
+	var mysqlErr *mysql.MySQLError
+	switch {
+	case errors.As(err, &pqErr) && pqErr.Code == "3D000",
+		errors.As(err, &mysqlErr) && mysqlErr.Number == 1049:
+		named, why := "", ""
+		if driver == migration.DriverMySQL {
+			if cfg, parseErr := mysql.ParseDSN(dsn); parseErr == nil && cfg.DBName != "" {
+				named = " " + quoteIdent(driver, cfg.DBName)
+			}
+		} else {
+			if name := parseDSN(dsn)["dbname"]; name != "" {
+				named = " " + quoteIdent(driver, name)
+			}
+			// There is no PostgreSQL connection without a database, so
+			// the scratch database is created over one to this.
+			why = "; a PostgreSQL connection is to a database, and scratch databases are created over one to it"
+		}
+		return fmt.Errorf("the database server answered, but the database%s the connection names does not exist on it: "+
+			"create it, or point DB_DATABASE at one that does%s: %w", named, why, err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return fmt.Errorf("the configured database server is unreachable: %w", err)
+	}
+	return fmt.Errorf("the configured database server refused the connection: %w", err)
 }
 
 func (a *App) runMigrations(driver, dsn string) {

@@ -176,3 +176,50 @@ func TestPointAtRewritesAMySQLURL(t *testing.T) {
 		t.Fatalf("pointed connection = %+v", conn)
 	}
 }
+
+// A server without the database DB_DATABASE names still gives a test its
+// scratch database, as a fresh CI service container must: MySQL creates and
+// drops a database over a connection with none selected. Selecting the
+// missing one failed with error 1049, reported as an unreachable server.
+func TestWithScratchDBOnMySQLWithoutTheConfiguredDatabase(t *testing.T) {
+	eachMySQL(t, func(t *testing.T, target mysqlTarget) {
+		isolateMigrations(t, &migration.Migration{
+			Version: "20260301000001",
+			Up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`CREATE TABLE apptest_mysql_absent_probe (id BIGINT PRIMARY KEY)`)
+				return err
+			},
+			Down: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`DROP TABLE apptest_mysql_absent_probe`)
+				return err
+			},
+		})
+		absent := scratchName() + "_absent"
+		env := mysqlEnv(target)
+		env["DB_DATABASE"] = absent
+
+		var name string
+		t.Run("scratch", func(t *testing.T) {
+			a := New(t, WithEnv(env), WithScratchDB())
+			name = bootedDatabase(a, "mysql")
+			if !strings.HasPrefix(name, "apptest_") || name == absent {
+				t.Fatalf("config database %q: want a scratch database, not %q", name, absent)
+			}
+		})
+
+		db, err := sql.Open("mysql", mysqlServer(t, target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, database := range []string{name, absent} {
+			var n int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = ?`, database).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != 0 {
+				t.Fatalf("database %s exists after the test", database)
+			}
+		}
+	})
+}
