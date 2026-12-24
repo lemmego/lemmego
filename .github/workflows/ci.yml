@@ -25,8 +25,23 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-      # MariaDB, as production servers run it: the MySQL integration tests
-      # run against it with the MariaDB dialect (DB_DRIVER=mariadb).
+      # MySQL: the MySQL integration tests run against it with the MySQL
+      # dialect (DB_DRIVER=mysql). 8.4 is the current LTS; the dialect needs
+      # 8.0.19 or later.
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: lemmego_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --host=127.0.0.1 --user=root --password=mysql"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      # MariaDB, as production servers run it: the same tests run against it
+      # with the MariaDB dialect (DB_DRIVER=mariadb).
       mariadb:
         image: mariadb:10.11
         env:
@@ -63,6 +78,17 @@ jobs:
       TENANCY_OWNER_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_APP_DSN: postgres://lemmego_test_app:lemmego_test_app@127.0.0.1:5432/postgres?sslmode=disable
       TASKER_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      # The ORM's and the OAuth2 store's integration tests drop and create
+      # their tables, so they have a database of their own, created below.
+      ORM_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/lemmego_orm_test?sslmode=disable
+      OAUTH2_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/lemmego_orm_test?sslmode=disable
+      ORM_MYSQL_DSN: root:mysql@tcp(127.0.0.1:3306)/lemmego_test?parseTime=true
+      OAUTH2_MYSQL_DSN: root:mysql@tcp(127.0.0.1:3306)/lemmego_test?parseTime=true&loc=UTC
+      TASKER_MYSQL_DSN: root:mysql@tcp(127.0.0.1:3306)/lemmego_test?parseTime=true
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: mysql
       ORM_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true
       OAUTH2_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true&loc=UTC
       TASKER_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true
@@ -81,8 +107,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Create the tenancy test role
+      - name: Create the tenancy test role and the ORM test database
         run: |
+          psql "$MODULES_POSTGRES_DSN" -c "CREATE DATABASE lemmego_orm_test"
           psql "$MODULES_POSTGRES_DSN" -c "CREATE ROLE lemmego_test_app LOGIN PASSWORD 'lemmego_test_app'"
           psql "$MODULES_POSTGRES_DSN" -c "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lemmego_test_app"
           psql "$MODULES_POSTGRES_DSN" -c "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO lemmego_test_app"
