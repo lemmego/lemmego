@@ -1089,7 +1089,9 @@ func (c *Ctx) ValidationError(err error) error {
 	}
 
 	if c.WantsJSON() || c.Referer() == "" {
-		return c.SetStatus(http.StatusUnprocessableEntity).JSON(M{"errors": err})
+		// e, not err: a wrapped ValidationErrors marshals as the wrapper,
+		// whose fields are unexported, and the client got "errors": {}.
+		return c.SetStatus(http.StatusUnprocessableEntity).JSON(M{"errors": e})
 	}
 
 	c.PutSession("errors", e)

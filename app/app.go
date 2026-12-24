@@ -38,6 +38,10 @@ import (
 
 // M is a convenience type for map[string]any, commonly used for JSON responses
 // and error payloads. It implements the error interface for use in error handling.
+//
+// A handler that returns an M as its error answers with the M's JSON and
+// status 200, whether it returns the M itself or wraps it (fmt.Errorf's %w,
+// errors.Join); the wrapping's own message is not rendered.
 type M map[string]any
 
 // Error returns a string representation of the JSON-encoded map.
@@ -626,8 +630,13 @@ func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
 				return
 			}
 
-			if errors.As(err, &M{}) {
-				ctx.JSON(err.(M))
+			// An M is an answer, not a failure: it renders as its JSON with
+			// 200, wrapped (fmt.Errorf's %w, errors.Join) or not. The value
+			// errors.As found is the one rendered — err itself is the wrapper
+			// when there is one, and asserting it to M panicked.
+			var m M
+			if errors.As(err, &m) {
+				ctx.JSON(m)
 				return
 			}
 
