@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 // query runs q through c and reads every row, failing the test on error.
@@ -38,6 +39,15 @@ func readRows(rows *sql.Rows) ([]int64, error) {
 		values = append(values, v)
 	}
 	return values, rows.Err()
+}
+
+// waitForCloses returns once the cache's closer has closed everything handed
+// to it: statements leave the cache at once but close in the background.
+func waitForCloses(t *testing.T, c *Cache) {
+	t.Helper()
+	if err := c.waitForCloses(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRepeatedQueryIsPreparedOnceOnItsSecondRun(t *testing.T) {
@@ -110,6 +120,7 @@ func TestTheCacheIsBoundedAndClosesWhatItEvicts(t *testing.T) {
 	if cache.Len() != 2 {
 		t.Fatalf("cache holds %d statements, want its size, 2", cache.Len())
 	}
+	waitForCloses(t, cache)
 	prepares, closes, _, _ := server.counts()
 	if prepares != 3 || closes != 1 {
 		t.Fatalf("prepared %d and closed %d, want 3 and 1: the least recently used statement is closed as it leaves", prepares, closes)
@@ -170,6 +181,7 @@ func TestAStatementInUseIsClosedByItsLastCaller(t *testing.T) {
 		t.Fatal("no cached statement to hold")
 	}
 	cache.Invalidate()
+	waitForCloses(t, cache)
 	if _, closes, _, _ := server.counts(); closes != 0 {
 		t.Fatalf("a statement in use was closed under its caller (%d closes)", closes)
 	}
@@ -179,6 +191,7 @@ func TestAStatementInUseIsClosedByItsLastCaller(t *testing.T) {
 	}
 	rows.Close()
 	cache.release(e)
+	waitForCloses(t, cache)
 	if _, closes, _, _ := server.counts(); closes != 1 {
 		t.Fatalf("closed %d statements after the last caller let go, want 1", closes)
 	}
@@ -221,6 +234,7 @@ func TestAStaleStatementIsDroppedAndTheQueryRunsAgain(t *testing.T) {
 			if cache.Len() != 0 {
 				t.Fatalf("the stale statement is still cached (%d)", cache.Len())
 			}
+			waitForCloses(t, cache)
 			if _, closes, _, _ := server.counts(); closes != 1 {
 				t.Fatalf("closed %d statements, want the stale one", closes)
 			}
@@ -430,6 +444,7 @@ func TestASchemaChangeDropsEveryStatement(t *testing.T) {
 			query(t, cache, q, int64(1))
 			tc.change(t, cache, pool)
 			query(t, cache, q, int64(1))
+			waitForCloses(t, cache)
 			if _, closes, _, _ := server.counts(); closes != 1 {
 				t.Fatalf("closed %d statements after the schema changed, want 1", closes)
 			}
@@ -446,6 +461,7 @@ func TestASchemaChangeDropsEveryStatement(t *testing.T) {
 			t.Fatal(err)
 		}
 		query(t, cache, q, int64(1))
+		waitForCloses(t, cache)
 		if _, closes, _, _ := server.counts(); closes != 0 {
 			t.Fatalf("an UPDATE closed %d statements", closes)
 		}
@@ -604,5 +620,118 @@ func TestClassify(t *testing.T) {
 		if got := classify(tc.err); got != tc.want {
 			t.Errorf("classify(%v) = %d, want %d", tc.err, got, tc.want)
 		}
+	}
+}
+
+// Closing a *sql.Stmt waits for every query running on a connection it was
+// prepared on: database/sql holds a connection's lock for the whole of a
+// query there. A caller that lets go of a statement must not do that
+// waiting. Inside a transaction it may hold the row lock the running query
+// is waiting for, and neither would ever finish — until the server's lock
+// wait timeout failed the other query.
+func TestLettingGoOfAStatementDoesNotWaitOnAnotherConnectionsQuery(t *testing.T) {
+	const cached, other = "SELECT v FROM t WHERE id = ?", "SELECT v FROM u WHERE id = ?"
+
+	for _, tc := range []struct {
+		name string
+		// prepare runs before the slow query starts, on a pool of one
+		// connection. The function it returns runs while that query holds
+		// the connection, with room in the pool for more, and must not wait
+		// for the query.
+		prepare func(t *testing.T, cache *Cache, pool *sql.DB) func() error
+	}{
+		{"evicted by a query in a transaction after a schema change", func(_ *testing.T, cache *Cache, pool *sql.DB) func() error {
+			return func() error {
+				tx, err := pool.Begin()
+				if err != nil {
+					return err
+				}
+				defer tx.Rollback()
+				SchemaChanged()
+				rows, err := cache.TxQueryContext(context.Background(), tx, other, int64(2))
+				if err != nil {
+					return err
+				}
+				if _, err := readRows(rows); err != nil {
+					return err
+				}
+				return tx.Commit()
+			}
+		}},
+		{"evicted to make room for another", func(t *testing.T, cache *Cache, _ *sql.DB) func() error {
+			query(t, cache, other, int64(1))
+			return func() error {
+				// Its second sighting prepares it, and the size-one cache
+				// pushes the first statement out.
+				_, err := queryErr(cache, other, int64(1))
+				return err
+			}
+		}},
+		{"released by its last caller after it was evicted in use", func(t *testing.T, cache *Cache, _ *sql.DB) func() error {
+			e, _ := cache.acquire(context.Background(), cached, true)
+			if e == nil {
+				t.Fatal("no cached statement to hold")
+			}
+			cache.Invalidate()
+			return func() error {
+				cache.release(e)
+				return nil
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, server := openFake(t)
+			pool.SetMaxOpenConns(1)
+			cache := New(pool, 1)
+			query(t, cache, cached, int64(1))
+			query(t, cache, cached, int64(1))
+			let := tc.prepare(t, cache, pool)
+
+			// The slow query takes the pool's one connection, the one the
+			// statement was prepared on, and keeps it until finish closes.
+			running, finish := make(chan struct{}), make(chan struct{})
+			server.mu.Lock()
+			server.connErr = func(q string) error {
+				if q == "SELECT slow" {
+					close(running)
+					<-finish
+				}
+				return nil
+			}
+			server.mu.Unlock()
+			slowDone := make(chan error, 1)
+			go func() {
+				rows, err := pool.Query("SELECT slow")
+				if err == nil {
+					err = rows.Close()
+				}
+				slowDone <- err
+			}()
+			<-running
+			pool.SetMaxOpenConns(3)
+
+			done := make(chan error, 1)
+			go func() { done <- let() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				close(finish)
+				<-slowDone
+				t.Fatal("the caller waited for another connection's query to finish: it closed the statement it let go of itself")
+			}
+			close(finish)
+			if err := <-slowDone; err != nil {
+				t.Fatal(err)
+			}
+			if err := cache.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if prepares, closes, _, _ := server.counts(); prepares == 0 || prepares != closes {
+				t.Fatalf("prepared %d and closed %d: what the caller let go of was never closed", prepares, closes)
+			}
+		})
 	}
 }

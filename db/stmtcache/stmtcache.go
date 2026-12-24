@@ -37,6 +37,14 @@
 //     off for the rest of the pool's life and runs the query unprepared.
 //   - Any schema change made through the lemmego migrator, or DDL executed
 //     through a Cache, drops every cached statement (SchemaChanged).
+//   - A statement leaving the cache is closed by a goroutine of the cache's
+//     own, never by the caller whose query evicted it. Closing a *sql.Stmt
+//     takes the lock of every pool connection it was prepared on, and
+//     database/sql holds that lock for the whole of a query running there.
+//     A caller inside a transaction that closed the statement itself could
+//     wait on a connection whose query is waiting on that transaction's row
+//     lock — a deadlock the server cannot see, broken only by its lock wait
+//     timeout.
 //
 // Callers see the same rows and the same errors as before: a statement that
 // cannot be prepared, or whose preparation fails for any reason, is run the
@@ -48,7 +56,6 @@ import (
 	"container/list"
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,6 +101,16 @@ type Cache struct {
 	// off is set when the server has shown it cannot keep statements for us.
 	// Read without the lock on every call.
 	off atomic.Bool
+
+	// Statements to close wait in pending for the closer, one goroutine
+	// started when there is something to close and gone when there is not.
+	// closeMu is never held while a statement closes, so handing one over
+	// cannot wait on a connection; mu is never taken by the closer at all.
+	closeMu       sync.Mutex
+	pending       []*sql.Stmt
+	closerRunning bool
+	closerIdle    sync.Cond // on closeMu; signalled as the closer stops
+	closeErr      error     // the first close that failed, for Close
 }
 
 type entry struct {
@@ -112,13 +129,15 @@ func New(db *sql.DB, size int) *Cache {
 	if size <= 0 {
 		size = DefaultSize
 	}
-	return &Cache{
+	c := &Cache{
 		db:      db,
 		size:    size,
 		entries: make(map[string]*entry),
 		seen:    make(map[string]struct{}),
 		gen:     generation.Load(),
 	}
+	c.closerIdle.L = &c.closeMu
+	return c
 }
 
 // Size is the most statements the cache keeps.
@@ -131,7 +150,7 @@ func (c *Cache) Len() int {
 	closing := c.syncGenerationLocked()
 	n := len(c.entries)
 	c.mu.Unlock()
-	closeAll(closing)
+	c.closeLater(closing...)
 	return n
 }
 
@@ -163,6 +182,10 @@ func (c *Cache) QueryContext(ctx context.Context, query string, args ...any) (*s
 		return rows, err
 	}
 	rows, err := e.stmt.QueryContext(ctx, args...)
+	// Released before the rows are read. Should the statement be closed
+	// while they are open, database/sql finishes that close when the caller
+	// closes the rows, on the caller's goroutine; a transaction's rows
+	// belong to its own statement, so this happens only here, outside one.
 	c.release(e)
 	if err == nil {
 		return rows, nil
@@ -202,7 +225,10 @@ func (c *Cache) TxQueryContext(ctx context.Context, tx *sql.Tx, query string, ar
 	rows, err := stmt.QueryContext(ctx, args...)
 	// Closed now rather than at commit, so a long transaction does not
 	// accumulate one per query. The rows do not need it: the driver
-	// statement belongs to the pool statement.
+	// statement belongs to the pool statement. Closing it here is safe on the
+	// caller's goroutine: it touches no connection while the reference this
+	// call holds keeps the pool statement open, which is why it comes before
+	// release.
 	_ = stmt.Close()
 	c.release(e)
 	if err == nil {
@@ -233,17 +259,21 @@ func (c *Cache) Invalidate() {
 	c.mu.Lock()
 	closing := c.evictAllLocked()
 	c.mu.Unlock()
-	closeAll(closing)
+	c.closeLater(closing...)
 }
 
 // Close drops every statement and stops caching; later calls run
-// unprepared. It does not close the pool. It is safe to call twice.
+// unprepared. It returns once every statement the cache has let go of is
+// closed, waiting for any query still running on a connection one was
+// prepared on; a statement still in use closes when its caller is done. It
+// does not close the pool. It is safe to call twice.
 func (c *Cache) Close() error {
 	c.mu.Lock()
 	c.closed = true
 	closing := c.evictAllLocked()
 	c.mu.Unlock()
-	return closeAll(closing)
+	c.closeLater(closing...)
+	return c.waitForCloses()
 }
 
 // acquire returns the cached statement for query, holding a reference the
@@ -261,17 +291,17 @@ func (c *Cache) acquire(ctx context.Context, query string, prepare bool) (e *ent
 		c.lru.MoveToFront(found.elem)
 		if found.stmt == nil {
 			c.mu.Unlock()
-			closeAll(closing)
+			c.closeLater(closing...)
 			return nil, false
 		}
 		found.refs++
 		c.mu.Unlock()
-		closeAll(closing)
+		c.closeLater(closing...)
 		return found, false
 	}
 	if !prepare {
 		c.mu.Unlock()
-		closeAll(closing)
+		c.closeLater(closing...)
 		return nil, false
 	}
 	if _, ok := c.seen[query]; !ok {
@@ -280,12 +310,12 @@ func (c *Cache) acquire(ctx context.Context, query string, prepare bool) (e *ent
 		}
 		c.seen[query] = struct{}{}
 		c.mu.Unlock()
-		closeAll(closing)
+		c.closeLater(closing...)
 		return nil, false
 	}
 	gen := c.gen
 	c.mu.Unlock()
-	closeAll(closing)
+	c.closeLater(closing...)
 
 	stmt, err := c.db.PrepareContext(ctx, query)
 	if err != nil {
@@ -300,7 +330,7 @@ func (c *Cache) acquire(ctx context.Context, query string, prepare bool) (e *ent
 		// Closed, turned off or invalidated while preparing: this statement
 		// may predate a schema change, so it is not kept.
 		c.mu.Unlock()
-		_ = stmt.Close()
+		c.closeLater(stmt)
 		return nil, false
 	}
 	if found, ok := c.entries[query]; ok && found.stmt != nil {
@@ -308,7 +338,7 @@ func (c *Cache) acquire(ctx context.Context, query string, prepare bool) (e *ent
 		c.lru.MoveToFront(found.elem)
 		found.refs++
 		c.mu.Unlock()
-		_ = stmt.Close()
+		c.closeLater(stmt)
 		return found, false
 	} else if ok {
 		c.removeLocked(found)
@@ -319,7 +349,7 @@ func (c *Cache) acquire(ctx context.Context, query string, prepare bool) (e *ent
 	c.entries[query] = e
 	closing = c.trimLocked()
 	c.mu.Unlock()
-	closeAll(closing)
+	c.closeLater(closing...)
 	return e, false
 }
 
@@ -331,7 +361,7 @@ func (c *Cache) release(e *entry) {
 	closeNow := e.evicted && e.refs == 0
 	c.mu.Unlock()
 	if closeNow {
-		_ = e.stmt.Close()
+		c.closeLater(e.stmt)
 	}
 }
 
@@ -348,7 +378,7 @@ func (c *Cache) unpreparable(query string) {
 	c.entries[query] = e
 	closing := c.trimLocked()
 	c.mu.Unlock()
-	closeAll(closing)
+	c.closeLater(closing...)
 }
 
 // recover handles a failed execution of a cached statement, reporting
@@ -364,7 +394,7 @@ func (c *Cache) recover(e *entry, err error) bool {
 		closeNow := e.evicted && e.refs == 0
 		c.mu.Unlock()
 		if closeNow {
-			_ = e.stmt.Close()
+			c.closeLater(e.stmt)
 		}
 		return true
 	case lost, exhausted:
@@ -425,14 +455,63 @@ func (c *Cache) evictAllLocked() []*sql.Stmt {
 	return closing
 }
 
-func closeAll(stmts []*sql.Stmt) error {
-	var errs []error
-	for _, stmt := range stmts {
-		if err := stmt.Close(); err != nil {
-			errs = append(errs, err)
+// closeLater hands stmts to the closer, starting it if it is not running.
+// It never waits on a connection: the caller may be inside a transaction
+// holding row locks, and closing a statement waits for every query running
+// on a connection the statement was prepared on — a query that may itself be
+// waiting on those locks.
+func (c *Cache) closeLater(stmts ...*sql.Stmt) {
+	if len(stmts) == 0 {
+		return
+	}
+	c.closeMu.Lock()
+	c.pending = append(c.pending, stmts...)
+	start := !c.closerRunning
+	c.closerRunning = true
+	c.closeMu.Unlock()
+	if start {
+		go c.closeLoop()
+	}
+}
+
+// closeLoop closes pending statements until there are none, then stops. One
+// runs at a time per cache; a statement waiting on a busy connection holds
+// up the ones behind it, not the cache.
+func (c *Cache) closeLoop() {
+	for {
+		c.closeMu.Lock()
+		batch := c.pending
+		c.pending = nil
+		if len(batch) == 0 {
+			c.closerRunning = false
+			c.closerIdle.Broadcast()
+			c.closeMu.Unlock()
+			return
+		}
+		c.closeMu.Unlock()
+		for _, stmt := range batch {
+			if err := stmt.Close(); err != nil {
+				c.closeMu.Lock()
+				if c.closeErr == nil {
+					c.closeErr = err
+				}
+				c.closeMu.Unlock()
+			}
 		}
 	}
-	return errors.Join(errs...)
+}
+
+// waitForCloses returns once every statement handed to the closer is
+// closed, with the first error a close returned since it last reported one.
+func (c *Cache) waitForCloses() error {
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
+	for c.closerRunning {
+		c.closerIdle.Wait()
+	}
+	err := c.closeErr
+	c.closeErr = nil
+	return err
 }
 
 // cacheable reports whether query may run through a prepared statement.
