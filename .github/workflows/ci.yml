@@ -25,6 +25,20 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # MariaDB, as production servers run it: the MySQL integration tests
+      # run against it with the MariaDB dialect (DB_DRIVER=mariadb).
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: mariadb
+          MARIADB_DATABASE: lemmego_test
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
       mongodb:
         image: mongo:7.0
         ports:
@@ -49,6 +63,13 @@ jobs:
       TENANCY_OWNER_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_APP_DSN: postgres://lemmego_test_app:lemmego_test_app@127.0.0.1:5432/postgres?sslmode=disable
       TASKER_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      ORM_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true
+      OAUTH2_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true&loc=UTC
+      TASKER_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test?parseTime=true
+      MARIADB_HOST: 127.0.0.1
+      MARIADB_PORT: 3307
+      MARIADB_USER: root
+      MARIADB_PASSWORD: mariadb
       MONGODB_TEST_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=500
       REDIS_TEST_URL: redis://127.0.0.1:1
     steps:
