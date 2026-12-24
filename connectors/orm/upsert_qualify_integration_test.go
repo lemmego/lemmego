@@ -51,7 +51,7 @@ func TestIntegrationUpsertBareColumnReadsTheStoredRow(t *testing.T) {
 			t.Cleanup(func() { drop(); db.Close() })
 			drop()
 			for _, table := range tables {
-				if _, err := db.Exec(ctx, fmt.Sprintf(integrationHealthDDL[b.name], table)); err != nil {
+				if _, err := db.Exec(ctx, fmt.Sprintf(integrationHealthDDL[b.family()], table)); err != nil {
 					t.Fatal(err)
 				}
 			}

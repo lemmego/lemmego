@@ -15,9 +15,9 @@ import (
 	"lemmego.org/tasker/drivertest"
 )
 
-// The conformance suite on SQLite, and on Postgres and MySQL when
-// TASKER_POSTGRES_DSN and TASKER_MYSQL_DSN name a database to create tables
-// in. Each test gets tables of its own, dropped afterwards.
+// The conformance suite on SQLite, and on Postgres, MySQL and MariaDB when
+// TASKER_POSTGRES_DSN, TASKER_MYSQL_DSN and TASKER_MARIADB_DSN name a
+// database to create tables in. Each test gets tables of its own, dropped afterwards.
 func TestLeases(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		drivertest.Leases(t, 0, func(t *testing.T) tasker.LeaseDriver { return setupMigratedSQLite(t) })
@@ -30,6 +30,7 @@ func TestLeases(t *testing.T) {
 		// MySQL's TIMESTAMP keeps whole seconds, rounding, so a lease has to
 		// be seconds long there.
 		{"mysql", "TASKER_MYSQL_DSN", "mysql", 3 * time.Second},
+		{"mariadb", "TASKER_MARIADB_DSN", "mysql", 3 * time.Second},
 	} {
 		dsn := os.Getenv(server.env)
 		if dsn == "" {

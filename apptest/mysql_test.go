@@ -11,36 +11,64 @@ import (
 	"lemmego.org/migration"
 )
 
-func mysqlEnv() map[string]string {
+// mysqlTarget is a MySQL-family server these tests run on.
+type mysqlTarget struct {
+	name, driver, prefix string
+	// optional is skipped unless its HOST variable is set, so a developer
+	// with only MySQL does not wait on a second server.
+	optional bool
+}
+
+// mysqlTargets is MySQL at MYSQL_HOST, and MariaDB at MARIADB_HOST when that
+// is set, connected as DB_DRIVER=mariadb.
+var mysqlTargets = []mysqlTarget{
+	{name: "mysql", driver: "mysql", prefix: "MYSQL_"},
+	{name: "mariadb", driver: "mariadb", prefix: "MARIADB_", optional: true},
+}
+
+// eachMySQL runs test once on each MySQL-family server.
+func eachMySQL(t *testing.T, test func(t *testing.T, target mysqlTarget)) {
+	for _, target := range mysqlTargets {
+		t.Run(target.name, func(t *testing.T) {
+			skipWithoutMySQL(t, target)
+			test(t, target)
+		})
+	}
+}
+
+func mysqlEnv(target mysqlTarget) map[string]string {
 	return map[string]string{
 		"DB_CONNECTION": "mysql",
-		"DB_DRIVER":     "mysql",
+		"DB_DRIVER":     target.driver,
 		"DB_URL":        "",
 		"DB_PARAMS":     "",
-		"DB_HOST":       envOr("MYSQL_HOST", "127.0.0.1"),
-		"DB_PORT":       "3306",
-		"DB_DATABASE":   envOr("MYSQL_DATABASE", "mysql"),
-		"DB_USERNAME":   envOr("MYSQL_USER", "root"),
-		"DB_PASSWORD":   os.Getenv("MYSQL_PASSWORD"),
+		"DB_HOST":       envOr(target.prefix+"HOST", "127.0.0.1"),
+		"DB_PORT":       envOr(target.prefix+"PORT", "3306"),
+		"DB_DATABASE":   envOr(target.prefix+"DATABASE", "mysql"),
+		"DB_USERNAME":   envOr(target.prefix+"USER", "root"),
+		"DB_PASSWORD":   os.Getenv(target.prefix + "PASSWORD"),
 	}
 }
 
 // mysqlServer is the DSN of the server mysqlEnv names, as WithScratchDB
 // builds it.
-func mysqlServer(t testingT) string {
-	cfg := db.ConfigFromEnv(config.MapEnv(mysqlEnv()))
+func mysqlServer(t testingT, target mysqlTarget) string {
+	cfg := db.ConfigFromEnv(config.MapEnv(mysqlEnv(target)))
 	return serverDSN(t, cfg.Default, "mysql", cfg.Connections[cfg.Default])
 }
 
-func skipWithoutMySQL(t *testing.T) {
+func skipWithoutMySQL(t *testing.T, target mysqlTarget) {
 	t.Helper()
-	db, err := sql.Open("mysql", mysqlServer(t))
+	if target.optional && os.Getenv(target.prefix+"HOST") == "" {
+		t.Skipf("apptest: set %sHOST to run these on %s too", target.prefix, target.name)
+	}
+	db, err := sql.Open("mysql", mysqlServer(t, target))
 	if err == nil {
 		defer db.Close()
 		err = db.Ping()
 	}
 	if err != nil {
-		t.Skipf("apptest: no mysql reachable (%v); set MYSQL_HOST and MYSQL_USER to run these", err)
+		t.Skipf("apptest: no %s reachable (%v); set %sHOST and %sUSER to run these", target.name, err, target.prefix, target.prefix)
 	}
 }
 
@@ -61,7 +89,10 @@ func isolateMigrations(t *testing.T, migrations ...*migration.Migration) {
 // A MySQL application gets a scratch database of its own: created on the
 // configured server, migrated, pointed at, and dropped when the test ends.
 func TestWithScratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T) {
-	skipWithoutMySQL(t)
+	eachMySQL(t, scratchDBOnMySQLCreatesMigratesAndDrops)
+}
+
+func scratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T, target mysqlTarget) {
 	isolateMigrations(t, &migration.Migration{
 		Version: "20260301000000",
 		Up: func(tx *sql.Tx) error {
@@ -74,8 +105,8 @@ func TestWithScratchDBOnMySQLCreatesMigratesAndDrops(t *testing.T) {
 		},
 	})
 
-	env := mysqlEnv()
-	server := mysqlServer(t)
+	env := mysqlEnv(target)
+	server := mysqlServer(t, target)
 
 	var name string
 	t.Run("scratch", func(t *testing.T) {

@@ -78,7 +78,7 @@ func TestIntegrationAComparedExpressionBindsWhole(t *testing.T) {
 		t.Run(b.name, func(t *testing.T) {
 			ctx := context.Background()
 			db := openLockBackend(t, b)
-			for _, statement := range ddl[b.name] {
+			for _, statement := range ddl[b.family()] {
 				if _, err := db.Exec(ctx, statement); err != nil {
 					t.Fatal(err)
 				}

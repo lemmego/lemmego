@@ -20,6 +20,7 @@ import (
 //
 //	export OAUTH2_POSTGRES_DSN="postgres://$USER@127.0.0.1:5432/lemmego_oauth2_test?sslmode=disable"
 //	export OAUTH2_MYSQL_DSN="root@tcp(127.0.0.1:3306)/lemmego_oauth2_test?parseTime=true&loc=UTC"
+//	export OAUTH2_MARIADB_DSN="root@tcp(127.0.0.1:3307)/lemmego_oauth2_test?parseTime=true&loc=UTC"
 //	go test -run TestIntegration ./...
 //
 // Each run drops and recreates the tables, so point them at a database you
@@ -30,6 +31,12 @@ func TestIntegrationPostgres(t *testing.T) {
 
 func TestIntegrationMySQL(t *testing.T) {
 	runIntegration(t, "mysql", "mysql", "OAUTH2_MYSQL_DSN")
+}
+
+// A MariaDB server is the MySQL store: a connection named mariadb reports
+// the MySQL dialect.
+func TestIntegrationMariaDB(t *testing.T) {
+	runIntegration(t, "mysql", "mysql", "OAUTH2_MARIADB_DSN")
 }
 
 func runIntegration(t *testing.T, driverName, dialect, env string) {

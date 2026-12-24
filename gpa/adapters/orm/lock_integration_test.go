@@ -30,17 +30,23 @@ var gpaLockDDL = map[string][]string{
 //
 //	ORM_POSTGRES_DSN='postgres://user@127.0.0.1:5432/lemmego_orm_test?sslmode=disable'
 //	ORM_MYSQL_DSN='root@tcp(127.0.0.1:3306)/lemmego_orm_test?parseTime=true'
+//	ORM_MARIADB_DSN='root@tcp(127.0.0.1:3307)/lemmego_orm_test?parseTime=true'
 func TestIntegrationLockOptionHoldsTheRow(t *testing.T) {
-	for _, b := range []struct{ name, env string }{{"postgres", "ORM_POSTGRES_DSN"}, {"mysql", "ORM_MYSQL_DSN"}} {
+	for _, b := range []struct{ name, env, driver string }{
+		{"postgres", "ORM_POSTGRES_DSN", "postgres"},
+		{"mysql", "ORM_MYSQL_DSN", "mysql"},
+		// A MariaDB server: the MySQL driver and DDL, the MariaDB dialect.
+		{"mariadb", "ORM_MARIADB_DSN", "mysql"},
+	} {
 		t.Run(b.name, func(t *testing.T) {
 			dsn := os.Getenv(b.env)
 			if dsn == "" {
 				t.Skipf("set %s to run the %s integration tests", b.env, b.name)
 			}
 			ctx := context.Background()
-			repo, exec := openORMLockRepo(t, b.name, dsn)
+			repo, exec := openORMLockRepo(t, b.name, b.driver, dsn)
 			t.Cleanup(func() { exec("DROP TABLE IF EXISTS gpa_orm_locks") })
-			for _, statement := range append(gpaLockDDL[b.name], "INSERT INTO gpa_orm_locks (status) VALUES ('queued'), ('queued')") {
+			for _, statement := range append(gpaLockDDL[b.driver], "INSERT INTO gpa_orm_locks (status) VALUES ('queued'), ('queued')") {
 				exec(statement)
 			}
 
@@ -76,17 +82,14 @@ func TestIntegrationLockOptionHoldsTheRow(t *testing.T) {
 	}
 }
 
-func openORMLockRepo(t *testing.T, driver, dsn string) (gpa.MigratableRepository[GpaOrmLock], func(string)) {
+func openORMLockRepo(t *testing.T, server, driver, dsn string) (gpa.MigratableRepository[GpaOrmLock], func(string)) {
 	t.Helper()
 	sqlDB, err := sql.Open(driver, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
-	dialect := orm.Postgres()
-	if driver == "mysql" {
-		dialect = orm.MySQL()
-	}
+	dialect := map[string]orm.Dialect{"postgres": orm.Postgres(), "mysql": orm.MySQL(), "mariadb": orm.MariaDB()}[server]
 	exec := func(statement string) {
 		if _, err := sqlDB.Exec(statement); err != nil {
 			t.Fatalf("%v\nSQL: %s", err, statement)

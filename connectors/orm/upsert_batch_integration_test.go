@@ -38,7 +38,7 @@ func TestIntegrationUpsertBatch(t *testing.T) {
 				_, _ = db.Exec(context.Background(), "DROP TABLE IF EXISTS orm_page_views")
 				db.Close()
 			})
-			for _, statement := range []string{"DROP TABLE IF EXISTS orm_page_views", ddl[b.name]} {
+			for _, statement := range []string{"DROP TABLE IF EXISTS orm_page_views", ddl[b.family()]} {
 				if _, err := db.Exec(ctx, statement); err != nil {
 					t.Fatal(err)
 				}

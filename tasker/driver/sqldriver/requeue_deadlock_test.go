@@ -3,6 +3,7 @@ package sqldriver
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,12 +20,24 @@ import (
 // and the worker then moves the job out of 'running' — the order a
 // ReleaseLeased that met a reap in flight takes. With the old reaper InnoDB
 // found the cycle at once and killed one of the two with Error 1213.
+//
+// MariaDB's InnoDB is checked too, when TASKER_MARIADB_DSN names a database.
 func TestRequeueStaleDoesNotDeadlockWithAWorkerOnMySQL(t *testing.T) {
-	dsn := os.Getenv("TASKER_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("set TASKER_MYSQL_DSN to run against MySQL")
+	for _, server := range []struct{ name, env string }{
+		{"mysql", "TASKER_MYSQL_DSN"},
+		{"mariadb", "TASKER_MARIADB_DSN"},
+	} {
+		t.Run(server.name, func(t *testing.T) {
+			dsn := os.Getenv(server.env)
+			if dsn == "" {
+				t.Skipf("set %s to run against %s", server.env, server.name)
+			}
+			requeueStaleBesideAWorker(t, serverDriver(t, "mysql", dsn))
+		})
 	}
-	d := serverDriver(t, "mysql", dsn)
+}
+
+func requeueStaleBesideAWorker(t *testing.T, d *Driver) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -62,7 +75,12 @@ func TestRequeueStaleDoesNotDeadlockWithAWorkerOnMySQL(t *testing.T) {
 		reaped <- err
 	}()
 	if !waitForALockWait(ctx, d) {
-		t.Fatal("the reaper never waited on the worker's row, so this test cannot make its point")
+		select {
+		case err := <-reaped:
+			t.Fatalf("the reaper finished (%v) without waiting on the worker's row, so this test cannot make its point", err)
+		default:
+			t.Fatal("the reaper never waited on the worker's row, so this test cannot make its point")
+		}
 	}
 
 	// The worker moves its job out of 'running', and commits.
@@ -87,12 +105,21 @@ func TestRequeueStaleDoesNotDeadlockWithAWorkerOnMySQL(t *testing.T) {
 }
 
 // waitForALockWait reports whether some transaction on the server came to
-// wait for a row lock within a few seconds.
+// wait for a row lock within a few seconds. MySQL 8 lists lock waits in
+// performance_schema.data_lock_waits. MariaDB has no such table, and its
+// information_schema.INNODB_LOCK_WAITS missed this wait — an autocommit
+// UPDATE prepared by the driver — every time, so there the InnoDB monitor's
+// own report of a waiting transaction is read instead.
 func waitForALockWait(ctx context.Context, d *Driver) bool {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var waits int
 		if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM performance_schema.data_lock_waits`).Scan(&waits); err == nil && waits > 0 {
+			return true
+		}
+		var kind, name, status string
+		if err := d.db.QueryRowContext(ctx, `SHOW ENGINE INNODB STATUS`).Scan(&kind, &name, &status); err == nil &&
+			strings.Contains(status, "WAITING") && strings.Contains(status, "FOR THIS LOCK TO BE GRANTED") {
 			return true
 		}
 		time.Sleep(20 * time.Millisecond)

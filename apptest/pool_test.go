@@ -59,7 +59,10 @@ func sharedDatabaseExists(t *testing.T, driver, server, name string) bool {
 // rows a migration inserted back as they were, foreign keys and generated
 // columns intact.
 func TestMainSharesAMigratedMySQLDatabase(t *testing.T) {
-	skipWithoutMySQL(t)
+	eachMySQL(t, mainSharesAMigratedMySQLDatabase)
+}
+
+func mainSharesAMigratedMySQLDatabase(t *testing.T, target mysqlTarget) {
 	migrations := 0
 	isolateMigrations(t, &migration.Migration{
 		Version: "20260301000001",
@@ -78,8 +81,8 @@ func TestMainSharesAMigratedMySQLDatabase(t *testing.T) {
 		},
 		Down: func(tx *sql.Tx) error { return nil },
 	})
-	env := mysqlEnv()
-	server := mysqlServer(t)
+	env := mysqlEnv(target)
+	server := mysqlServer(t, target)
 	sharing(t, migration.DriverMySQL, server)
 
 	var first string

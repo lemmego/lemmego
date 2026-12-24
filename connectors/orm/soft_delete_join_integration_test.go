@@ -63,7 +63,7 @@ func openSDJBackend(t *testing.T, b backend) *orm.DB {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, statement := range append(sdjDDL[b.name],
+	for _, statement := range append(sdjDDL[b.family()],
 		`INSERT INTO orm_sdj_authors (id, name, deleted_at) VALUES (1, 'Ada', NULL), (2, 'Bea', '2026-01-01 00:00:00')`,
 		`INSERT INTO orm_sdj_notes (id, author_id, body) VALUES (1, 1, 'by Ada'), (2, 2, 'by Bea'), (3, 99, 'by nobody')`,
 	) {

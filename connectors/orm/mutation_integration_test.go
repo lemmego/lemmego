@@ -127,7 +127,7 @@ func TestIntegrationLimitedMutations(t *testing.T) {
 				outer := db.Model[LockJob]().LeftJoin[LockNote](orm.ColEq("orm_lock_notes.job_id", "orm_lock_jobs.id")).
 					Where(orm.IsNull("orm_lock_notes.id"), orm.Gte("orm_lock_jobs.n", 6))
 				_, outerErr := outer.DeleteAll(ctx)
-				switch b.name {
+				switch b.family() {
 				case "mysql":
 					// No ORDER BY or LIMIT on a multi-table delete; a LEFT JOIN is fine.
 					if err == nil {

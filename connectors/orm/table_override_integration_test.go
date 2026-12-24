@@ -54,7 +54,7 @@ func TestIntegrationTableNamesTheTableOfEveryTerminal(t *testing.T) {
 			t.Cleanup(func() { drop(); db.Close() })
 			drop()
 			for _, table := range tables[:2] {
-				if _, err := db.Exec(ctx, fmt.Sprintf(tableRuleDDL[b.name], table)); err != nil {
+				if _, err := db.Exec(ctx, fmt.Sprintf(tableRuleDDL[b.family()], table)); err != nil {
 					t.Fatal(err)
 				}
 			}

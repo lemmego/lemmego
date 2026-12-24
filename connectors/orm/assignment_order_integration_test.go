@@ -48,7 +48,7 @@ func TestIntegrationUpdateAllReadsTheOldRowOnEveryServer(t *testing.T) {
 			_, err = db.Model[LockJob]().Where(orm.Eq("id", 1)).UpdateAll(ctx, map[string]any{
 				"n": orm.Expr("id + 100"), "id": orm.Expr("n + 100"),
 			})
-			switch b.name {
+			switch b.family() {
 			case "mysql":
 				if err == nil || !strings.Contains(err.Error(), "left to right") {
 					t.Fatalf("a swap on MySQL = %v, want the refusal", err)

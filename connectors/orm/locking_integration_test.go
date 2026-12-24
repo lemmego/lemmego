@@ -58,7 +58,7 @@ func openLockBackend(t *testing.T, b backend) *orm.DB {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, statement := range lockDDL[b.name] {
+	for _, statement := range lockDDL[b.family()] {
 		if _, err := db.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v\nSQL: %s", b.name, err, statement)
 		}
@@ -219,6 +219,14 @@ func TestIntegrationRowLocks(t *testing.T) {
 					Select("orm_lock_jobs.id", "orm_lock_notes.body").
 					ForUpdateOf("orm_lock_jobs").
 					As[jobWithNote]().All(ctx)
+				if b.name == "mariadb" {
+					// MariaDB has no FOR UPDATE OF, and a lock on every
+					// joined table is not what was asked for.
+					if !errors.Is(err, orm.ErrUnsupported) {
+						t.Fatalf("got %v, want ErrUnsupported", err)
+					}
+					return
+				}
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -24,6 +24,10 @@ import (
 //
 //	ORM_POSTGRES_DSN='postgres://user@127.0.0.1:5432/lemmego_orm_test?sslmode=disable'
 //	ORM_MYSQL_DSN='root@tcp(127.0.0.1:3306)/lemmego_orm_test?parseTime=true'
+//	ORM_MARIADB_DSN='root@tcp(127.0.0.1:3307)/lemmego_orm_test?parseTime=true'
+//
+// A MariaDB server runs every MySQL test, connected as DB_DRIVER=mariadb so
+// that the MariaDB dialect, not MySQL's, writes the SQL.
 
 type Member struct {
 	ID        int `orm:"primaryKey;autoIncrement"`
@@ -73,29 +77,38 @@ var backends = []backend{
 			)`,
 		},
 	},
-	{
-		name:   "mysql",
-		envVar: "ORM_MYSQL_DSN",
-		ddl: []string{
-			`DROP TABLE IF EXISTS member_posts`,
-			`DROP TABLE IF EXISTS members`,
-			`CREATE TABLE members (
-				id INT AUTO_INCREMENT PRIMARY KEY,
-				email VARCHAR(255) NOT NULL UNIQUE,
-				age INT,
-				created_at DATETIME,
-				updated_at DATETIME,
-				deleted_at DATETIME,
-				legacy_note TEXT
-			) ENGINE=InnoDB`,
-			`CREATE TABLE member_posts (
-				id INT AUTO_INCREMENT PRIMARY KEY,
-				member_id INT NOT NULL,
-				title VARCHAR(255),
-				FOREIGN KEY (member_id) REFERENCES members(id)
-			) ENGINE=InnoDB`,
-		},
-	},
+	{name: "mysql", envVar: "ORM_MYSQL_DSN", ddl: mysqlMembersDDL},
+	{name: "mariadb", envVar: "ORM_MARIADB_DSN", ddl: mysqlMembersDDL},
+}
+
+// mysqlMembersDDL is MySQL's and MariaDB's.
+var mysqlMembersDDL = []string{
+	`DROP TABLE IF EXISTS member_posts`,
+	`DROP TABLE IF EXISTS members`,
+	`CREATE TABLE members (
+			id INT AUTO_INCREMENT PRIMARY KEY,
+			email VARCHAR(255) NOT NULL UNIQUE,
+			age INT,
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME,
+			legacy_note TEXT
+		) ENGINE=InnoDB`,
+	`CREATE TABLE member_posts (
+			id INT AUTO_INCREMENT PRIMARY KEY,
+			member_id INT NOT NULL,
+			title VARCHAR(255),
+			FOREIGN KEY (member_id) REFERENCES members(id)
+		) ENGINE=InnoDB`,
+}
+
+// family is the SQL dialect family a backend's DDL and expectations are
+// written in: MariaDB's are MySQL's.
+func (b backend) family() string {
+	if b.name == "mariadb" {
+		return "mysql"
+	}
+	return b.name
 }
 
 func openBackend(t *testing.T, b backend) *orm.DB {
