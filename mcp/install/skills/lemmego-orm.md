@@ -39,6 +39,12 @@ type, or take `*orm.Tx` and have the caller open the transaction.
 Every builder method returns a copy, so a partially built query can be shared
 and branched without aliasing.
 
+One model can serve several tables of one shape: `db.Model[Rule]().Table("page_rules")`
+reads and writes `page_rules` in every terminal — `Create`, `CreateBatch`,
+the upserts, `Update`, `Delete`, the reads and the bulk writes. Do not
+declare a model per table. `With` still loads relations from the related
+model's own table.
+
 ## Relationships are declared in tags, naming the field
 
     type User struct {
