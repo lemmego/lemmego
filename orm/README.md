@@ -204,6 +204,26 @@ does not say which table it comes from; a field that lives in the joined table
 then fails as an unknown column. `Select("posts.title")`, or
 `SelectExpr(orm.Expr("posts.title AS title"))`, says where it is.
 
+### One model, several tables
+
+`Table(name)` points a query at another table of the same shape, and every
+terminal honours it: the reads — `All`, `First`, `Find`, `Count`, `Exists`,
+`Pluck`, the aggregates, `Paginate` and locking reads — and the writes —
+`Create`, `CreateBatch`, `CreateIf`, `Upsert`, `UpsertExpr`, `UpsertBatch`,
+`InsertIgnore`, `Update`, `Delete`, `Restore`, `UpdateAll`, `DeleteAll` and an
+`InsertSelect` target. Seven rule tables with one shape need one model:
+
+```go
+rules := db.Model[Rule]().Table("page_rules")
+_, err := rules.Create(ctx, &Rule{Name: "pricing"})
+found, err := rules.Where(orm.Eq("name", "pricing")).First(ctx)
+```
+
+`Table` names the query's own rows and nothing they relate to: `With`
+loads each relation from the related model's table (and a many-to-many's
+pivot), matched on the keys the rows were read with. A `FromSub` query is
+read-only, so an entity write on one is refused.
+
 ## Relationships
 
 `hasOne`, `hasMany` and `belongsTo` are declared in struct tags. The tag names

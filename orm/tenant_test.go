@@ -121,6 +121,25 @@ func TestAnUnboundHandleCannotQueryATenantScopedModel(t *testing.T) {
 		_, err := db.Model[Doc]().Create(ctx, &Doc{Title: "x"})
 		requireErrNoTenant(t, err)
 	})
+	// Update and Delete address a row by its key, and on an unbound handle
+	// that key was all their WHERE held: the row was changed in whichever
+	// tenant it was.
+	t.Run("Update and Delete", func(t *testing.T) {
+		seedTwoTenants(t, db, ctx)
+		_, err := db.Model[Doc]().Update(ctx, &Doc{ID: 1, Title: "overwritten"})
+		requireErrNoTenant(t, err)
+		_, err = db.Model[Doc]().Delete(ctx, &Doc{ID: 2})
+		requireErrNoTenant(t, err)
+		_, err = db.Model[Doc]().ForceDelete(ctx, &Doc{ID: 2})
+		requireErrNoTenant(t, err)
+		var titles string
+		if err := db.SQLDB().QueryRow(`SELECT group_concat(title || ':' || (deleted_at IS NULL), ',') FROM (SELECT * FROM docs ORDER BY id)`).Scan(&titles); err != nil {
+			t.Fatal(err)
+		}
+		if titles != "doc of 1:1,doc of 2:1" {
+			t.Fatalf("docs = %s, want both untouched", titles)
+		}
+	})
 	t.Run("an ordinary transaction is just as unbound", func(t *testing.T) {
 		err := db.Transaction(ctx, func(tx *Tx) error {
 			_, err := tx.Model[Doc]().All(ctx)

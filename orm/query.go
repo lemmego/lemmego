@@ -145,7 +145,13 @@ func (q *Query[T]) clone() *Query[T] {
 	return &next
 }
 
-// Table overrides the table this query targets.
+// Table overrides the table this query targets, for every terminal: what
+// reads — All, First, Find, Count, Exists, Pluck, the aggregates, Paginate
+// and locking reads — and what writes — Create, CreateBatch, CreateIf, the
+// upserts, InsertIgnore, Update, Delete, Restore, UpdateAll, DeleteAll and an
+// InsertSelect's target — so one model can stand for several tables of the
+// same shape. Relations loaded with With come from each related model's own
+// table: Table names this query's rows and nothing it relates to.
 func (q *Query[T]) Table(name string) *Query[T] {
 	next := q.clone()
 	next.table = name
@@ -1181,11 +1187,15 @@ func (q *Query[T]) stampTenant(info *ModelInfo, value reflect.Value) error {
 }
 
 func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
-	info, columns, placeholders, args, err := q.insertParts(entity)
+	table, err := q.writeTable("an insert")
 	if err != nil {
 		return "", nil, err
 	}
-	query := "INSERT INTO " + q.dialect.Quote(info.Table) +
+	_, columns, placeholders, args, err := q.insertParts(entity)
+	if err != nil {
+		return "", nil, err
+	}
+	query := "INSERT INTO " + q.dialect.Quote(table) +
 		" (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(placeholders, ", ") + ")"
 	return query, args, nil
 }
@@ -1246,6 +1256,10 @@ func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard 
 	if err := applyCreateTimestamps(info, entity); err != nil {
 		return nil, err
 	}
+	table, err := target.writeTable("CreateIf")
+	if err != nil {
+		return nil, err
+	}
 	_, columns, placeholders, args, err := target.insertParts(entity)
 	if err != nil {
 		return nil, err
@@ -1255,7 +1269,7 @@ func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard 
 	if err != nil {
 		return nil, err
 	}
-	query := "INSERT INTO " + target.dialect.Quote(info.Table) +
+	query := "INSERT INTO " + target.dialect.Quote(table) +
 		" (" + strings.Join(columns, ", ") + ") SELECT " + strings.Join(placeholders, ", ") +
 		" WHERE EXISTS (" + guardSQL + ")"
 	args = append(args, guardArgs...)
@@ -1530,6 +1544,10 @@ func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, 
 // and tenant, and renders one multi-row INSERT. It reports how many
 // placeholders the statement used, for a clause appended after it.
 func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []any, int, error) {
+	table, err := q.writeTable("a batch insert")
+	if err != nil {
+		return "", nil, 0, err
+	}
 	info, err := modelInfoFor(reflect.TypeFor[T]())
 	if err != nil {
 		return "", nil, 0, err
@@ -1581,7 +1599,7 @@ func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []a
 		tuples = append(tuples, "("+strings.Join(placeholders, ", ")+")")
 	}
 
-	query := "INSERT INTO " + q.dialect.Quote(info.Table) +
+	query := "INSERT INTO " + q.dialect.Quote(table) +
 		" (" + strings.Join(columns, ", ") + ") VALUES " + strings.Join(tuples, ", ")
 	return query, args, next, nil
 }
@@ -1614,6 +1632,10 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 
 // UpdateSQL writes every non-key column, or only the named ones.
 func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error) {
+	table, err := q.writeTable("an update")
+	if err != nil {
+		return "", nil, err
+	}
 	info, value, primaryKeys, err := q.entityKey(entity)
 	if err != nil {
 		return "", nil, err
@@ -1652,7 +1674,7 @@ func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error
 	if err != nil {
 		return "", nil, err
 	}
-	query := "UPDATE " + q.dialect.Quote(info.Table) + " SET " + strings.Join(sets, ", ") +
+	query := "UPDATE " + q.dialect.Quote(table) + " SET " + strings.Join(sets, ", ") +
 		" WHERE " + where
 	return query, args, nil
 }
@@ -1756,7 +1778,11 @@ func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
 }
 
 func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
-	info, value, primaryKeys, err := q.entityKey(entity)
+	table, err := q.writeTable("a delete")
+	if err != nil {
+		return "", nil, err
+	}
+	_, value, primaryKeys, err := q.entityKey(entity)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1766,7 +1792,7 @@ func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return "DELETE FROM " + q.dialect.Quote(info.Table) + " WHERE " + where, args, nil
+	return "DELETE FROM " + q.dialect.Quote(table) + " WHERE " + where, args, nil
 }
 
 // orderByClause renders " ORDER BY …", or "" for an unordered query, and
@@ -2042,6 +2068,21 @@ func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
 		return "", nil, err
 	}
 	return "DELETE FROM " + q.dialect.Quote(q.table) + clause, args, nil
+}
+
+// writeTable is the table an entity's INSERT, UPDATE or DELETE names: the
+// query's own, after any Table override, as a read's and a bulk write's
+// are. It reports the error the query was built with — an unbound handle
+// on a tenant-scoped model, say — before anything is written, and refuses
+// a derived table, which FromSub reads and nothing can write.
+func (q *Query[T]) writeTable(operation string) (string, error) {
+	if q.err != nil {
+		return "", q.err
+	}
+	if q.from != nil {
+		return "", fmt.Errorf("orm: %s cannot write to a derived table; FromSub is for reads", operation)
+	}
+	return q.table, nil
 }
 
 // targetErr is why a bulk mutation has nothing to change: the error the
