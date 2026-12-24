@@ -719,13 +719,7 @@ func (q *Query[T]) All(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, done, err := q.budget().query(ctx, query, args)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-
-	values, err := scanRows[T](rows, true)
+	values, err := readAll[T](ctx, q.budget(), query, args, true)
 	if err != nil {
 		return nil, err
 	}
@@ -859,13 +853,7 @@ func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, done, err := q.budget().query(ctx, query, args)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-
-	return scanRows[V](rows, false)
+	return readAll[V](ctx, q.budget(), query, args, false)
 }
 
 // Sum, Avg, Min and Max evaluate an aggregate over the current predicates.
@@ -894,13 +882,7 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 	if err != nil {
 		return zero, err
 	}
-	rows, done, err := q.budget().query(ctx, query, args)
-	if err != nil {
-		return zero, err
-	}
-	defer done()
-
-	values, err := scanRows[V](rows, false)
+	values, err := readAll[V](ctx, q.budget(), query, args, false)
 	if err != nil {
 		return zero, err
 	}
@@ -1002,13 +984,7 @@ func countDerived[T any](ctx context.Context, q *Query[T], projection string) (i
 	if err != nil {
 		return 0, err
 	}
-	rows, done, err := q.budget().query(ctx, derivedAggregate(q.dialect, "COUNT(*)", inner), args)
-	if err != nil {
-		return 0, err
-	}
-	defer done()
-
-	values, err := scanRows[int64](rows, false)
+	values, err := readAll[int64](ctx, q.budget(), derivedAggregate(q.dialect, "COUNT(*)", inner), args, false)
 	if err != nil {
 		return 0, err
 	}
@@ -1026,16 +1002,12 @@ func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rows, done, err := q.budget().query(ctx, query, args)
-	if err != nil {
-		return false, err
-	}
-	defer done()
-
-	if rows.Next() {
-		return true, nil
-	}
-	return false, rows.Err()
+	var found bool
+	err = q.budget().read(ctx, query, args, func(rows *sql.Rows) error {
+		found = rows.Next()
+		return rows.Err()
+	})
+	return found, err
 }
 
 // Create inserts one entity and writes any generated key back onto it.
@@ -2265,13 +2237,7 @@ func (q *RawQuery[T]) SQL() (string, []any) { return q.query, q.args }
 // discarded rather than treated as an error, since raw SQL routinely returns
 // more than the struct models.
 func (q *RawQuery[T]) All(ctx context.Context) ([]T, error) {
-	rows, done, err := budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}.query(ctx, q.query, q.args)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-
-	return scanRows[T](rows, false)
+	return readAll[T](ctx, budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}, q.query, q.args, false)
 }
 
 func (q *RawQuery[T]) First(ctx context.Context) (*T, error) {

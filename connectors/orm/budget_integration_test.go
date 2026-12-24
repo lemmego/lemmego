@@ -107,3 +107,78 @@ func TestIntegrationMaxExecutionTimeOnMariaDBCoversWritesAndLocks(t *testing.T) 
 		})
 	}
 }
+
+// Every budgeted read reports a statement stopped for its budget as
+// ErrStatementTimeout, however the server delivers the stop: MariaDB sends
+// 1969 after the result has begun, so database/sql reports it from rows.Err
+// rather than from the query, and a streamed result stopped part-way — MySQL's
+// 3024, PostgreSQL's 57014 inside a transaction — arrives the same way.
+func TestIntegrationMaxExecutionTimeOnEveryRead(t *testing.T) {
+	slow := map[string]string{
+		"mysql":    "(SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c) > 0",
+		"postgres": "pg_sleep(3) IS NOT NULL",
+	}
+	// A result the server starts sending at once and would take minutes to
+	// finish: a third of a billion rows, or two billion.
+	streamed := map[string]string{
+		"mysql":    "SELECT a.help_topic_id FROM mysql.help_topic a, mysql.help_topic b, mysql.help_topic c",
+		"postgres": "SELECT generate_series(1, 2000000000)",
+	}
+	const budget = 200 * time.Millisecond
+	for _, b := range backends {
+		t.Run(b.name, func(t *testing.T) {
+			db := openLockBackend(t, b)
+			jobs := func() *orm.Query[LockJob] {
+				return db.Model[LockJob]().Where(orm.RawPredicate(slow[b.family()])).MaxExecutionTime(budget)
+			}
+			raw := "SELECT id FROM orm_lock_jobs WHERE " + slow[b.family()]
+			reads := []struct {
+				name string
+				run  func(context.Context) error
+			}{
+				{"All", func(ctx context.Context) error { _, err := jobs().All(ctx); return err }},
+				{"First", func(ctx context.Context) error { _, err := jobs().First(ctx); return err }},
+				{"Pluck", func(ctx context.Context) error { _, err := jobs().Pluck[int64](ctx, "n"); return err }},
+				{"Count", func(ctx context.Context) error { _, err := jobs().Count(ctx); return err }},
+				{"Sum", func(ctx context.Context) error { _, err := jobs().Sum[int64](ctx, "n"); return err }},
+				{"Max", func(ctx context.Context) error { _, err := jobs().Max[int64](ctx, "n"); return err }},
+				{"Exists", func(ctx context.Context) error { _, err := jobs().Exists(ctx); return err }},
+				{"Paginate", func(ctx context.Context) error { _, err := jobs().Paginate(ctx, 1, 2); return err }},
+				{"Raw.All", func(ctx context.Context) error {
+					_, err := db.Raw[int64](raw).MaxExecutionTime(budget).All(ctx)
+					return err
+				}},
+				{"Raw.First", func(ctx context.Context) error {
+					_, err := db.Raw[int64](raw).MaxExecutionTime(budget).First(ctx)
+					return err
+				}},
+				{"Raw.All streamed", func(ctx context.Context) error {
+					_, err := db.Raw[int64](streamed[b.family()]).MaxExecutionTime(budget).All(ctx)
+					return err
+				}},
+				{"Raw.All streamed in a transaction", func(ctx context.Context) error {
+					return db.Transaction(ctx, func(tx *orm.Tx) error {
+						_, err := tx.Raw[int64](streamed[b.family()]).MaxExecutionTime(budget).All(ctx)
+						return err
+					})
+				}},
+			}
+			for _, read := range reads {
+				t.Run(read.name, func(t *testing.T) {
+					// A backstop, so a budget that stopped working fails the
+					// elapsed-time check instead of running for an hour.
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					started := time.Now()
+					err := read.run(ctx)
+					if !errors.Is(err, orm.ErrStatementTimeout) {
+						t.Fatalf("got %v, want ErrStatementTimeout", err)
+					}
+					if took := time.Since(started); took > 3*time.Second {
+						t.Fatalf("a %s budget took %s", budget, took)
+					}
+				})
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
@@ -53,5 +54,103 @@ func TestMaxExecutionTimeSQLOnMySQLAndMariaDB(t *testing.T) {
 	if _, err := testDB(MySQL()).Model[User]().Where(Eq("id", 1)).MaxExecutionTime(time.Second).DeleteAll(ctx); err == nil ||
 		!strings.Contains(err.Error(), "MAX_EXECUTION_TIME") {
 		t.Fatalf("a budgeted MySQL DeleteAll answered %v", err)
+	}
+}
+
+// serverError is a driver's error, as the server sent it.
+type serverError struct{ message string }
+
+func (e *serverError) Error() string { return e.message }
+
+// A server can send its timeout after a result has begun — MariaDB's 1969
+// does, and MySQL's 3024 and PostgreSQL's 57014 can on a result large enough
+// to be streamed — so database/sql reports it from rows.Err rather than from
+// the query. Every budgeted read classifies it there too, keeping the driver's
+// error underneath.
+func TestMaxExecutionTimeClassifiesATimeoutReportedWhileReadingRows(t *testing.T) {
+	timeouts := map[string]struct {
+		dialect Dialect
+		err     error
+	}{
+		"mysql":    {MySQL(), &serverError{"Error 3024 (HY000): Query execution was interrupted, maximum statement execution time exceeded"}},
+		"mariadb":  {MariaDB(), &serverError{"Error 1969 (70100): Query execution was interrupted (max_statement_time exceeded)"}},
+		"postgres": {Postgres(), &serverError{"pq: canceling statement due to statement timeout"}},
+	}
+	reads := map[string]func(context.Context, *DB) error{
+		"All": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).All(ctx)
+			return err
+		},
+		"First": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).First(ctx)
+			return err
+		},
+		"Find": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Find(ctx, 1)
+			return err
+		},
+		"Pluck": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Pluck[int64](ctx, "id")
+			return err
+		},
+		"Count": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Count(ctx)
+			return err
+		},
+		"Sum": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Sum[int64](ctx, "id")
+			return err
+		},
+		"Max": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Max[int64](ctx, "id")
+			return err
+		},
+		"Exists": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Exists(ctx)
+			return err
+		},
+		"Paginate": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).Paginate(ctx, 1, 10)
+			return err
+		},
+		"SimplePaginate": func(ctx context.Context, db *DB) error {
+			_, err := db.Model[User]().MaxExecutionTime(time.Minute).SimplePaginate(ctx, 1, 10)
+			return err
+		},
+		"Raw.All": func(ctx context.Context, db *DB) error {
+			_, err := db.Raw[int64]("SELECT id FROM users").MaxExecutionTime(time.Minute).All(ctx)
+			return err
+		},
+		"Raw.First": func(ctx context.Context, db *DB) error {
+			_, err := db.Raw[int64]("SELECT id FROM users").MaxExecutionTime(time.Minute).First(ctx)
+			return err
+		},
+	}
+	ctx := context.Background()
+	for name, timeout := range timeouts {
+		for read, run := range reads {
+			t.Run(name+"/"+read, func(t *testing.T) {
+				for _, rows := range [][][]driver.Value{nil, {{int64(1)}}} {
+					if read == "Exists" && rows != nil {
+						continue // a first row answers it; the rest is never read
+					}
+					db := openFakeDB(t, timeout.dialect, &fakeConn{columns: []string{"id"}, rows: rows, rowsErr: timeout.err})
+					err := run(ctx, db)
+					if !errors.Is(err, ErrStatementTimeout) {
+						t.Fatalf("after %d rows: got %v, want ErrStatementTimeout", len(rows), err)
+					}
+					var underneath *serverError
+					if !errors.As(err, &underneath) || underneath != timeout.err {
+						t.Fatalf("after %d rows: %v does not wrap the driver's error", len(rows), err)
+					}
+				}
+			})
+		}
+	}
+
+	// Without a budget the same error is the driver's own, unclassified.
+	db := openFakeDB(t, MariaDB(), &fakeConn{columns: []string{"id"}, rowsErr: timeouts["mariadb"].err})
+	if _, err := db.Model[User]().All(ctx); errors.Is(err, ErrStatementTimeout) || !errors.As(err, new(*serverError)) {
+		t.Fatalf("an unbudgeted read: got %v, want the driver's error alone", err)
 	}
 }

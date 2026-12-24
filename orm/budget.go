@@ -53,17 +53,45 @@ func (q *Query[T]) budget() budget {
 	return budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}
 }
 
-func (b budget) query(ctx context.Context, query string, args []any) (*sql.Rows, func(), error) {
+// read runs a query within the budget and hands its rows to scan.
+//
+// What scan returns is classified as the query's own error is, because a
+// server can stop a statement after its result has begun: MariaDB sends 1969
+// that way, and MySQL's 3024, PostgreSQL's 57014 and a cancelled context all
+// arrive part-way through a result large enough to be streamed. database/sql
+// then reports the stop from rows.Next and rows.Err, not from QueryContext.
+// The rows are closed, and the budget's setting put back, before read returns;
+// Close's own error is not reported, since by then the rows were read to the
+// end — which leaves any error in rows.Err — or scan stopped on its own answer.
+func (b budget) read(ctx context.Context, query string, args []any, scan func(*sql.Rows) error) error {
 	query, ctx, after, err := b.prepare(ctx, query, true)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
+	defer after()
 	rows, err := b.exec.QueryContext(ctx, query, args...)
 	if err != nil {
-		after()
-		return nil, nil, b.classify(ctx, err)
+		return b.classify(ctx, err)
 	}
-	return rows, func() { rows.Close(); after() }, nil
+	err = scan(rows)
+	rows.Close()
+	if err != nil {
+		return b.classify(ctx, err)
+	}
+	return nil
+}
+
+// readAll runs a query within the budget and scans every row it returns.
+func readAll[V any](ctx context.Context, b budget, query string, args []any, strict bool) ([]V, error) {
+	var values []V
+	err := b.read(ctx, query, args, func(rows *sql.Rows) (err error) {
+		values, err = scanRows[V](rows, strict)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 func (b budget) execute(ctx context.Context, query string, args []any) (sql.Result, error) {

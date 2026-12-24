@@ -28,6 +28,11 @@ type fakeConn struct {
 	rows       [][]driver.Value
 	lastInsert int64
 
+	// rowsErr, when set, is what the result set reports once its rows run
+	// out, in place of the end — an error the server sends after the first
+	// packet of a result rather than instead of it.
+	rowsErr error
+
 	lastQuery  string
 	queryCalls int
 	execCalls  int
@@ -44,7 +49,7 @@ func (c *fakeConn) QueryContext(_ context.Context, query string, args []driver.N
 	c.queryCalls++
 	c.lastQuery = query
 	c.lastArgs = append([]driver.NamedValue(nil), args...)
-	return &fakeRows{columns: c.columns, data: c.rows}, nil
+	return &fakeRows{columns: c.columns, data: c.rows, err: c.rowsErr}, nil
 }
 
 func (c *fakeConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -63,12 +68,16 @@ type fakeRows struct {
 	columns []string
 	data    [][]driver.Value
 	pos     int
+	err     error
 }
 
 func (r *fakeRows) Columns() []string { return r.columns }
 func (r *fakeRows) Close() error      { return nil }
 func (r *fakeRows) Next(dest []driver.Value) error {
 	if r.pos >= len(r.data) {
+		if r.err != nil {
+			return r.err
+		}
 		return io.EOF
 	}
 	copy(dest, r.data[r.pos])
