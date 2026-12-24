@@ -31,6 +31,20 @@ _, err = db.Model[User]().Update(ctx, user)
 
 A generated key is written back onto the entity after insert, using `RETURNING` where the dialect supports it and `LastInsertId` where it does not.
 
+### One model, several tables
+
+When several tables share one shape — a rule table per kind of rule, say — one model serves them all. `Table(name)` points the query at a table, and every read and write honours it: `Create`, `CreateBatch`, `CreateIf`, `Upsert`, `UpsertExpr`, `UpsertBatch`, `InsertIgnore`, `Update`, `Delete`, `Restore`, `UpdateAll`, `DeleteAll`, an `InsertSelect` target, and every read, locking reads included:
+
+```go
+rules := db.Model[Rule]().Table("page_rules")
+_, err := rules.Create(ctx, &Rule{Name: "pricing", Pattern: "/pricing*"})
+found, err := rules.Where(orm.Eq("name", "pricing")).First(ctx)
+found.Pattern = "/pricing/*"
+_, err = rules.Update(ctx, found)
+```
+
+`Table` renames the query's own rows and nothing they relate to. `With` loads each relation from the related model's own table — and a many-to-many relation through its declared pivot — matching on the keys of the rows the query read, whichever table they came from. A query reading from `FromSub` is read-only: an entity write on one returns an error, as `UpdateAll` and `DeleteAll` do.
+
 ### Bulk writes
 
 ```go

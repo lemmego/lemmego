@@ -21,6 +21,26 @@ application imports.
 
 ## Breaking changes
 
+### Framework next release — `Table` names the table every write goes to
+
+**`Create`, `CreateBatch`, `CreateIf`, `Upsert`, `UpsertExpr`,
+`UpsertBatch`, `InsertIgnore`, `Update`, `Delete`, `ForceDelete` and
+`Restore` ignored `Table(name)`** and wrote to the model's own table, while
+the reads, `UpdateAll`, `DeleteAll` and `InsertSelect` honoured it. They now
+write to the named table, so a model can stand for several tables of one
+shape. Search for `.Table(` on a chain that ends in one of those methods: if
+the code relied on the write landing in the model's table, drop the
+`Table` call. Code that declared one model per table to work around it can
+use one model. A write on a `FromSub` query is now refused rather than sent
+to the model's table. See
+[One model, several tables](/docs/orm/writes#one-model-several-tables).
+
+**`Update`, `Delete`, `ForceDelete` and `Restore` on an unbound handle for a
+tenant-scoped model return `orm.ErrNoTenant`.** The reads and `Create`
+already did; these four addressed the row by its key alone and changed it in
+whichever tenant it belonged to. Open the write inside `db.TenantTx`, as
+every other terminal requires.
+
 ### Framework next release — a join leaves a soft-deletable model's trashed rows out
 
 **`Join[U]`, `LeftJoin[U]`, `JoinAs[U]` and `LeftJoinAs[U]` used no filter
