@@ -127,6 +127,12 @@ refused there.
 `VALUES()` on MySQL, which is deprecated. Duplicate conflict keys in one
 batch are collapsed, last wins, because Postgres refuses them.
 
+A bare column in an upsert expression is the stored row's on every database:
+write `orm.Expr("consecutive_failures + 1")`, not
+`integration_health.consecutive_failures + 1` — the ORM adds the table on
+Postgres and MySQL, where both rows are in scope. `orm.Inserted("col")` is
+the incoming value.
+
 ## Copy rows with InsertSelect
 
     orm.InsertSelect(ctx, tx.Model[Archive](), []string{"order_id", "total"},
