@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,15 @@ const ssrResolveTTL = time.Second
 // standaloneSSRURL is where @inertiajs/react's own server listens by default,
 // and so where a render goes when no Vite dev server has published itself.
 const standaloneSSRURL = "http://127.0.0.1:13714"
+
+// standaloneURL is the standalone renderer's address on port, which zero
+// leaves at the default. See EnvSSRPort.
+func standaloneURL(port int) string {
+	if port == 0 || port == DefaultSSRPort {
+		return standaloneSSRURL
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port)
+}
 
 // viteSSRPath is the endpoint @inertiajs/vite mounts on the dev server, and so
 // what detectSSRURL appends to the address in the hot file. It is also how a
@@ -72,6 +82,11 @@ type ssrRedirector struct {
 	// hotFile is the Vite hot file consulted for the renderer's address,
 	// resolved against the application's root. Empty means ViteHotPath.
 	hotFile string
+
+	// fallback is the standalone renderer's address, where renders go when
+	// the hot file names no dev server. Empty means standaloneSSRURL; the
+	// provider sets it from INERTIA_SSR_PORT.
+	fallback string
 
 	mu       sync.Mutex
 	resolved string
@@ -312,7 +327,7 @@ func (s *ssrRedirector) current() string {
 	if hot == "" {
 		hot = ViteHotPath
 	}
-	s.resolved = detectSSRURL(hot)
+	s.resolved = detectSSRURL(hot, s.fallback)
 	s.at = time.Now()
 	return s.resolved
 }

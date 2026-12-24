@@ -31,7 +31,8 @@ go get lemmego.org/inertia
 ```
 
 The provider reads `inertia.Config` once, in the configure phase:
-`INERTIA_SSR` (`SSR`, default on), `INERTIA_SSR_URL` (`SSRURL`) and
+`INERTIA_SSR` (`SSR`, default on), `INERTIA_SSR_URL` (`SSRURL`),
+`INERTIA_SSR_PORT` (`SSRPort`, default 13714) and
 `INERTIA_DEVTOOLS_ENABLED` (`DevTools`, on unless `APP_ENV` is `production`
 or `test`). `StrictSSR`, `RootTemplate` and `AllowHotFile` are decided in code,
 with a `Configure` hook that runs after the environment and after `Options`:
@@ -160,7 +161,10 @@ stops the boot, listed with every other configuration problem.
 
 In development the renderer *is* the Vite dev server — `@inertiajs/vite`
 serves `/__inertia_ssr` — so you do not start a separate process. In
-production, `lemmego inertia-ssr` runs the built bundle.
+production, `lemmego inertia-ssr` runs the built bundle, which listens on
+`INERTIA_SSR_PORT` (13714 unless set), and the application renders against
+`127.0.0.1` on the same port. `INERTIA_SSR_URL`, when set, names the whole
+address instead and wins over the port.
 
 A renderer that has only just started answers **200 with the body `null`**
 for a second or two, because Vite transforms the SSR entry lazily. So the

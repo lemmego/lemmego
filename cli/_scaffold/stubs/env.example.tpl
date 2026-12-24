@@ -227,17 +227,19 @@ REDIS_PASSWORD=
 # a production page's body for data-server-rendered="true" rather than
 # trusting a 200.
 #
-# In development, `lemmego dev` uses this port for the standalone renderer
-# when `bootstrap/ssr/ssr.js` exists. Projects can use different ports to run
-# side by side; the default is 13714. The renderer reads this when it starts,
-# so changing only the port does not require rebuilding the bundle.
+# The standalone renderer's port on this machine; the default is 13714.
+# bootstrap/ssr/ssr.js listens on it, `lemmego dev` starts the renderer on it
+# when that bundle exists, and the application renders against
+# 127.0.0.1 on it unless INERTIA_SSR_URL names another address. Projects can
+# use different ports to run side by side. The renderer reads this when it
+# starts, so changing only the port does not require rebuilding the bundle.
 INERTIA_SSR_PORT=13714
 
 # Set false to skip server-side rendering in the application. The dev command
 # will also skip starting the standalone renderer.
 INERTIA_SSR=
 # Where the application finds the renderer, when it is not on
-# INERTIA_SSR_PORT on this machine.
+# INERTIA_SSR_PORT on this machine. Set, it wins over INERTIA_SSR_PORT.
 #INERTIA_SSR_URL=
 
 # Inertia DevTools recording, for the browser extension's panel. Empty means

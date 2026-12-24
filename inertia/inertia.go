@@ -69,7 +69,11 @@ type Setup struct {
 	VersionFSPath   string
 	SSREnabled      bool
 	SSRURL          string
-	SSRHTTPClient   any // *http.Client
+	// SSRPort is the standalone renderer's port on 127.0.0.1, where renders
+	// go when SSRURL is empty and no Vite dev server has published itself.
+	// Zero means DefaultSSRPort. See WithSSRPort.
+	SSRPort       int
+	SSRHTTPClient any // *http.Client
 	// SSRTimeout bounds one server-side render. Zero means the per-renderer
 	// defaults, which is almost always what you want: see defaultSSRTimeout
 	// and viteSSRTimeout.
@@ -142,7 +146,8 @@ func (s withSSREnabled) Apply(c *Setup) { c.SSREnabled = true }
 
 // WithSSR enables server-side rendering with auto-detection.
 // In development mode, the Vite dev server URL is auto-detected from the
-// hot file. In production, defaults to http://127.0.0.1:13714.
+// hot file. In production, defaults to http://127.0.0.1:13714, or the port
+// WithSSRPort names.
 //
 // INERTIA_SSR in the environment overrides this either way, so a developer
 // can turn rendering off for an afternoon without editing LoadProviders. See
@@ -211,6 +216,17 @@ func (s withSSRURL) Apply(c *Setup) { c.SSRURL = s.url }
 // than losing to it, which is the whole point of being able to name the
 // standalone renderer while a Vite dev server is running. See EnvSSRURL.
 func WithSSRURL(url string) Option { return withSSRURL{url: url} }
+
+type withSSRPort int
+
+func (p withSSRPort) Apply(c *Setup) { c.SSRPort = int(p) }
+
+// WithSSRPort moves the standalone renderer from 127.0.0.1:13714 to another
+// port on the same machine. It is the address renders go to when no renderer
+// is named and no Vite dev server has published itself in the hot file, so
+// unlike WithSSRURL it does not pin: a running dev server still wins. The
+// provider passes INERTIA_SSR_PORT here. See EnvSSRPort.
+func WithSSRPort(port int) Option { return withSSRPort(port) }
 
 type withFlashProvider struct{ p FlashProvider }
 
@@ -319,9 +335,9 @@ type Provider struct {
 	//	}}
 	//
 	// The result is published as *inertia.Config. Server-side rendering, the
-	// renderer's address, strictness and DevTools are decided there, after
-	// Options: a WithSSR, WithoutSSR, WithSSRURL or WithStrictSSR in Options
-	// is overridden by it.
+	// renderer's address and port, strictness and DevTools are decided
+	// there, after Options: a WithSSR, WithoutSSR, WithSSRURL, WithSSRPort or
+	// WithStrictSSR in Options is overridden by it.
 	Configure func(cfg *Config, c *app.ConfigContext)
 
 	// DevTools configures the Inertia DevTools recorder, which Config.DevTools
@@ -362,8 +378,9 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	)
 	opts = append(opts, p.Options...)
 
-	// After Options, so the configuration — INERTIA_SSR_URL, INERTIA_SSR, a
-	// Configure hook — beats whatever Options said. Turning rendering off for
+	// After Options, so the configuration — INERTIA_SSR_URL,
+	// INERTIA_SSR_PORT, INERTIA_SSR, a Configure hook — beats whatever
+	// Options said. Turning rendering off for
 	// an afternoon should not mean editing Go and remembering to put it back.
 	// The address first, so turning rendering off still wins over it: naming
 	// a renderer is not the same as asking for one.
@@ -371,6 +388,10 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		opts = append(opts, WithSSRURL(cfg.SSRURL))
 		slog.Info("inertia: renders are pinned to the configured renderer", "INERTIA_SSR_URL", cfg.SSRURL)
 	}
+	// The port is where renders go when nothing above names a renderer and
+	// no Vite dev server has published itself: a named address wins, so with
+	// INERTIA_SSR_URL set it is never consulted.
+	opts = append(opts, WithSSRPort(cfg.SSRPort))
 	if cfg.SSR {
 		opts = append(opts, WithSSR())
 	} else {
@@ -660,8 +681,9 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 	pinnedSSRURL := cfg.SSRURL != ""
 
 	hotFile := cfg.path(ViteHotPath)
+	standalone := standaloneURL(cfg.SSRPort)
 	if cfg.SSREnabled && cfg.SSRURL == "" {
-		cfg.SSRURL = detectSSRURL(hotFile)
+		cfg.SSRURL = detectSSRURL(hotFile, standalone)
 	}
 
 	if cfg.Version != "" {
@@ -688,7 +710,7 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 		// The copy is so the caller's own client is not mutated; it may be
 		// shared with something else.
 		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(
-			ssrClient(cfg.SSRHTTPClient.(*http.Client), cfg.SSRTimeout, pinnedSSRURL, hotFile),
+			ssrClient(cfg.SSRHTTPClient.(*http.Client), cfg.SSRTimeout, pinnedSSRURL, hotFile, standalone),
 		))
 	} else if cfg.SSRURL != "" {
 		// gonertia defaults to a bare &http.Client{}, which has no timeout.
@@ -710,7 +732,7 @@ func NewInertiaWithError(a app.App, rootTemplatePath string, opts ...Option) (*I
 		// every page under `lemmego dev`, because air starts before vite has
 		// published ./public/hot and the address was then fixed for the
 		// process.
-		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(ssrClient(nil, cfg.SSRTimeout, pinnedSSRURL, hotFile)))
+		gOpts = append(gOpts, gonertia.WithSSRHTTPClient(ssrClient(nil, cfg.SSRTimeout, pinnedSSRURL, hotFile, standalone)))
 	}
 	if cfg.ContainerID != "" && cfg.ContainerID != "app" {
 		gOpts = append(gOpts, gonertia.WithContainerID(cfg.ContainerID))
@@ -907,15 +929,18 @@ func readViteHotURL(hotPath string) string {
 
 // detectSSRURL auto-detects the appropriate SSR URL for the current environment.
 // In development (when Vite hot file exists), it returns the Vite dev server URL
-// with the Inertia SSR path. In production, it returns the default standalone SSR
-// server URL.
-func detectSSRURL(hotFile string) string {
+// with the Inertia SSR path. Otherwise it returns standalone, the standalone
+// renderer's address, or the default one when that is empty.
+func detectSSRURL(hotFile, standalone string) string {
 	hotContent, err := os.ReadFile(hotFile)
 	if err == nil {
 		viteURL := strings.TrimSpace(string(hotContent))
 		if strings.HasPrefix(viteURL, "http://") || strings.HasPrefix(viteURL, "https://") {
 			return viteURL + "/__inertia_ssr"
 		}
+	}
+	if standalone != "" {
+		return standalone
 	}
 	return standaloneSSRURL
 }
@@ -1339,7 +1364,7 @@ const viteSSRTimeout = 60 * time.Second
 // A supplied client is copied rather than mutated — it may be shared with
 // something else — and its own Timeout is kept, where it then caps the
 // per-renderer budget.
-func ssrClient(supplied *http.Client, budget time.Duration, pinned bool, hotFile string) *http.Client {
+func ssrClient(supplied *http.Client, budget time.Duration, pinned bool, hotFile, standalone string) *http.Client {
 	client := &http.Client{}
 	var base http.RoundTripper
 	if supplied != nil {
@@ -1349,6 +1374,7 @@ func ssrClient(supplied *http.Client, budget time.Duration, pinned bool, hotFile
 	}
 	transport := newSSRTransport(base).withBudget(budget)
 	transport.hotFile = hotFile
+	transport.fallback = standalone
 	if pinned {
 		transport = transport.pin()
 	}

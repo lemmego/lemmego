@@ -43,6 +43,22 @@ const EnvSSR = "INERTIA_SSR"
 // it is that renderer".
 const EnvSSRURL = "INERTIA_SSR_URL"
 
+// EnvSSRPort is the port the standalone renderer listens on, on this machine:
+// where a render goes when INERTIA_SSR_URL names no renderer and no Vite dev
+// server has published itself in the hot file. Default 13714.
+//
+// It is the same variable the generated bootstrap/ssr/ssr.js listens on and
+// `lemmego dev` starts the renderer with, so one value in .env moves both
+// ends. Two projects on one machine each set their own. INERTIA_SSR_URL,
+// when it is set, wins: it names the whole address, and the port is not
+// consulted.
+const EnvSSRPort = "INERTIA_SSR_PORT"
+
+// DefaultSSRPort is where the standalone renderer listens when
+// INERTIA_SSR_PORT is unset — @inertiajs/react's and @inertiajs/vue3's own
+// default.
+const DefaultSSRPort = 13714
+
 const ServerRenderedMarker = `data-server-rendered="true"`
 
 // ErrSSRFellBack is returned by a document render that produced no

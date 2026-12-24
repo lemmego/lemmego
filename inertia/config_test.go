@@ -65,7 +65,7 @@ func bootSSR(t *testing.T, env map[string]string, p *Provider, opts ...app.OptFu
 	if err := os.WriteFile(root, []byte("<html><body>{{ .inertia }}</body></html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{"APP_ENV": "test", EnvSSR: "", EnvSSRURL: "", EnvDevTools: ""}
+	vars := map[string]string{"APP_ENV": "test", EnvSSR: "", EnvSSRURL: "", EnvSSRPort: "", EnvDevTools: ""}
 	for key, value := range env {
 		vars[key] = value
 	}

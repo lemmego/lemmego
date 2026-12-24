@@ -2,6 +2,7 @@ package inertia
 
 import (
 	"net/url"
+	"strconv"
 
 	"lemmego.org/config"
 )
@@ -18,6 +19,12 @@ type Config struct {
 	// said and what the Vite hot file advertises: INERTIA_SSR_URL. It does
 	// not turn rendering on; SSR decides that. See EnvSSRURL.
 	SSRURL string
+
+	// SSRPort is the port of the standalone renderer on this machine, where
+	// renders go when SSRURL is empty and no Vite dev server has published
+	// itself: INERTIA_SSR_PORT, default 13714. SSRURL, when set, wins. See
+	// EnvSSRPort.
+	SSRPort int
 
 	// DevTools records requests for the Inertia DevTools extension:
 	// INERTIA_DEVTOOLS_ENABLED, default on unless APP_ENV is production or
@@ -52,13 +59,14 @@ func DefaultConfig() Config { return defaultsFor("development") }
 func defaultsFor(appEnv string) Config {
 	return Config{
 		SSR:          true,
+		SSRPort:      DefaultSSRPort,
 		DevTools:     isDevelopmentEnv(appEnv),
 		StrictSSR:    ssrStrictFromEnv(appEnv),
 		RootTemplate: InertiaRootTemplatePath,
 	}
 }
 
-// ConfigFromEnv reads INERTIA_SSR, INERTIA_SSR_URL and
+// ConfigFromEnv reads INERTIA_SSR, INERTIA_SSR_URL, INERTIA_SSR_PORT and
 // INERTIA_DEVTOOLS_ENABLED over the defaults for APP_ENV. The provider reads
 // the same variables over the defaults for the application's own APP_ENV.
 func ConfigFromEnv(env *config.Env) Config {
@@ -69,6 +77,7 @@ func configFromEnv(env *config.Env, appEnv string) Config {
 	cfg := defaultsFor(appEnv)
 	cfg.SSR = env.Bool(EnvSSR, cfg.SSR)
 	cfg.SSRURL = env.String(EnvSSRURL, cfg.SSRURL)
+	cfg.SSRPort = env.Int(EnvSSRPort, cfg.SSRPort)
 	cfg.DevTools = env.Bool(EnvDevTools, cfg.DevTools)
 	return cfg
 }
@@ -84,6 +93,10 @@ func (c *Config) Validate() error {
 			problems = append(problems, config.Problem{Key: EnvSSRURL, Value: c.SSRURL,
 				Reason: `not an absolute http(s) URL; use, for example, "http://127.0.0.1:13714"`})
 		}
+	}
+	if c.SSRPort < 1 || c.SSRPort > 65535 {
+		problems = append(problems, config.Problem{Key: EnvSSRPort, Value: strconv.Itoa(c.SSRPort),
+			Reason: "not a port from 1 to 65535"})
 	}
 	if len(problems) == 0 {
 		return nil

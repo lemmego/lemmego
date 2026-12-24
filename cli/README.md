@@ -204,7 +204,8 @@ If `bootstrap/ssr/ssr.js` exists, `lemmego dev` starts it on
 `13714`. Set a different `INERTIA_SSR_PORT` in each project's `.env` to run
 multiple Lemmego projects side by side. The generated SSR entry reads the
 port when it starts, so changing only the port does not require rebuilding
-the bundle. The `inertia-ssr check` command uses
+the bundle. A deployed application, with no `INERTIA_SSR_URL`, renders
+against `127.0.0.1:$INERTIA_SSR_PORT` too. The `inertia-ssr check` command uses
 the same configured port; `--port` can still override it. Without the bundle,
 dev uses the Vite SSR endpoint. Set
 `INERTIA_SSR=false` to disable SSR and skip starting the standalone renderer.
