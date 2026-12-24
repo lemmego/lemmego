@@ -935,7 +935,8 @@ printing the address. Such a request — `Accept: application/json` and no
   a custom directory. See [`lemmego gen dto`](/docs/cli/#lemmego-gen-dto-name).
 - **`orm.Eq(column, orm.Sub(q))`** — and `Ne`, `Gt`, `Gte`, `Lt`, `Lte` —
   compares a column with a subquery's value, or with any `orm.Expr`, in a
-  `Where` or a join's condition. See [Subqueries](/docs/orm/queries#subqueries).
+  `Where` or a join's condition. The expression is written in parentheses,
+  so it is compared whole. See [Subqueries](/docs/orm/queries#subqueries).
 - **An upserting `InsertSelect` on MySQL takes two `orm.Expr("?")` values.**
   It failed with "Duplicate column name '?'"; each value is now named after
   the column it fills.

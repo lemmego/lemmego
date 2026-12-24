@@ -262,6 +262,8 @@ rows, err := db.Model[User]().
     All(ctx)
 ```
 
+An `orm.Expr` there is written in parentheses, as a subquery is, so it is compared whole: `orm.Ne("done", orm.Expr("active AND note IS NULL"))` is `"done" <> (active AND note IS NULL)`, not `("done" <> active) AND note IS NULL`.
+
 `FromSub` reads from a query's results as if they were a table — useful when you want to filter on a total:
 
 ```go
