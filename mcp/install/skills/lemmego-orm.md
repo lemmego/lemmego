@@ -80,6 +80,11 @@ a comment by a since-deleted user, use `LeftJoinWithTrashed[User](on)` (or
 `JoinWithTrashed`, `JoinAsWithTrashed`, `LeftJoinAsWithTrashed`), not
 `JoinTableAs("users", …)`: the query's `WithTrashed()` does not reach joins.
 
+**The filter is the table's model's, never a result shape's.** `As[R]` keeps
+the source model's and takes none from `R`, `Raw[T]` applies none, and
+`FromSub` adds none for its row type — put `WithTrashed` on the subquery. A
+`DeletedAt` on a projection is a column, always read.
+
 **A bare `time.Time` is rejected at metadata time**, deliberately: its zero
 value writes a real timestamp, so `IS NULL` would match nothing and silently
 hide the whole table.
