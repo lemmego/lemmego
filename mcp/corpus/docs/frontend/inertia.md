@@ -58,6 +58,7 @@ once, before anything starts:
 |---|---|---|
 | `INERTIA_SSR` | `SSR` | `true` |
 | `INERTIA_SSR_URL` | `SSRURL` | empty — see [Which renderer answers](#which-renderer-answers) |
+| `INERTIA_SSR_PORT` | `SSRPort` | `13714` — the standalone renderer's port on this machine |
 | `INERTIA_DEVTOOLS_ENABLED` | `DevTools` | on unless `APP_ENV` is `production` or `test` |
 | — | `StrictSSR` | on outside production; see [When a render fails](#when-a-render-fails) |
 | — | `RootTemplate` | `resources/views/root.html` |
@@ -447,11 +448,19 @@ using explains most of what you will see.
 | | Where it runs | Needs a build | First render |
 |---|---|---|---|
 | **The Vite dev server** | `/__inertia_ssr` on your Vite port | no | slow — it compiles on demand |
-| **The standalone renderer** | `node bootstrap/ssr/ssr.js` on `:13714` | `pnpm build:ssr` | fast |
+| **The standalone renderer** | `node bootstrap/ssr/ssr.js` on `:13714`, or `INERTIA_SSR_PORT` | `pnpm build:ssr` | fast |
 
 With no `INERTIA_SSR_URL`, the provider picks one for you: the Vite dev server
 when `./public/hot` exists, and the standalone renderer otherwise. That is the right default in
 production, where there is no hot file.
+
+The standalone renderer listens on `INERTIA_SSR_PORT`, 13714 unless you set
+it, and your application renders against `127.0.0.1` on the same port, so one
+line in `.env` moves both ends. Give each project on a machine its own:
+
+```shell
+INERTIA_SSR_PORT=14714
+```
 
 In development you want the standalone renderer, and `lemmego dev` sets that
 up for you — it starts the renderer whenever `bootstrap/ssr/ssr.js` exists and
@@ -477,6 +486,10 @@ hot file and whatever `Options` configured:
 INERTIA_SSR_URL=http://127.0.0.1:13714
 ```
 
+It names the whole address, so with it set `INERTIA_SSR_PORT` is not
+consulted — reach for it when the renderer is on another host, and for the
+port alone when it is on this one.
+
 Naming a renderer does not turn rendering on. `INERTIA_SSR` still decides
 that, so you can keep an address configured and switch rendering off for an
 afternoon:
@@ -485,9 +498,9 @@ afternoon:
 INERTIA_SSR=false
 ```
 
-In Go the same two ideas are `cfg.SSRURL` and `cfg.SSR` in a `Configure` hook,
-which wins over the options `WithSSRURL(url)`, `WithSSR()`, `WithoutSSR()`
-and `WithSSRAt(url)`.
+In Go the same ideas are `cfg.SSRURL`, `cfg.SSRPort` and `cfg.SSR` in a
+`Configure` hook, which wins over the options `WithSSRURL(url)`,
+`WithSSRPort(port)`, `WithSSR()`, `WithoutSSR()` and `WithSSRAt(url)`.
 
 ### When a render fails
 

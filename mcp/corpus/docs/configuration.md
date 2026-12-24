@@ -267,7 +267,7 @@ lists every one your project uses. The ones nearly every project meets:
 | Logging | `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_FILE`, `LOG_*` | [Logging](/docs/logging) |
 | Mail | `MAIL_MAILER`, `MAIL_HOST`, `MAIL_FROM_ADDRESS`, `MAIL_*` | [Mail](/docs/mail/) |
 | Authentication | `JWT_SECRET`, `JWT_EXPIRATION`, `AUTH_LOGIN_ROUTE`, `AUTH_HOME_ROUTE` | [Authentication](/docs/security/authentication) |
-| Inertia | `INERTIA_SSR`, `INERTIA_SSR_URL`, `INERTIA_DEVTOOLS_ENABLED` | [Inertia](/docs/frontend/inertia) |
+| Inertia | `INERTIA_SSR`, `INERTIA_SSR_URL`, `INERTIA_SSR_PORT`, `INERTIA_DEVTOOLS_ENABLED` | [Inertia](/docs/frontend/inertia) |
 | Password hashing | `BCRYPT_ROUNDS` | [Authentication](/docs/security/authentication#hashing-passwords) |
 
 ### The database

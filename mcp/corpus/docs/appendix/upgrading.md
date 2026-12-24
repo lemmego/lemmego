@@ -1019,6 +1019,23 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework v0.7.0 — `INERTIA_SSR_PORT` moves the application's renderer too
+
+**The application renders against `127.0.0.1:$INERTIA_SSR_PORT`.** A new
+project's `.env.example` says the standalone renderer is on
+`INERTIA_SSR_PORT`, and `bootstrap/ssr/ssr.js` and `lemmego dev` both honour
+it, but the application read only `INERTIA_SSR_URL` and otherwise rendered
+against 13714. A project that set another port and no URL fell back to client
+rendering: an error in the log, and a page that still answered 200 with an
+empty container. The provider now reads `INERTIA_SSR_PORT` into
+`inertia.Config.SSRPort`, default 13714, and renders against it when no
+`INERTIA_SSR_URL` is set and no Vite dev server has published itself in
+`./public/hot`; `INERTIA_SSR_URL`, set, still names the whole address and
+wins. A value that is not a port from 1 to 65535 stops the boot with the
+other configuration problems. A project on 13714, or with
+`INERTIA_SSR_URL` set, sees no change. See
+[Which renderer answers](/docs/frontend/inertia#which-renderer-answers).
+
 ### Framework v0.7.0 — a bare column in an upsert's expression reads the stored row
 
 - **A bare column in an upsert's expression means the stored row on every
@@ -1694,7 +1711,7 @@ go get lemmego.org@v0.3.24
   startup over the whole environment. A container given `.env` as Docker's
   `env_file` receives each value as written, so `MAIL_FROM_NAME=${APP_NAME}`
   reached every recipient as that literal text. See
-  [Configuration](/docs/configuration/#environment-variables).
+  [Configuration](/docs/configuration/#where-values-come-from).
 
 Check one thing when you upgrade: a value that contains `${…}` and was meant
 literally is now expanded, if a variable of that name is set.

@@ -133,7 +133,7 @@ A user disconnecting an application is the second, so it isn't reported as a
 theft.
 
 A client that refreshes from two workers at once presents the same token
-twice. With [`reuse_grace_period`](/docs/oauth2/configuration#reuse_grace_period--default-0s)
+twice. With [`reuse_grace_period`](/docs/oauth2/configuration/#reusegraceperiod-oauth_reuse_grace_period--default-0s)
 set, the second presentation within that window gets a new pair instead of
 revoking the grant, and the grant is left with one usable refresh token: the
 one returned last.

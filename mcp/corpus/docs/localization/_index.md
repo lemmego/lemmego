@@ -489,6 +489,6 @@ directions is CSS work in your application.
 
 ## Next steps
 
-- [Validation](../http/validation/) — the rules whose messages these are
+- [Validation](/docs/http/request-handling/#input-structs-and-validation) — the rules whose messages these are
 - [Mail](../mail/) — per-language email bodies
 - [Inertia](../frontend/inertia/) — where the `i18n` prop arrives

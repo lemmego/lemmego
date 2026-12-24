@@ -86,7 +86,7 @@ what it says — a self-contained token cannot be un-issued, so something has to
 be asked.
 
 `revocation` trades it away if you decide to: see
-[Configuration](/docs/oauth2/configuration#revocation--default-always).
+[Configuration](/docs/oauth2/configuration/#revocation-oauth_revocation--default-always).
 
 Revoking a client cascades to its tokens at revoke time rather than on each
 later request, so the cost is paid once by an administrator instead of forever
