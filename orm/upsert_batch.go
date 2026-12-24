@@ -19,6 +19,20 @@ import (
 //	q.UpsertBatch(ctx, rows, []string{"day", "page"}, map[string]orm.SQLExpr{
 //	    "views": orm.Inserted("views"),
 //	})
+//
+// It is also an argument to orm.Expr, written in place of its ? rather than
+// bound, so an assignment can combine the proposed value with the stored
+// one, which a bare column names:
+//
+//	map[string]orm.SQLExpr{
+//	    "last_seen": orm.Expr("GREATEST(last_seen, ?)", orm.Inserted("last_seen")),
+//	    "message":   orm.Expr("COALESCE(?, message)", orm.Inserted("message")),
+//	    "score":     orm.Expr("score + ? * ?", orm.Inserted("score"), weight),
+//	}
+//
+// The other arguments are bound and numbered around it. An expression that
+// reads the stored row this way makes UpsertBatch refuse a batch repeating
+// a conflict key, as orm.Added does.
 func Inserted(column string) SQLExpr {
 	if err := CheckIdentifier(column); err != nil {
 		return SQLExpr{err: err}
@@ -164,7 +178,7 @@ func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string
 			return "", nil, err
 		}
 		sets[i] = q.dialect.Quote(column) + " = " + q.qualifyStored(value.render(q.dialect, next, false))
-		args = append(args, value.Args...)
+		args = append(args, value.bound()...)
 	}
 	if mysqlFamily(q.dialect) {
 		alias := ""
@@ -202,7 +216,7 @@ func (q *Query[T]) readsStoredRow(assignments map[string]SQLExpr) bool {
 		kind = quotingDouble
 	}
 	for _, value := range assignments {
-		if value.added {
+		if value.addsInserted() {
 			return true
 		}
 		if value.failure() != nil {

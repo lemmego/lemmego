@@ -567,7 +567,7 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		}
 		for _, expression := range q.groupExprs {
 			grouped = append(grouped, expression.render(q.dialect, next, false))
-			args = append(args, expression.Args...)
+			args = append(args, expression.bound()...)
 		}
 		builder.WriteString(" GROUP BY " + strings.Join(grouped, ", "))
 	}
@@ -670,7 +670,7 @@ func (q *Query[T]) projection(next *int) (string, []any, error) {
 		}
 		for _, expression := range q.selectExprs {
 			quoted = append(quoted, expression.render(q.dialect, next, false))
-			args = append(args, expression.Args...)
+			args = append(args, expression.bound()...)
 		}
 		return strings.Join(quoted, ", "), args, nil
 	}
@@ -1377,7 +1377,7 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 			return nil, err
 		}
 		compiled[column] = q.qualifyStored(expression.render(q.dialect, &next, false))
-		args = append(args, expression.Args...)
+		args = append(args, expression.bound()...)
 	}
 	whereSQL := ""
 	if !where.IsZero() {
@@ -1392,8 +1392,9 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	}
 	if _, mariadb := q.dialect.(mariadbDialect); mysqlFamily(q.dialect) && !mariadb {
 		for _, expression := range assignments {
-			if expression.inserted != "" {
-				// orm.Inserted names MySQL's row alias.
+			if expression.namesInserted() {
+				// orm.Inserted names MySQL's row alias, as an assignment
+				// or inside one.
 				query += " AS " + q.dialect.Quote(rowAlias)
 				break
 			}
@@ -2011,7 +2012,7 @@ func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (st
 			// (error 1093 otherwise).
 			wrapped := value.sub != nil && mysqlFamily(q.dialect) && value.sub.reads(q.table)
 			sets[i] += value.render(q.dialect, next, wrapped)
-			args = append(args, value.Args...)
+			args = append(args, value.bound()...)
 		default:
 			sets[i] += nextPlaceholder(q.dialect, next)
 			args = append(args, value)

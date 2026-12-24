@@ -187,20 +187,122 @@ func (e SQLExpr) render(dialect Dialect, next *int, wrapped bool) string {
 	if e.sub != nil {
 		sql = e.sub.render(dialect, wrapped)
 	}
-	sql = expandPlaceholders(dialect, sql, next)
+	if e.nestsInserted() {
+		sql = expandNested(dialect, sql, e.Args, next)
+	} else {
+		sql = expandPlaceholders(dialect, sql, next)
+	}
 	if e.alias != "" {
 		sql += " AS " + dialect.Quote(e.alias)
 	}
 	return sql
 }
 
-// failure is the error an expression carries from construction.
+// nestsInserted reports whether one of the expression's arguments is
+// orm.Inserted or orm.Added, written in place of its ? rather than bound.
+func (e SQLExpr) nestsInserted() bool {
+	if e.sub != nil || e.inserted != "" {
+		return false
+	}
+	for _, arg := range e.Args {
+		if nested, ok := arg.(SQLExpr); ok && nested.inserted != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// namesInserted reports whether the expression reads the proposed row
+// through orm.Inserted or orm.Added, itself or as one of its arguments.
+func (e SQLExpr) namesInserted() bool {
+	return e.inserted != "" || e.nestsInserted()
+}
+
+// addsInserted reports whether the expression is orm.Added or has one as
+// an argument: either reads the stored row.
+func (e SQLExpr) addsInserted() bool {
+	if e.added {
+		return true
+	}
+	if !e.nestsInserted() {
+		return false
+	}
+	for _, arg := range e.Args {
+		if nested, ok := arg.(SQLExpr); ok && nested.added {
+			return true
+		}
+	}
+	return false
+}
+
+// bound is the arguments the expression binds: its Args, less those
+// written in place of their ? — orm.Inserted and orm.Added.
+func (e SQLExpr) bound() []any {
+	if !e.nestsInserted() {
+		return e.Args
+	}
+	args := make([]any, 0, len(e.Args))
+	for _, arg := range e.Args {
+		if nested, ok := arg.(SQLExpr); ok && nested.inserted != "" {
+			continue
+		}
+		args = append(args, arg)
+	}
+	return args
+}
+
+// expandNested renumbers sql's ? markers as expandPlaceholders does, except
+// that one standing for orm.Inserted or orm.Added is replaced by the
+// proposed row's column — EXCLUDED."col", `orm_new`.`col`, VALUES(`col`) —
+// and takes no number. Added is parenthesised, so it stays one operand
+// whatever surrounds it.
+func expandNested(dialect Dialect, sql string, args []any, next *int) string {
+	var builder strings.Builder
+	index := 0
+	for _, char := range sql {
+		if char != '?' {
+			builder.WriteRune(char)
+			continue
+		}
+		if index < len(args) {
+			if nested, ok := args[index].(SQLExpr); ok && nested.inserted != "" {
+				index++
+				written := nested.render(dialect, next, false)
+				if nested.added {
+					written = "(" + written + ")"
+				}
+				builder.WriteString(written)
+				continue
+			}
+		}
+		index++
+		builder.WriteString(nextPlaceholder(dialect, next))
+	}
+	return builder.String()
+}
+
+// failure is the error an expression carries from construction — its own,
+// or one of its arguments': an expression other than orm.Inserted and
+// orm.Added cannot be an argument, since it would be bound as a value.
 func (e SQLExpr) failure() error {
 	if e.err != nil {
 		return e.err
 	}
 	if e.sub != nil {
 		return e.sub.err
+	}
+	for _, arg := range e.Args {
+		nested, ok := arg.(SQLExpr)
+		if !ok {
+			continue
+		}
+		if nested.err != nil {
+			return nested.err
+		}
+		if nested.inserted == "" || nested.alias != "" {
+			return errors.New("orm: an expression's argument is bound as a value, and an expression cannot be: " +
+				"only orm.Inserted and orm.Added are written in place of their ?; write any other into the SQL")
+		}
 	}
 	return nil
 }

@@ -166,7 +166,7 @@ func aliasedProjection[S any](source *Query[S], columns []string, next *int) (st
 		expression.alias = ""
 		value := trailingAlias.ReplaceAllString(expression.render(dialect, next, false), "")
 		items = append(items, value+" AS "+dialect.Quote(columns[len(items)]))
-		args = append(args, expression.Args...)
+		args = append(args, expression.bound()...)
 	}
 	return strings.Join(items, ", "), args, nil
 }

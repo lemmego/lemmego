@@ -120,7 +120,9 @@ type SQLExpr struct {
 }
 
 // Expr constructs a SQL expression with optional bound arguments. Placeholders
-// use ? and are renumbered for the active dialect.
+// use ? and are renumbered for the active dialect. In an upsert's
+// assignment an orm.Inserted or orm.Added argument is written in place of
+// its ? rather than bound; any other expression as an argument is refused.
 func Expr(sql string, args ...any) SQLExpr {
 	return SQLExpr{SQL: sql, Args: append([]any(nil), args...)}
 }
@@ -322,7 +324,7 @@ func (p Predicate) compileSimple(dialect Dialect, next *int) (string, []any) {
 		// orm.Eq("price", orm.Sub(q)): the subquery, or any expression, is
 		// written in place, with its arguments numbered where it stands.
 		expression.alias = ""
-		return column + " " + p.op + " " + compared(expression, dialect, next, p.wrapped), append([]any(nil), expression.Args...)
+		return column + " " + p.op + " " + compared(expression, dialect, next, p.wrapped), append([]any(nil), expression.bound()...)
 	}
 	return column + " " + p.op + " " + nextPlaceholder(dialect, next), append([]any(nil), p.args...)
 }

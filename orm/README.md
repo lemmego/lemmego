@@ -503,6 +503,25 @@ stored row already and is left alone. A name already qualified
 a literal, a type after `AS` or `::`, and anything inside a parenthesised
 `SELECT` are not rewritten.
 
+`orm.Inserted` (and `orm.Added`) can be an argument to `orm.Expr`, written in
+place of its `?` rather than bound, so one assignment reads both rows:
+
+```go
+map[string]orm.SQLExpr{
+    "count":     orm.Expr("count + ?", orm.Inserted("count")),
+    "last_seen": orm.Expr("GREATEST(last_seen, ?)", orm.Inserted("last_seen")),
+    "message":   orm.Expr("COALESCE(?, message)", orm.Inserted("message")),
+}
+```
+
+`GREATEST(last_seen, ?)` is written `GREATEST("error_groups"."last_seen",
+EXCLUDED."last_seen")` on Postgres, ``GREATEST(`error_groups`.`last_seen`,
+`orm_new`.`last_seen`)`` on MySQL, with ``VALUES(`last_seen`)`` on MariaDB and
+`EXCLUDED."last_seen"` beside the bare column on SQLite (which spells
+`GREATEST` and `LEAST` as two-argument `MAX` and `MIN`). Ordinary arguments
+in the same expression are bound and numbered around it. Any other
+expression as an argument is refused, since it would be bound as a value.
+
 ## Conditional inserts
 
 `CreateIf` builds one `INSERT ... SELECT ... WHERE EXISTS (...)` statement

@@ -142,7 +142,11 @@ A bare column in an upsert expression is the stored row's on every database:
 write `orm.Expr("consecutive_failures + 1")`, not
 `integration_health.consecutive_failures + 1` — the ORM adds the table on
 Postgres and MySQL, where both rows are in scope. `orm.Inserted("col")` is
-the incoming value.
+the incoming value, and is an `Expr` argument written in place rather than
+bound, so the two combine:
+`orm.Expr("GREATEST(last_seen, ?)", orm.Inserted("last_seen"))`,
+`orm.Expr("COALESCE(?, message)", orm.Inserted("message"))`. SQLite has no
+`GREATEST`/`LEAST`; its two-argument `MAX`/`MIN` are the same thing.
 
 ## Copy rows with InsertSelect
 
