@@ -286,6 +286,12 @@ func (p Predicate) compileSubquery(dialect Dialect, next *int) (string, []any) {
 // query's columns, predicates and orderings name the alias's columns, and T
 // is the shape of its rows.
 //
+// T is not a model here, so a DeletedAt on it is a column like any other:
+// which rows the derived table holds, trashed or not, is the subquery's to
+// say — with its own model's filter, or WithTrashed — and the outer query
+// adds no deleted_at IS NULL of its own, nor takes WithTrashed or
+// OnlyTrashed.
+//
 //	totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS cents")).GroupBy("user_id")
 //	big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
 func (q *Query[T]) FromSub[S any](alias string, sub *Query[S]) *Query[T] {
@@ -296,5 +302,6 @@ func (q *Query[T]) FromSub[S any](alias string, sub *Query[S]) *Query[T] {
 	}
 	next.from = newSubquery(sub, "")
 	next.table = alias
+	next.softDeleteColumn, next.withTrashed, next.onlyTrashed = "", false, false
 	return next
 }

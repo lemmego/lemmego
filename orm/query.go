@@ -67,7 +67,12 @@ type Query[T any] struct {
 	tenantValue  any
 
 	// softDeleteColumn is resolved once from T and then carried through
-	// As[R], so a projection cannot accidentally read soft-deleted rows.
+	// As[R], so a projection cannot accidentally read soft-deleted rows. It
+	// is the column of the model whose table the query reads, and of no
+	// other type: As[R] keeps the source model's and never takes R's, and
+	// FromSub clears it, its T being the shape of a derived table's rows
+	// rather than a model of a table. How a row is scanned never consults
+	// it, so a DeletedAt on a projection always receives its column.
 	softDeleteColumn string
 	withTrashed      bool
 	onlyTrashed      bool

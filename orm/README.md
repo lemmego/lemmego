@@ -326,6 +326,24 @@ default scope — combine it with `WithTrashed()` to purge everything.
 The soft-delete column is resolved once from the model and carried through
 `As[R]`, so a projection cannot accidentally read trashed rows.
 
+It is the filter of the model whose table the query reads, and never of a
+row type that only shapes a result. `As[R]` keeps the source model's and
+takes none from `R`; `Raw[T]` applies none; and `FromSub` adds none for its
+`T`, which is the shape of a derived table's rows — which rows that table
+holds, trashed or not, is its subquery's to say. A `DeletedAt` on such a type
+is a column like any other, always read:
+
+```go
+type AuthorRow struct {
+    ID        int
+    Name      string
+    DeletedAt *time.Time // read, not filtered on
+}
+
+everyone := db.Model[Author]().WithTrashed().Select("id", "name", "deleted_at")
+rows, err := db.Model[AuthorRow]().FromSub("t", everyone).All(ctx) // trashed authors included
+```
+
 **A joined model's trashed rows do not match either.** `Join[U]`,
 `LeftJoin[U]`, `JoinAs[U]` and `LeftJoinAs[U]` on a soft-deletable `U` add
 `U`'s `deleted_at IS NULL` to the join's `ON`, named by its table or alias.
@@ -575,7 +593,8 @@ big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents"
 
 `InQuery`, `NotInQuery` and `Sub` need a query that selects one column, and
 say so if it does not. `FromSub` is for reads; `UpdateAll` and `DeleteAll`
-on it are refused.
+on it are refused. It adds no soft-delete filter of its own: the subquery's
+model decides whether trashed rows are in the derived table.
 
 A comparison's `orm.Expr` is written in parentheses, as a subquery is, so it
 is compared whole: `orm.Ne("done", orm.Expr("active AND note IS NULL"))` is
