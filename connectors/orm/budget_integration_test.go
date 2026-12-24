@@ -118,10 +118,18 @@ func TestIntegrationMaxExecutionTimeOnEveryRead(t *testing.T) {
 		"mysql":    "(SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c) > 0",
 		"postgres": "pg_sleep(3) IS NOT NULL",
 	}
-	// A result the server starts sending at once and would take minutes to
-	// finish: a third of a billion rows, or two billion.
+	// A result the server has begun and would take minutes to finish, so the
+	// stop arrives after its columns and some rows, from rows.Err.
+	//
+	// On MySQL and MariaDB each row pays a 10ms sleep, so the server produces
+	// a few rows before the budget stops it and the client has almost nothing
+	// to read past them. A result the server produced as fast as it could —
+	// a cross join of help_topic three times over — had the server fill the
+	// socket with rows until the stop, and a race-instrumented client on a
+	// shared CI runner took four to five seconds to read through them to the
+	// error: the test measured the client's reading speed, not the budget.
 	streamed := map[string]string{
-		"mysql":    "SELECT a.help_topic_id FROM mysql.help_topic a, mysql.help_topic b, mysql.help_topic c",
+		"mysql":    "SELECT a.help_topic_id FROM mysql.help_topic a, mysql.help_topic b WHERE SLEEP(0.01) = 0",
 		"postgres": "SELECT generate_series(1, 2000000000)",
 	}
 	const budget = 200 * time.Millisecond
