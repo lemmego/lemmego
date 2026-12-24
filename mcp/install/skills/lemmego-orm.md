@@ -132,6 +132,12 @@ refused there.
 `VALUES()` on MySQL, which is deprecated. Duplicate conflict keys in one
 batch are collapsed, last wins, because Postgres refuses them.
 
+`orm.Added("hits")` accumulates — the stored value plus the proposed one —
+for counters and roll-ups. A batch repeating a conflict key is refused with
+`orm.ErrDuplicateConflictKeys` whenever an assignment reads the stored row
+(`Added`, or an `Expr` naming a column), since collapsing would drop all but
+one row's contribution: sum the rows per key before the call.
+
 A bare column in an upsert expression is the stored row's on every database:
 write `orm.Expr("consecutive_failures + 1")`, not
 `integration_health.consecutive_failures + 1` — the ORM adds the table on

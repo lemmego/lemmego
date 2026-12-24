@@ -178,6 +178,11 @@ func (e SQLExpr) render(dialect Dialect, next *int, wrapped bool) string {
 	sql := e.SQL
 	if e.inserted != "" {
 		sql = insertedRef(dialect, e.inserted)
+		if e.added {
+			// The stored row's column, bare: qualifyStored names its
+			// table where a bare name would be ambiguous.
+			sql = dialect.Quote(e.inserted) + " + " + sql
+		}
 	}
 	if e.sub != nil {
 		sql = e.sub.render(dialect, wrapped)

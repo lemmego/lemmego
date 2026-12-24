@@ -26,6 +26,45 @@ func Inserted(column string) SQLExpr {
 	return SQLExpr{inserted: column}
 }
 
+// Added is the stored value of column plus the value the row being upserted
+// proposed for it, for an UpsertBatch or UpsertExpr assignment — a counter
+// that accumulates rather than being overwritten:
+//
+//	q.UpsertBatch(ctx, rows, []string{"day", "page"}, map[string]orm.SQLExpr{
+//	    "hits": orm.Added("hits"),
+//	})
+//
+// It is written "page_views"."hits" + EXCLUDED."hits" on PostgreSQL,
+// `page_views`.`hits` + `orm_new`.`hits` on MySQL, `page_views`.`hits` +
+// VALUES(`hits`) on MariaDB and "hits" + EXCLUDED."hits" on SQLite. A
+// stored NULL stays NULL, as in SQL; give the column a default of 0.
+//
+// An assignment that reads the stored row cannot have two rows of one batch
+// collapsed into one, so UpsertBatch refuses a batch with repeated conflict
+// values when any assignment does: see ErrDuplicateConflictKeys.
+func Added(column string) SQLExpr {
+	expression := Inserted(column)
+	if expression.err == nil {
+		expression.added = true
+	}
+	return expression
+}
+
+// ErrDuplicateConflictKeys is UpsertBatch refusing a batch in which two
+// rows share their conflict values while an assignment reads the stored row
+// — orm.Added, or an expression naming one of the model's columns.
+//
+// PostgreSQL refuses one statement that touches a row twice, so UpsertBatch
+// collapses such rows into the last one. That is the right answer when every
+// assignment overwrites — orm.Inserted, a constant — because applying the
+// rows in turn would leave the last one's values too. When an assignment
+// reads the stored row it is not: hits + EXCLUDED.hits over two rows of 1
+// and 2 must add 3, and the collapsed batch adds 2. The ORM cannot combine
+// the rows itself, since it cannot know that hits sums where another column
+// keeps its last value, so the batch is refused and the caller, who does
+// know, combines its rows first.
+var ErrDuplicateConflictKeys = errors.New("orm: UpsertBatch: two rows share their conflict values while an assignment reads the stored row")
+
 // insertedReferrer is implemented by a dialect that names the proposed row
 // in a conflict update other than as EXCLUDED.
 type insertedReferrer interface{ insertedRef(column string) string }
@@ -53,12 +92,17 @@ func insertedRef(dialect Dialect, column string) string {
 
 // UpsertBatch inserts every entity in one statement, and for a row whose
 // conflict columns match a stored one sets the assigned columns instead.
-// Assign orm.Inserted("col") to take the proposed row's value, or any
-// orm.Expr; with no assignments a conflicting row is left alone.
+// Assign orm.Inserted("col") to take the proposed row's value,
+// orm.Added("col") to add it to the stored one, or any orm.Expr; with no
+// assignments a conflicting row is left alone.
 //
 // PostgreSQL refuses one statement that touches a row twice, so entities
 // with the same conflict values are collapsed first, the last one winning —
 // the result every database would otherwise reach by applying them in turn.
+// When an assignment reads the stored row — orm.Added, or an expression
+// naming one of the model's columns — collapsing would lose all but the
+// last row's contribution, so such a batch is refused instead, with
+// ErrDuplicateConflictKeys: combine the rows before the upsert.
 // Hooks and timestamps run as for CreateBatch; generated keys are not
 // written back, since a row may have been updated rather than inserted.
 func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []string, assignments map[string]SQLExpr) (sql.Result, error) {
@@ -68,7 +112,7 @@ func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []st
 	if len(conflict) == 0 {
 		return nil, errors.New("orm: UpsertBatch needs at least one conflict column")
 	}
-	unique, err := lastPerConflict(entities, conflict)
+	unique, err := lastPerConflict(entities, conflict, q.readsStoredRow(assignments))
 	if err != nil {
 		return nil, err
 	}
@@ -136,9 +180,74 @@ func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string
 	return " ON CONFLICT (" + strings.Join(quoted, ", ") + ") DO UPDATE SET " + strings.Join(sets, ", "), args, nil
 }
 
+// readsStoredRow reports whether an assignment reads the conflicting row's
+// stored values: orm.Added, or an expression naming one of T's columns bare
+// or qualified with T's table. orm.Inserted and EXCLUDED.col name the
+// proposed row, and a subquery's names its own tables.
+func (q *Query[T]) readsStoredRow(assignments map[string]SQLExpr) bool {
+	if len(assignments) == 0 {
+		return false
+	}
+	info, err := modelInfoFor(reflect.TypeFor[T]())
+	if err != nil {
+		return false
+	}
+	columns := make(map[string]bool, len(info.Fields))
+	for _, field := range info.Fields {
+		columns[strings.ToLower(field.Column)] = true
+	}
+	kind := upsertQuoting(q.dialect)
+	if kind == quotingNone {
+		// SQLite quotes names as PostgreSQL does.
+		kind = quotingDouble
+	}
+	for _, value := range assignments {
+		if value.added {
+			return true
+		}
+		if value.failure() != nil {
+			continue
+		}
+		next := 0
+		sql := value.render(q.dialect, &next, false)
+		const marker = "\x00stored"
+		qualified := qualifyColumns(sql, kind, marker, func(name string, _ bool) (string, bool) {
+			return name, columns[strings.ToLower(name)]
+		})
+		if qualified != sql || namesTable(sql, kind, q.table) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesTable reports whether sql qualifies a name with table: table.col.
+func namesTable(sql string, kind identifierQuoting, table string) bool {
+	if table == "" {
+		return false
+	}
+	tokens := tokenizeSQL(sql, kind)
+	for i, token := range tokens {
+		name := token.text
+		switch token.kind {
+		case tokenQuoted:
+			name = unquoteIdentifier(name)
+		case tokenWord:
+		default:
+			continue
+		}
+		if strings.EqualFold(name, table) && i+1 < len(tokens) && tokens[i+1].kind == tokenPunct && tokens[i+1].text == "." {
+			return true
+		}
+	}
+	return false
+}
+
 // lastPerConflict keeps one entity per set of conflict values, the last,
-// in the position of the first.
-func lastPerConflict[T any](entities []*T, conflict []string) ([]*T, error) {
+// in the position of the first — or, when refuse is set because an
+// assignment reads the stored row, refuses a repeated set with
+// ErrDuplicateConflictKeys.
+func lastPerConflict[T any](entities []*T, conflict []string, refuse bool) ([]*T, error) {
 	info, err := modelInfoFor(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
@@ -152,8 +261,9 @@ func lastPerConflict[T any](entities []*T, conflict []string) ([]*T, error) {
 		fields[i] = field
 	}
 	position := make(map[string]int, len(entities))
+	firstIndex := make(map[string]int, len(entities))
 	unique := make([]*T, 0, len(entities))
-	for _, entity := range entities {
+	for index, entity := range entities {
 		if entity == nil {
 			return nil, fmt.Errorf("orm: cannot insert a nil %s", info.Type)
 		}
@@ -168,10 +278,15 @@ func lastPerConflict[T any](entities []*T, conflict []string) ([]*T, error) {
 		}
 		joined := strings.Join(key, "\x00")
 		if at, seen := position[joined]; seen {
+			if refuse {
+				return nil, fmt.Errorf("%w: rows %d and %d have the same %s; combine them into one before the upsert",
+					ErrDuplicateConflictKeys, firstIndex[joined], index, strings.Join(conflict, ", "))
+			}
 			unique[at] = entity
 			continue
 		}
 		position[joined] = len(unique)
+		firstIndex[joined] = index
 		unique = append(unique, entity)
 	}
 	return unique, nil
