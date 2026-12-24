@@ -456,6 +456,29 @@ that way, and now return an error on MySQL instead of running; split them
 into two statements. If you relied on MySQL reading the new value, write the
 new value's expression out instead. `UpdateSet` is the same.
 
+### Framework v0.7.0 — a MariaDB server needs `DB_DRIVER=mariadb`
+
+**If your database is MariaDB, set `DB_DRIVER=mariadb` in the same deploy
+that brings v0.7.0.** With `DB_DRIVER=mysql` the ORM writes MySQL 8's SQL,
+and this release adds statements MariaDB does not accept in that form:
+
+- `orm.Inserted(column)` in `UpsertBatch` and `UpsertExpr` names the
+  incoming row through MySQL's row alias, `INSERT … AS orm_new ON DUPLICATE
+  KEY UPDATE`, which MariaDB refuses as a syntax error (1064). Every upsert
+  that uses it fails.
+- `ForShare()` writes `FOR SHARE`, and `ForUpdateOf` writes `FOR UPDATE OF`;
+  MariaDB has neither.
+- `MaxExecutionTime` puts a `MAX_EXECUTION_TIME` hint on the `SELECT`.
+  MariaDB ignores the hint, so the statement runs for as long as it takes.
+
+With `DB_DRIVER=mariadb` the connector uses `orm.MariaDB()`, which writes
+`VALUES(column)`, `LOCK IN SHARE MODE` and `SET STATEMENT
+max_statement_time=… FOR`, and refuses `ForUpdateOf` with
+`orm.ErrUnsupported`. Nothing else changes: the queue, sessions, OAuth2 and
+the scratch databases of `apptest.WithScratchDB()` treat `mariadb` as MySQL.
+The MariaDB dialect needs MariaDB 10.6 or later for `SkipLocked`, which the
+queue's SQL driver uses to claim jobs; it is tested against MariaDB 10.11.
+
 ### Framework v0.7.0 — name the connector and GPA adapter imports
 
 **Import `lemmego.org/connectors/orm` as `ormconnector`.** Its package name
