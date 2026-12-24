@@ -88,6 +88,28 @@ joined model has a `DeletedAt`, and for a hand-written
 `deleted_at IS NULL` on a joined table, which is now said twice and can go.
 See [Joining a soft-deletable model](/docs/orm/queries#joining-a-soft-deletable-model).
 
+### Framework v0.7.0 — a derived table's row type adds no soft-delete filter
+
+**`FromSub` filtered the derived table on its row type's `DeletedAt`.** In
+`db.Model[Row]().FromSub("t", sub)`, a `Row` with a nullable `DeletedAt` put
+`WHERE deleted_at IS NULL` on the derived table, as though `Row` were a model
+of a table: a trashed row the subquery chose — with `WithTrashed`, say — never
+came back, so every `DeletedAt` read through it was `nil`, and a subquery that
+did not select `deleted_at` failed to run. `Count`, `Exists`, `Pluck` and
+`Paginate` on such a query were filtered the same way.
+
+The row type of a `FromSub` is now a shape, and its `DeletedAt` a column like
+any other: the outer query adds no filter and takes no `WithTrashed` or
+`OnlyTrashed`. Which rows the derived table holds is the subquery's to say —
+a subquery on a soft-deletable model still leaves its trashed rows out unless
+it says `WithTrashed`. Search for `FromSub(` whose outer type has a
+`DeletedAt`: if the subquery reads a table without its model's filter (a
+`Table`-only query, or `WithTrashed`) and the outer filter was relied on, add
+`orm.IsNull("deleted_at")` to the outer query's `Where`. A `DeletedAt` on an
+`As[R]` or `Raw[T]` row type was, and stays, read without a filter; `As[R]`
+keeps the source model's. See
+[Soft deletes](/docs/orm/writes#soft-deletes).
+
 ### Framework v0.7.0 — shared props keep their wrappers, and `Prepend()` prepends
 
 **A wrapper on a shared prop used to be ignored.** A value wrapped in

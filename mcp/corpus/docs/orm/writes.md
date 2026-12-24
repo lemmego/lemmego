@@ -198,6 +198,19 @@ db.Model[Post]().ForceDelete(ctx, &post)  // really removes the row
 
 Soft-deleted rows are also excluded from [relationships](/docs/orm/relationships) and from [joins](/docs/orm/queries#joining-a-soft-deletable-model), so "deleted" does not depend on how you reach the row. A joined write narrows to the joined model's visible rows the same way; `JoinWithTrashed` includes the trashed ones.
 
+The filter belongs to the model whose table a query reads, never to a type that only shapes a result. `As[R]` keeps the source model's filter and takes none from `R`, `Raw[T]` applies none, and `FromSub` adds none for its row type — which rows a derived table holds, trashed or not, is its subquery's to say. A `DeletedAt` on such a type is a column like any other and is always read:
+
+```go
+type PostRow struct {
+    ID        int
+    Title     string
+    DeletedAt *time.Time // read, not filtered on
+}
+
+everything := db.Model[Post]().WithTrashed().Select("id", "title", "deleted_at")
+rows, err := db.Model[PostRow]().FromSub("t", everything).All(ctx) // trashed posts included, with their deleted_at
+```
+
 ## Automatic timestamps
 
 Fields named `CreatedAt` and `UpdatedAt` of a time type are maintained automatically, as is any field tagged `autoCreateTime` or `autoUpdateTime`. `CreatedAt` is only filled when unset, so a value you assign yourself — or one a `BeforeCreate` hook sets — survives. `UpdatedAt` is always refreshed on update.

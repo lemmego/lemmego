@@ -271,6 +271,8 @@ totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS
 big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
 ```
 
+The outer query's type is the shape of the derived table's rows, not a model of a table, so it adds no [soft-delete](/docs/orm/writes#soft-deletes) filter even when it has a `DeletedAt`: the subquery's model decides whether trashed rows are in the derived table, and `WithTrashed` belongs on the subquery.
+
 The inner query's arguments are numbered together with the outer query's, so you write `?` as usual. On MySQL and MariaDB, a `Limit` inside `InQuery`, and a subquery that reads the table an `UpdateAll` or `DeleteAll` changes — under `InQuery` or compared with `Eq` and the rest — are rewritten so the server accepts them. An `ExistsQuery` of the table being changed cannot be, and returns an error there; use `InQuery` on its key instead.
 
 ## Pagination
