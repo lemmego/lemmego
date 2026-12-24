@@ -156,6 +156,18 @@ _, err := db.Model[PageView]().UpsertBatch(ctx, views, []string{"day", "page"},
 
 Each database names the incoming row differently — `EXCLUDED.views` on PostgreSQL and SQLite, a row alias on MySQL, `VALUES(views)` on MariaDB — and `Inserted` writes the right one for yours. If two rows in one batch have the same conflict values, the last one is kept and the others dropped before the statement is sent, since PostgreSQL refuses to change one row twice in a statement. With no assignments, a row that already exists is left as it is.
 
+An assignment can be any `orm.Expr`, and a column named in it bare means the row already stored — so a counter of failures in a row is one statement, whatever the database:
+
+```go
+_, err := db.Model[IntegrationHealth]().UpsertExpr(ctx, health, []string{"integration_id"},
+    map[string]orm.SQLExpr{
+        "consecutive_failures": orm.Expr("consecutive_failures + 1"),
+        "last_error":           orm.Inserted("last_error"),
+    })
+```
+
+PostgreSQL and MySQL have both rows in scope there and would find `consecutive_failures` ambiguous, so the ORM writes it with its table — `"integration_health"."consecutive_failures" + 1` — on those two; SQLite reads it that way already. `orm.Inserted`, a name already qualified (`EXCLUDED.views`, `integration_health.views`), a string, and anything inside a parenthesised `SELECT` are left as written. The same goes for `UpsertBatch`'s assignments and for the `WHERE` of `UpsertExprWhere`.
+
 ## Soft deletes
 
 A model is soft-deletable when it has a nullable timestamp named `DeletedAt`, or any nullable timestamp tagged `orm:"softDelete"`:

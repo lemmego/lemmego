@@ -897,6 +897,16 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework next release — a bare column in an upsert's expression reads the stored row
+
+- **A bare column in an upsert's expression means the stored row on every
+  database.** `orm.Expr("consecutive_failures + 1")` in `UpsertExpr`,
+  `UpsertExprWhere` or `UpsertBatch` failed on PostgreSQL as ambiguous, and on
+  MySQL beside `orm.Inserted` (error 1052), so it had to be written
+  `integration_health.consecutive_failures + 1`. The ORM now names the table
+  itself; a qualified name still works, and `orm.Inserted` still means the
+  incoming value. See [Upserts](/docs/orm/writes#upserts).
+
 ### Framework next release — `<html lang>` prints the locale
 
 **`{{ .htmlLang }}` printed an address.** The datum `i18ninertia` shares is
