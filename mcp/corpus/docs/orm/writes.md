@@ -202,6 +202,24 @@ _, err := db.Model[PageHits]().UpsertBatch(ctx, rows, []string{"day", "page"},
 
 Batches whose assignments only overwrite — `orm.Inserted`, a constant, or none — still collapse, the last row winning.
 
+### Combining the incoming value with the stored one
+
+`orm.Inserted` can stand in for a `?` in an `orm.Expr`, so one assignment reads both rows. Tracking an error by its fingerprint keeps a running count, the first and last time it was seen, and the latest message unless a report carries none:
+
+```go
+_, err := db.Model[ErrorGroup]().UpsertBatch(ctx, groups, []string{"fingerprint"},
+    map[string]orm.SQLExpr{
+        "count":      orm.Expr("count + ?", orm.Inserted("count")),
+        "first_seen": orm.Expr("LEAST(first_seen, ?)", orm.Inserted("first_seen")),
+        "last_seen":  orm.Expr("GREATEST(last_seen, ?)", orm.Inserted("last_seen")),
+        "message":    orm.Expr("COALESCE(?, message)", orm.Inserted("message")),
+    })
+```
+
+The bare columns are the stored row, as above, and `Inserted` is written in place rather than bound — `GREATEST(last_seen, ?)` becomes `GREATEST("error_groups"."last_seen", EXCLUDED."last_seen")` on PostgreSQL, `` GREATEST(`error_groups`.`last_seen`, `orm_new`.`last_seen`) `` on MySQL, `` GREATEST(`error_groups`.`last_seen`, VALUES(`last_seen`)) `` on MariaDB and `GREATEST(last_seen, EXCLUDED."last_seen")` on SQLite. SQLite has no `GREATEST` or `LEAST`; its `MAX` and `MIN` with two arguments do the same. Ordinary arguments can sit beside it and are bound as usual — `orm.Expr("score * ? + ? * ?", 2, orm.Inserted("score"), 3)` — and `orm.Added` works as an argument too, `orm.Expr("LEAST(?, ?)", orm.Added("count"), 1000)` capping a counter. `UpsertExpr` takes the same assignments. Any other expression as an argument is refused with an error, since it cannot be bound as a value; write it into the SQL instead.
+
+These assignments read the stored row, so a batch repeating a fingerprint is refused as described above — combine the rows first. One that only reads the incoming row, such as `orm.Expr("COALESCE(?, 'unknown')", orm.Inserted("message"))`, overwrites, and its batches still collapse.
+
 ## Soft deletes
 
 A model is soft-deletable when it has a nullable timestamp named `DeletedAt`, or any nullable timestamp tagged `orm:"softDelete"`:

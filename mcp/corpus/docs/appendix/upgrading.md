@@ -1190,6 +1190,14 @@ printing the address. Such a request — `Accept: application/json` and no
   `hits = hits + EXCLUDED.hits` in each database's spelling — so a roll-up
   of many rows' counts is one statement, in `UpsertBatch` and `UpsertExpr`.
   See [Adding to what is stored](/docs/orm/writes#adding-to-what-is-stored).
+- **`orm.Inserted(column)` is an argument to `orm.Expr`**, written in place
+  of its `?` rather than bound, so an assignment combines the incoming value
+  with the stored one — `orm.Expr("GREATEST(last_seen, ?)",
+  orm.Inserted("last_seen"))`, `orm.Expr("COALESCE(?, message)",
+  orm.Inserted("message"))` — with ordinary arguments bound around it.
+  `orm.Added` is accepted the same way; any other expression as an argument
+  is refused. See
+  [Combining the incoming value with the stored one](/docs/orm/writes#combining-the-incoming-value-with-the-stored-one).
 
 ### Framework v0.7.0 — copying rows with a query
 
