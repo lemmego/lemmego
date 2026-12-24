@@ -537,6 +537,10 @@ big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents"
 say so if it does not. `FromSub` is for reads; `UpdateAll` and `DeleteAll`
 on it are refused.
 
+A comparison's `orm.Expr` is written in parentheses, as a subquery is, so it
+is compared whole: `orm.Ne("done", orm.Expr("active AND note IS NULL"))` is
+`"done" <> (active AND note IS NULL)`, not `("done" <> active) AND note IS NULL`.
+
 MySQL and MariaDB refuse two shapes, and the ORM rewrites both: a `LIMIT`
 inside `IN` (error 1235), and a subquery that reads the table an `UPDATE` or
 `DELETE` changes (error 1093) — under `IN` or compared with `Eq` and the

@@ -320,7 +320,7 @@ func (p Predicate) compileSimple(dialect Dialect, next *int) (string, []any) {
 		// orm.Eq("price", orm.Sub(q)): the subquery, or any expression, is
 		// written in place, with its arguments numbered where it stands.
 		expression.alias = ""
-		return column + " " + p.op + " " + expression.render(dialect, next, p.wrapped), append([]any(nil), expression.Args...)
+		return column + " " + p.op + " " + compared(expression, dialect, next, p.wrapped), append([]any(nil), expression.Args...)
 	}
 	return column + " " + p.op + " " + nextPlaceholder(dialect, next), append([]any(nil), p.args...)
 }
@@ -337,6 +337,17 @@ func comparedExpression(p Predicate) (SQLExpr, bool) {
 	}
 	expression, ok := p.args[0].(SQLExpr)
 	return expression, ok
+}
+
+// compared writes a comparison's right-hand expression in parentheses, so it
+// is compared whole: orm.Ne("a", orm.Expr("b AND c")) is "a" <> (b AND c),
+// not ("a" <> b) AND c. A subquery brings its own.
+func compared(expression SQLExpr, dialect Dialect, next *int, wrapped bool) string {
+	sql := expression.render(dialect, next, wrapped)
+	if expression.sub != nil {
+		return sql
+	}
+	return "(" + sql + ")"
 }
 
 func nextPlaceholder(dialect Dialect, next *int) string {
