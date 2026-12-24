@@ -479,6 +479,61 @@ the scratch databases of `apptest.WithScratchDB()` treat `mariadb` as MySQL.
 The MariaDB dialect needs MariaDB 10.6 or later for `SkipLocked`, which the
 queue's SQL driver uses to claim jobs; it is tested against MariaDB 10.11.
 
+### Framework v0.7.0 — the database server is checked against `DB_DRIVER` at boot
+
+**An application on MariaDB with `DB_DRIVER=mysql` no longer boots.** It used
+to boot and then fail on the particular queries above; now every connector —
+the ORM's, GORM's and Bun's, and the GORM and Bun GPA adapters — asks the
+server what it is when it opens its pool, one `SELECT VERSION(),
+@@version_comment` per boot, and refuses a driver that does not match:
+
+```text
+ormconnector: connection "mysql": the database server is MariaDB 10.11.20,
+but DB_DRIVER is mysql; set DB_DRIVER=mariadb. MariaDB refuses the SQL the
+MySQL dialect writes for upserts (INSERT … AS orm_new) and shared locks
+(FOR SHARE, FOR UPDATE OF), and ignores its statement time limit
+(MAX_EXECUTION_TIME)
+```
+
+`DB_DRIVER=mariadb` against a MySQL server is refused the same way, naming
+`DB_DRIVER=mysql`. So is a server older than the dialect needs: MySQL 8.0.19,
+the first with the row alias the upserts write, and MariaDB 10.6, the first
+with `SKIP LOCKED`. The error matches `dbserver.ErrMismatch` or
+`dbserver.ErrTooOld` from `lemmego.org/db/dbserver`.
+
+Set `DB_DRIVER` to what the server is, and run `go run ./cmd/app
+config:check` against each environment before the deploy: it now asks the
+server too, and reports a mismatch as a `DB_DRIVER` problem. A server it
+cannot reach is a warning there, not a failure, and the boot check does not
+refuse one either — the database being down is not a configuration to fix,
+and every query reports it — so it logs a warning and checks again on the
+next boot. `migrate` checks before it migrates, so a deploy that migrates
+first stops there, with the same instruction.
+
+Nothing else here needs action:
+
+- **`migrate` opens `DB_DRIVER=mariadb`.** It passed the driver to
+  `database/sql` as written, and no driver registers `mariadb`, so it exited
+  with `unknown driver`; an alias opens through its dialect's driver now.
+- **The GORM and Bun connectors and GPA adapters open `DB_DRIVER=mariadb`.**
+  They refused it as an unsupported driver. On MariaDB a `gpa.LockForShare`
+  read is `LOCK IN SHARE MODE` through both adapters; the Bun adapter wrote
+  `FOR SHARE`, which MariaDB refuses.
+
+### Framework v0.7.0 — `UpsertBatch` refuses a repeated key when an assignment reads the stored row
+
+**Combine the rows that share a key before an `UpsertBatch` whose
+assignments read the stored row.** A batch collapses rows with the same
+conflict values into the last one, which an overwriting assignment —
+`orm.Inserted`, a constant — makes harmless. An assignment such as
+`orm.Expr("hits + ?", 1)` is not overwriting: the collapsed batch applied
+the last row only, and the others' contributions were lost without a word.
+When any assignment reads the stored row — `orm.Added`, or an expression
+naming one of the model's columns — a batch repeating a key now returns an
+error matching `orm.ErrDuplicateConflictKeys` and writes nothing. Sum the
+rows per key first; see
+[Adding to what is stored](/docs/orm/writes#adding-to-what-is-stored).
+
 ### Framework v0.7.0 — name the connector and GPA adapter imports
 
 **Import `lemmego.org/connectors/orm` as `ormconnector`.** Its package name
@@ -1131,6 +1186,10 @@ printing the address. Such a request — `Accept: application/json` and no
   onto the entities: a row may have been updated rather than inserted, so
   there is no new key to report. Read the rows back by their conflict
   columns if you need their ids.
+- **`orm.Added(column)`** adds the incoming row's value to the stored one —
+  `hits = hits + EXCLUDED.hits` in each database's spelling — so a roll-up
+  of many rows' counts is one statement, in `UpsertBatch` and `UpsertExpr`.
+  See [Adding to what is stored](/docs/orm/writes#adding-to-what-is-stored).
 
 ### Framework v0.7.0 — copying rows with a query
 

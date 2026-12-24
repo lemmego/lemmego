@@ -94,8 +94,11 @@ go run ./cmd/app config:check
 ```
 
 `config:check` resolves every configuration — the framework's, your settings
-and each provider's — opens nothing, and exits 1 with the same report when
-anything needs fixing. Run it against each environment before you deploy:
+and each provider's — starts nothing, and exits 1 with the same report when
+anything needs fixing. On MySQL and MariaDB it asks the server which of the
+two it is and reports a `DB_DRIVER` that does not match; a server it cannot
+reach is a warning, not a failure. Run it against each environment before you
+deploy:
 
 ```shell
 APP_ENV=production go run ./cmd/app config:check

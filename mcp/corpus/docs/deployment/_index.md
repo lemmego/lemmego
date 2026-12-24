@@ -84,11 +84,17 @@ Run `config:check` with the production environment before you ship:
 go run ./cmd/app config:check
 ```
 
-It reads every setting, opens nothing, and exits 1 with the full list of
+It reads every setting, starts nothing, and exits 1 with the full list of
 variables that are missing or cannot be read — the same list the application
 would stop with at startup. A value that cannot be read is never replaced by a
 default, so a typo in `LOG_LEVEL` or `DB_PORT` fails here rather than after
 the deploy. Put it in your deploy pipeline before the restart.
+
+On MySQL and MariaDB it also asks the database server what it is, because the
+two need different values of `DB_DRIVER` — `mysql` and `mariadb` — and the
+application refuses to start on the wrong one, naming the right one. A server
+`config:check` cannot reach from where it runs is printed as a warning and
+does not fail the check.
 
 ### Sessions on a container platform
 

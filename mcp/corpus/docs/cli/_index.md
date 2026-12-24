@@ -180,9 +180,11 @@ lemmego run config:check      # or: go run ./cmd/app config:check
 ```
 
 Reads every configuration — the framework's, your settings, each provider's —
-without opening a connection or starting a provider, and exits 1 with the list
-of every variable that is missing or cannot be read. Run it against each
-environment before you deploy. See
+without starting a provider, and exits 1 with the list of every variable that
+is missing or cannot be read. The one connection it opens is to a MySQL or
+MariaDB server, to ask which of the two it is: a `DB_DRIVER` that does not
+match is a problem, and a server it cannot reach a warning. Run it against
+each environment before you deploy. See
 [When configuration is read](/docs/configuration#when-configuration-is-read).
 
 ### `lemmego dev`

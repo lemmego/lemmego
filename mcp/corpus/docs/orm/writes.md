@@ -154,7 +154,7 @@ _, err := db.Model[PageView]().UpsertBatch(ctx, views, []string{"day", "page"},
     })
 ```
 
-Each database names the incoming row differently — `EXCLUDED.views` on PostgreSQL and SQLite, a row alias on MySQL, `VALUES(views)` on MariaDB — and `Inserted` writes the right one for yours. If two rows in one batch have the same conflict values, the last one is kept and the others dropped before the statement is sent, since PostgreSQL refuses to change one row twice in a statement. With no assignments, a row that already exists is left as it is.
+Each database names the incoming row differently — `EXCLUDED.views` on PostgreSQL and SQLite, a row alias on MySQL, `VALUES(views)` on MariaDB — and `Inserted` writes the right one for yours. If two rows in one batch have the same conflict values, the last one is kept and the others dropped before the statement is sent, since PostgreSQL refuses to change one row twice in a statement — unless an assignment reads the stored row, when the batch is refused instead; see [Adding to what is stored](#adding-to-what-is-stored). With no assignments, a row that already exists is left as it is.
 
 An assignment can be any `orm.Expr`, and a column named in it bare means the row already stored — so a counter of failures in a row is one statement, whatever the database:
 
@@ -167,6 +167,40 @@ _, err := db.Model[IntegrationHealth]().UpsertExpr(ctx, health, []string{"integr
 ```
 
 PostgreSQL and MySQL have both rows in scope there and would find `consecutive_failures` ambiguous, so the ORM writes it with its table — `"integration_health"."consecutive_failures" + 1` — on those two; SQLite reads it that way already. `orm.Inserted`, a name already qualified (`EXCLUDED.views`, `integration_health.views`), a string, and anything inside a parenthesised `SELECT` are left as written. The same goes for `UpsertBatch`'s assignments and for the `WHERE` of `UpsertExprWhere`.
+
+### Adding to what is stored
+
+A roll-up adds each incoming row's count to the stored one rather than replacing it. `orm.Added("hits")` is that assignment — the stored column plus the incoming value — for any number of rows in one statement:
+
+```go
+_, err := db.Model[PageHits]().UpsertBatch(ctx, rows, []string{"day", "page"},
+    map[string]orm.SQLExpr{"hits": orm.Added("hits")})
+```
+
+It is written `"page_hits"."hits" + EXCLUDED."hits"` on PostgreSQL, `"hits" + EXCLUDED."hits"` on SQLite, `` `page_hits`.`hits` + `orm_new`.`hits` `` on MySQL and `` `page_hits`.`hits` + VALUES(`hits`) `` on MariaDB, and `UpsertExpr` takes it too. A stored `NULL` stays `NULL`, as SQL's `+` does, so give a counter column a default of `0`.
+
+**Combine the rows that share a key before the call.** A batch collapses repeated conflict values into the last row, which is right when every assignment overwrites — it is what applying the rows one by one would leave. When an assignment reads the stored row it is not: two rows adding 1 and 2 to one key must add 3, and the collapsed batch would add 2. The ORM cannot merge them for you, since only you know that `hits` sums where another column keeps its last value. So when any assignment reads the stored row — `orm.Added`, or an expression naming one of the model's columns, such as `orm.Expr("hits + ?", 1)` — a batch with a repeated key is refused before anything is written, with an error that matches `orm.ErrDuplicateConflictKeys` and names the two rows' positions:
+
+```go
+totals := map[[2]string]*PageHits{}
+for _, hit := range incoming {
+    key := [2]string{hit.Day, hit.Page}
+    if row, ok := totals[key]; ok {
+        row.Hits += hit.Hits
+        continue
+    }
+    row := *hit
+    totals[key] = &row
+}
+rows := make([]*PageHits, 0, len(totals))
+for _, row := range totals {
+    rows = append(rows, row)
+}
+_, err := db.Model[PageHits]().UpsertBatch(ctx, rows, []string{"day", "page"},
+    map[string]orm.SQLExpr{"hits": orm.Added("hits")})
+```
+
+Batches whose assignments only overwrite — `orm.Inserted`, a constant, or none — still collapse, the last row winning.
 
 ## Soft deletes
 
@@ -412,8 +446,10 @@ PostgreSQL cannot lock the nullable side of an outer join, so a `LeftJoin`
 that locks must name its tables with `ForUpdateOf` or `ForShareOf`; the ORM
 tells you before the statement is sent. For MariaDB, set `DB_DRIVER=mariadb`:
 the connector then uses `orm.MariaDB()`, MySQL's SQL with MariaDB's locking
-clause. SQLite has no row locks — a write locks the whole database — so a lock
-there returns `orm.ErrUnsupported` rather than being quietly dropped.
+clause. The connector asks the server at boot, and refuses to start on a
+MariaDB server with `DB_DRIVER=mysql`, or a MySQL one with `mariadb`. SQLite
+has no row locks — a write locks the whole database — so a lock there returns
+`orm.ErrUnsupported` rather than being quietly dropped.
 
 ## Errors
 
