@@ -1371,13 +1371,14 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 		if err := expression.failure(); err != nil {
 			return nil, err
 		}
-		compiled[column] = expression.render(q.dialect, &next, false)
+		compiled[column] = q.qualifyStored(expression.render(q.dialect, &next, false))
 		args = append(args, expression.Args...)
 	}
 	whereSQL := ""
 	if !where.IsZero() {
 		var whereArgs []any
 		whereSQL, whereArgs = where.compile(q.dialect, &next)
+		whereSQL = q.qualifyStored(whereSQL)
 		args = append(args, whereArgs...)
 	}
 	clause, err := upserter.UpsertExpressionClause(conflict, compiled, whereSQL)

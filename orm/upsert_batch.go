@@ -119,7 +119,7 @@ func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string
 		if err := value.failure(); err != nil {
 			return "", nil, err
 		}
-		sets[i] = q.dialect.Quote(column) + " = " + value.render(q.dialect, next, false)
+		sets[i] = q.dialect.Quote(column) + " = " + q.qualifyStored(value.render(q.dialect, next, false))
 		args = append(args, value.Args...)
 	}
 	if mysqlFamily(q.dialect) {

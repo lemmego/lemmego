@@ -465,6 +465,26 @@ same conflict values are collapsed first, the last one winning — what every
 database reaches by applying them in order anyway. With no assignments a
 conflicting row is left alone. `Inserted` works in `UpsertExpr` too.
 
+A column named bare in an assignment, or in `UpsertExprWhere`'s predicate,
+is the stored row's, on every database:
+
+```go
+db.Model[IntegrationHealth]().UpsertExpr(ctx, &health, []string{"integration_id"},
+    map[string]orm.SQLExpr{
+        "consecutive_failures": orm.Expr("consecutive_failures + 1"),
+        "last_error":           orm.Inserted("last_error"),
+    })
+```
+
+Postgres, and MySQL beside its row alias, have the stored and the proposed
+row in scope and call a bare `consecutive_failures` ambiguous, so there the
+ORM writes it with the query's table —
+`"integration_health"."consecutive_failures" + 1`. SQLite reads it as the
+stored row already and is left alone. A name already qualified
+(`EXCLUDED.x`, `integration_health.x`), `orm.Inserted`, a function's name,
+a literal, a type after `AS` or `::`, and anything inside a parenthesised
+`SELECT` are not rewritten.
+
 ## Conditional inserts
 
 `CreateIf` builds one `INSERT ... SELECT ... WHERE EXISTS (...)` statement
