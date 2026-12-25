@@ -17,6 +17,7 @@ type signIn struct {
 	remember bool
 	field    string
 	message  string
+	users    Users
 }
 
 // Remember keeps the user signed in across browser restarts when remember is
@@ -30,6 +31,17 @@ func Field(name string) Option { return func(s *signIn) { s.field = name } }
 
 // Message replaces what a failed sign-in says.
 func Message(text string) Option { return func(s *signIn) { s.message = text } }
+
+// Using looks the sign-in up through users rather than the provider's Users,
+// for an application with more than one kind of account — staff and
+// customers, workspace owners and their members — each signing in on its own
+// form:
+//
+//	auth.Attempt(c, in.Email, in.Password, auth.Using(owners))
+//
+// The Account's ID is what the session then carries, so it must be one the
+// provider's Users resolves with ByID (a qualified id, with auth.Subjects).
+func Using(users Users) Option { return func(s *signIn) { s.users = users } }
 
 func options(opts []Option) signIn {
 	s := signIn{field: "email", message: DefaultCredentialsMessage}
@@ -86,14 +98,18 @@ func Attempt(c app.Context, login, password string, opts ...Option) error {
 // Attempt is the package-level Attempt on this Auth.
 func (a *Auth) Attempt(c app.Context, login, password string, opts ...Option) error {
 	o := options(opts)
-	if a.users == nil {
+	users := a.users
+	if o.users != nil {
+		users = o.users
+	}
+	if users == nil {
 		return ErrNoUsers
 	}
 	if o.remember && a.remember == nil {
 		return ErrRememberUnavailable
 	}
 
-	account, err := a.users.ByLogin(c, login)
+	account, err := users.ByLogin(c, login)
 	switch {
 	case errors.Is(err, ErrNoLogin):
 		return err
@@ -112,7 +128,7 @@ func (a *Auth) Attempt(c app.Context, login, password string, opts ...Option) er
 		return a.refuse(c, login, o)
 	}
 
-	if hash, ok := a.rehash(c, account, password); ok {
+	if hash, ok := a.rehash(c, users, account, password); ok {
 		// A remember-me token is tied to the hash the account has now.
 		account.PasswordHash = hash
 	}
@@ -130,8 +146,8 @@ func (a *Auth) refuse(c app.Context, login string, o signIn) error {
 
 // rehash replaces a hash made at another cost than the configured one,
 // returning the new hash when it stored one.
-func (a *Auth) rehash(c app.Context, account Account, password string) (string, bool) {
-	rehasher, ok := a.users.(Rehasher)
+func (a *Auth) rehash(c app.Context, users Users, account Account, password string) (string, bool) {
+	rehasher, ok := users.(Rehasher)
 	if !ok {
 		return "", false
 	}

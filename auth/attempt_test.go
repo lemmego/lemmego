@@ -92,3 +92,23 @@ func (failingUsers) ByID(context.Context, string) (Account, error) {
 func (failingUsers) ByLogin(context.Context, string) (Account, error) {
 	return Account{}, errors.New("connection refused")
 }
+
+// Using signs in through another population's Users than the provider's.
+func TestAttemptUsingAnotherUsers(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("right"), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := mapUsers{"owner@example.com": {ID: "owner:1", PasswordHash: string(hash), User: &testUser{ID: "owner:1"}}}
+	a := &Auth{users: mapUsers{}}
+	c := newCheckContext(nil, nil)
+	if err := a.Attempt(c, "owner@example.com", "right"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Attempt through the provider's Users = %v; want refused", err)
+	}
+	if err := a.Attempt(c, "owner@example.com", "right", Using(owners)); err != nil {
+		t.Fatalf("Attempt with Using(owners) = %v", err)
+	}
+	if id, _ := UserID(c); id != "owner:1" {
+		t.Fatalf("signed in as %q; want owner:1", id)
+	}
+}

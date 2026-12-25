@@ -159,3 +159,11 @@ func plural(n int, one, many string) string {
 	}
 	return many
 }
+
+// Users is the populations as an auth.Users, for auth.Provider{Users: …}:
+// ByID dispatches the qualified identifier as UserLoader does, and the
+// account's password hash is read from a user implementing GetPassword (a
+// remember-me token is tied to it). ByLogin reports ErrNoLogin, because which
+// population a sign-in belongs to is the application's question: sign in
+// with auth.Attempt(c, login, password, auth.Using(thatPopulationsUsers)).
+func (p *Populations) Users() Users { return loaderUsers{loader: p.UserLoader()} }

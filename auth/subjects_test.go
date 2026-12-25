@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -67,7 +68,7 @@ func loaders(t *testing.T) *Populations {
 func resolve(t *testing.T, populations *Populations, id string) (*person, error) {
 	t.Helper()
 	a, ctx := newSessionAuth(t)
-	a.users = LoaderUsers(populations.UserLoader())
+	a.users = populations.Users()
 
 	c := newCheckContext(ctx, nil)
 	SetSubject(c, id)
@@ -310,5 +311,21 @@ func TestCheckNamesThePopulationsThatCannotAuthenticate(t *testing.T) {
 	}
 	if err := declared.Check(); err != nil {
 		t.Errorf("a fully registered set failed the boot check: %v", err)
+	}
+}
+
+// Populations.Users resolves a qualified id through its population's loader
+// and leaves sign-in to auth.Using.
+func TestPopulationsAsUsers(t *testing.T) {
+	users := loaders(t).Users()
+	account, err := users.ByID(newCheckContext(nil, nil), "admin:7")
+	if err != nil || account.ID != "admin:7" {
+		t.Fatalf("ByID(admin:7) = %+v, %v", account, err)
+	}
+	if who, ok := account.User.(*person); !ok || who.Kind != kindAdmin || who.ID != "7" {
+		t.Fatalf("ByID(admin:7) loaded %#v", account.User)
+	}
+	if _, err := users.ByLogin(context.Background(), "x"); !errors.Is(err, ErrNoLogin) {
+		t.Fatalf("ByLogin = %v; want ErrNoLogin", err)
 	}
 }
