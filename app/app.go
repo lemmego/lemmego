@@ -666,17 +666,12 @@ func (a *application) registerRoutes() error {
 		}
 	}
 
-	// Catch-all 404 — unmatched routes render the error page
+	// Catch-all 404 — an unmatched route is answered as a handler returning
+	// ErrNotFound is: the error map's entry, or the built-in 404 page.
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := &Ctx{app: a, request: r, writer: w, handlers: notFoundChain, index: -1, slots: a.ctxSeed()}
 		if err := ctx.Next(); err != nil {
-			err = notFoundAsHTTP(err)
-			if h, ok := a.errByType[reflect.TypeOf(err)]; ok {
-				ctx.Set("error", err)
-				h(ctx)
-				return
-			}
-			http.NotFound(w, r)
+			a.handleError(ctx, err)
 		}
 	})
 	return nil

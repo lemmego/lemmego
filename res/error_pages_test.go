@@ -73,3 +73,11 @@ func TestTheErrorMapOverridesTheBuiltInAnswer(t *testing.T) {
 	}))
 	a.Get("/missing").Header("Accept", "text/html").Send().AssertStatus(410).AssertSee(`"gone":true`)
 }
+
+// A path no route matches gets the 404 page too, as before when the
+// project's own error map answered it.
+func TestAnUnmatchedPathGetsThe404Page(t *testing.T) {
+	a := errorPagesApp(t)
+	a.Get("/no/such/page").Header("Accept", "text/html").Send().AssertStatus(404).AssertSee("<h1>404</h1>")
+	a.Get("/no/such/page").Header("Accept", "application/json").Send().AssertStatus(404).AssertJSONPath("message", "Not Found")
+}
