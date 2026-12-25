@@ -2,31 +2,18 @@ package {{.PackageName}}
 
 import (
 	"database/sql"
+
 	"lemmego.org/migration"
 )
 
-func init() {
-	{{if .Path}}
-	if err := migration.GetMigrator().AddMigrationIn("{{.Path}}", &migration.Migration{
-		Version: "{{.Version}}",
-		Up:      mig_{{.Version}}_{{.Name}}_up,
-		Down:    mig_{{.Version}}_{{.Name}}_down,
-	}); err != nil {
-		panic(err)
-	}
-	{{else}}
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "{{.Version}}",
-		Up:      mig_{{.Version}}_{{.Name}}_up,
-		Down:    mig_{{.Version}}_{{.Name}}_down,
-	})
-	{{end}}
-}
-
-func mig_{{.Version}}_{{.Name}}_up(tx *sql.Tx) error {
-	return nil
-}
-
-func mig_{{.Version}}_{{.Name}}_down(tx *sql.Tx) error {
-	return nil
-}
+// The second argument runs on migrate up, the third on migrate down. Each is a
+// step: a schema (migration.Create, Alter or Drop), raw SQL (migration.SQL),
+// or a function, as here.
+var _ = migration.{{if .Path}}AddIn("{{.Path}}", {{else}}Add({{end}}"{{.Version}}_{{.Name}}",
+	migration.Func(func(tx *sql.Tx) error {
+		return nil
+	}),
+	migration.Func(func(tx *sql.Tx) error {
+		return nil
+	}),
+)

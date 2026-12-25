@@ -1,20 +1,11 @@
 package {{.PackageName}}
 
 import (
-  "database/sql"
   "lemmego.org/migration"
 )
 
-func init() {
-  migration.GetMigrator().AddMigration(&migration.Migration{
-    Version: "{{.Version}}",
-    Up:      mig_{{.Version}}_{{.Name}}_up,
-    Down:    mig_{{.Version}}_{{.Name}}_down,
-  })
-}
-
-func mig_{{.Version}}_{{.Name}}_up(tx *sql.Tx) error {
-  schema := migration.Create("{{.TableName}}", func(t *migration.Table) {
+var _ = migration.Add("{{.Version}}_{{.Name}}",
+  migration.Create("{{.TableName}}", func(t *migration.Table) {
 {{- range .Fields}}
 {{- $fieldLine := "t."}}
     {{- if .ForeignConstrained}}
@@ -66,31 +57,16 @@ func mig_{{.Version}}_{{.Name}}_up(tx *sql.Tx) error {
 {{- end}}
 
 {{- range $i, $fcs := .ForeignColumns}}
-    {{- if gt (len $fcs) 0}}
-    t.Foreign(
-        {{- range $j, $fc := $fcs}}
-            {{- if $j -}}, {{- end -}}
-            {{printf "\"%s\"" $fc}}
-        {{- end}})
+    {{- range $j, $fc := $fcs}}
+    t.Foreign({{printf "\"%s\"" $fc}}).Constrained()
     {{- end}}
 {{- end}}
-  }).Build()
-
-  if _, err := tx.Exec(schema); err != nil {
-    return err
-  }
-
-  return nil
-}
-
-func mig_{{.Version}}_{{.Name}}_down(tx *sql.Tx) error {
-  schema := migration.Drop("{{.TableName}}").Build()
-
-  if _, err := tx.Exec(schema); err != nil {
-    return err
-  }
-
-  return nil
-}
+{{- if .Timestamps}}
+    t.Timestamps()
+    t.SoftDeletes()
+{{- end}}
+  }),
+  migration.Drop("{{.TableName}}"),
+)
 
 {{.Appendable}}

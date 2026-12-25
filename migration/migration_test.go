@@ -338,7 +338,7 @@ func TestCreateMigrationInGeneratesScopedRegistrationUnderRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), `AddMigrationIn("tenant"`) {
+	if !strings.Contains(string(content), `AddIn("tenant", "`) {
 		t.Fatalf("generated migration lacks scoped registration: %s", content)
 	}
 	if !strings.Contains(string(content), "package tenant") {
@@ -703,5 +703,32 @@ func TestVersionsAreSortedWhateverTheOrderOfRegistration(t *testing.T) {
 		if got := strings.Join(m.Versions, ""); got != "123" {
 			t.Errorf("registering %v gave %v", order, m.Versions)
 		}
+	}
+}
+
+// `migrate create` writes the v0.8 shape: the name once, in an Add call.
+func TestCreateMigrationWritesAnAddCall(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "migrations")
+	t.Setenv("MIGRATIONS_DIR", root)
+	if err := CreateMigration("add_slug_to_posts"); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "*_add_slug_to_posts.go"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %v, %v", files, err)
+	}
+	content, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, _, _ := strings.Cut(filepath.Base(files[0]), "_")
+	if !strings.Contains(string(content), `var _ = migration.Add("`+version+`_add_slug_to_posts",`) {
+		t.Fatalf("the migration is not registered with Add under its name:\n%s", content)
+	}
+	if strings.Contains(string(content), "AddMigration") || strings.Count(string(content), version) != 1 {
+		t.Fatalf("the version is written more than once:\n%s", content)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), files[0], content, parser.AllErrors); err != nil {
+		t.Fatalf("generated migration is invalid Go: %v", err)
 	}
 }

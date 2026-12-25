@@ -80,15 +80,15 @@ func TestPublishedMigrationRunsAndCanBeEdited(t *testing.T) {
 		t.Fatal("the edit did not apply; the stub's shape changed")
 	}
 
-	start := strings.Index(edited, `if _, err := tx.Exec(migration.Create("oauth_device_codes"`)
+	start := strings.Index(edited, `migration.Create("oauth_device_codes"`)
 	if start < 0 {
 		t.Fatal("could not find the device code table to remove")
 	}
-	end := strings.Index(edited[start:], "\n\t}\n")
+	end := strings.Index(edited[start:], "\n\t\t}),\n")
 	if end < 0 {
 		t.Fatal("could not find the end of the device code table")
 	}
-	edited = edited[:start] + edited[start+end+len("\n\t}\n"):]
+	edited = edited[:start] + edited[start+end+len("\n\t\t}),\n"):]
 
 	if err := os.WriteFile(migrationPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
@@ -122,9 +122,16 @@ func requireGo(t *testing.T) {
 func writeHarness(t *testing.T, root string) {
 	t.Helper()
 
-	// Migration is a package inside the published root framework module.
-	// Resolve it as an external consumer would, so this checks the vanity path,
-	// released module tag, and the generated file's imports together.
+	// Migration is a package inside the root framework module, and a project
+	// publishing this file depends on the same lemmego.org version as the
+	// oauth2 that published it — so the stub is compiled against this
+	// checkout. A released tag predates whatever migration API the stub uses
+	// (it is written with migration.Add, new in v0.8), and resolving one
+	// checked that release rather than the file being published.
+	framework, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(root, "go.mod"), `module stubcheck
 
 go 1.27
@@ -133,6 +140,8 @@ require (
 	github.com/glebarez/go-sqlite v1.22.0
 	lemmego.org v0.1.0
 )
+
+replace lemmego.org => `+framework+`
 `)
 
 	write(t, filepath.Join(root, "main.go"), `package main

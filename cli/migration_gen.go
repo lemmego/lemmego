@@ -3,6 +3,7 @@ package cli
 import (
 	_ "embed"
 	"fmt"
+	"go/format"
 	"os"
 	"slices"
 	"strconv"
@@ -57,15 +58,9 @@ func NewMigrationGenerator(mc *MigrationConfig) *MigrationGenerator {
 	// in a zone east of another sorted ahead of a later one from the west,
 	// and a migration made after one already applied could sort before it.
 	version := time.Now().UTC().Format("20060102150405")
+	// Timestamps are not fields: the stub declares them with t.Timestamps()
+	// and t.SoftDeletes(), the columns the ORM stamps.
 	fields := slices.Clone(mc.Fields)
-	if mc.Timestamps {
-		timeStampFields := []*MigrationField{
-			{Name: "created_at", Type: "dateTime", Nullable: true},
-			{Name: "updated_at", Type: "dateTime", Nullable: true},
-			{Name: "deleted_at", Type: "dateTime", Nullable: true},
-		}
-		fields = append(fields, timeStampFields...)
-	}
 	return &MigrationGenerator{
 		fmt.Sprintf("create_%s_table", mc.TableName),
 		mc.TableName,
@@ -130,6 +125,11 @@ func (mg *MigrationGenerator) Generate(appendable ...[]byte) error {
 	if err != nil {
 		return err
 	}
+	formatted, err := format.Source([]byte(output))
+	if err != nil {
+		return fmt.Errorf("formatting the generated migration: %w\n%s", err, output)
+	}
+	output = string(formatted)
 
 	if err := ensurePackageDir(fs, mg.GetPackagePath()); err != nil {
 		return err

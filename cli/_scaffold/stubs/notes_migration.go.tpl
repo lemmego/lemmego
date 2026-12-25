@@ -1,19 +1,6 @@
 package migrations
 
-import (
-	"database/sql"
-	"fmt"
-
-	"lemmego.org/migration"
-)
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261112000000",
-		Up:      mig_20261112000000_create_notes_table_up,
-		Down:    mig_20261112000000_create_notes_table_down,
-	})
-}
+import "lemmego.org/migration"
 
 // The notes table, as something for the search example to search.
 //
@@ -32,8 +19,8 @@ func init() {
 // setweight is what makes a title match outrank a body match. Without it
 // every column counts the same and a note that merely mentions a word ranks
 // alongside one that is about it.
-func mig_20261112000000_create_notes_table_up(tx *sql.Tx) error {
-	statements := []string{
+var _ = migration.Add("20261112000000_create_notes_table",
+	migration.SQL(
 		`CREATE TABLE notes (
 			id         BIGSERIAL PRIMARY KEY,
 			title      TEXT        NOT NULL,
@@ -59,17 +46,6 @@ func mig_20261112000000_create_notes_table_up(tx *sql.Tx) error {
 		// Partial, because every read goes through the visibility rule and
 		// the index's whole size is then the rows that can be returned.
 		`CREATE INDEX notes_published_idx ON notes (id) WHERE published = true`,
-	}
-
-	for _, statement := range statements {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("creating the notes table: %w", err)
-		}
-	}
-	return nil
-}
-
-func mig_20261112000000_create_notes_table_down(tx *sql.Tx) error {
-	_, err := tx.Exec(`DROP TABLE IF EXISTS notes`)
-	return err
-}
+	),
+	migration.SQL(`DROP TABLE IF EXISTS notes`),
+)

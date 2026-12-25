@@ -1,20 +1,9 @@
 package migrations
 
 import (
-	"database/sql"
-	"fmt"
-
 	"lemmego.org/migration"
 	"lemmego.org/rbac/rbacstore"
 )
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261113000000",
-		Up:      mig_20261113000000_create_rbac_tables_up,
-		Down:    mig_20261113000000_create_rbac_tables_down,
-	})
-}
 
 // The roles, grants and assignments tables.
 //
@@ -29,20 +18,7 @@ func init() {
 // cannot disagree. Set ScopeReferences and SubjectReferences when your scopes
 // and subjects are rows you want the database to enforce against; the
 // subject reference is composite and names the scope column too.
-func mig_20261113000000_create_rbac_tables_up(tx *sql.Tx) error {
-	for _, statement := range rbacstore.SchemaStatements(rbacstore.SchemaConfig{}) {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("creating the rbac tables: %w", err)
-		}
-	}
-	return nil
-}
-
-func mig_20261113000000_create_rbac_tables_down(tx *sql.Tx) error {
-	for _, statement := range rbacstore.DropStatements(rbacstore.SchemaConfig{}) {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("dropping the rbac tables: %w", err)
-		}
-	}
-	return nil
-}
+var _ = migration.Add("20261113000000_create_rbac_tables",
+	migration.SQL(rbacstore.SchemaStatements(rbacstore.SchemaConfig{})...),
+	migration.SQL(rbacstore.DropStatements(rbacstore.SchemaConfig{})...),
+)

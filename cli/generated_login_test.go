@@ -31,7 +31,7 @@ func TestScaffoldedLoginAttemptsAndRemembers(t *testing.T) {
 				t.Error("the generated route tests do not check remember-me")
 			}
 			migration := readGenerated(t, root, "internal/migrations/20250903034030_create_remember_tokens_table.go")
-			if !strings.Contains(migration, "auth.RememberTokensTable(") {
+			if !strings.Contains(migration, "migration.SQLFor(auth.RememberTokensTable)") {
 				t.Error("the remember_tokens migration does not take its DDL from auth")
 			}
 			if !strings.Contains(readGenerated(t, root, "internal/routes/routes_test.go"), "func TestALoginDoesNotSayWhichEmailsHaveAccounts(") {

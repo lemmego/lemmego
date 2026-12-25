@@ -1,19 +1,6 @@
 package migrations
 
-import (
-	"database/sql"
-	"fmt"
-
-	"lemmego.org/migration"
-)
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261111000000",
-		Up:      mig_20261111000000_create_subscriptions_table_up,
-		Down:    mig_20261111000000_create_subscriptions_table_down,
-	})
-}
+import "lemmego.org/migration"
 
 // Two tables for payments: what is subscribed, and which events have been
 // seen.
@@ -34,8 +21,8 @@ func init() {
 // makes no ordering promise, so the write that applies an event is
 // conditional on being newer than what the row already holds — see
 // internal/billing.
-func mig_20261111000000_create_subscriptions_table_up(tx *sql.Tx) error {
-	statements := []string{
+var _ = migration.Add("20261111000000_create_subscriptions_table",
+	migration.SQL(
 {{- if eq .SQLDriver "postgres"}}
 		`CREATE TABLE subscriptions (
 			id                   BIGSERIAL PRIMARY KEY,
@@ -77,24 +64,9 @@ func mig_20261111000000_create_subscriptions_table_up(tx *sql.Tx) error {
 			created_at DATETIME NOT NULL
 		)`,
 {{- end}}
-	}
-
-	for _, statement := range statements {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("creating the payment tables: %w", err)
-		}
-	}
-	return nil
-}
-
-func mig_20261111000000_create_subscriptions_table_down(tx *sql.Tx) error {
-	for _, statement := range []string{
+	),
+	migration.SQL(
 		`DROP TABLE IF EXISTS payment_events`,
 		`DROP TABLE IF EXISTS subscriptions`,
-	} {
-		if _, err := tx.Exec(statement); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+	),
+)

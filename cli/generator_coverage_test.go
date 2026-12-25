@@ -114,8 +114,19 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	if err != nil || len(matches) != 1 {
 		t.Fatalf("expected one generated migration, got %v: %v", matches, err)
 	}
-	if got := assertGoSource(t, matches[0]); !strings.Contains(got, "created_at") || !strings.Contains(got, "migration append") {
-		t.Fatalf("migration output missing expected content: %s", got)
+	generated := assertGoSource(t, matches[0])
+	for _, want := range []string{
+		`var _ = migration.Add("`, `_create_users_table",`,
+		`t.String("email", 255).Unique()`, `t.ForeignID("team_id").Constrained()`,
+		`t.Foreign("team_id").Constrained()`, "t.Timestamps()", "t.SoftDeletes()",
+		`migration.Drop("users"),`, "// migration append",
+	} {
+		if !strings.Contains(generated, want) {
+			t.Errorf("the generated migration lacks %q:\n%s", want, generated)
+		}
+	}
+	if strings.Contains(generated, "AddMigration") || strings.Contains(generated, `"created_at"`) {
+		t.Errorf("the generated migration is in the old shape:\n%s", generated)
 	}
 }
 
@@ -348,8 +359,8 @@ func TestGeneratorHelpers(t *testing.T) {
 	}
 
 	migration := NewMigrationGenerator(&MigrationConfig{TableName: "users", Fields: []*MigrationField{}, Timestamps: true})
-	if len(migration.fields) != 3 {
-		t.Fatalf("timestamp fields = %d, want 3", len(migration.fields))
+	if len(migration.fields) != 0 {
+		t.Fatalf("timestamp fields = %d, want none: the stub declares t.Timestamps()", len(migration.fields))
 	}
 	if got := migration.BumpVersion(); got != migration {
 		t.Fatal("BumpVersion should return the same generator")

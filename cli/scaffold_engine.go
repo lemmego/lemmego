@@ -378,8 +378,8 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// point a container platform's health check at.
 	stubs["internal/routes/health.go"] = "health.go.tpl"
 	// The sessions table, only when the sessions live in it. Its column types
-	// differ per dialect — each stores expiry its own way — so the template
-	// branches on the driver.
+	// differ per dialect — each stores expiry its own way — and the migration
+	// picks them for the database being migrated, with migration.SQLFor.
 	if td.SessionDriver == SessionDatabase {
 		stubs["internal/migrations/20250903034100_create_sessions_table.go"] = "sessions_migration.go.tpl"
 	}

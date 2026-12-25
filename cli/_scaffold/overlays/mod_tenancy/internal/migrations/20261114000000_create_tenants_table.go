@@ -1,19 +1,11 @@
 package migrations
 
-import (
-	"database/sql"
-	"fmt"
+import "lemmego.org/migration"
 
-	"lemmego.org/migration"
+var _ = migration.Add("20261114000000_create_tenants_table",
+	migration.SQL(tenantsUp...),
+	migration.SQL(tenantsDown...),
 )
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261114000000",
-		Up:      mig_20261114000000_create_tenants_table_up,
-		Down:    mig_20261114000000_create_tenants_table_down,
-	})
-}
 
 // The tenants registry and the membership table.
 //
@@ -75,22 +67,4 @@ var tenantsUp = []string{
 var tenantsDown = []string{
 	`DROP TABLE IF EXISTS tenant_users`,
 	`DROP TABLE IF EXISTS tenants`,
-}
-
-func mig_20261114000000_create_tenants_table_up(tx *sql.Tx) error {
-	for _, statement := range tenantsUp {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("creating the tenants tables: %w", err)
-		}
-	}
-	return nil
-}
-
-func mig_20261114000000_create_tenants_table_down(tx *sql.Tx) error {
-	for _, statement := range tenantsDown {
-		if _, err := tx.Exec(statement); err != nil {
-			return fmt.Errorf("dropping the tenants tables: %w", err)
-		}
-	}
-	return nil
 }

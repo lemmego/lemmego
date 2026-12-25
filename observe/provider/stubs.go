@@ -39,14 +39,6 @@ import (
 	"lemmego.org/migration"
 )
 
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261028000000",
-		Up:      mig_20261028000000_create_observe_entries_table_up,
-		Down:    mig_20261028000000_create_observe_entries_table_down,
-	})
-}
-
 // Where lemmego/observe keeps what it records. This file belongs to your
 // project: change a column, add one, or swap the indexes for a partitioned
 // table if the volume warrants it. Nothing in the observe package reads this
@@ -60,6 +52,11 @@ func init() {
 // This table grows with traffic and nothing prunes it on its own. Run
 // ` + "`lemmego run observe:prune`" + ` on a schedule, or give it a retention
 // policy in your database.
+var _ = migration.Add("20261028000000_create_observe_entries_table",
+	migration.Func(mig_20261028000000_create_observe_entries_table_up),
+	migration.SQL("DROP TABLE IF EXISTS observe_entries"),
+)
+
 // recordedAtPrecision is the fractional-second precision of recorded_at.
 //
 // It differs by dialect and must: SQLite reads a column's Go type from its
@@ -96,11 +93,9 @@ func mig_20261028000000_create_observe_entries_table_up(tx *sql.Tx) error {
 		return err
 	}
 
-	// Raw rather than t.Index, because the DSL names a multi-column index
-	// after its columns alone — and index names are schema-global on Postgres
-	// and database-global on SQLite, so two tables each wanting an index on
-	// (request_id, recorded_at) would collide and the second would fail the
-	// batch.
+	// Raw rather than t.Index, so the indexes carry the names the observe
+	// store's own schema gives them — idx_observe_entries_* — and a table
+	// created either way has the same ones.
 	for _, statement := range []string{
 		"CREATE INDEX idx_observe_entries_request ON observe_entries (request_id, recorded_at)",
 		"CREATE INDEX idx_observe_entries_recorded ON observe_entries (recorded_at, id)",
@@ -111,13 +106,6 @@ func mig_20261028000000_create_observe_entries_table_up(tx *sql.Tx) error {
 		}
 	}
 
-	return nil
-}
-
-func mig_20261028000000_create_observe_entries_table_down(tx *sql.Tx) error {
-	if _, err := tx.Exec("DROP TABLE IF EXISTS observe_entries"); err != nil {
-		return err
-	}
 	return nil
 }
 `
@@ -140,19 +128,7 @@ func mig_20261028000000_create_observe_entries_table_down(tx *sql.Tx) error {
 // existing rows the database's problem rather than this file's.
 const TagsMigrationStub = `package migrations
 
-import (
-	"database/sql"
-
-	"lemmego.org/migration"
-)
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261102000000",
-		Up:      mig_20261102000000_add_tags_to_observe_entries_up,
-		Down:    mig_20261102000000_add_tags_to_observe_entries_down,
-	})
-}
+import "lemmego.org/migration"
 
 // Tags label an entry for retrieval a request id cannot serve — "everything
 // this user did", "everything that failed" — which is a question no
@@ -163,21 +139,10 @@ func init() {
 // file is yours, so if the volume warrants it, change the column to something
 // indexable — a Postgres text[] with a GIN index, or a join table — and the
 // store will keep writing the packed string either way.
-func mig_20261102000000_add_tags_to_observe_entries_up(tx *sql.Tx) error {
-	if _, err := tx.Exec(
-		"ALTER TABLE observe_entries ADD COLUMN tags VARCHAR(1024) NOT NULL DEFAULT ''",
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-func mig_20261102000000_add_tags_to_observe_entries_down(tx *sql.Tx) error {
-	if _, err := tx.Exec("ALTER TABLE observe_entries DROP COLUMN tags"); err != nil {
-		return err
-	}
-	return nil
-}
+var _ = migration.Add("20261102000000_add_tags_to_observe_entries",
+	migration.SQL("ALTER TABLE observe_entries ADD COLUMN tags VARCHAR(1024) NOT NULL DEFAULT ''"),
+	migration.SQL("ALTER TABLE observe_entries DROP COLUMN tags"),
+)
 `
 
 // SourceMigrationStub adds the source column.
@@ -189,19 +154,7 @@ func mig_20261102000000_add_tags_to_observe_entries_down(tx *sql.Tx) error {
 // what the store writes.
 const SourceMigrationStub = `package migrations
 
-import (
-	"database/sql"
-
-	"lemmego.org/migration"
-)
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20261103000000",
-		Up:      mig_20261103000000_add_source_to_observe_entries_up,
-		Down:    mig_20261103000000_add_source_to_observe_entries_down,
-	})
-}
+import "lemmego.org/migration"
 
 // Which process recorded an entry, as service/host/instance.
 //
@@ -214,19 +167,8 @@ func init() {
 // a service and a longer one selects an instance. Retention bounds the scan,
 // the same trade the tags column makes. This file is yours: if you query by
 // source often enough to care, an index on it is a one-line change here.
-func mig_20261103000000_add_source_to_observe_entries_up(tx *sql.Tx) error {
-	if _, err := tx.Exec(
-		"ALTER TABLE observe_entries ADD COLUMN source VARCHAR(128) NOT NULL DEFAULT ''",
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-func mig_20261103000000_add_source_to_observe_entries_down(tx *sql.Tx) error {
-	if _, err := tx.Exec("ALTER TABLE observe_entries DROP COLUMN source"); err != nil {
-		return err
-	}
-	return nil
-}
+var _ = migration.Add("20261103000000_add_source_to_observe_entries",
+	migration.SQL("ALTER TABLE observe_entries ADD COLUMN source VARCHAR(128) NOT NULL DEFAULT ''"),
+	migration.SQL("ALTER TABLE observe_entries DROP COLUMN source"),
+)
 `

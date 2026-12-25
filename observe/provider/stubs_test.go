@@ -74,18 +74,17 @@ func TestThePublishedMigrationMatchesTheSchema(t *testing.T) {
 
 // TestTheMigrationCreatesItsIndexesRaw.
 //
-// The schema builder names a multi-column index after its columns alone, and
-// index names are schema-global on Postgres and database-global on SQLite —
-// so two tables each wanting an index on (request_id, recorded_at) would
-// collide and the second would fail the batch.
+// The indexes carry the names the store's own schema gives them —
+// idx_observe_entries_* — so a table created by the published migration and
+// one created by sqlstore.SchemaStatements have the same ones. The schema
+// builder would derive observe_entries_request_id_recorded_at_index instead.
 func TestTheMigrationCreatesItsIndexesRaw(t *testing.T) {
 	if !strings.Contains(provider.MigrationStub, "CREATE INDEX idx_observe_entries_request") {
-		t.Error("the request index is not created with raw SQL, so its name " +
-			"will not carry the table and will collide")
+		t.Error("the request index is not created under the store's name")
 	}
 	if strings.Contains(provider.MigrationStub, `t.Index("request_id", "recorded_at")`) {
 		t.Error("a multi-column index goes through the schema builder, which " +
-			"names it after its columns alone")
+			"names it differently from the store's schema")
 	}
 }
 
