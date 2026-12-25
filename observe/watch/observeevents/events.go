@@ -7,7 +7,12 @@
 // identical to one whose listener is broken, and the two are debugged
 // differently.
 //
-// Install it once at boot, before anything that dispatches:
+// Install it once at boot, before anything that dispatches. A typed event
+// is watched by its type:
+//
+//	observeevents.WatchEvent[events.LaunchPublished](a, recorder)
+//
+// and a v0.7 string event (deprecated) by its name:
 //
 //	observeevents.Watch(a, recorder, "launch.published", "comment.created")
 //
@@ -37,6 +42,7 @@ import (
 	"log/slog"
 
 	"lemmego.org/app"
+	"lemmego.org/event"
 	"lemmego.org/observe"
 )
 
@@ -94,5 +100,35 @@ func Watch(a app.EventEmitter, recorder *observe.Recorder, events ...string) {
 		})
 	}
 
+	recorder.Watching(Watcher)
+}
+
+// WatchEvent records each dispatch of the typed event E onto the recorder.
+// The entry carries the event's type, never its value. It registers a
+// listener, so it records the dispatches that reach listeners: not those
+// muted with event.Muted, nor those a test double kept.
+//
+// r is the App, a provider's context, or the *event.Listeners.
+func WatchEvent[E any](r event.Registrar, recorder *observe.Recorder) {
+	if r == nil || recorder == nil {
+		return
+	}
+	name := fmt.Sprintf("%T", *new(E))
+	event.Listen(r, func(ctx context.Context, _ E) error {
+		if !recorder.ShouldRecord(ctx) {
+			return nil
+		}
+		entry := observe.Entry{
+			Kind:    observe.KindEvent,
+			Level:   slog.LevelInfo,
+			Summary: "dispatched " + name,
+			Watcher: Watcher,
+		}
+		if data, err := json.Marshal(eventPayload{Event: name, PayloadType: name}); err == nil {
+			entry.Data = data
+		}
+		recorder.Record(ctx, entry)
+		return nil
+	})
 	recorder.Watching(Watcher)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lemmego.org/ctxkey"
+	"lemmego.org/event"
 )
 
 // A *Ctx is a context.Context, so a handler passes c wherever a context is
@@ -42,12 +43,16 @@ func (c *Ctx) Err() error {
 
 // Value answers a context lookup.
 //
-// A *CtxKey set with SetValue, and the application serving the request, are
-// answered from fields of the Ctx without walking the request context's
-// chain; every other key is looked up on the request's context.
+// A *CtxKey set with SetValue, the application serving the request and its
+// event listeners (event.ContextKey) are answered from fields of the Ctx
+// without walking the request context's chain; every other key is looked up
+// on the request's context.
 func (c *Ctx) Value(key any) any {
 	switch k := key.(type) {
 	case *CtxKey:
+		if k == event.ContextKey && c.app != nil {
+			return c.app.Events()
+		}
 		c.mu.Lock()
 		for i := range c.slots {
 			if c.slots[i].key == k {

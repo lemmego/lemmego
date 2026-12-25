@@ -6,6 +6,26 @@ import (
 	"sync"
 )
 
+// ServerStartedEvent is dispatched to typed listeners once the HTTP server
+// is listening:
+//
+//	event.Listen(a, func(ctx context.Context, _ app.ServerStartedEvent) error { … })
+type ServerStartedEvent struct{}
+
+// ServerStoppingEvent is dispatched to typed listeners when a shutdown
+// signal arrives, before http.Server.Shutdown is called — the moment for a
+// provider holding long-lived connections, such as server-sent event
+// streams, to let them go, since Shutdown waits for every active request
+// and a provider's own Shutdown runs after it. Listeners run on the
+// signal-handling goroutine, so one that blocks delays the shutdown: release
+// connections here, do not drain queues.
+type ServerStoppingEvent struct{}
+
+// The string names of the framework's lifecycle events.
+//
+// Deprecated: listen for the typed ServerStartedEvent and
+// ServerStoppingEvent with event.Listen. The names, and the string events
+// they name, keep working through v0.8.x and are removed in v0.9.0.
 const (
 	MiddlewareRegistering = "middleware.registering"
 	MiddlewareRegistered  = "middleware.registered"
@@ -34,7 +54,11 @@ const (
 	ServerStopping = "server.stopping"
 )
 
-// EventListener receives one dispatched event.
+// EventListener receives one string-named event.
+//
+// Deprecated: a typed listener is a func(context.Context, E) error given to
+// event.Listen. EventListener keeps working through v0.8.x and is removed in
+// v0.9.0.
 //
 // It is handed the context of whatever dispatched it, which is what makes an
 // event attributable: a listener — or something watching the emitter —
@@ -48,6 +72,10 @@ const (
 // succeed does not belong in a listener.
 type EventListener func(ctx context.Context, payload any) error
 
+// EventEmitter is the string-named events of v0.7.
+//
+// Deprecated: use event.Listen and event.Dispatch. EventEmitter keeps
+// working through v0.8.x and is removed in v0.9.0.
 type EventEmitter interface {
 	On(event string, listener EventListener)
 
@@ -89,8 +117,11 @@ func (r *eventRegistry) Dispatch(ctx context.Context, event string, payload any)
 		ctx = context.Background()
 	}
 
+	// No copy: On appends, so a slice read here is never written past its
+	// length, and Remove and Clear replace the map's entries rather than
+	// change them.
 	r.mu.RLock()
-	listeners := append([]EventListener(nil), r.events[event]...)
+	listeners := r.events[event]
 	r.mu.RUnlock()
 	for _, listener := range listeners {
 		deliver(ctx, event, listener, payload)

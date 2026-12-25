@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+
+	"lemmego.org/event"
 )
 
 // ErrContextValueUnsupported reports SetContextValue called on a
@@ -127,6 +129,9 @@ func (c *appCtx) Value(key any) any {
 	case appContextKey:
 		return c.app
 	case *CtxKey:
+		if k == event.ContextKey {
+			return c.app.Events()
+		}
 		if c.values != nil {
 			if v, ok := c.values.Load().lookup(k); ok {
 				return v

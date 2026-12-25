@@ -161,6 +161,12 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(mgr); err != nil {
 		return err
 	}
+	// Queued event listeners (event.ListenQueued) dispatch their jobs onto
+	// this manager.
+	a.Events().UseQueue(func(ctx context.Context, job tasker.Job) error {
+		_, err := mgr.Dispatch(ctx, job)
+		return err
+	})
 	// The process-wide fallback for a Dispatch whose context carries no
 	// application; one that shares its process (apptest) only fills an
 	// empty slot. See app.WithSharedProcess.

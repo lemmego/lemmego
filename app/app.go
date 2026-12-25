@@ -15,6 +15,7 @@ import (
 	"maps"
 
 	"lemmego.org/clock"
+	"lemmego.org/event"
 	"lemmego.org/session"
 
 	"log"
@@ -129,7 +130,15 @@ type AppCore interface {
 	// a job is due — and which a test can freeze or move. It is never nil.
 	Clock() *clock.Clock
 
-	// EventEmitter provides event publishing and subscription capabilities
+	// Events is the application's table of typed event listeners, which
+	// event.Listen adds to and event.Dispatch reaches through any context
+	// the application hands out. It is never nil.
+	Events() *event.Listeners
+
+	// EventEmitter is the string-named events of v0.7.
+	//
+	// Deprecated: use typed events — event.Listen and event.Dispatch. The
+	// string API keeps working through v0.8.x and is removed in v0.9.0.
 	EventEmitter
 }
 
@@ -177,7 +186,8 @@ type application struct {
 	publishables    []*Publishable   // Assets and files that can be published
 	providers       []Provider       // Service providers for dependency injection
 	serviceRegistry *ServiceRegistry // Container for registered services
-	eventRegistry   *eventRegistry   // Event system for application events
+	eventRegistry   *eventRegistry   // the deprecated string events
+	events          *event.Listeners // typed events; see Events
 
 	// healthChecker is created once, lazily. See HealthChecker.
 	healthChecker *HealthChecker
@@ -220,21 +230,26 @@ type application struct {
 // Clock returns the application's clock.
 func (a *application) Clock() *clock.Clock { return &a.clock }
 
-func (a *application) On(event string, listener EventListener) {
-	a.eventRegistry.On(event, listener)
-}
+// Events returns the application's typed event listeners.
+func (a *application) Events() *event.Listeners { return a.events }
 
-// Dispatch delivers an event to its listeners with no context.
+// On registers a listener for a string-named event.
 //
-// For a caller that has one — a handler, a service, anything inside a
-// request — DispatchContext is the one to use: without it a listener cannot
-// tell which request caused the event, and neither can anything watching the
-// emitter.
-func (a *application) Dispatch(event string, payload ...any) {
-	a.DispatchContext(ContextWithApp(context.Background(), a), event, payload...)
+// Deprecated: use event.Listen with a typed event. On keeps working through
+// v0.8.x and is removed in v0.9.0.
+func (a *application) On(name string, listener EventListener) {
+	a.eventRegistry.On(name, listener)
 }
 
-// DispatchContext delivers an event to its listeners.
+// Dispatch delivers a string-named event to its listeners with no context.
+//
+// Deprecated: use event.Dispatch with a typed event. Dispatch keeps working
+// through v0.8.x and is removed in v0.9.0.
+func (a *application) Dispatch(name string, payload ...any) {
+	a.DispatchContext(ContextWithApp(context.Background(), a), name, payload...)
+}
+
+// DispatchContext delivers a string-named event to its listeners.
 //
 // A single payload reaches a listener as itself, so a listener registered for
 // one value can assert its type directly. Several payloads reach it as
@@ -242,16 +257,35 @@ func (a *application) Dispatch(event string, payload ...any) {
 //
 // Listeners run synchronously on the calling goroutine, in registration
 // order. A listener's error is logged rather than returned, and a listener's
-// panic is contained — so anything slow belongs on a queue rather than in a
-// listener, and anything that must succeed does not belong in one at all.
-func (a *application) DispatchContext(ctx context.Context, event string, payload ...any) {
+// panic is contained.
+//
+// ServerStarted and ServerStopping are announced to typed listeners too, as
+// ServerStartedEvent and ServerStoppingEvent, so a listener of either kind
+// hears the framework's lifecycle while both exist.
+//
+// Deprecated: use event.Dispatch with a typed event, whose listeners' errors
+// come back to the caller. DispatchContext keeps working through v0.8.x and
+// is removed in v0.9.0.
+func (a *application) DispatchContext(ctx context.Context, name string, payload ...any) {
 	switch len(payload) {
 	case 0:
-		a.eventRegistry.Dispatch(ctx, event, nil)
+		a.eventRegistry.Dispatch(ctx, name, nil)
 	case 1:
-		a.eventRegistry.Dispatch(ctx, event, payload[0])
+		a.eventRegistry.Dispatch(ctx, name, payload[0])
 	default:
-		a.eventRegistry.Dispatch(ctx, event, payload)
+		a.eventRegistry.Dispatch(ctx, name, payload)
+	}
+	var err error
+	switch name {
+	case ServerStarted:
+		err = event.DispatchTo(a.events, ctx, ServerStartedEvent{})
+	case ServerStopping:
+		err = event.DispatchTo(a.events, ctx, ServerStoppingEvent{})
+	default:
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "an event listener failed", "event", name, "error", err)
 	}
 }
 
@@ -271,6 +305,10 @@ type Options struct {
 	Providers       []Provider      // Service providers to register
 	ErrMap          ErrMap          // Service providers to register
 
+	// Listeners register the application's event listeners when it is
+	// configured, before any provider runs. Set by WithListeners.
+	Listeners []func(*event.Listeners)
+
 	// Set by WithEnv, WithAppConfig, WithSettings and WithOverride, and read
 	// by the configure phase.
 	env            map[string]string
@@ -285,6 +323,19 @@ type Options struct {
 // OptFunc is a function that modifies Options during application configuration.
 // It enables a functional options pattern for flexible application setup.
 type OptFunc func(opts *Options)
+
+// WithListeners registers event listeners on the application when it is
+// configured, before any provider runs — the bundle's Listeners function,
+// internal/listeners.Register in a scaffolded project:
+//
+//	func Register(l *event.Listeners) {
+//		event.Listen(l, func(ctx context.Context, e events.UserRegistered) error { … })
+//	}
+func WithListeners(register ...func(*event.Listeners)) OptFunc {
+	return func(opts *Options) {
+		opts.Listeners = append(opts.Listeners, register...)
+	}
+}
 
 func (a *application) Router() Router {
 	return a.router
@@ -354,6 +405,7 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 		runningInConsole: len(os.Args) > 1,
 		serviceRegistry:  newServiceRegistry(),
 		eventRegistry:    newEventRegistry(),
+		events:           event.New(),
 		options:          opts,
 		configs:          newConfigStore(),
 	}
@@ -371,6 +423,11 @@ func Configure(optFuncs ...OptFunc) AppEngine {
 		i.providers = append(i.providers, opts.Providers...)
 	}
 	i.errMap = opts.ErrMap
+	for _, register := range opts.Listeners {
+		if register != nil {
+			register(i.events)
+		}
+	}
 
 	return i
 }

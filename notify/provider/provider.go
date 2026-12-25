@@ -15,6 +15,7 @@ import (
 	"log/slog"
 
 	"lemmego.org/app"
+	"lemmego.org/event"
 	"lemmego.org/notify"
 )
 
@@ -42,13 +43,17 @@ type Provider struct {
 	// rather than a notifier that silently delivers nothing.
 	Channels []notify.Channel
 
-	// Events bridges this package's typed events onto the application's
-	// event emitter, under the names in events.go.
+	// Events dispatches this package's events — notify.Sending, notify.Sent
+	// and notify.Failed — to the application's typed listeners:
 	//
-	// Off by default, and not because it is expensive. The emitter swallows
-	// a listener's error, runs listeners with no panic isolation of its own,
-	// and panics if On is called after shutdown — so it is suitable for
-	// observation and nothing else. Turning this on is a statement that the
+	//	event.Listen(a, func(ctx context.Context, e notify.Failed) error { … })
+	//
+	// and, for v0.7's string listeners, under the names in events.go (the
+	// string events are deprecated and removed in v0.9.0).
+	//
+	// Off by default, and not because it is expensive: the notifier does not
+	// wait on a listener's verdict, so a listener's error is logged rather
+	// than returned to Send. Turning this on is a statement that the
 	// listeners are observers.
 	Events bool
 
@@ -86,6 +91,9 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 			// was sent during. api v0.10.0 is what made that possible;
 			// before it the bridge lost the context here.
 			a.DispatchContext(ctx, e.EventName(), e)
+			if err := event.DispatchValueTo(a.Events(), ctx, e); err != nil {
+				slog.ErrorContext(ctx, "a notification event listener failed", "event", e.EventName(), "error", err)
+			}
 		})
 	}
 	if p.EventSink != nil {

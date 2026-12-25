@@ -1,5 +1,7 @@
 package app
 
+import "lemmego.org/event"
+
 // Bundle is the one description of an application — its options, providers,
 // routes, middleware, commands and error map — which main runs and a test
 // boots, so the application under test is the application that ships:
@@ -14,6 +16,7 @@ package app
 //	        HTTPMiddlewares: LoadHTTPMiddlewares(),
 //	        Commands:        LoadCommands(),
 //	        ErrMap:          LoadErrMap(),
+//	        Listeners:       listeners.Register,
 //	    }
 //	}
 //
@@ -33,6 +36,9 @@ type Bundle struct {
 	HTTPMiddlewares []HTTPMiddleware
 	Commands        []Command
 	ErrMap          ErrMap
+	// Listeners registers the application's event listeners, before any
+	// provider runs: internal/listeners.Register in a scaffolded project.
+	Listeners func(*event.Listeners)
 }
 
 // Configure builds the application the bundle describes, with extra
@@ -40,6 +46,9 @@ type Bundle struct {
 func (b Bundle) Configure(extra ...OptFunc) AppEngine {
 	options := make([]OptFunc, 0, len(b.Options)+len(extra))
 	options = append(append(options, b.Options...), extra...)
+	if b.Listeners != nil {
+		options = append(options, WithListeners(b.Listeners))
+	}
 	engine := Configure(options...)
 	if len(b.Providers) > 0 {
 		engine.WithProviders(b.Providers)

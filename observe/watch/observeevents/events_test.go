@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"lemmego.org/app"
+	"lemmego.org/event"
 	"lemmego.org/observe"
 	observememory "lemmego.org/observe/store/memory"
 	"lemmego.org/observe/watch/observeevents"
@@ -117,5 +118,31 @@ func TestAnEventWithNoRequestIsStillRecorded(t *testing.T) {
 	}
 	if found[0].RequestID != "" {
 		t.Errorf("RequestID = %q for an event dispatched outside a request", found[0].RequestID)
+	}
+}
+
+type launchPublished struct {
+	ID     uint64
+	Secret string
+}
+
+// A typed event is watched by its type, recorded against the request that
+// dispatched it, without its value.
+func TestATypedEventIsRecordedByItsType(t *testing.T) {
+	store := observememory.New()
+	recorder := observe.New(store)
+	engine := app.Configure()
+	observeevents.WatchEvent[launchPublished](engine, recorder)
+
+	ctx := app.ContextWithApp(observe.WithRequestID(context.Background(), "req-9"), engine)
+	if err := event.Dispatch(ctx, launchPublished{ID: 1, Secret: "hunter2"}); err != nil {
+		t.Fatal(err)
+	}
+	found := drain(t, recorder, store)
+	if len(found) != 1 || found[0].RequestID != "req-9" || found[0].Summary != "dispatched observeevents_test.launchPublished" {
+		t.Fatalf("recorded %+v", found)
+	}
+	if strings.Contains(string(found[0].Data), "hunter2") {
+		t.Fatalf("the value was recorded: %s", found[0].Data)
 	}
 }

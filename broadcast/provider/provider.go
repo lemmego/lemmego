@@ -29,6 +29,7 @@ import (
 	redisbus "lemmego.org/broadcast/bus/redis"
 	"lemmego.org/broadcast/transport/sse"
 	"lemmego.org/broadcast/transport/ws"
+	"lemmego.org/event"
 )
 
 // DefaultPrefix is where the endpoints mount.
@@ -189,7 +190,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// a provider's Shutdown runs after http.Server.Shutdown, which waits for
 	// active requests, and an open stream is an active request for as long as
 	// somebody has the page open.
-	a.On(app.ServerStopping, func(context.Context, any) error {
+	event.Listen(a, func(context.Context, app.ServerStoppingEvent) error {
 		p.drain()
 		return nil
 	})

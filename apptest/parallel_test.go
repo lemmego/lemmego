@@ -81,6 +81,8 @@ type proofJob struct{ Owner string }
 
 func (proofJob) Handle(context.Context) error { return nil }
 
+func init() { queue.Register[*proofJob]() }
+
 const proofQueue = tasker.QueueName("apptest-parallel-proof")
 
 type proofMail struct{ owner string }
