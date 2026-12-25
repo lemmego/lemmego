@@ -363,6 +363,21 @@ func (a *App) Patch(path string) *Request { return a.request(http.MethodPatch, p
 // Delete starts a DELETE request.
 func (a *App) Delete(path string) *Request { return a.request(http.MethodDelete, path) }
 
+// Route returns the path of the route named name, with params filling its
+// placeholders as c.RoutePath's do, so a test requests a route by name:
+//
+//	a.Get(a.Route("posts.show", post.ID)).Send().AssertStatus(200)
+//
+// An unknown name or parameters that do not fit fail the test.
+func (a *App) Route(name string, params ...any) string {
+	a.t.Helper()
+	path, err := a.engine.Router().Path(name, params...)
+	if err != nil {
+		a.t.Fatalf("apptest: %v", err)
+	}
+	return path
+}
+
 // Ctx returns a context for the test's own database work — seeding a fixture,
 // asserting against a row afterwards.
 //
