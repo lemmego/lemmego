@@ -1,0 +1,45 @@
+package {{.PackageName}}
+
+import (
+	"context"
+
+	"lemmego.org/orm"
+
+	"{{.ModelImport}}"
+)
+
+// {{.Type}}Repository holds the queries on {{.ModelPackage}}.{{.Type}} that are worth
+// a name. Its connection — or transaction — comes from the context each
+// method is given: a request's c, a job's ctx, or the ctx orm.Transaction
+// hands its function. So it needs no handle, and a method called inside
+// orm.Transaction joins the transaction with no tx parameter.
+//
+// Scaffolded once by `lemmego gen repo {{.Type}}`; it is yours to change.
+type {{.Type}}Repository struct{}
+
+// {{.Type}} returns the repository.
+func {{.Type}}() {{.Type}}Repository { return {{.Type}}Repository{} }
+
+func ({{.Type}}Repository) query() *orm.Query[{{.ModelPackage}}.{{.Type}}] {
+	return orm.Model[{{.ModelPackage}}.{{.Type}}]()
+}
+
+// Find returns the {{.Readable}} whose primary key is id, or an error wrapping
+// orm.ErrNotFound, which a handler returning it answers 404.
+func (r {{.Type}}Repository) Find(ctx context.Context, id any) (*{{.ModelPackage}}.{{.Type}}, error) {
+	return r.query().Find(ctx, id)
+}
+
+// Latest returns one page of {{.Readable}} rows, newest first by created_at
+// (name another column, Latest("published_at"), if the table has none):
+//
+//	page, err := repos.{{.Type}}().Latest(c, c.Page(), 15)
+func (r {{.Type}}Repository) Latest(ctx context.Context, page, perPage int) (*orm.Page[{{.ModelPackage}}.{{.Type}}], error) {
+	return r.query().Latest().Paginate(ctx, page, perPage)
+}
+
+// Create inserts {{.Var}}, writing its generated key back onto it.
+func (r {{.Type}}Repository) Create(ctx context.Context, {{.Var}} *{{.ModelPackage}}.{{.Type}}) error {
+	_, err := r.query().Create(ctx, {{.Var}})
+	return err
+}

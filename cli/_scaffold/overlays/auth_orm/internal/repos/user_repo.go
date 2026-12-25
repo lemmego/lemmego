@@ -12,23 +12,25 @@ import (
 	"lemmego.org/orm"
 )
 
-type UserRepository struct {
-	db *orm.DB
-}
+// UserRepository needs no handle: each method runs on the connection, or the
+// transaction, its context carries.
+type UserRepository struct{}
 
-func User(a app.App) *UserRepository {
-	return &UserRepository{db: getDB(a)}
+// User returns the repository. It takes the application to match the other
+// connectors' repositories; the connection comes from each call's context.
+func User(app.App) *UserRepository {
+	return &UserRepository{}
 }
 
 // Create inserts a user. The ORM runs the model's BeforeCreate hook itself, so
 // the password is hashed without the repository having to remember to do it.
 func (r *UserRepository) Create(ctx context.Context, user *models.User) error {
-	_, err := r.db.Model[models.User]().Create(ctx, user)
+	_, err := orm.Model[models.User]().Create(ctx, user)
 	return err
 }
 
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*models.User, error) {
-	return r.db.Model[models.User]().Where(orm.Eq("email", email)).First(ctx)
+	return orm.Model[models.User]().Where(orm.Eq("email", email)).First(ctx)
 }
 
 // ForLogin is the account that signs in with email, or nil when there is
@@ -48,7 +50,7 @@ func (r *UserRepository) ForLogin(ctx context.Context, email string) (auth.UserP
 }
 
 func (r *UserRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
-	return r.db.Model[models.User]().Where(orm.Eq("email", email)).Exists(ctx)
+	return orm.Model[models.User]().Where(orm.Eq("email", email)).Exists(ctx)
 }
 
 // FindByID resolves the identifier a credential carries back to a row.
@@ -67,7 +69,7 @@ func (r *UserRepository) FindByID(ctx context.Context, id string) (*models.User,
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q is not a user id", auth.ErrUserNotFound, id)
 	}
-	user, err := r.db.Model[models.User]().Where(orm.Eq("id", pk)).First(ctx)
+	user, err := orm.Model[models.User]().Where(orm.Eq("id", pk)).First(ctx)
 	if errors.Is(err, orm.ErrNotFound) {
 		return nil, fmt.Errorf("%w: id %d", auth.ErrUserNotFound, pk)
 	}
