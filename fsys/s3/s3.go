@@ -1,4 +1,5 @@
-// Package s3 stores files in any S3-compatible bucket.
+// Package s3 stores files in any S3-compatible bucket: AWS S3, Cloudflare R2,
+// MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi.
 //
 // Import it for its side effect to make the "s3" driver available to
 // [fsys.Open], and the AWS SDK is linked only where it is:
@@ -7,13 +8,15 @@
 package s3
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"time"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -21,23 +24,32 @@ import (
 	"github.com/aws/aws-sdk-go/aws/credentials"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3"
+	"github.com/aws/aws-sdk-go/service/s3/s3manager"
 
 	"lemmego.org/config"
 	"lemmego.org/fsys"
 )
 
-// S3Storage is an implementation of StorageInterface for Amazon S3.
+// S3Storage is a disk in an S3-compatible bucket.
 type S3Storage struct {
-	// S3 bucket name
+	// BucketName is the bucket the disk's paths are keys in.
 	BucketName string
 
-	// AWS session
-	Session *session.Session
-
-	// AWS S3 client
+	// S3Client is the SDK client, for anything the driver does not offer.
 	S3Client *s3.S3
+
+	// BaseURL is the bucket's public address — a public bucket, a custom
+	// domain, a CDN in front of it — that URL builds on. Empty means the
+	// bucket is private, and URL says so: use TemporaryURL for a link to a
+	// private object.
+	BaseURL string
+
+	uploader *s3manager.Uploader
 }
 
+// New builds a disk over bucket. An endpoint selects an S3-compatible
+// service other than AWS and switches to path-style addressing, which MinIO
+// and R2 need. Nothing is sent to the service until the disk is used.
 func New(bucket, region, accessKey, secretKey string, baseEndpoint string) (*S3Storage, error) {
 	sess, err := session.NewSession(&aws.Config{
 		Endpoint:         aws.String(baseEndpoint),
@@ -45,106 +57,130 @@ func New(bucket, region, accessKey, secretKey string, baseEndpoint string) (*S3S
 		Credentials:      credentials.NewStaticCredentials(accessKey, secretKey, ""),
 		S3ForcePathStyle: aws.Bool(baseEndpoint != ""),
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
+	client := s3.New(sess)
 	return &S3Storage{
 		BucketName: bucket,
-		S3Client:   s3.New(sess),
+		S3Client:   client,
+		uploader: s3manager.NewUploaderWithClient(client, func(u *s3manager.Uploader) {
+			// One part in flight per upload: a part is buffered in memory
+			// when the body cannot be read at an offset, and five of them
+			// per request is 25 MiB an upload form can make the server hold.
+			u.Concurrency = 1
+		}),
 	}, nil
 }
 
-func (s3s *S3Storage) Driver() string {
-	return fsys.DRIVER_S3
+func (s *S3Storage) input() *s3.GetObjectInput {
+	return &s3.GetObjectInput{Bucket: aws.String(s.BucketName)}
 }
 
-func (s3s *S3Storage) Read(path string) (io.ReadCloser, error) {
-	// Specify the bucket name and object key
-	input := &s3.GetObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
-	}
-
-	// Retrieve the object
-	result, err := s3s.S3Client.GetObject(input)
+// Open streams the object. A missing object is an error wrapping
+// fsys.ErrNotExist.
+func (s *S3Storage) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	in := s.input()
+	in.Key = aws.String(key)
+	out, err := s.S3Client.GetObjectWithContext(ctx, in)
 	if err != nil {
 		return nil, notExist(err)
 	}
-
-	return result.Body, nil
+	return out.Body, nil
 }
 
-// Write writes the given contents to the specified path in S3 storage.
-func (s3s *S3Storage) Write(path string, contents []byte) error {
-	// Specify the bucket name, object key, and content
-	input := &s3.PutObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
-		Body:   bytes.NewReader(contents),
+// Write uploads r. A body of up to one part (5 MiB) is a single PUT; a
+// longer one is a multipart upload, read a part at a time and aborted if r or
+// the context fails, so a failed write leaves the object as it was. The
+// object's Content-Type comes from the key's extension, so a presigned or
+// public link serves it as what it is.
+func (s *S3Storage) Write(ctx context.Context, key string, r io.Reader) error {
+	in := &s3manager.UploadInput{
+		Bucket: aws.String(s.BucketName),
+		Key:    aws.String(key),
+		Body:   r,
 	}
-
-	// Upload the object to S3
-	_, err := s3s.S3Client.PutObject(input)
-	if err != nil {
-		return err
+	if contentType := mime.TypeByExtension(path.Ext(key)); contentType != "" {
+		in.ContentType = aws.String(contentType)
 	}
-
-	return nil
+	uploader := s.uploader
+	if uploader == nil {
+		uploader = s3manager.NewUploaderWithClient(s.S3Client)
+	}
+	_, err := uploader.UploadWithContext(ctx, in)
+	return err
 }
 
-// Delete deletes the file at the specified path from S3 storage.
-func (s3s *S3Storage) Delete(path string) error {
-	// Specify the bucket name and object key
-	input := &s3.DeleteObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
+// Delete removes the object. S3 answers success for a key that is not there,
+// and so does this.
+func (s *S3Storage) Delete(ctx context.Context, key string) error {
+	_, err := s.S3Client.DeleteObjectWithContext(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(s.BucketName),
+		Key:    aws.String(key),
+	})
+	if err != nil && isNotFound(err) {
+		return nil
 	}
-
-	// Delete the object from S3
-	_, err := s3s.S3Client.DeleteObject(input)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return err
 }
 
-// Size is the object's size in bytes, from a HEAD request. A missing
-// object is an error that errors.Is reports as os.ErrNotExist, as it is for
-// every other driver.
-func (s3s *S3Storage) Size(path string) (int64, error) {
-	output, err := s3s.S3Client.HeadObject(&s3.HeadObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
+// Stat is a HEAD request. A missing object is an error wrapping
+// fsys.ErrNotExist.
+func (s *S3Storage) Stat(ctx context.Context, key string) (fsys.FileInfo, error) {
+	out, err := s.S3Client.HeadObjectWithContext(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.BucketName),
+		Key:    aws.String(key),
 	})
 	if err != nil {
-		return 0, notExist(err)
+		return fsys.FileInfo{}, notExist(err)
 	}
-	return aws.Int64Value(output.ContentLength), nil
+	return fsys.FileInfo{
+		Path:        key,
+		Size:        aws.Int64Value(out.ContentLength),
+		ModTime:     aws.TimeValue(out.LastModified),
+		ContentType: aws.StringValue(out.ContentType),
+	}, nil
 }
 
-// Exists checks if the file exists at the specified path in S3 storage.
-func (s3s *S3Storage) Exists(path string) (bool, error) {
-	// Specify the bucket name and object key
-	input := &s3.HeadObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
-	}
+// Copy is a server-side copy: the bytes never leave the bucket.
+func (s *S3Storage) Copy(ctx context.Context, src, dst string) error {
+	_, err := s.S3Client.CopyObjectWithContext(ctx, &s3.CopyObjectInput{
+		Bucket:     aws.String(s.BucketName),
+		CopySource: aws.String(copySource(s.BucketName, src)),
+		Key:        aws.String(dst),
+	})
+	return notExist(err)
+}
 
-	// HeadObject checks if the object exists without retrieving the object itself
-	_, err := s3s.S3Client.HeadObject(input)
-	if err != nil {
-		if isNotFound(err) {
-			return false, nil
-		}
-		// If any other error occurs, return it
-		return false, err
-	}
+// copySource is the bucket and key a copy reads from, URL-encoded as the
+// x-amz-copy-source header requires.
+func copySource(bucket, key string) string {
+	return (&url.URL{Path: bucket + "/" + key}).EscapedPath()
+}
 
-	// If no error occurred, the object exists
-	return true, nil
+// URL is the object's address under BaseURL, with no request and no expiry.
+func (s *S3Storage) URL(_ context.Context, key string) (string, error) {
+	if s.BaseURL == "" {
+		return "", fmt.Errorf("fsys/s3: bucket %q has no public URL configured (the disk's \"url\" setting, "+
+			"AWS_URL for s3.DiskFromEnv(env, \"AWS\")), so its objects have no permanent link; "+
+			"use TemporaryURL for a presigned one: %w", s.BucketName, fsys.ErrUnsupported)
+	}
+	return fsys.JoinURL(s.BaseURL, key), nil
+}
+
+// TemporaryURL is a presigned GET that works for ttl. It is signed here, with
+// the disk's credentials, and sends nothing to the service — so it answers for
+// an object that does not exist, which then fails when the link is followed.
+// S3's SigV4 caps a presigned link at seven days.
+func (s *S3Storage) TemporaryURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		return "", fmt.Errorf("fsys/s3: a temporary URL needs a positive lifetime, got %s", ttl)
+	}
+	in := s.input()
+	in.Key = aws.String(key)
+	req, _ := s.S3Client.GetObjectRequest(in)
+	req.SetContext(ctx)
+	return req.Presign(ttl)
 }
 
 // isNotFound reports an error that means the object is not there: the
@@ -180,140 +216,23 @@ func notExist(err error) error {
 	return err
 }
 
-// Rename renames the file from the oldPath to the newPath in S3 storage.
-func (s3s *S3Storage) Rename(oldPath, newPath string) error {
-	// Use CopyObject to copy the object to the new path
-	_, err := s3s.S3Client.CopyObject(&s3.CopyObjectInput{
-		Bucket:     aws.String(s3s.BucketName),
-		CopySource: aws.String(s3s.BucketName + "/" + oldPath),
-		Key:        aws.String(newPath),
-	})
-	if err != nil {
-		return err
-	}
-
-	// After copying, delete the original object
-	if err := s3s.Delete(oldPath); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// Copy copies the file from the source path to the destination path in S3 storage.
-func (s3s *S3Storage) Copy(sourcePath, destPath string) error {
-	_, err := s3s.S3Client.CopyObject(&s3.CopyObjectInput{
-		Bucket:     aws.String(s3s.BucketName),
-		CopySource: aws.String(s3s.BucketName + "/" + sourcePath),
-		Key:        aws.String(destPath),
-	})
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (s3s *S3Storage) CreateDirectory(path string) error {
-	// S3 doesn't have directories in the same way as local filesystems,
-	// but you can mimic directory creation by creating an empty object with a trailing slash.
-	input := &s3.PutObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path + "/"), // Add trailing slash to simulate directory
-		Body:   bytes.NewReader([]byte{}),
-	}
-
-	_, err := s3s.S3Client.PutObject(input)
-	if err != nil {
-		// If the error indicates that the object already exists, treat it as success
-		if aerr, ok := err.(awserr.Error); ok && aerr.Code() == "ObjectAlreadyExists" {
-			return nil
-		}
-		return err
-	}
-	return nil
-}
-
-// GetUrl returns the URL of the file at the specified path in S3 storage.
-func (s3s *S3Storage) GetUrl(path string) (string, error) {
-	// Format the URL based on the bucket name and object key
-	if exists, err := s3s.Exists(path); err != nil || !exists {
-		return "", fmt.Errorf("file not found: %s", path)
-	}
-	req, _ := s3s.S3Client.GetObjectRequest(&s3.GetObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
-	})
-	urlStr, err := req.Presign(15 * time.Minute)
-	return urlStr, err
-}
-
-func (s3s *S3Storage) Open(path string) (*os.File, error) {
-	output, err := s3s.S3Client.GetObject(&s3.GetObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(path),
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer output.Body.Close()
-
-	tempFile, err := os.CreateTemp("", "s3_temp_*")
-	if err != nil {
-		return nil, err
-	}
-
-	_, err = io.Copy(tempFile, output.Body)
-	if err != nil {
-		tempFile.Close()
-		return nil, err
-	}
-
-	_, err = tempFile.Seek(0, 0)
-	if err != nil {
-		tempFile.Close()
-		return nil, err
-	}
-
-	return tempFile, nil
-}
-
-func (s3s *S3Storage) Upload(file multipart.File, header *multipart.FileHeader, dir string) (*os.File, error) {
-	objectPath := fmt.Sprintf("%s/%s", dir, header.Filename)
-	_, err := s3s.S3Client.PutObject(&s3.PutObjectInput{
-		Bucket: aws.String(s3s.BucketName),
-		Key:    aws.String(objectPath),
-		Body:   file,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	// Optionally return the opened file after uploading
-	return s3s.Open(objectPath)
-}
-
-// init makes the driver available to fsys.Open once this package is imported.
-//
-// The settings are the keys fs already reads from a disk's configuration,
-// so an application that moves from constructing this directly to selecting
-// it by name changes nothing but the import.
 func init() {
-	fsys.Register(fsys.DRIVER_S3, func(s fsys.Settings) (fsys.FS, error) {
-		return New(
-			s.Get("bucket"),
-			s.Get("region"),
-			s.Get("key"),
-			s.Get("secret"),
-			s.Get("endpoint"),
-		)
+	fsys.Register(fsys.DRIVER_S3, func(s fsys.Settings) (fsys.Driver, error) {
+		storage, err := New(s.Get("bucket"), s.Get("region"), s.Get("key"), s.Get("secret"), s.Get("endpoint"))
+		if err != nil {
+			return nil, err
+		}
+		storage.BaseURL = s.Get("url")
+		return storage, nil
 	})
 }
 
 // DiskFromEnv reads an S3-compatible disk from the variables named prefix_*:
 // with "AWS", AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION
-// (default us-east-1; prefix_REGION is read when it is unset), AWS_BUCKET and
-// AWS_ENDPOINT. Another prefix names another bucket or another provider — "R2"
-// reads R2_ACCESS_KEY_ID, R2_BUCKET, R2_ENDPOINT and the rest.
+// (default us-east-1; prefix_REGION is read when it is unset), AWS_BUCKET,
+// AWS_ENDPOINT and AWS_URL, the bucket's public or CDN base. Another prefix
+// names another bucket or another provider — "R2" reads R2_ACCESS_KEY_ID,
+// R2_BUCKET, R2_ENDPOINT, R2_URL and the rest.
 //
 // An endpoint switches to path-style addressing, which MinIO and R2 need.
 // Add the result in the fs provider's Configure hook:
@@ -330,6 +249,14 @@ func DiskFromEnv(env *config.Env, prefix string) fsys.Disk {
 			"region":   region,
 			"bucket":   env.String(key("BUCKET"), ""),
 			"endpoint": env.String(key("ENDPOINT"), ""),
+			"url":      env.String(key("URL"), ""),
 		},
 	}
 }
+
+var (
+	_ fsys.Driver         = (*S3Storage)(nil)
+	_ fsys.Copier         = (*S3Storage)(nil)
+	_ fsys.URLer          = (*S3Storage)(nil)
+	_ fsys.TemporaryURLer = (*S3Storage)(nil)
+)

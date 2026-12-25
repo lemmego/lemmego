@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"lemmego.org/fsys"
-
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 )
@@ -131,7 +129,7 @@ func (mg *ModelGenerator) GetStub() string {
 }
 
 func (mg *ModelGenerator) Generate(appendable ...[]byte) error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	dir, packageName, err := packageDirectory(mg.GetPackagePath(), mg.dir)
 	if err != nil {
 		return err

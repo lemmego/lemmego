@@ -5,7 +5,8 @@ original, a set of sized variants, and their real dimensions reported back so
 markup can reserve the space before the bytes arrive.
 
 ```go
-manager, err := media.New(media.Options{Store: app.FileSystem().Disk("public")})
+disk, err := c.Disk("public")
+manager, err := media.New(media.Options{Store: disk})
 
 result, err := manager.Ingest(ctx, upload, media.Request{
     Dir:  "posts",
@@ -133,18 +134,19 @@ know.
 
 ```go
 type Store interface {
-    Write(path string, contents []byte) error
-    Read(path string) (io.ReadCloser, error)
-    Delete(path string) error
-    Exists(path string) (bool, error)
+    Put(ctx context.Context, path string, data []byte) error
+    Read(ctx context.Context, path string) (io.ReadCloser, error)
+    Delete(ctx context.Context, path string) error
+    Exists(ctx context.Context, path string) (bool, error)
 }
 ```
 
-`lemmego/fsys.FS` satisfies this structurally, so an application passes the
-handle it already has and **this package never imports `fsys`**. That is not
-tidiness: `fsys` serves S3 and GCS from the same package, so depending on it
-would charge every consumer for the AWS and Google Cloud SDKs — the
-289-module import `lemmego/log` was built to undo.
+A disk — the core's `app.Disk`, and so `lemmego.org/fs`'s `*fs.Disk` —
+satisfies this structurally, so an application passes the handle it already
+has and **this package imports no storage code**. That is not tidiness: the
+drivers reach the AWS and Google Cloud SDKs, and depending on them would charge
+every consumer for both — the 289-module import `lemmego/log` was built to
+undo.
 
 The split is measured rather than intended. The root **package** builds
 `golang.org/x/image` and nothing else; `media/provider`, which needs the
@@ -153,10 +155,9 @@ container, reaches 147 modules. Both are in one module, so `go.mod` lists
 consumer that imports only the root from building any of it. That is the
 convention `cache` and `notify` already follow.
 
-`Write` takes a `[]byte` rather than an `io.Reader` because `fsys` has no
-streaming write: its own `Write` takes a slice, and the local driver
-`io.ReadAll`s the one `io.Reader`-shaped entry point it offers. Promising a
-stream here would be promising something no driver underneath can keep.
+`Put` takes a `[]byte` rather than an `io.Reader` because an encoder produces
+one: every rendition is decoded and re-encoded in memory, so there is no
+stream to pass on.
 
 ## Paths
 
@@ -169,11 +170,13 @@ value: `FormatAuto` chooses between PNG and JPEG by scanning the source, so
 the extension is not known until the pixels have been read. Pin a format on
 any conversion whose URL you intend to construct rather than store.
 
-## The context bounds the work between writes
+## The context reaches every write
 
-`fsys` exposes no context on any method, so a write already in flight cannot
-be cancelled. With several conversions to make, checking between them still
-ends a request whose client has gone — and that is all `ctx` promises here.
+`Ingest`'s context is passed to each `Put`, so a client that goes away cancels
+the upload of the rendition in flight as well as the conversions after it.
+Cleaning up after a failed ingest runs on a context that is not cancelled, so
+the partial renditions are still removed. `Remove(ctx, paths...)` takes one
+too.
 
 ## Wiring
 
@@ -227,8 +230,8 @@ GOWORK=off go mod tidy && GOWORK=off go test ./...
 
 - **WebP and AVIF output.** No pure-Go encoder for either is ready.
 - **Video.** Thumbnailing one means a demuxer and a decoder, which is a module.
-- **Presigned uploads.** `fsys` has no presigned PUT at all, so this would
-  start by building one.
+- **Presigned uploads.** The drivers presign GETs (`TemporaryURL`) but not
+  PUTs, so a direct-to-bucket upload would start by adding one.
 - **Deferred conversion.** Variants are made on the request path, inside the
   limits the validator has already imposed, because a variant that arrives
   later means every render site needs a fallback for the window where it has

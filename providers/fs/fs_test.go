@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,7 +119,7 @@ func TestTheDisksComeFromTheEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := disk.Write("probe.txt", []byte("here")); err != nil {
+	if err := disk.Put(context.Background(), "probe.txt", []byte("here")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "app", "public", "probe.txt")); err != nil {

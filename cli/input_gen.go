@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"lemmego.org/fsys"
-
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 )
@@ -66,7 +64,7 @@ func (ig *InputGenerator) GetStub() string {
 }
 
 func (ig *InputGenerator) Generate(appendable ...[]byte) error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	dir, packageName, err := packageDirectory(ig.GetPackagePath(), ig.dir)
 	if err != nil {
 		return err

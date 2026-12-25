@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"lemmego.org/fsys"
-
 	"github.com/charmbracelet/huh"
 	"github.com/gertd/go-pluralize"
 	"github.com/spf13/cobra"
@@ -100,7 +98,7 @@ func (mg *MigrationGenerator) GetStub() string {
 }
 
 func (mg *MigrationGenerator) Generate(appendable ...[]byte) error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	parts := strings.Split(mg.GetPackagePath(), "/")
 	packageName := mg.GetPackagePath()
 

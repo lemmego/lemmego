@@ -10,6 +10,7 @@ package mediatest
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -45,7 +46,7 @@ func NewMemory() *Memory {
 	return &Memory{files: make(map[string][]byte)}
 }
 
-func (m *Memory) Write(path string, contents []byte) error {
+func (m *Memory) Put(_ context.Context, path string, contents []byte) error {
 	if m.FailOn != "" && strings.Contains(path, m.FailOn) {
 		return fmt.Errorf("mediatest: refusing to write %q", path)
 	}
@@ -57,7 +58,7 @@ func (m *Memory) Write(path string, contents []byte) error {
 	return nil
 }
 
-func (m *Memory) Read(path string) (io.ReadCloser, error) {
+func (m *Memory) Read(_ context.Context, path string) (io.ReadCloser, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	contents, ok := m.files[path]
@@ -67,17 +68,16 @@ func (m *Memory) Read(path string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(bytes.Clone(contents))), nil
 }
 
-func (m *Memory) Delete(path string) error {
+// Delete removes path. Removing a path that is not there is not an error,
+// as it is not on any disk.
+func (m *Memory) Delete(_ context.Context, path string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.files[path]; !ok {
-		return fmt.Errorf("mediatest: %q does not exist", path)
-	}
 	delete(m.files, path)
 	return nil
 }
 
-func (m *Memory) Exists(path string) (bool, error) {
+func (m *Memory) Exists(_ context.Context, path string) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	_, ok := m.files[path]
@@ -119,22 +119,23 @@ var _ media.Store = (*Memory)(nil)
 // Contract runs the Store contract against a fresh store from factory.
 //
 // Every case is a property [media.Manager] depends on. The one worth naming
-// is the last: Delete of a missing path must report it, because
-// [media.Manager.Remove] distinguishes "it was not there" from "it could not
-// be removed" by asking Exists afterwards, and a Delete that silently
-// succeeds makes that distinction meaningless.
+// is the last: whatever Delete of a missing path answers — success, as every
+// disk does, or an error — Exists must then say the path is not there,
+// because [media.Manager.Remove] tells "it was not there" from "it could not
+// be removed" by asking.
 func Contract(t *testing.T, factory func(t *testing.T) media.Store) {
 	t.Helper()
+	ctx := context.Background()
 
 	cases := []struct {
 		name string
 		run  func(t *testing.T, store media.Store)
 	}{
 		{"WriteThenRead", func(t *testing.T, store media.Store) {
-			if err := store.Write("a/b.jpg", []byte("hello")); err != nil {
+			if err := store.Put(ctx, "a/b.jpg", []byte("hello")); err != nil {
 				t.Fatalf("writing: %v", err)
 			}
-			reader, err := store.Read("a/b.jpg")
+			reader, err := store.Read(ctx, "a/b.jpg")
 			if err != nil {
 				t.Fatalf("reading: %v", err)
 			}
@@ -145,11 +146,11 @@ func Contract(t *testing.T, factory func(t *testing.T) media.Store) {
 			}
 		}},
 		{"WriteReplaces", func(t *testing.T, store media.Store) {
-			_ = store.Write("a/b.jpg", []byte("first"))
-			if err := store.Write("a/b.jpg", []byte("second")); err != nil {
+			_ = store.Put(ctx, "a/b.jpg", []byte("first"))
+			if err := store.Put(ctx, "a/b.jpg", []byte("second")); err != nil {
 				t.Fatalf("overwriting: %v", err)
 			}
-			reader, err := store.Read("a/b.jpg")
+			reader, err := store.Read(ctx, "a/b.jpg")
 			if err != nil {
 				t.Fatalf("reading: %v", err)
 			}
@@ -161,33 +162,32 @@ func Contract(t *testing.T, factory func(t *testing.T) media.Store) {
 			}
 		}},
 		{"ExistsAnswersBoth", func(t *testing.T, store media.Store) {
-			if exists, err := store.Exists("a/b.jpg"); err != nil || exists {
+			if exists, err := store.Exists(ctx, "a/b.jpg"); err != nil || exists {
 				t.Fatalf("Exists on a missing path returned (%v, %v)", exists, err)
 			}
-			_ = store.Write("a/b.jpg", []byte("x"))
-			if exists, err := store.Exists("a/b.jpg"); err != nil || !exists {
+			_ = store.Put(ctx, "a/b.jpg", []byte("x"))
+			if exists, err := store.Exists(ctx, "a/b.jpg"); err != nil || !exists {
 				t.Fatalf("Exists on a written path returned (%v, %v)", exists, err)
 			}
 		}},
 		{"DeleteRemoves", func(t *testing.T, store media.Store) {
-			_ = store.Write("a/b.jpg", []byte("x"))
-			if err := store.Delete("a/b.jpg"); err != nil {
+			_ = store.Put(ctx, "a/b.jpg", []byte("x"))
+			if err := store.Delete(ctx, "a/b.jpg"); err != nil {
 				t.Fatalf("deleting: %v", err)
 			}
-			if exists, _ := store.Exists("a/b.jpg"); exists {
+			if exists, _ := store.Exists(ctx, "a/b.jpg"); exists {
 				t.Fatal("the path still exists after Delete")
 			}
 		}},
 		{"ReadOfAMissingPathFails", func(t *testing.T, store media.Store) {
-			if _, err := store.Read("nope.jpg"); err == nil {
+			if _, err := store.Read(ctx, "nope.jpg"); err == nil {
 				t.Fatal("reading a missing path succeeded")
 			}
 		}},
-		{"DeleteOfAMissingPathReportsIt", func(t *testing.T, store media.Store) {
-			if err := store.Delete("nope.jpg"); err == nil {
-				t.Fatal("deleting a missing path succeeded silently, so " +
-					"Manager.Remove cannot tell a failed delete from a file " +
-					"that was never written")
+		{"AMissingPathIsGoneAfterDelete", func(t *testing.T, store media.Store) {
+			_ = store.Delete(ctx, "nope.jpg")
+			if exists, err := store.Exists(ctx, "nope.jpg"); err != nil || exists {
+				t.Fatalf("Exists after deleting a missing path = %v, %v; want false, nil", exists, err)
 			}
 		}},
 	}

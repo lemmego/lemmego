@@ -3,6 +3,7 @@ package fsys
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -18,7 +19,7 @@ type Settings map[string]string
 func (s Settings) Get(key string) string { return s[key] }
 
 // Factory opens a disk from its settings.
-type Factory func(Settings) (FS, error)
+type Factory func(Settings) (Driver, error)
 
 var (
 	mu       sync.RWMutex
@@ -58,7 +59,7 @@ func Register(driver string, factory Factory) {
 // cause is a missing blank import rather than a typo — and an error that says
 // only "unknown driver s3" sends somebody looking in their configuration,
 // which is the one place that is right.
-func Open(driver string, settings Settings) (FS, error) {
+func Open(driver string, settings Settings) (Driver, error) {
 	mu.RLock()
 	factory, known := builders[driver]
 	mu.RUnlock()
@@ -90,15 +91,22 @@ func Drivers() []string {
 // because neither costs a consumer anything: both are the standard library,
 // and local is the default every project starts on.
 func init() {
-	Register(DRIVER_LOCAL, func(s Settings) (FS, error) {
+	Register(DRIVER_LOCAL, func(s Settings) (Driver, error) {
 		path := s.Get("path")
 		if path == "" {
 			path = "./storage"
 		}
-		return NewLocalStorage(path), nil
+		local := NewLocalStorage(path)
+		local.BaseURL = s.Get("url")
+		for _, dir := range strings.Split(s.Get("url_dirs"), ",") {
+			if dir = strings.TrimSpace(dir); dir != "" {
+				local.URLDirs = append(local.URLDirs, dir)
+			}
+		}
+		return local, nil
 	})
 
-	Register(DRIVER_MEMORY, func(Settings) (FS, error) {
+	Register(DRIVER_MEMORY, func(Settings) (Driver, error) {
 		return NewMemoryStorage(), nil
 	})
 }

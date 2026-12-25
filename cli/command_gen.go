@@ -8,7 +8,6 @@ import (
 
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 //go:embed command.txt
@@ -42,7 +41,7 @@ func (g *AppCommandGenerator) Generate() error {
 	if err != nil {
 		return err
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, dir); err != nil {
 		return err
 	}

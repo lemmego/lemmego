@@ -1,6 +1,6 @@
-// Package fsys provides explicitly scoped file tools over Lemmego's storage
-// interface. The caller chooses the tenant or workspace root before exposing
-// tools to an agent.
+// Package fsys provides explicitly scoped file tools over one of the
+// application's disks. The caller chooses the tenant or workspace root before
+// exposing tools to an agent.
 package fsys
 
 import (
@@ -12,8 +12,15 @@ import (
 	"strings"
 
 	"lemmego.org/ai"
-	"lemmego.org/fsys"
 )
+
+// Storage is the part of a disk the tools use. A disk — c.Disk("local"),
+// fs.Use(ctx, "local"), any app.Disk — satisfies it as it is.
+type Storage interface {
+	Read(ctx context.Context, path string) (io.ReadCloser, error)
+	Put(ctx context.Context, path string, data []byte) error
+	Delete(ctx context.Context, path string) error
+}
 
 const DefaultMaxFileBytes int64 = 1 << 20
 
@@ -30,7 +37,7 @@ type writeInput struct {
 // caller-selected storage prefix. The root must be derived from trusted
 // application state, such as the authenticated tenant ID. Writes and deletes
 // require explicit approval by default.
-func NewTools(storage fsys.FS, root string, maxFileBytes int64) ([]ai.Tool, error) {
+func NewTools(storage Storage, root string, maxFileBytes int64) ([]ai.Tool, error) {
 	if storage == nil {
 		return nil, fmt.Errorf("%w: storage is required", ai.ErrInvalidInput)
 	}
@@ -45,9 +52,9 @@ func NewTools(storage fsys.FS, root string, maxFileBytes int64) ([]ai.Tool, erro
 	writeSchema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"Relative path inside the assigned storage area"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)
 	read, err := ai.NewTool("read_file", "Read a file from the assigned storage area", readSchema,
 		func(input readInput) error { _, err := resolve(root, input.Path); return err },
-		func(_ context.Context, input readInput) (string, error) {
+		func(ctx context.Context, input readInput) (string, error) {
 			name, _ := resolve(root, input.Path)
-			file, err := storage.Read(name)
+			file, err := storage.Read(ctx, name)
 			if err != nil {
 				return "", err
 			}
@@ -75,9 +82,9 @@ func NewTools(storage fsys.FS, root string, maxFileBytes int64) ([]ai.Tool, erro
 			}
 			return nil
 		},
-		func(_ context.Context, input writeInput) (string, error) {
+		func(ctx context.Context, input writeInput) (string, error) {
 			name, _ := resolve(root, input.Path)
-			if err := storage.Write(name, []byte(input.Content)); err != nil {
+			if err := storage.Put(ctx, name, []byte(input.Content)); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Wrote %d bytes.", len(input.Content)), nil
@@ -88,9 +95,9 @@ func NewTools(storage fsys.FS, root string, maxFileBytes int64) ([]ai.Tool, erro
 	}
 	delete, err := ai.NewTool("delete_file", "Delete a file from the assigned storage area", readSchema,
 		func(input readInput) error { _, err := resolve(root, input.Path); return err },
-		func(_ context.Context, input readInput) (string, error) {
+		func(ctx context.Context, input readInput) (string, error) {
 			name, _ := resolve(root, input.Path)
-			if err := storage.Delete(name); err != nil {
+			if err := storage.Delete(ctx, name); err != nil {
 				return "", err
 			}
 			return "File deleted.", nil

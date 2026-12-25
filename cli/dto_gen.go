@@ -12,7 +12,6 @@ import (
 
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 //go:embed dto.txt
@@ -134,7 +133,7 @@ func (g *DTOGenerator) Generate() error {
 	if err != nil {
 		return fmt.Errorf("the generated DTO is not valid Go: %w", err)
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, dir); err != nil {
 		return err
 	}

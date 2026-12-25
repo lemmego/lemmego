@@ -7,9 +7,10 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
-	"lemmego.org/fsys"
+	"lemmego.org/signedurl"
 )
 
 // ServeOptions says which stored files may be fetched over HTTP.
@@ -55,7 +56,7 @@ type ServeOptions struct {
 // Serve returns a handler that serves uploaded files from a disk.
 //
 // The framework has had the writing half of this for a long time —
-// Context.Upload and Context.StoreUpload put a file on a disk — and no
+// c.Store puts an upload on a disk — and no
 // reading half at all, so an application stored an avatar and then had
 // nothing to serve it with. The failure is quiet in the usual way: the file
 // is on disk, the row holds the right path, and the img element asks for a
@@ -96,75 +97,91 @@ func (fm *FileSystem) Serve(opts ServeOptions) http.Handler {
 			return
 		}
 
-		var (
-			disk fsys.FS
-			err  error
-		)
-		if opts.Disk == "" {
-			disk, err = fm.Disk()
-		} else {
-			disk, err = fm.Disk(opts.Disk)
-		}
+		disk, err := fm.Disk(opts.Disk)
 		if err != nil {
 			slog.Error("fs: serving a stored file", "path", name, "error", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
-
-		if disk.Driver() == fsys.DRIVER_LOCAL {
-			serveLocal(w, r, disk, name)
-			return
-		}
-		serveStream(w, r, disk, name)
+		serveFile(w, r, disk, name)
 	})
 }
 
-// serveLocal hands the file to ServeContent, which brings range requests and
-// conditional GETs with it. Worth the separate path: a feed of images is
-// mostly re-requests, and a 304 is the difference between a page that feels
-// instant and one that re-downloads every picture.
-func serveLocal(w http.ResponseWriter, r *http.Request, disk fsys.FS, name string) {
-	file, err := disk.Open(name)
-	if err != nil {
-		// Open resolves the path against the disk root and refuses anything
-		// outside it, so this covers both "no such file" and a traversal that
-		// survived storedPath.
-		http.NotFound(w, r)
-		return
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil || info.IsDir() {
-		// No directory listings. A listing of an upload directory is a list
-		// of everybody's files, which is a different thing from being allowed
-		// to read one of them.
-		http.NotFound(w, r)
-		return
-	}
-
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+// ServeSigned returns the handler for the signed storage route, mounted at
+// Config.SignedPrefix ("/storage/signed/"), which serves the links
+// Disk.TemporaryURL mints for a disk that cannot sign its own: the request
+// must carry a signature made with APP_KEY over its path and expiry, and the
+// expiry must not have passed by the application's clock. The path names the
+// disk and the file — /storage/signed/<disk>/<path> — so any configured disk
+// can be linked to, and only through a link the application signed.
+//
+// Everything refused is a 403 for a bad or expired signature and a 404 for a
+// file that is not there, with no detail either way.
+func (fm *FileSystem) ServeSigned() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		cfg := fm.configuration()
+		if err := signedurl.Verify(r, []byte(cfg.Key), fm.now(r.Context())); err != nil {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, cfg.signedPrefix())
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		diskName, name, ok := strings.Cut(rest, "/")
+		if !ok || diskName == "" {
+			http.NotFound(w, r)
+			return
+		}
+		disk, err := fm.Disk(diskName)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		// A temporary link is somebody's private file: no shared cache keeps
+		// it past the link's own life.
+		w.Header().Set("Cache-Control", "private, no-store")
+		serveFile(w, r, disk, name)
+	})
 }
 
-// serveStream copies the bytes for a disk that is not a local directory.
-//
-// Read is the only accessor every driver implements: Open is local-only in
-// practice (the memory driver refuses it outright), and GetUrl answers a
-// filesystem path for a local disk and "mem://..." for the memory one, so
-// redirecting to it is not something that can be done in general. A remote
-// disk fronted by its own CDN should be referenced by that URL rather than
-// through this handler; this path exists so that swapping the disk does not
-// break the application.
-func serveStream(w http.ResponseWriter, r *http.Request, disk fsys.FS, name string) {
-	body, err := disk.Read(name)
+// serveFile writes the stored file at name. A body the driver can seek — a
+// local file, a memory one — goes through http.ServeContent, which brings
+// range requests and conditional GETs: a feed of images is mostly
+// re-requests, and a 304 is the difference between a page that feels instant
+// and one that re-downloads every picture. Anything else is streamed with
+// its type from the extension.
+func serveFile(w http.ResponseWriter, r *http.Request, disk *Disk, name string) {
+	info, err := disk.Stat(r.Context(), name)
+	if err != nil {
+		// Covers "no such file", a directory (no listings: a listing of an
+		// upload directory is a list of everybody's files), a path the disk
+		// refuses, and a traversal that survived storedPath.
+		http.NotFound(w, r)
+		return
+	}
+	body, err := disk.Read(r.Context(), name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer body.Close()
 
-	if kind := mime.TypeByExtension(path.Ext(name)); kind != "" {
+	kind := info.ContentType
+	if extension := mime.TypeByExtension(path.Ext(name)); extension != "" {
+		kind = extension
+	}
+	if kind != "" {
 		w.Header().Set("Content-Type", kind)
+	}
+	if seeker, ok := body.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, path.Base(name), info.ModTime, seeker)
+		return
+	}
+	if info.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
 	}
 	if r.Method == http.MethodHead {
 		return

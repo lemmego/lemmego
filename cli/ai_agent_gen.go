@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"lemmego.org/fsys"
-
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
 )
@@ -58,7 +56,7 @@ func (g *AIAgentGenerator) Generate() error {
 	if err != nil {
 		return err
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, packagePath); err != nil {
 		return err
 	}

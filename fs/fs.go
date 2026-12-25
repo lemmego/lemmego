@@ -1,73 +1,104 @@
-// Package fs provides file system abstraction for the Lemmego framework.
+// Package fs is the application's storage: named disks over the drivers in
+// lemmego.org/fsys — a local directory, S3-compatible buckets, GCS, memory —
+// with public and temporary URLs, and a fake for tests in fs/storagetest.
 //
-// It offers a unified interface for file operations across different storage
-// backends including local filesystem, AWS S3, Google Cloud Storage, and others.
-// The package manages multiple disk configurations and provides automatic
-// resolution of storage drivers based on configuration.
+// A handler reaches a disk through the request:
+//
+//	disk, err := c.Disk("s3")
+//	err = disk.Put(c, "exports/report.csv", data)
+//	link, err := disk.TemporaryURL(c, "exports/report.csv", 15*time.Minute)
+//
+// and stores an upload with c.Store("avatar", "public", "avatars"). Code that
+// holds a context rather than a request uses fs.Use(ctx, "s3").
 package fs
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 
+	"lemmego.org/app"
+	"lemmego.org/clock"
 	"lemmego.org/fsys"
 )
 
-// FileSystem manages multiple file system disks and provides access to different
-// storage backends through a unified interface. It handles disk resolution,
-// caching, and configuration-based storage driver selection.
+// FileSystem is the application's disks by name.
+//
+// Every configured disk is a *Disk from the start, and none of them has a
+// driver until it is first used (see Disk), so building a FileSystem costs a
+// map of small structs however many disks are configured — boot does not grow
+// with the configuration, and an S3 disk a process never touches never
+// creates an S3 session.
 type FileSystem struct {
-	disks map[string]fsys.FS // Cache of initialized file system instances
-	cfg   *Config            // The application's disks
-	mu    sync.RWMutex
+	cfg   *Config
+	disks map[string]*Disk
+	clock *clock.Clock
 }
 
-// NewFileSystem creates a FileSystem that opens the disks cfg describes. A nil
-// cfg is DefaultConfig: the local and public disks under ./storage.
+// NewFileSystem creates a FileSystem over the disks cfg describes. A nil cfg
+// is DefaultConfig: the local and public disks under ./storage.
 func NewFileSystem(cfg *Config) *FileSystem {
 	if cfg == nil {
 		defaults := DefaultConfig()
 		cfg = &defaults
 	}
-	return &FileSystem{disks: map[string]fsys.FS{}, cfg: cfg}
+	fm := &FileSystem{cfg: cfg, disks: make(map[string]*Disk, len(cfg.Disks))}
+	for name, disk := range cfg.Disks {
+		fm.disks[name] = &Disk{name: name, config: disk, fs: fm}
+	}
+	return fm
 }
 
-// Disk opens the named disk, or the default one when no name is given, and
-// keeps it for the next call.
-func (fm *FileSystem) Disk(diskName ...string) (fsys.FS, error) {
+// WithClock has temporary URLs expire by c — the application's clock, which
+// a test can freeze or move — rather than by the system's.
+func (fm *FileSystem) WithClock(c *clock.Clock) *FileSystem {
+	fm.clock = c
+	return fm
+}
+
+func (fm *FileSystem) now(ctx context.Context) time.Time {
+	if fm.clock != nil {
+		return fm.clock.Now()
+	}
+	return app.Now(ctx)
+}
+
+// Disk returns the named disk, or the default one when no name is given. It
+// builds no driver: that happens when the disk is first used.
+func (fm *FileSystem) Disk(diskName ...string) (*Disk, error) {
 	cfg := fm.configuration()
 	name := cfg.Default
-	if len(diskName) > 0 {
+	if len(diskName) > 0 && diskName[0] != "" {
 		name = diskName[0]
 	}
 	if name == "" {
 		return nil, errors.New("fs: no disk named and no default disk configured")
 	}
-
-	fm.mu.RLock()
-	disk, ok := fm.disks[name]
-	fm.mu.RUnlock()
-	if ok {
-		return disk, nil
-	}
-
-	fm.mu.Lock()
-	defer fm.mu.Unlock()
-	if fm.disks == nil {
-		fm.disks = make(map[string]fsys.FS)
-	}
 	if disk, ok := fm.disks[name]; ok {
 		return disk, nil
 	}
-	disk, err := resolve(cfg, name)
+	return nil, fmt.Errorf("fs: no disk named %q is configured (have: %s)", name, strings.Join(fm.Names(), ", "))
+}
+
+// Names lists the configured disks, sorted.
+func (fm *FileSystem) Names() []string {
+	return slices.Sorted(maps.Keys(fm.disks))
+}
+
+// Swap puts driver behind the named disk and returns a function that puts
+// back what was there. It is what fs/storagetest's fake is built on, and is
+// for tests: every holder of the *Disk sees the swap at once.
+func (fm *FileSystem) Swap(name string, driver fsys.Driver) (restore func(), err error) {
+	disk, err := fm.Disk(name)
 	if err != nil {
 		return nil, err
 	}
-	fm.disks[name] = disk
-	return disk, nil
+	previous := disk.swap(driver)
+	return func() { disk.swap(previous) }, nil
 }
 
 // configuration tolerates a FileSystem built as a zero value rather than by
@@ -80,22 +111,38 @@ func (fm *FileSystem) configuration() *Config {
 	return fm.cfg
 }
 
-// resolve builds the named disk. A name the configuration does not describe
-// is an error naming the ones it does, rather than a local disk somewhere the
-// caller did not choose.
-func resolve(cfg *Config, name string) (fsys.FS, error) {
-	disk, ok := cfg.Disks[name]
+// Use returns the named disk (the default with no name) of the application
+// ctx belongs to — a request's context, a job's, anything built from
+// app.WithApp — for code that holds a context rather than a request:
+//
+//	disk, err := fs.Use(ctx, "s3")
+func Use(ctx context.Context, name ...string) (*Disk, error) {
+	a, ok := app.FromContext(ctx)
 	if !ok {
-		names := make([]string, 0, len(cfg.Disks))
-		for configured := range cfg.Disks {
-			names = append(names, configured)
-		}
-		slices.Sort(names)
-		return nil, fmt.Errorf("fs: no disk named %q is configured (have: %s)", name, strings.Join(names, ", "))
+		return nil, errors.New("fs: the context belongs to no application, so it has no disks")
 	}
-	opened, err := disk.Open()
+	fm, ok := app.Lookup[*FileSystem](a)
+	if !ok || fm == nil {
+		return nil, errors.New("fs: the application has no file system; register fs.Provider")
+	}
+	return fm.Disk(name...)
+}
+
+// URL is the public URL of path on the named disk; see Disk.URL.
+func URL(ctx context.Context, disk, path string) (string, error) {
+	d, err := Use(ctx, disk)
 	if err != nil {
-		return nil, fmt.Errorf("fs: building the %q disk: %w", name, err)
+		return "", err
 	}
-	return opened, nil
+	return d.URL(ctx, path)
+}
+
+// TemporaryURL is a link to path on the named disk that works for ttl; see
+// Disk.TemporaryURL.
+func TemporaryURL(ctx context.Context, disk, path string, ttl time.Duration) (string, error) {
+	d, err := Use(ctx, disk)
+	if err != nil {
+		return "", err
+	}
+	return d.TemporaryURL(ctx, path, ttl)
 }

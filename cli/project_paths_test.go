@@ -69,7 +69,7 @@ func TestLastLineOfASingleLine(t *testing.T) {
 // have to create the directory by hand first.
 func TestEnsurePackageDirCreatesWhatIsMissing(t *testing.T) {
 	root := t.TempDir()
-	fs := fsys.NewLocalStorage(root)
+	fs := generatedFiles{disk: fsys.NewLocalStorage(root)}
 
 	target := "app/http/handlers"
 	if err := ensurePackageDir(fs, target); err != nil {
@@ -82,7 +82,7 @@ func TestEnsurePackageDirCreatesWhatIsMissing(t *testing.T) {
 
 func TestEnsurePackageDirAcceptsAnExistingDirectory(t *testing.T) {
 	root := t.TempDir()
-	fs := fsys.NewLocalStorage(root)
+	fs := generatedFiles{disk: fsys.NewLocalStorage(root)}
 
 	if err := ensurePackageDir(fs, "internal/models"); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestEnsurePackageDirAcceptsAnExistingDirectory(t *testing.T) {
 }
 
 func TestEnsurePackageDirRejectsAnEmptyPath(t *testing.T) {
-	if err := ensurePackageDir(fsys.NewLocalStorage(t.TempDir()), ""); err == nil {
+	if err := ensurePackageDir(generatedFiles{disk: fsys.NewLocalStorage(t.TempDir())}, ""); err == nil {
 		t.Error("ensurePackageDir() accepted an empty path")
 	}
 }

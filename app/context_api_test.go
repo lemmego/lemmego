@@ -154,17 +154,10 @@ func TestContextMultipartAndStorageErrorPaths(t *testing.T) {
 		t.Fatal("X-Inertia request header was not detected")
 	}
 
-	c = NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
-	if _, err := c.StoreUpload(nil, "uploads", "file.txt"); err == nil {
-		t.Fatal("StoreUpload accepted a nil file")
-	}
-	if _, err := c.StoreUpload(&contextUploadFile{*strings.NewReader("body")}, "uploads", ""); err == nil {
-		t.Fatal("StoreUpload accepted an empty filename")
-	}
 	appWithoutFS := Configure()
-	c = NewContext(appWithoutFS, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
-	if _, err := c.StoreUploadOn("", &contextUploadFile{*strings.NewReader("body")}, "uploads", "file.txt"); err == nil {
-		t.Fatal("StoreUploadOn succeeded without a filesystem")
+	c = NewContext(appWithoutFS, httptest.NewRecorder(), multipartRequest(t, "photo.txt", []byte("photo")))
+	if _, err := c.Store("file", "", "uploads"); err == nil {
+		t.Fatal("Store succeeded without a filesystem")
 	}
 	if err := c.StorageFile("missing", nil); err == nil {
 		t.Fatal("StorageFile succeeded without a filesystem")

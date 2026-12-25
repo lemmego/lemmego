@@ -12,7 +12,6 @@ import (
 
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 //go:embed repo.txt
@@ -72,7 +71,7 @@ func (g *RepoGenerator) Generate() error {
 	if err != nil {
 		return fmt.Errorf("repo: the scaffold did not format: %w", err)
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, dir); err != nil {
 		return err
 	}

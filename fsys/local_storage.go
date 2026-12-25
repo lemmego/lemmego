@@ -1,18 +1,31 @@
 package fsys
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
+	"net/url"
 	"os"
-	"path"
 	"path/filepath"
+	"strings"
 )
 
-// LocalStorage is an implementation of StorageInterface for local file system.
+// LocalStorage is a disk in a directory on this machine.
 type LocalStorage struct {
-	// Root directory of the storage.
+	// RootDirectory is the directory the disk's paths are relative to.
 	RootDirectory string
+
+	// BaseURL is where the disk is served over HTTP — APP_URL plus the
+	// prefix fs.Provider mounts it at — and is what URL builds on. Empty
+	// means nothing serves the disk, and URL says so rather than answering
+	// with a filesystem path a browser cannot fetch.
+	BaseURL string
+
+	// URLDirs limits URL to files under these directories, for a disk of
+	// which only part is served (fs.Provider's Public). Empty serves all of
+	// it.
+	URLDirs []string
 }
 
 // resolvePath returns a path that is contained by the storage root. It also
@@ -103,11 +116,12 @@ func NewLocalStorage(basePath string) *LocalStorage {
 	}
 }
 
-func (ls *LocalStorage) Driver() string {
-	return DRIVER_LOCAL
-}
-
-func (ls *LocalStorage) Read(path string) (io.ReadCloser, error) {
+// Open opens the file for reading. The *os.File it returns is an
+// io.ReadSeeker, which is what lets a server answer a Range request from it.
+func (ls *LocalStorage) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	fullPath, err := ls.resolvePath(path)
 	if err != nil {
 		return nil, err
@@ -115,17 +129,11 @@ func (ls *LocalStorage) Read(path string) (io.ReadCloser, error) {
 	return os.Open(fullPath)
 }
 
-// Write creates the directories it needs, including the disk root.
-//
-// os.Create alone fails with ENOENT on a path one directory deep —
-// "avatars/x.jpg" on a disk that has never been written to — and every
-// caller then has to CreateDirectory first or carry the same MkdirAll.
-// Writing a file to a path is the operation being asked for; the directories
-// are an implementation detail of it.
-//
-// resolvePath has already established that fullPath is inside the root, so
-// this cannot create a directory anywhere else.
-func (ls *LocalStorage) Write(path string, contents []byte) error {
+// Write streams r into a temporary file beside the target and renames it into
+// place, so a reader never sees half a file and a write that fails — the
+// client went away mid-upload, the context was cancelled — leaves whatever was
+// there before.
+func (ls *LocalStorage) Write(ctx context.Context, path string, r io.Reader) error {
 	fullPath, err := ls.resolvePath(path)
 	if err != nil {
 		return err
@@ -133,145 +141,152 @@ func (ls *LocalStorage) Write(path string, contents []byte) error {
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 		return err
 	}
-	file, err := os.Create(fullPath)
+	temp, err := os.CreateTemp(filepath.Dir(fullPath), "."+filepath.Base(fullPath)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	_, err = file.Write(contents)
-	return err
-}
-
-func (ls *LocalStorage) Delete(path string) error {
-	fullPath, err := ls.resolvePath(path)
-	if err != nil {
-		return err
-	}
-	return os.Remove(fullPath)
-}
-
-func (ls *LocalStorage) Exists(path string) (bool, error) {
-	fullPath, err := ls.resolvePath(path)
-	if err != nil {
-		return false, err
-	}
-	_, err = os.Stat(fullPath)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return true, err
-}
-
-// Size is the file's size in bytes, from a stat.
-func (ls *LocalStorage) Size(path string) (int64, error) {
-	fullPath, err := ls.resolvePath(path)
-	if err != nil {
-		return 0, err
-	}
-	info, err := os.Stat(fullPath)
-	if err != nil {
-		return 0, err
-	}
-	return info.Size(), nil
-}
-
-func (ls *LocalStorage) Rename(oldPath, newPath string) error {
-	oldFullPath, err := ls.resolvePath(oldPath)
-	if err != nil {
-		return err
-	}
-	newFullPath, err := ls.resolvePath(newPath)
-	if err != nil {
-		return err
-	}
-	return os.Rename(oldFullPath, newFullPath)
-}
-
-func (ls *LocalStorage) Copy(sourcePath, destinationPath string) error {
-	sourceFullPath, err := ls.resolvePath(sourcePath)
-	if err != nil {
-		return err
-	}
-	destinationFullPath, err := ls.resolvePath(destinationPath)
-	if err != nil {
-		return err
-	}
-	sourceFile, err := os.Open(sourceFullPath)
-	if err != nil {
-		return err
-	}
-	defer sourceFile.Close()
-
-	if err := os.MkdirAll(filepath.Dir(destinationFullPath), 0o755); err != nil {
-		return err
-	}
-	destinationFile, err := os.Create(destinationFullPath)
-	if err != nil {
-		return err
-	}
-	defer destinationFile.Close()
-
-	_, err = io.Copy(destinationFile, sourceFile)
-	return err
-}
-
-func (ls *LocalStorage) CreateDirectory(path string) error {
-	// For local storage, use os.MkdirAll, which doesn't return an error if the directory already exists.
-	fullPath, err := ls.resolvePath(path)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(fullPath, 0755); err != nil {
-		// If the error indicates that the directory already exists, treat it as success
-		if os.IsExist(err) {
-			return nil
+	committed := false
+	defer func() {
+		if !committed {
+			_ = temp.Close()
+			_ = os.Remove(temp.Name())
 		}
+	}()
+	if _, err := io.Copy(temp, contextReader{ctx: ctx, r: r}); err != nil {
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	// CreateTemp makes the file 0600; a stored file is read by whatever
+	// serves the disk, which need not be this process's user.
+	if err := os.Chmod(temp.Name(), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(temp.Name(), fullPath); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// Delete removes the file. One that is not there is not an error.
+func (ls *LocalStorage) Delete(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fullPath, err := ls.resolvePath(path)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(fullPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-func (ls *LocalStorage) GetUrl(path string) (string, error) {
-	// Construct the URL based on the root directory and the provided path
-	if _, err := ls.resolvePath(path); err != nil {
-		return "", err
+// Stat describes the file. A directory is reported as missing: a disk holds
+// files, and a path that names a directory names no file.
+func (ls *LocalStorage) Stat(ctx context.Context, path string) (FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return FileInfo{}, err
 	}
-	fullPath := filepath.Join(ls.RootDirectory, path)
-	// Assuming you are serving the files via HTTP
-	// return fmt.Sprintf("http://yourdomain.com/%s", fullPath)
-
-	return fullPath, nil
-}
-
-func (ls *LocalStorage) Open(path string) (*os.File, error) {
 	fullPath, err := ls.resolvePath(path)
 	if err != nil {
-		return nil, err
+		return FileInfo{}, err
 	}
-	return os.Open(fullPath)
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return FileInfo{}, err
+	}
+	if info.IsDir() {
+		return FileInfo{}, &os.PathError{Op: "stat", Path: path, Err: ErrNotExist}
+	}
+	return FileInfo{Path: path, Size: info.Size(), ModTime: info.ModTime()}, nil
 }
 
-func (ls *LocalStorage) Upload(file multipart.File, header *multipart.FileHeader, dir string) (*os.File, error) {
-	if exists, _ := ls.Exists(dir); !exists {
-		err := ls.CreateDirectory(dir)
-		if err != nil {
-			return nil, fmt.Errorf("could not create directory: %w", err)
+// Copy copies the file within the disk, through the same temporary-file
+// rename as Write.
+func (ls *LocalStorage) Copy(ctx context.Context, src, dst string) error {
+	source, err := ls.Open(ctx, src)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	return ls.Write(ctx, dst, source)
+}
+
+// Move renames the file, creating the directory it moves into.
+func (ls *LocalStorage) Move(ctx context.Context, src, dst string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	from, err := ls.resolvePath(src)
+	if err != nil {
+		return err
+	}
+	to, err := ls.resolvePath(dst)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(from, to)
+}
+
+// URL is the file's address under BaseURL. It does no I/O, so it answers for
+// a file that does not exist yet as readily as for one that does.
+func (ls *LocalStorage) URL(_ context.Context, path string) (string, error) {
+	if ls.BaseURL == "" {
+		return "", fmt.Errorf("fsys: the local disk at %s is not served over HTTP, so a file on it has no URL; "+
+			"serve it with fs.Provider's PublicDisk, or use TemporaryURL: %w", ls.RootDirectory, ErrUnsupported)
+	}
+	if len(ls.URLDirs) > 0 && !underAny(path, ls.URLDirs) {
+		return "", fmt.Errorf("fsys: %q is outside the served directories %v, so it has no URL: %w", path, ls.URLDirs, ErrUnsupported)
+	}
+	return JoinURL(ls.BaseURL, path), nil
+}
+
+func underAny(path string, dirs []string) bool {
+	for _, dir := range dirs {
+		dir = strings.Trim(dir, "/")
+		if dir == "" || dir == "." || strings.HasPrefix(path, dir+"/") {
+			return true
 		}
 	}
-
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return nil, fmt.Errorf("could not read uploaded file: %w", err)
-	}
-	err = ls.Write(path.Join(dir, header.Filename), data)
-	if err != nil {
-		return nil, fmt.Errorf("could not write file: %w", err)
-	}
-
-	if storedFile, err := ls.Open(path.Join(dir, header.Filename)); err != nil {
-		return nil, fmt.Errorf("could not open file: %w", err)
-	} else {
-		// The caller owns the returned descriptor and must close it.
-		return storedFile, nil
-	}
+	return false
 }
+
+// JoinURL appends a stored file's path to a base URL, escaping each segment
+// and nothing else: "avatars/a b.png" under "https://cdn.example.com/media"
+// is "https://cdn.example.com/media/avatars/a%20b.png".
+func JoinURL(base, path string) string {
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.TrimRight(base, "/") + "/" + strings.Join(segments, "/")
+}
+
+// contextReader stops a copy at the next read after ctx is done, which is how
+// a cancelled request stops a local write that io.Copy would otherwise run to
+// the end of the body.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+var (
+	_ Driver = (*LocalStorage)(nil)
+	_ URLer  = (*LocalStorage)(nil)
+	_ Copier = (*LocalStorage)(nil)
+	_ Mover  = (*LocalStorage)(nil)
+)

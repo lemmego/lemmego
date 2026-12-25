@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 var flavor string
@@ -74,7 +73,7 @@ func (fg *FormGenerator) GetStub() string {
 }
 
 func (fg *FormGenerator) Generate(appendable ...[]byte) error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	parts := strings.Split(fg.GetPackagePath(), "/")
 	packageName := fg.GetPackagePath()
 

@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -58,27 +59,21 @@ func TestAMissingObjectIsNotExist(t *testing.T) {
 		}
 	})
 
-	if exists, err := storage.Exists("gone.json.gz"); err != nil || exists {
-		t.Fatalf("Exists(missing) = %v, %v; want false, nil", exists, err)
-	}
-	if exists, err := storage.Exists("present.txt"); err != nil || !exists {
-		t.Fatalf("Exists(present) = %v, %v; want true, nil", exists, err)
-	}
-
-	_, err := storage.Size("gone.json.gz")
+	ctx := context.Background()
+	_, err := storage.Stat(ctx, "gone.json.gz")
 	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Size(missing) = %v, want an error that is os.ErrNotExist", err)
+		t.Fatalf("Stat(missing) = %v, want an error that is os.ErrNotExist", err)
 	}
 	var aerr awserr.Error
 	if !errors.As(err, &aerr) {
-		t.Fatalf("Size(missing) = %v, which no longer carries the SDK's error", err)
+		t.Fatalf("Stat(missing) = %v, which no longer carries the SDK's error", err)
 	}
-	if size, err := storage.Size("present.txt"); err != nil || size != 7 {
-		t.Fatalf("Size(present) = %d, %v", size, err)
+	if info, err := storage.Stat(ctx, "present.txt"); err != nil || info.Size != 7 {
+		t.Fatalf("Stat(present) = %+v, %v", info, err)
 	}
 
-	if _, err := storage.Read("gone.json.gz"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Read(missing) = %v, want an error that is os.ErrNotExist", err)
+	if _, err := storage.Open(ctx, "gone.json.gz"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Open(missing) = %v, want an error that is os.ErrNotExist", err)
 	}
 
 	noBucket := newCoverageStorage(t, func(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +81,7 @@ func TestAMissingObjectIsNotExist(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message></Error>`)
 	})
-	if _, err := noBucket.Read("anything"); err == nil || errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("Read from a missing bucket = %v, want an error that is not os.ErrNotExist", err)
+	if _, err := noBucket.Open(ctx, "anything"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Open from a missing bucket = %v, want an error that is not os.ErrNotExist", err)
 	}
 }

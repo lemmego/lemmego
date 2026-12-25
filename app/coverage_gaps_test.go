@@ -215,31 +215,11 @@ func TestSafeActiveURLTransportRejectsMalformedAndPrivateAddresses(t *testing.T)
 	}
 }
 
-type contextServingDisk struct {
-	Disk
-	path    string
-	openErr error
-}
-
-func (d *contextServingDisk) Exists(path string) (bool, error) {
-	return path == "assets/report.txt", nil
-}
-
-func (d *contextServingDisk) Open(string) (*os.File, error) {
-	if d.openErr != nil {
-		return nil, d.openErr
-	}
-	return os.Open(d.path)
-}
-
 func TestContextStorageFileAndDownloadServeFiles(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "report.txt")
-	if err := os.WriteFile(path, []byte("stored contents"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	disk := &contextServingDisk{path: path}
+	disk := newMemDisk("local")
+	disk.files["assets/report.txt"] = []byte("stored contents")
 	a := Configure()
-	registerTestService[FileSystem](t, a, uploadTestFileSystem{disk: disk})
+	registerTestService[FileSystem](t, a, memFileSystem{disk: disk})
 
 	w := httptest.NewRecorder()
 	c := NewContext(a, w, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -261,7 +241,7 @@ func TestContextStorageFileAndDownloadServeFiles(t *testing.T) {
 		t.Fatalf("Download response = %q, headers %v", w.Body.String(), w.Header())
 	}
 
-	disk.openErr = errors.New("storage unavailable")
+	disk.readErr = errors.New("storage unavailable")
 	w = httptest.NewRecorder()
 	c = NewContext(a, w, httptest.NewRequest(http.MethodGet, "/", nil))
 	_ = c.Download("assets/report.txt", "export.txt")
@@ -320,24 +300,6 @@ func TestContextUsesRequestTranslatorForLocaleAndHTTPMessages(t *testing.T) {
 	message.Message = "specific not found"
 	if got := c.translateHTTP(message); got != "specific not found" {
 		t.Fatalf("custom HTTP message was replaced: %q", got)
-	}
-}
-
-func TestUploadOnUsesTheExplicitSafeFilename(t *testing.T) {
-	a := Configure()
-	disk := &uploadRecordingDisk{}
-	registerTestService[FileSystem](t, a, uploadTestFileSystem{disk: disk})
-	c := NewContext(a, httptest.NewRecorder(), multipartRequest(t, "client-name.php", []byte("content")))
-	file, err := c.UploadOn("uploads", "file", "avatars", "server-name.txt")
-	if err != nil {
-		t.Fatalf("UploadOn: %v", err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Remove(file.Name()) })
-	if disk.filename != "server-name.txt" {
-		t.Fatalf("stored filename = %q, want explicit safe name", disk.filename)
 	}
 }
 

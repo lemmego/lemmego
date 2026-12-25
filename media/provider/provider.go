@@ -14,7 +14,6 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/config"
 	"lemmego.org/fs"
-	"lemmego.org/fsys"
 
 	"lemmego.org/media"
 )
@@ -48,11 +47,10 @@ var (
 	_ app.Provider = (*Provider)(nil)
 
 	// The claim the whole Store interface rests on, stated rather than
-	// discovered: lemmego/fsys.FS satisfies media.Store with no adapter, so
-	// an application hands over the disk it already has and the root package
-	// never imports fsys. This assertion belongs here because the provider
-	// already depends on fsys through app, and the root must not.
-	_ media.Store = (fsys.FS)(nil)
+	// discovered: a disk — the core's app.Disk, and so fs's *fs.Disk —
+	// satisfies media.Store with no adapter, so an application hands over
+	// the disk it already has and the root package imports no storage.
+	_ media.Store = (app.Disk)(nil)
 )
 
 // LoadConfig resolves the application's *provider.Config in the configure
@@ -123,9 +121,10 @@ func (p *Provider) store(a app.App, name string) (media.Store, error) {
 	var disk media.Store
 	var err error
 	if name == "" {
-		// fsys.FS satisfies media.Store structurally, which is the whole
+		// A disk satisfies media.Store structurally, which is the whole
 		// reason the interface is shaped the way it is: no adapter, and the
-		// root package never imports fsys.
+		// root package imports no storage. Resolving it builds no driver;
+		// the disk's first write does.
 		disk, err = manager.Disk()
 	} else {
 		disk, err = manager.Disk(name)

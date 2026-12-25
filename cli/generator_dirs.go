@@ -1,13 +1,28 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"lemmego.org/fsys"
 )
+
+// generatedFiles writes generated source below the working directory — the
+// project — through the local disk driver, which refuses a path that leaves
+// it and writes each file whole or not at all.
+type generatedFiles struct{ disk *fsys.LocalStorage }
+
+func newGeneratedFiles() generatedFiles { return generatedFiles{disk: fsys.NewLocalStorage("")} }
+
+// Write stores one generated file, creating its directory.
+func (g generatedFiles) Write(path string, contents []byte) error {
+	return g.disk.Write(context.Background(), filepath.ToSlash(filepath.Clean(path)), bytes.NewReader(contents))
+}
 
 // ensurePackageDir creates the directory a generated file goes into.
 //
@@ -15,14 +30,11 @@ import (
 // does not exist yet: somebody moving their handlers to ./app/http/handlers
 // should not have to create the directory by hand, and without this the write
 // fails with a bare "no such file or directory".
-func ensurePackageDir(fs fsys.FS, path string) error {
+func ensurePackageDir(files generatedFiles, path string) error {
 	if path == "" {
 		return fmt.Errorf("no output directory was resolved")
 	}
-	if exists, _ := fs.Exists(path); exists {
-		return nil
-	}
-	if err := fs.CreateDirectory(path); err != nil {
+	if err := os.MkdirAll(filepath.Join(files.disk.RootDirectory, path), 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", path, err)
 	}
 	return nil

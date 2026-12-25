@@ -2,7 +2,9 @@ package fsys
 
 // Disk is one configured disk: the driver that opens it and the settings
 // that driver reads — path for local, bucket, region, key, secret and
-// endpoint for s3, and so on.
+// endpoint for s3, and so on. Every driver reads "url", the base a file's
+// public URL is built on: APP_URL and the prefix a served local disk is
+// mounted at, or a bucket's public or CDN address.
 //
 // It is plain data, so a disk can be described here, in this
 // standard-library-only package, without linking the SDK of the driver that
@@ -19,7 +21,7 @@ func LocalDisk(path string) Disk {
 }
 
 // Open builds the disk with its driver, which must be registered.
-func (d Disk) Open() (FS, error) {
+func (d Disk) Open() (Driver, error) {
 	return Open(d.Driver, d.Settings)
 }
 

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -12,10 +13,12 @@ import (
 
 type testStore struct{}
 
-func (testStore) Write(string, []byte) error         { return nil }
-func (testStore) Read(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil }
-func (testStore) Delete(string) error                { return nil }
-func (testStore) Exists(string) (bool, error)        { return false, nil }
+func (testStore) Put(context.Context, string, []byte) error { return nil }
+func (testStore) Read(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+func (testStore) Delete(context.Context, string) error         { return nil }
+func (testStore) Exists(context.Context, string) (bool, error) { return false, nil }
 
 func TestStoreForHandlesCustomStoreOutcomes(t *testing.T) {
 	wantErr := errors.New("disk unavailable")

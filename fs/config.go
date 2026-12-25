@@ -17,7 +17,33 @@ type Config struct {
 	Default string
 	// Disks are the configured disks by name.
 	Disks map[string]fsys.Disk
+
+	// URL is the application's address, which temporary URLs to the signed
+	// storage route are built on. fs.Provider fills it from APP_URL.
+	URL string
+	// Key signs those URLs. fs.Provider fills it from APP_KEY.
+	Key string `secret:"true"`
+	// SignedPrefix is where the signed storage route is mounted:
+	// "/storage/signed/" when empty.
+	SignedPrefix string
 }
+
+// DefaultSignedPrefix is where the signed storage route is mounted unless
+// Config.SignedPrefix says otherwise.
+const DefaultSignedPrefix = "/storage/signed/"
+
+// signedPrefix is SignedPrefix with its slashes made regular.
+func (c *Config) signedPrefix() string {
+	prefix := c.SignedPrefix
+	if prefix == "" {
+		prefix = DefaultSignedPrefix
+	}
+	return "/" + strings.Trim(prefix, "/") + "/"
+}
+
+// SignedRoute is the signed storage route's pattern prefix, as the router
+// mounts it: "/storage/signed/".
+func (c *Config) SignedRoute() string { return c.signedPrefix() }
 
 // DefaultConfig is the layout a scaffolded project has, two local disks
 // split by whether what is on them may be served:

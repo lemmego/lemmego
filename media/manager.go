@@ -63,7 +63,7 @@ type Manager struct {
 // New builds a Manager.
 func New(opts Options) (*Manager, error) {
 	if opts.Store == nil {
-		return nil, errors.New("media: New needs a Store — lemmego/fsys.FS satisfies it")
+		return nil, errors.New("media: New needs a Store — a disk (c.Disk, fs.Use, app.Disk) satisfies it")
 	}
 
 	manager := &Manager{
@@ -181,12 +181,12 @@ func (m *Manager) Ingest(ctx context.Context, src io.Reader, req Request) (Resul
 
 	// Undo on any failure from here on.
 	fail := func(err error) (Result, error) {
-		m.rollback(written)
+		m.rollback(ctx, written)
 		return Result{}, err
 	}
 
 	if req.Original != NoOriginal {
-		original, err := m.writeOriginal(raw, img, source, req)
+		original, err := m.writeOriginal(ctx, raw, img, source, req)
 		if err != nil {
 			return fail(err)
 		}
@@ -216,7 +216,7 @@ func (m *Manager) Ingest(ctx context.Context, src io.Reader, req Request) (Resul
 		}
 
 		path := storedPath(req.Dir, req.Base, conversion.Name, extensionFor(format))
-		if err := m.store.Write(path, data); err != nil {
+		if err := m.store.Put(ctx, path, data); err != nil {
 			return fail(fmt.Errorf("media: writing %q: %w", path, err))
 		}
 		written = append(written, path)
@@ -241,7 +241,7 @@ func (m *Manager) rawOriginal(source Source, req Request) bool {
 }
 
 // writeOriginal stores the primary file.
-func (m *Manager) writeOriginal(raw []byte, img image.Image, source Source, req Request) (Variant, error) {
+func (m *Manager) writeOriginal(ctx context.Context, raw []byte, img image.Image, source Source, req Request) (Variant, error) {
 	if m.rawOriginal(source, req) {
 		// An animated GIF takes this path whatever the policy says.
 		// Re-encoding it would write the poster frame and throw the
@@ -250,7 +250,7 @@ func (m *Manager) writeOriginal(raw []byte, img image.Image, source Source, req 
 		// bytes costs nothing that CleanOriginal exists to prevent, and the
 		// Result reports it as raw either way.
 		path := storedPath(req.Dir, req.Base, "", extensionFor(source.Format))
-		if err := m.store.Write(path, raw); err != nil {
+		if err := m.store.Put(ctx, path, raw); err != nil {
 			return Variant{}, fmt.Errorf("media: writing %q: %w", path, err)
 		}
 		return Variant{
@@ -268,7 +268,7 @@ func (m *Manager) writeOriginal(raw []byte, img image.Image, source Source, req 
 		return Variant{}, err
 	}
 	path := storedPath(req.Dir, req.Base, "", extensionFor(encoded))
-	if err := m.store.Write(path, data); err != nil {
+	if err := m.store.Put(ctx, path, data); err != nil {
 		return Variant{}, fmt.Errorf("media: writing %q: %w", path, err)
 	}
 	return Variant{
@@ -286,14 +286,14 @@ func (m *Manager) writeOriginal(raw []byte, img image.Image, source Source, req 
 // A missing file is not a failure: the common caller is cleaning up after a
 // transaction that rolled back, and whether a particular write landed is
 // exactly what it cannot know.
-func (m *Manager) Remove(paths ...string) error {
+func (m *Manager) Remove(ctx context.Context, paths ...string) error {
 	var errs []error
 	for _, path := range paths {
 		if path == "" {
 			continue
 		}
-		if err := m.store.Delete(path); err != nil {
-			if exists, checkErr := m.store.Exists(path); checkErr == nil && !exists {
+		if err := m.store.Delete(ctx, path); err != nil {
+			if exists, checkErr := m.store.Exists(ctx, path); checkErr == nil && !exists {
 				continue
 			}
 			errs = append(errs, fmt.Errorf("media: deleting %q: %w", path, err))
@@ -303,9 +303,12 @@ func (m *Manager) Remove(paths ...string) error {
 }
 
 // rollback removes what a failed ingest had already written.
-func (m *Manager) rollback(paths []string) {
+func (m *Manager) rollback(ctx context.Context, paths []string) {
+	// Not on ctx itself: an ingest that failed because its request was
+	// cancelled still has its partial renditions to clean up.
+	ctx = context.WithoutCancel(ctx)
 	for _, path := range paths {
-		if err := m.store.Delete(path); err != nil {
+		if err := m.store.Delete(ctx, path); err != nil {
 			// Logged rather than returned: the caller is already receiving
 			// the error that caused this, and replacing it with a cleanup
 			// failure would hide the reason the ingest failed.

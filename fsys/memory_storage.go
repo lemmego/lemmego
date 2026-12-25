@@ -2,171 +2,153 @@ package fsys
 
 import (
 	"bytes"
-	"errors"
+	"context"
 	"io"
-	"mime/multipart"
 	"os"
-	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
-// MemoryStorage is an in-memory implementation of the FS interface.
+// MemoryStorage is a disk held in memory: for tests, and for a process that
+// wants scratch space nobody else reads.
 type MemoryStorage struct {
-	files map[string]*File
 	mu    sync.RWMutex
+	files map[string]memoryFile
+
+	// Now is the clock a write is stamped with; time.Now when nil. The disk
+	// fake sets it to the application's clock.
+	Now func() time.Time
 }
 
-// File represents an in-memory file.
-type File struct {
-	Name    string
-	Content *bytes.Buffer
+type memoryFile struct {
+	data    []byte
+	modTime time.Time
 }
 
-// NewMemoryStorage returns a new MemoryStorage instance.
+// NewMemoryStorage returns an empty in-memory disk.
 func NewMemoryStorage() *MemoryStorage {
-	return &MemoryStorage{
-		files: make(map[string]*File),
+	return &MemoryStorage{files: make(map[string]memoryFile)}
+}
+
+func (m *MemoryStorage) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
 	}
+	return time.Now()
 }
 
-// Driver returns the name of the current driver.
-func (fs *MemoryStorage) Driver() string {
-	return DRIVER_MEMORY
-}
-
-// Read reads a file from memory.
-func (fs *MemoryStorage) Read(path string) (io.ReadCloser, error) {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-
-	file, exists := fs.files[path]
-	if !exists {
-		return nil, os.ErrNotExist
-	}
-	return io.NopCloser(bytes.NewReader(file.Content.Bytes())), nil
-}
-
-// Write writes a file to memory.
-func (fs *MemoryStorage) Write(path string, contents []byte) error {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	fs.files[path] = &File{
-		Name:    path,
-		Content: bytes.NewBuffer(contents),
-	}
-	return nil
-}
-
-// Delete deletes a file from memory.
-func (fs *MemoryStorage) Delete(path string) error {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	if _, exists := fs.files[path]; !exists {
-		return os.ErrNotExist
-	}
-	delete(fs.files, path)
-	return nil
-}
-
-// Exists checks if a file exists in memory.
-func (fs *MemoryStorage) Exists(path string) (bool, error) {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-
-	_, exists := fs.files[path]
-	return exists, nil
-}
-
-// Size is the file's size in bytes.
-func (fs *MemoryStorage) Size(path string) (int64, error) {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-
-	file, exists := fs.files[path]
-	if !exists {
-		return 0, os.ErrNotExist
-	}
-	return int64(file.Content.Len()), nil
-}
-
-// Rename renames a file in memory.
-func (fs *MemoryStorage) Rename(oldPath, newPath string) error {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	file, exists := fs.files[oldPath]
-	if !exists {
-		return os.ErrNotExist
-	}
-
-	// Perform the rename
-	fs.files[newPath] = file
-	delete(fs.files, oldPath)
-	return nil
-}
-
-// Copy copies a file in memory.
-func (fs *MemoryStorage) Copy(sourcePath, destinationPath string) error {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
-
-	sourceFile, exists := fs.files[sourcePath]
-	if !exists {
-		return os.ErrNotExist
-	}
-
-	// Copy content
-	fs.files[destinationPath] = &File{
-		Name:    destinationPath,
-		Content: bytes.NewBuffer(sourceFile.Content.Bytes()),
-	}
-	return nil
-}
-
-// CreateDirectory is a no-op for memory storage but can simulate directory creation.
-func (fs *MemoryStorage) CreateDirectory(path string) error {
-	// Since this is in-memory storage, directory creation can be simulated as a prefix check.
-	if !strings.HasSuffix(path, "/") {
-		return errors.New("directory path must end with '/'")
-	}
-	return nil
-}
-
-// GetUrl returns a mock URL for memory-stored files.
-func (fs *MemoryStorage) GetUrl(path string) (string, error) {
-	// In-memory storage doesn't have real URLs, so return a mock URL.
-	if exists, _ := fs.Exists(path); !exists {
-		return "", os.ErrNotExist
-	}
-	return "mem://" + path, nil
-}
-
-// Open opens a file (not fully applicable for memory but returns a mock).
-func (fs *MemoryStorage) Open(path string) (*os.File, error) {
-	return nil, errors.New("open is not supported for in-memory storage")
-}
-
-// Upload simulates file upload by storing the uploaded file's content.
-func (fs *MemoryStorage) Upload(file multipart.File, header *multipart.FileHeader, dir string) (*os.File, error) {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	var buf bytes.Buffer
-	_, err := io.Copy(&buf, file)
-	if err != nil {
+// Open returns a reader over a copy of the file as it is now. The reader is an
+// io.ReadSeeker.
+func (m *MemoryStorage) Open(ctx context.Context, path string) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
-	// Simulate storing the uploaded file in memory
-	filePath := filepath.Join(dir, header.Filename)
-	fs.files[filePath] = &File{
-		Name:    filePath,
-		Content: &buf,
+	m.mu.RLock()
+	file, ok := m.files[path]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, &os.PathError{Op: "open", Path: path, Err: ErrNotExist}
 	}
-
-	// Since this is in-memory, there's no real os.File to return.
-	return nil, nil
+	return nopSeekCloser{bytes.NewReader(file.data)}, nil
 }
+
+// Write reads r to the end and stores what it yielded. A reader that fails
+// stores nothing.
+func (m *MemoryStorage) Write(ctx context.Context, path string, r io.Reader) error {
+	data, err := io.ReadAll(contextReader{ctx: ctx, r: r})
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.files == nil {
+		m.files = make(map[string]memoryFile)
+	}
+	m.files[path] = memoryFile{data: data, modTime: m.now()}
+	return nil
+}
+
+// Delete removes the file. One that is not there is not an error.
+func (m *MemoryStorage) Delete(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.files, path)
+	return nil
+}
+
+// Stat describes the file.
+func (m *MemoryStorage) Stat(ctx context.Context, path string) (FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return FileInfo{}, err
+	}
+	m.mu.RLock()
+	file, ok := m.files[path]
+	m.mu.RUnlock()
+	if !ok {
+		return FileInfo{}, &os.PathError{Op: "stat", Path: path, Err: ErrNotExist}
+	}
+	return FileInfo{Path: path, Size: int64(len(file.data)), ModTime: file.modTime}, nil
+}
+
+// Copy copies the file's contents to dst.
+func (m *MemoryStorage) Copy(ctx context.Context, src, dst string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	file, ok := m.files[src]
+	if !ok {
+		return &os.PathError{Op: "copy", Path: src, Err: ErrNotExist}
+	}
+	m.files[dst] = memoryFile{data: bytes.Clone(file.data), modTime: m.now()}
+	return nil
+}
+
+// Move renames the file.
+func (m *MemoryStorage) Move(ctx context.Context, src, dst string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	file, ok := m.files[src]
+	if !ok {
+		return &os.PathError{Op: "move", Path: src, Err: ErrNotExist}
+	}
+	delete(m.files, src)
+	m.files[dst] = file
+	return nil
+}
+
+// Paths lists the stored files under prefix ("" for all of them), sorted. A
+// prefix that does not end in "/" is a directory all the same: "avatars"
+// lists "avatars/1.png" and not "avatars-old/1.png".
+func (m *MemoryStorage) Paths(prefix string) []string {
+	prefix = strings.Trim(prefix, "/")
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	paths := make([]string, 0, len(m.files))
+	for path := range m.files {
+		if prefix == "" || strings.HasPrefix(path, prefix+"/") {
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+type nopSeekCloser struct{ *bytes.Reader }
+
+func (nopSeekCloser) Close() error { return nil }
+
+var (
+	_ Driver = (*MemoryStorage)(nil)
+	_ Copier = (*MemoryStorage)(nil)
+	_ Mover  = (*MemoryStorage)(nil)
+)

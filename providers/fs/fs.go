@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"strings"
 
 	"lemmego.org/app"
 	"lemmego.org/fs"
@@ -43,7 +44,11 @@ type Provider struct {
 	PublicPrefix string
 
 	// PublicDisk is the disk Public is read from. Empty means the default
-	// disk, which is where Context.Upload writes.
+	// disk.
+	//
+	// A served local disk's files have public URLs — APP_URL plus
+	// PublicPrefix plus the path — which is what Disk.URL and c.Store's
+	// Stored.URL answer for it.
 	PublicDisk string
 
 	// PublicEntireDisk serves all of PublicDisk rather than the directories
@@ -85,6 +90,51 @@ func (fss *Provider) LoadConfig(c *app.ConfigContext) {
 			c.Problem("fs", fmt.Errorf("fs.Provider.PublicDisk names %q, which is not a configured disk", fss.PublicDisk))
 		}
 	}
+
+	// Temporary URLs to the signed storage route are built on the
+	// application's URL and signed with its key.
+	if cfg.URL == "" {
+		cfg.URL = c.App().URL
+	}
+	if cfg.Key == "" {
+		cfg.Key = c.App().Key
+	}
+	fss.publishServedURL(cfg, c.App().URL)
+}
+
+// publishServedURL gives the local disk this provider serves its public URL:
+// the "url" setting the local driver builds a file's URL on, APP_URL plus
+// PublicPrefix — limited to the directories in Public unless the entire disk
+// is served. A disk whose configuration already names a URL keeps it.
+func (fss *Provider) publishServedURL(cfg *fs.Config, appURL string) {
+	if len(fss.Public) == 0 && !fss.PublicEntireDisk {
+		return
+	}
+	name := fss.PublicDisk
+	if name == "" {
+		name = cfg.Default
+	}
+	disk, ok := cfg.Disks[name]
+	if !ok || disk.Driver != fsys.DRIVER_LOCAL || disk.Settings.Get("url") != "" || appURL == "" {
+		return
+	}
+	settings := maps.Clone(disk.Settings)
+	if settings == nil {
+		settings = fsys.Settings{}
+	}
+	settings["url"] = strings.TrimRight(appURL, "/") + "/" + strings.Trim(fss.prefix(), "/")
+	if !fss.PublicEntireDisk {
+		settings["url_dirs"] = strings.Join(fss.Public, ",")
+	}
+	disk.Settings = settings
+	cfg.Disks[name] = disk
+}
+
+func (fss *Provider) prefix() string {
+	if fss.PublicPrefix == "" {
+		return "/storage/"
+	}
+	return fss.PublicPrefix
 }
 
 func (fss *Provider) Provide(a *app.ProviderContext) error {
@@ -93,28 +143,35 @@ func (fss *Provider) Provide(a *app.ProviderContext) error {
 	if err != nil {
 		return err
 	}
-	fm := fs.NewFileSystem(cfg)
+	// Every configured disk is a *fs.Disk from here on, and none of them has
+	// a driver yet: an S3 session, a GCS client, is built when its disk is
+	// first used, so boot does not grow with the disks configured.
+	fm := fs.NewFileSystem(cfg).WithClock(a.Clock())
 	fss.fm = fm
 	// Under the concrete type, for anything that wants fs itself...
 	if err := a.Register(fm); err != nil {
 		return err
 	}
 	// ...and under the core's interface, which is what App.FileSystem()
-	// resolves. The adapter exists because fs.Disk returns fsys.FS and
-	// the core declares its own identically-shaped Disk: Go needs the method
+	// and c.Disk resolve. The adapter exists because FileSystem.Disk returns
+	// *fs.Disk and the core's returns its own app.Disk: Go needs the method
 	// signatures to match exactly for interface satisfaction, so a return
-	// type of fsys.FS does not satisfy one of app.Disk even though every
-	// value it returns does. One method, and it keeps the AWS and Google
-	// Cloud SDKs out of every package that imports app.
+	// type of *fs.Disk does not satisfy one of app.Disk even though every
+	// value it returns does. One method, and it keeps the storage drivers out
+	// of every package that imports app.
 	if _, err := a.RegisterIfAbsent[app.FileSystem](disks{fm}); err != nil {
 		return err
 	}
 
+	// The signed storage route answers the temporary URLs of disks that sign
+	// none of their own (local, memory, a driver without presigning). It is
+	// more specific than the public mount, so it wins under /storage/.
+	if cfg.URL != "" && cfg.Key != "" {
+		a.Router().Handle("GET "+cfg.SignedRoute(), fm.ServeSigned())
+	}
+
 	if len(fss.Public) > 0 || fss.PublicEntireDisk {
-		prefix := fss.PublicPrefix
-		if prefix == "" {
-			prefix = "/storage/"
-		}
+		prefix := fss.prefix()
 		// A subtree pattern, so one route covers every file beneath it. It is
 		// more specific than the framework's "/{path...}" catch-all, so it
 		// wins whichever order they are registered in — and until something
@@ -132,7 +189,7 @@ func (fss *Provider) Provide(a *app.ProviderContext) error {
 		// wherever the process happens to be standing, and the symptom is a
 		// 404 among the 404s. A single binary under systemd with no
 		// WorkingDirectory set is exactly that case.
-		fss.logServedRoot(fm, prefix)
+		fss.logServedRoot(cfg, prefix)
 	}
 
 	return nil
@@ -157,38 +214,24 @@ func Get(a app.App) *fs.FileSystem {
 }
 
 // logServedRoot says where stored files are being served from.
-func (fss *Provider) logServedRoot(fm *fs.FileSystem, prefix string) {
-	var (
-		disk fsys.FS
-		err  error
-	)
-	if fss.PublicDisk == "" {
-		disk, err = fm.Disk()
-	} else {
-		disk, err = fm.Disk(fss.PublicDisk)
+func (fss *Provider) logServedRoot(cfg *fs.Config, prefix string) {
+	name := fss.PublicDisk
+	if name == "" {
+		name = cfg.Default
 	}
-	if err != nil {
-		slog.Error("fs: the public disk could not be opened, so no stored file will be served",
-			"disk", fss.PublicDisk, "error", err)
-		return
-	}
+	disk := cfg.Disks[name]
 
-	// Absolute, which is the entire point of logging it.
-	//
-	// GetUrl answers the configured path joined with the request, so for a
-	// disk configured as "./storage/app/public" it answers
-	// "storage/app/public" — the value from the configuration file, which is
-	// the one thing the reader already knows. What is worth printing is where
-	// that resolved to in this process, because the failure being diagnosed
-	// is a relative path and a working directory nobody chose.
-	root := ""
-	if located, locateErr := disk.GetUrl("."); locateErr == nil {
-		root = located
-		if absolute, absErr := filepath.Abs(located); absErr == nil {
-			root = absolute
-		}
+	// Absolute, which is the entire point of logging it: the commonest way
+	// for serving to be wrong is a relative disk path and a process whose
+	// working directory is not the project — the files are written and
+	// served from wherever the process happens to be standing, and the
+	// symptom is a 404 among the 404s. It is read from the configuration,
+	// so logging it builds no driver.
+	root := disk.Settings.Get("path")
+	if absolute, err := filepath.Abs(root); err == nil && root != "" {
+		root = absolute
 	}
 	slog.Info("Serving stored files",
-		"prefix", prefix, "disk", fss.PublicDisk, "driver", disk.Driver(),
+		"prefix", prefix, "disk", name, "driver", disk.Driver,
 		"root", root, "dirs", fss.Public, "entire_disk", fss.PublicEntireDisk)
 }

@@ -8,11 +8,13 @@ package gcs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
+	"mime"
 	"os"
-	"strings"
+	"path"
+	"time"
 
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/option"
@@ -21,174 +23,142 @@ import (
 	"lemmego.org/fsys"
 )
 
-// GCSStorage is an implementation of StorageInterface for Google Cloud Storage.
+// GCSStorage is a disk in a Google Cloud Storage bucket.
 type GCSStorage struct {
-	// GCS bucket name
+	// BucketName is the bucket the disk's paths are object names in.
 	BucketName string
 
-	// GCS client
+	// Client is the SDK client, for anything the driver does not offer.
 	Client *storage.Client
+
+	// BaseURL is the bucket's public address — a public bucket, a load
+	// balancer or CDN in front of it — that URL builds on. Empty means the
+	// bucket is private; use TemporaryURL.
+	BaseURL string
 }
 
+// New builds a disk over bucket with the service account key at
+// serviceAccountKey, or Application Default Credentials when it is empty.
 func New(projectID, bucket, serviceAccountKey string) (*GCSStorage, error) {
-	ctx := context.Background()
-	client, err := storage.NewClient(ctx, option.WithCredentialsFile(serviceAccountKey))
+	var opts []option.ClientOption
+	if serviceAccountKey != "" {
+		opts = append(opts, option.WithCredentialsFile(serviceAccountKey))
+	}
+	client, err := storage.NewClient(context.Background(), opts...)
 	if err != nil {
 		return nil, err
 	}
-
-	return &GCSStorage{
-		BucketName: bucket,
-		Client:     client,
-	}, nil
+	return &GCSStorage{BucketName: bucket, Client: client}, nil
 }
 
-func (gcs *GCSStorage) Driver() string {
-	return fsys.DRIVER_GCS
+func (g *GCSStorage) object(name string) *storage.ObjectHandle {
+	return g.Client.Bucket(g.BucketName).Object(name)
 }
 
-func (gcs *GCSStorage) Read(path string) (io.ReadCloser, error) {
-	ctx := context.Background()
-	reader, err := gcs.Client.Bucket(gcs.BucketName).Object(path).NewReader(ctx)
+// Open streams the object. A missing object is an error wrapping
+// fsys.ErrNotExist.
+func (g *GCSStorage) Open(ctx context.Context, name string) (io.ReadCloser, error) {
+	reader, err := g.object(name).NewReader(ctx)
 	if err != nil {
-		return nil, err
+		return nil, notExist(err)
 	}
 	return reader, nil
 }
 
-func (gcs *GCSStorage) Write(path string, contents []byte) error {
-	ctx := context.Background()
-	writer := gcs.Client.Bucket(gcs.BucketName).Object(path).NewWriter(ctx)
-	defer writer.Close()
+// Write uploads r in chunks. The object appears only when the upload
+// completes, so a reader or context that fails part way leaves the object as
+// it was. Its Content-Type comes from the name's extension.
+func (g *GCSStorage) Write(ctx context.Context, name string, r io.Reader) error {
+	// A context of its own, cancelled on a failed copy: the SDK abandons an
+	// upload only when the writer's context is cancelled, and Close on a
+	// half-written object would otherwise commit what was sent.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	writer := g.object(name).NewWriter(ctx)
+	if contentType := mime.TypeByExtension(path.Ext(name)); contentType != "" {
+		writer.ContentType = contentType
+	}
+	if _, err := io.Copy(writer, r); err != nil {
+		cancel()
+		_ = writer.Close()
+		return err
+	}
+	// Close is where the upload is finished, and where it fails.
+	return writer.Close()
+}
 
-	_, err := writer.Write(contents)
-	if err != nil {
+// Delete removes the object. One that is not there is not an error.
+func (g *GCSStorage) Delete(ctx context.Context, name string) error {
+	if err := g.object(name).Delete(ctx); err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
 		return err
 	}
 	return nil
 }
 
-func (gcs *GCSStorage) Delete(path string) error {
-	ctx := context.Background()
-	return gcs.Client.Bucket(gcs.BucketName).Object(path).Delete(ctx)
-}
-
-func (gcs *GCSStorage) Exists(path string) (bool, error) {
-	ctx := context.Background()
-	_, err := gcs.Client.Bucket(gcs.BucketName).Object(path).Attrs(ctx)
+// Stat reads the object's metadata, one JSON request.
+func (g *GCSStorage) Stat(ctx context.Context, name string) (fsys.FileInfo, error) {
+	attrs, err := g.object(name).Attrs(ctx)
 	if err != nil {
-		if err == storage.ErrObjectNotExist {
-			return false, nil
-		}
-		return false, err
+		return fsys.FileInfo{}, notExist(err)
 	}
-	return true, nil
+	return fsys.FileInfo{Path: name, Size: attrs.Size, ModTime: attrs.Updated, ContentType: attrs.ContentType}, nil
 }
 
-// Size is the object's size in bytes, from its attributes.
-func (gcs *GCSStorage) Size(path string) (int64, error) {
-	attrs, err := gcs.Client.Bucket(gcs.BucketName).Object(path).Attrs(context.Background())
-	if err != nil {
-		return 0, err
-	}
-	return attrs.Size, nil
+// Copy is a server-side copy: the bytes never leave Google.
+func (g *GCSStorage) Copy(ctx context.Context, src, dst string) error {
+	_, err := g.object(dst).CopierFrom(g.object(src)).Run(ctx)
+	return notExist(err)
 }
 
-func (gcs *GCSStorage) Rename(oldPath, newPath string) error {
-	if err := gcs.Copy(oldPath, newPath); err != nil {
-		return err
+// URL is the object's address under BaseURL, with no request and no expiry.
+func (g *GCSStorage) URL(_ context.Context, name string) (string, error) {
+	if g.BaseURL == "" {
+		return "", fmt.Errorf("fsys/gcs: bucket %q has no public URL configured (the disk's \"url\" setting, "+
+			"GCS_URL for gcs.DiskFromEnv(env, \"GCS\")), so its objects have no permanent link; "+
+			"use TemporaryURL for a signed one: %w", g.BucketName, fsys.ErrUnsupported)
 	}
-	return gcs.Delete(oldPath)
+	return fsys.JoinURL(g.BaseURL, name), nil
 }
 
-func (gcs *GCSStorage) Copy(sourcePath, destPath string) error {
-	ctx := context.Background()
-	src := gcs.Client.Bucket(gcs.BucketName).Object(sourcePath)
-	dst := gcs.Client.Bucket(gcs.BucketName).Object(destPath)
-	_, err := dst.CopierFrom(src).Run(ctx)
+// TemporaryURL is a V4 signed GET that works for ttl (at most seven days),
+// signed with the client's credentials — a service account key, or the IAM
+// signBlob API when the credentials hold no key.
+func (g *GCSStorage) TemporaryURL(_ context.Context, name string, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		return "", fmt.Errorf("fsys/gcs: a temporary URL needs a positive lifetime, got %s", ttl)
+	}
+	return g.Client.Bucket(g.BucketName).SignedURL(name, &storage.SignedURLOptions{
+		Method:  "GET",
+		Expires: time.Now().Add(ttl),
+		Scheme:  storage.SigningSchemeV4,
+	})
+}
+
+// notExist is err, which errors.Is also reports as fsys.ErrNotExist when the
+// object is not there, the SDK's error still reachable underneath.
+func notExist(err error) error {
+	if errors.Is(err, storage.ErrObjectNotExist) {
+		return fmt.Errorf("%w: %w", os.ErrNotExist, err)
+	}
 	return err
-}
-
-func (gcs *GCSStorage) CreateDirectory(path string) error {
-	ctx := context.Background()
-	obj := gcs.Client.Bucket(gcs.BucketName).Object(path + "/")
-	w := obj.NewWriter(ctx)
-	if err := w.Close(); err != nil {
-		// If the error message indicates that the object already exists, treat it as success
-		if strings.Contains(err.Error(), "PreconditionFailed") {
-			return nil
-		}
-		return err
-	}
-	return nil
-}
-
-func (gcs *GCSStorage) GetUrl(path string) (string, error) {
-	return fmt.Sprintf("https://storage.googleapis.com/%s/%s", gcs.BucketName, path), nil
-}
-
-func (gcs *GCSStorage) Open(path string) (*os.File, error) {
-	ctx := context.Background()
-	rc, err := gcs.Client.Bucket(gcs.BucketName).Object(path).NewReader(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-
-	tempFile, err := os.CreateTemp("", "gcs_temp_*")
-	if err != nil {
-		return nil, err
-	}
-
-	_, err = io.Copy(tempFile, rc)
-	if err != nil {
-		tempFile.Close()
-		return nil, err
-	}
-
-	// Rewind the file pointer to the beginning of the file
-	_, err = tempFile.Seek(0, 0)
-	if err != nil {
-		tempFile.Close()
-		return nil, err
-	}
-
-	return tempFile, nil
-}
-
-func (gcs *GCSStorage) Upload(file multipart.File, header *multipart.FileHeader, dir string) (*os.File, error) {
-	ctx := context.Background()
-	objectPath := fmt.Sprintf("%s/%s", dir, header.Filename)
-	wc := gcs.Client.Bucket(gcs.BucketName).Object(objectPath).NewWriter(ctx)
-
-	_, err := io.Copy(wc, file)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := wc.Close(); err != nil {
-		return nil, err
-	}
-
-	// Optionally return the opened file after uploading
-	return gcs.Open(objectPath)
 }
 
 // init makes the driver available to fsys.Open once this package is imported.
 func init() {
-	fsys.Register(fsys.DRIVER_GCS, func(s fsys.Settings) (fsys.FS, error) {
-		return New(
-			s.Get("project_id"),
-			s.Get("bucket"),
-			s.Get("service_account_key"),
-		)
+	fsys.Register(fsys.DRIVER_GCS, func(s fsys.Settings) (fsys.Driver, error) {
+		storage, err := New(s.Get("project_id"), s.Get("bucket"), s.Get("service_account_key"))
+		if err != nil {
+			return nil, err
+		}
+		storage.BaseURL = s.Get("url")
+		return storage, nil
 	})
 }
 
 // DiskFromEnv reads a Google Cloud Storage disk from the variables named
-// prefix_*: with "GCS", GCS_PROJECT_ID, GCS_BUCKET and GCS_KEY_FILE, the path
-// of the service account's JSON key. Add the result in the fs provider's
-// Configure hook:
+// prefix_*: with "GCS", GCS_PROJECT_ID, GCS_BUCKET, GCS_KEY_FILE, the path
+// of the service account's JSON key, and GCS_URL, the bucket's public base.
+// Add the result in the fs provider's Configure hook:
 //
 //	cfg.Disks["gcs"] = gcs.DiskFromEnv(c.Env(), "GCS")
 func DiskFromEnv(env *config.Env, prefix string) fsys.Disk {
@@ -199,6 +169,14 @@ func DiskFromEnv(env *config.Env, prefix string) fsys.Disk {
 			"project_id":          env.String(key("PROJECT_ID"), ""),
 			"bucket":              env.String(key("BUCKET"), ""),
 			"service_account_key": env.String(key("KEY_FILE"), ""),
+			"url":                 env.String(key("URL"), ""),
 		},
 	}
 }
+
+var (
+	_ fsys.Driver         = (*GCSStorage)(nil)
+	_ fsys.Copier         = (*GCSStorage)(nil)
+	_ fsys.URLer          = (*GCSStorage)(nil)
+	_ fsys.TemporaryURLer = (*GCSStorage)(nil)
+)

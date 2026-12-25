@@ -9,8 +9,22 @@ import (
 
 	"lemmego.org/ai"
 	aifsys "lemmego.org/ai/fsys"
+	"lemmego.org/fs"
 	"lemmego.org/fsys"
 )
+
+// memoryDisk is an application disk over the memory driver, which is what
+// NewTools is given in an application: c.Disk or fs.Use.
+func memoryDisk(t *testing.T) *fs.Disk {
+	t.Helper()
+	disk, err := fs.NewFileSystem(&fs.Config{Default: "scratch", Disks: map[string]fsys.Disk{
+		"scratch": {Driver: fsys.DRIVER_MEMORY},
+	}}).Disk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return disk
+}
 
 type scriptedProvider struct {
 	responses []ai.Response
@@ -28,8 +42,8 @@ func (p *scriptedProvider) Stream(ctx context.Context, request ai.Request, _ fun
 }
 
 func TestNewToolsRestrictsPathsAndRequiresApprovalForWrites(t *testing.T) {
-	storage := fsys.NewMemoryStorage()
-	if err := storage.Write("tenant-a/report.txt", []byte("guard report")); err != nil {
+	storage := memoryDisk(t)
+	if err := storage.Put(context.Background(), "tenant-a/report.txt", []byte("guard report")); err != nil {
 		t.Fatal(err)
 	}
 	tools, err := aifsys.NewTools(storage, "tenant-a", 1024)
@@ -52,21 +66,21 @@ func TestNewToolsRestrictsPathsAndRequiresApprovalForWrites(t *testing.T) {
 	if err != nil || len(paused.PendingApprovals) != 1 {
 		t.Fatalf("Run = %+v, %v", paused, err)
 	}
-	if exists, _ := storage.Exists("tenant-a/new.txt"); exists {
+	if exists, _ := storage.Exists(context.Background(), "tenant-a/new.txt"); exists {
 		t.Fatal("write ran before approval")
 	}
 	request.Messages = append(request.Messages, ai.Message{Role: ai.RoleAssistant, ToolCalls: paused.ToolCalls})
 	if _, err := client.Resume(context.Background(), request, 2, map[string]bool{"write-1": true}); err != nil {
 		t.Fatal(err)
 	}
-	if exists, _ := storage.Exists("tenant-a/new.txt"); !exists {
+	if exists, _ := storage.Exists(context.Background(), "tenant-a/new.txt"); !exists {
 		t.Fatal("approved write did not reach scoped storage")
 	}
 }
 
 func TestNewToolsRejectsTraversalAndEnforcesReadLimit(t *testing.T) {
-	storage := fsys.NewMemoryStorage()
-	if err := storage.Write("tenant-a/large.txt", []byte(strings.Repeat("x", 10))); err != nil {
+	storage := memoryDisk(t)
+	if err := storage.Put(context.Background(), "tenant-a/large.txt", []byte(strings.Repeat("x", 10))); err != nil {
 		t.Fatal(err)
 	}
 	tools, err := aifsys.NewTools(storage, "tenant-a", 5)
@@ -90,8 +104,8 @@ func TestNewToolsRejectsTraversalAndEnforcesReadLimit(t *testing.T) {
 }
 
 func TestNewToolsReadAndDeleteWithinStorageRoot(t *testing.T) {
-	storage := fsys.NewMemoryStorage()
-	if err := storage.Write("tenant-a/nested/item.txt", []byte("private note")); err != nil {
+	storage := memoryDisk(t)
+	if err := storage.Put(context.Background(), "tenant-a/nested/item.txt", []byte("private note")); err != nil {
 		t.Fatal(err)
 	}
 	tools, err := aifsys.NewTools(storage, "tenant-a/", 0)
@@ -123,7 +137,7 @@ func TestNewToolsReadAndDeleteWithinStorageRoot(t *testing.T) {
 	if _, err := client.Resume(context.Background(), request, 2, map[string]bool{"delete": true}); err != nil {
 		t.Fatal(err)
 	}
-	if exists, _ := storage.Exists("tenant-a/nested/item.txt"); exists {
+	if exists, _ := storage.Exists(context.Background(), "tenant-a/nested/item.txt"); exists {
 		t.Fatal("approved delete left the file in storage")
 	}
 	for _, root := range []string{"", "/absolute", "../outside", `tenant\outside`} {

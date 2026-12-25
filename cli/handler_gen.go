@@ -6,8 +6,6 @@ import (
 
 	"github.com/charmbracelet/huh"
 
-	"lemmego.org/fsys"
-
 	"github.com/spf13/cobra"
 )
 
@@ -41,7 +39,7 @@ func (hg *HandlerGenerator) GetStub() string {
 }
 
 func (hg *HandlerGenerator) Generate(appendable ...[]byte) error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	dir, packageName, err := packageDirectory(hg.GetPackagePath(), hg.dir)
 	if err != nil {
 		return err

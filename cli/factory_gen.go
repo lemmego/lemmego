@@ -17,7 +17,6 @@ import (
 
 	"lemmego.org/codegen"
 	"lemmego.org/codegen/load"
-	"lemmego.org/fsys"
 )
 
 // FactoryGenerator scaffolds a test factory for one model, once: it reads
@@ -65,7 +64,7 @@ func (g *FactoryGenerator) Generate() error {
 	if err != nil {
 		return err
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, dir); err != nil {
 		return err
 	}

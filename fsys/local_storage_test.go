@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -48,26 +49,23 @@ func TestLocalStorageRejectsSymlinkEscape(t *testing.T) {
 	}
 
 	storage := NewLocalStorage(root)
-	if _, err := storage.Read("linked/secret.txt"); err == nil {
+	if _, err := storage.Open(ctx, "linked/secret.txt"); err == nil {
 		t.Fatal("Read through an escaping symlink succeeded")
 	}
-	if err := storage.Write("linked/new.txt", []byte("not allowed")); err == nil {
+	if err := storage.Write(ctx, "linked/new.txt", strings.NewReader("not allowed")); err == nil {
 		t.Fatal("Write through an escaping symlink succeeded")
 	}
 }
 
 func TestLocalStorageAllowsNormalOperations(t *testing.T) {
 	storage := NewLocalStorage(t.TempDir())
-	if err := storage.CreateDirectory("documents"); err != nil {
-		t.Fatal(err)
-	}
-	if err := storage.Write("documents/report.txt", []byte("report")); err != nil {
+	if err := storage.Write(ctx, "documents/report.txt", strings.NewReader("report")); err != nil {
 		t.Fatal(err)
 	}
 
-	exists, err := storage.Exists("documents/report.txt")
-	if err != nil || !exists {
-		t.Fatalf("Exists() = %t, %v, want true, nil", exists, err)
+	info, err := storage.Stat(ctx, "documents/report.txt")
+	if err != nil || info.Size != int64(len("report")) {
+		t.Fatalf("Stat() = %+v, %v, want 6 bytes", info, err)
 	}
 
 	contents, err := os.ReadFile(filepath.Join(storage.RootDirectory, "documents/report.txt"))
@@ -96,7 +94,7 @@ func TestWritingToADiskWhoseRootDoesNotExistYet(t *testing.T) {
 
 	ls := NewLocalStorage(root)
 
-	if err := ls.Write("avatars/1-1792230349508_sq.jpg", []byte("jpeg")); err != nil {
+	if err := ls.Write(ctx, "avatars/1-1792230349508_sq.jpg", strings.NewReader("jpeg")); err != nil {
 		t.Fatalf("writing to an uncreated root: %v", err)
 	}
 
@@ -121,7 +119,7 @@ func TestTraversalIsStillRefusedWhenTheRootIsMissing(t *testing.T) {
 		"avatars/../../escaped.txt",
 		"a/b/../../../escaped.txt",
 	} {
-		if err := ls.Write(path, []byte("x")); err == nil {
+		if err := ls.Write(ctx, path, strings.NewReader("x")); err == nil {
 			t.Errorf("Write(%q) was allowed out of the root", path)
 		}
 	}
@@ -146,7 +144,7 @@ func TestASymlinkOutOfTheRootIsRefused(t *testing.T) {
 	}
 
 	ls := NewLocalStorage(root)
-	if err := ls.Write("escape/leaked.txt", []byte("x")); err == nil {
+	if err := ls.Write(ctx, "escape/leaked.txt", strings.NewReader("x")); err == nil {
 		t.Error("a write followed a symlink out of the root")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "leaked.txt")); err == nil {

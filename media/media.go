@@ -17,42 +17,43 @@
 // # The store seam
 //
 // This package writes through a four-method [Store] and never learns what a
-// filesystem is. lemmego/fsys.FS satisfies it structurally, so an application
-// passes the handle it already has:
+// filesystem is. A disk — the core's app.Disk, lemmego.org/fs's *fs.Disk —
+// satisfies it structurally, so an application passes the handle it already
+// has:
 //
-//	manager, err := media.New(media.Options{Store: app.FS()})
+//	disk, err := c.Disk("public")
+//	manager, err := media.New(media.Options{Store: disk})
 //
 // Declaring the dependency the other way round would charge every consumer
-// for the AWS and Google Cloud SDKs that fsys links in order to offer its S3
-// and GCS drivers — the 289-module import that lemmego/log was built to
-// undo.
+// for the storage drivers and, through them, the cloud SDKs.
 package media
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 )
 
-// Store is the part of a filesystem this package uses.
+// Store is the part of a disk this package uses.
 //
-// Four methods, matching lemmego/fsys.FS exactly so that type satisfies this
-// one without an adapter. Write takes a []byte rather than an io.Reader
-// because fsys has no streaming write — its own Write takes a slice, and the
-// local driver io.ReadAll's the one io.Reader-shaped entry point it offers.
-// Promising a stream here would be promising something no driver underneath
-// can keep.
+// Four methods, each taking the caller's context, matching the core's
+// app.Disk — and so lemmego.org/fs's *fs.Disk — exactly, so a disk satisfies
+// this with no adapter. Put takes the whole rendition as a []byte because an
+// encoder produces one: the pixels have to be decoded and re-encoded in
+// memory anyway, so there is no stream to pass on.
 type Store interface {
-	Write(path string, contents []byte) error
-	Read(path string) (io.ReadCloser, error)
-	Delete(path string) error
+	Put(ctx context.Context, path string, data []byte) error
+	Read(ctx context.Context, path string) (io.ReadCloser, error)
+	Delete(ctx context.Context, path string) error
 
 	// Exists is here for one reason, and it is [Manager.Remove]: the usual
 	// caller is undoing an ingest after a transaction rolled back, and
-	// whether a particular write landed is precisely what it cannot know. A
-	// delete of a file that was never written must not be reported as a
-	// failure, and os.Remove returns an error for it.
-	Exists(path string) (bool, error)
+	// whether a particular write landed is precisely what it cannot know.
+	// Every first-party disk already treats deleting a missing file as
+	// success; a Store written elsewhere may not, and this tells the two
+	// failures apart.
+	Exists(ctx context.Context, path string) (bool, error)
 }
 
 // Fit decides what happens when the source and the target box disagree about

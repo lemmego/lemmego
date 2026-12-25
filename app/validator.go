@@ -1051,7 +1051,7 @@ func (f *vField) MinSize(min int64) *vField {
 }
 
 // FileTypes fails unless an uploaded file's content is one of the given media
-// types, for example "image/png".
+// types, for example "image/png", or of a family given as "image/*".
 //
 // It sniffs the first 512 bytes rather than trusting the browser's
 // Content-Type or the filename. Both are supplied by the client: a .png
@@ -1071,7 +1071,12 @@ func (f *vField) FileTypes(types ...string) *vField {
 		allowedType := slices.ContainsFunc(types, func(allowed string) bool {
 			// DetectContentType appends parameters, as in "text/plain;
 			// charset=utf-8", so compare the type and ignore them.
-			return strings.EqualFold(mediaType(detected), mediaType(allowed))
+			want, got := mediaType(allowed), mediaType(detected)
+			if family, ok := strings.CutSuffix(want, "/*"); ok {
+				prefix, _, _ := strings.Cut(got, "/")
+				return strings.EqualFold(prefix, family)
+			}
+			return strings.EqualFold(got, want)
 		})
 		if !allowedType {
 			f.failUpload(headers, header, "mimes", map[string]any{"values": strings.Join(types, ", ")})

@@ -1,26 +1,17 @@
 # lemmego/fsys
 
-One file-storage interface over local disk, S3, Google Cloud Storage and
-memory. Write your upload handling once, and change where the bytes land by
-changing configuration.
+The storage driver contract: four methods every backend has, the optional ones
+some add, and the registry a disk's configuration selects a driver from —
+local disk, any S3-compatible bucket (AWS S3, Cloudflare R2, MinIO, Backblaze
+B2), Google Cloud Storage and memory.
 
-```go
-import "lemmego.org/fsys"
-
-var disk fsys.FS = fsys.NewLocalStorage("./storage")
-
-if err := disk.Write("uploads/report.pdf", data); err != nil {
-    return err
-}
-url, err := disk.GetUrl("uploads/report.pdf")
-```
-
-In a Lemmego application you rarely construct one of these yourself.
-`providers/fs` builds them from your configured disks, and
-`c.App().FileSystem().Disk(name)` hands you an `app.Disk` — the same eleven
-methods, declared in `app` so the core does not link the cloud SDKs.
-Reach for the constructors directly in a test, a CLI command, or a program
-that is not a Lemmego application.
+In a Lemmego application you do not use this package directly. You use
+disks — `c.Disk("public")`, `fs.Use(ctx, "s3")` — from `lemmego.org/fs`,
+which builds a driver from here the first time a disk is used and adds what a
+driver need not: whole-file reads and writes, `Exists` and `Size`, copies and
+moves where the backend has none, public URLs, temporary URLs, upload storage
+with `c.Store`, and the test fake in `fs/storagetest`. Reach for this package
+when you write a driver, or in a program that is not a Lemmego application.
 
 ## Install
 
@@ -28,14 +19,48 @@ that is not a Lemmego application.
 go get lemmego.org/fsys
 ```
 
+## The interface
+
+```go
+type Driver interface {
+    Open(ctx context.Context, path string) (io.ReadCloser, error)
+    Write(ctx context.Context, path string, r io.Reader) error
+    Delete(ctx context.Context, path string) error
+    Stat(ctx context.Context, path string) (fsys.FileInfo, error)
+}
+```
+
+- Every method takes the caller's context, which reaches the backend's own
+  request: a cancelled HTTP request cancels the S3 `PUT` it started.
+- `Open` and `Stat` of a missing file return an error wrapping
+  `fsys.ErrNotExist` (io/fs's, so `errors.Is(err, os.ErrNotExist)` holds).
+- `Delete` of a missing file returns nil, as object stores do.
+- `Write` streams `r` to the end and replaces the file; a reader that fails
+  leaves the old file where the backend allows it (local renames a finished
+  temporary file into place; S3 aborts its multipart upload; GCS cancels the
+  upload).
+
+Optional capabilities, found with a type assertion — a driver that lacks one
+lacks it, and `fs.Disk` does the work another way or says it cannot:
+
+| Interface | Method | Built-in drivers |
+|---|---|---|
+| `fsys.Copier` | `Copy(ctx, src, dst)` | all (server-side on S3 and GCS) |
+| `fsys.Mover` | `Move(ctx, src, dst)` | local (a rename), memory |
+| `fsys.URLer` | `URL(ctx, path)` | local with a `url` setting; S3 and GCS with a public base |
+| `fsys.TemporaryURLer` | `TemporaryURL(ctx, path, ttl)` | S3 (presigned, local signing, ≤ 7 days), GCS (V4 signed) |
+
+A disk whose driver has no `TemporaryURLer` still gets temporary URLs from
+`fs.Disk`, as links to the framework's signed storage route.
+
 ## The drivers
 
 Local and memory come with the root package, because neither costs you
 anything — both are the standard library:
 
 ```go
+fsys.NewLocalStorage(basePath) // refuses a path that leaves basePath, symlinks included
 fsys.NewMemoryStorage()
-fsys.NewLocalStorage(basePath)
 ```
 
 A cloud driver lives in its own package and registers itself when you import
@@ -44,19 +69,20 @@ it, the way a `database/sql` driver does:
 ```go
 import _ "lemmego.org/fsys/s3"   // or .../gcs
 
-disk, err := fsys.Open("s3", fsys.Settings{
+driver, err := fsys.Open("s3", fsys.Settings{
     "bucket":   "uploads",
     "region":   "auto",
     "key":      os.Getenv("S3_ACCESS_KEY_ID"),
     "secret":   os.Getenv("S3_SECRET_ACCESS_KEY"),
     "endpoint": os.Getenv("S3_ENDPOINT"),
+    "url":      "https://media.example.com", // public base, optional
 })
 ```
 
 In a Lemmego application, describe the disk in the fs provider's `Configure`
 hook instead; `s3.DiskFromEnv` reads `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_BUCKET` and `AWS_ENDPOINT`
-(or another prefix, such as `"R2"`) into an `fsys.Disk`:
+`AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_BUCKET`, `AWS_ENDPOINT` and
+`AWS_URL` (or another prefix, such as `"R2"`) into an `fsys.Disk`:
 
 ```go
 &fs.Provider{Configure: func(cfg *fs.Config, c *app.ConfigContext) {
@@ -64,87 +90,55 @@ hook instead; `s3.DiskFromEnv` reads `AWS_ACCESS_KEY_ID`,
 }}
 ```
 
-Or construct one directly, if you are not selecting it by name:
+`s3.New`'s endpoint is what makes it work against anything S3-compatible;
+leave it empty for AWS itself. The S3 driver uploads through the SDK's
+uploader one 5 MiB part at a time, so a large file is never held whole, and
+stores each object with the `Content-Type` of its key's extension.
+`gcs.New(projectID, bucket, keyFile)` uses Application Default Credentials
+when `keyFile` is empty.
 
-```go
-store, err := s3.New(bucket, region, accessKey, secretKey, baseEndpoint)
-store, err := gcs.New(projectID, bucket, serviceAccountKey)
-```
-
-**Why the split.** This package is imported by `fs`,
-`providers/fs` and `media/provider`, and through them by every
-application on the framework. While S3 and GCS lived in the root, all of them
-linked both cloud SDKs whether or not they had ever seen a bucket. Measured on
-a trivial program, importing this package was the difference between 58
-packages and 691, and between a 2.3MB binary and 44MB. In one real
-application it was half the binary and several seconds of every rebuild.
-
-So you link the storage you blank-import and nothing else, and
-`deps_test.go` measures that rather than trusting it.
-
-`s3.New`'s `baseEndpoint` is what makes it work against anything
-S3-compatible — Cloudflare R2, MinIO, Backblaze B2, DigitalOcean Spaces. Leave
-it empty for AWS itself.
-
-`NewMemoryStorage` is the one to use in tests: no temporary directory to
-clean up, no ordering between tests, and `Driver()` still reports something
-your code can branch on.
+**Why the split.** This package is imported by `fs`, `providers/fs` and
+`media/provider`, and through them by every application on the framework.
+While S3 and GCS lived in the root, all of them linked both cloud SDKs whether
+or not they had ever seen a bucket. Measured on a trivial program, importing
+this package was the difference between 58 packages and 691, and between a
+2.3MB binary and 44MB. So you link the storage you blank-import and nothing
+else, and `deps_test.go` measures that rather than trusting it.
 
 > **If you select a driver by name, import it.** A disk configured for `s3`
-> without `_ "lemmego.org/fsys/s3"` fails when the disk is first opened,
-> not at compile time — and it will pass on a development machine using the
-> local disk and fail in production. The error names the drivers that *are*
-> registered and tells you which import is missing, but the place to catch it
-> is the blank import.
-
-## The interface
-
-Every driver satisfies `fsys.FS`:
-
-| Method | Notes |
-|---|---|
-| `Write(path, contents []byte) error` | creates or replaces |
-| `Read(path) (io.ReadCloser, error)` | **close it** |
-| `Exists(path) (bool, error)` | |
-| `Delete(path) error` | |
-| `Rename(oldPath, newPath) error` | |
-| `Copy(src, dst) error` | |
-| `CreateDirectory(path) error` | on S3 and GCS, writes a zero-byte object with a trailing slash |
-| `GetUrl(path) (string, error)` | a URL a browser can fetch |
-| `Open(path) (*os.File, error)` | |
-| `Upload(file multipart.File, header *multipart.FileHeader, dir string) (*os.File, error)` | straight from a submitted form |
-| `Driver() string` | `memory`, `local`, `gcs` or `s3` |
-
-Because `Write` takes a `[]byte`, a large file is held in memory. There is no
-streaming write and no presigned upload URL, so a very large or
-direct-to-bucket upload wants something else.
-
-## Two things worth knowing before you serve an upload
-
-**`Upload` writes the submitted bytes verbatim.** It does not resize, re-encode
-or strip metadata — so a photograph taken on a phone keeps its EXIF block, GPS
-coordinates included, and anybody who can fetch the file can read them. Put
-[`lemmego/media`](https://lemmego.org/media) in front of an image
-upload.
-
-**Never derive a stored filename from what the client sent.** A submitted
-filename is attacker-controlled: it can carry path separators, a second
-extension, or a name your own code will later treat as code. Sniff the content
-type and name the file from the format you detected.
+> without `_ "lemmego.org/fsys/s3"` is refused at boot with the rest of the
+> configuration, and the error names the import that is missing.
 
 ## Writing your own driver
 
-Implement `fsys.FS` and register it from your package's `init` with
-[fsys.Register], so an application reaches it by name the way it reaches the
-built-in drivers. Eleven methods is more than a minimal blob-store
-contract, because the interface is shaped to what an application does with
-uploads rather than to what a blob store is — so a driver carries the awkward
-parts instead of every caller carrying them.
+Implement the four methods, add the capabilities your backend does better,
+and register a factory from your package's `init`:
 
-`CreateDirectory` is the method to read carefully. An object store has no
-directories, so the S3 and GCS drivers write a zero-byte object with a
-trailing slash — which is the convention a console will display as a folder,
-and is also a real object your listing and deletion code has to expect.
+```go
+func init() {
+    fsys.Register("mystore", func(s fsys.Settings) (fsys.Driver, error) {
+        return New(s.Get("bucket"), s.Get("url"))
+    })
+}
+```
+
+Then run the contract the built-in drivers pass in your own tests:
+
+```go
+func TestContract(t *testing.T) {
+    fsystest.Driver(t, func(t *testing.T) fsys.Driver { return newTestStore(t) })
+}
+```
+
+It checks a round trip larger than one buffer, replacement, `ErrNotExist`,
+deleting a missing file, that a failing reader leaves the old file, that a
+cancelled context stops a call, and each capability the driver has.
+
+**Upgrading a v0.7 driver.** `fsys.FS` had twelve methods and no context. Keep
+`Open` (now an `io.ReadCloser`), `Write` (now an `io.Reader`), `Delete` and
+add `Stat`; `Copy` and `Rename` become the optional `Copier` and `Mover`
+(`Move`); `GetUrl` becomes `URLer` or `TemporaryURLer`; drop `Driver`,
+`Exists`, `Size`, `CreateDirectory` and `Upload` — `fs.Disk` provides them.
 
 ## Testing
 

@@ -1,6 +1,7 @@
 package fsys_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,13 +11,13 @@ import (
 // TestLocalAndMemoryAreAvailableWithNoImports, because they cost a consumer
 // nothing and local is where every project starts.
 func TestLocalAndMemoryAreAvailableWithNoImports(t *testing.T) {
-	for _, driver := range []string{fsys.DRIVER_LOCAL, fsys.DRIVER_MEMORY} {
+	for driver, want := range map[string]any{fsys.DRIVER_LOCAL: &fsys.LocalStorage{}, fsys.DRIVER_MEMORY: &fsys.MemoryStorage{}} {
 		disk, err := fsys.Open(driver, fsys.Settings{"path": t.TempDir()})
 		if err != nil {
 			t.Fatalf("opening %s: %v", driver, err)
 		}
-		if disk.Driver() != driver {
-			t.Errorf("Driver() = %q, want %q", disk.Driver(), driver)
+		if got, wantType := fmt.Sprintf("%T", disk), fmt.Sprintf("%T", want); got != wantType {
+			t.Errorf("%s opened a %s, want a %s", driver, got, wantType)
 		}
 	}
 }
@@ -46,7 +47,7 @@ func TestADuplicateRegistrationPanics(t *testing.T) {
 			t.Error("registering a driver twice did not panic")
 		}
 	}()
-	fsys.Register(fsys.DRIVER_LOCAL, func(fsys.Settings) (fsys.FS, error) { return nil, nil })
+	fsys.Register(fsys.DRIVER_LOCAL, func(fsys.Settings) (fsys.Driver, error) { return nil, nil })
 }
 
 // TestANilFactoryPanics for the same reason.

@@ -504,7 +504,7 @@ func TestRemoveToleratesAPathThatWasNeverWritten(t *testing.T) {
 	}
 
 	paths := append(result.Paths(), "posts/never-written.jpg", "")
-	if err := m.Remove(paths...); err != nil {
+	if err := m.Remove(context.Background(), paths...); err != nil {
 		t.Fatalf("Remove reported a failure for a missing path: %v", err)
 	}
 	if store.Len() != 0 {
@@ -529,7 +529,7 @@ func TestPathsListsEverythingThatWasWritten(t *testing.T) {
 			got, store.Len())
 	}
 	for _, path := range result.Paths() {
-		if exists, _ := store.Exists(path); !exists {
+		if exists, _ := store.Exists(context.Background(), path); !exists {
 			t.Fatalf("Paths names %q, which was not written", path)
 		}
 	}

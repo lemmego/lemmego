@@ -2,6 +2,7 @@ package gcs
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +11,13 @@ import (
 
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/option"
+
+	"lemmego.org/fsys"
 )
 
-// Size answers from the object's metadata, one JSON request, without
+// Stat answers from the object's metadata, one JSON request, without
 // downloading it.
-func TestSizeReadsTheObjectsMetadata(t *testing.T) {
+func TestStatReadsTheObjectsMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/b/assets/o/replays/a.json.gz") {
 			http.NotFound(w, r)
@@ -33,14 +36,24 @@ func TestSizeReadsTheObjectsMetadata(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	disk := &GCSStorage{BucketName: "assets", Client: client}
 
-	size, err := disk.Size("replays/a.json.gz")
+	info, err := disk.Stat(context.Background(), "replays/a.json.gz")
 	if err != nil {
-		t.Fatalf("Size() = %v", err)
+		t.Fatalf("Stat() = %v", err)
 	}
-	if size != 4096 {
-		t.Fatalf("Size() = %d, want 4096", size)
+	if info.Size != 4096 {
+		t.Fatalf("Stat() = %d bytes, want 4096", info.Size)
 	}
-	if _, err := disk.Size("missing.json.gz"); err == nil {
-		t.Fatal("Size() of a missing object returned no error")
+	if _, err := disk.Stat(context.Background(), "missing.json.gz"); !errors.Is(err, fsys.ErrNotExist) {
+		t.Fatalf("Stat() of a missing object = %v, want ErrNotExist", err)
+	}
+	if err := disk.Delete(context.Background(), "missing.json.gz"); err != nil {
+		t.Fatalf("Delete() of a missing object = %v, want nil", err)
+	}
+	if _, err := disk.URL(context.Background(), "a.png"); !errors.Is(err, fsys.ErrUnsupported) {
+		t.Fatalf("URL() of a private bucket = %v, want ErrUnsupported", err)
+	}
+	disk.BaseURL = "https://storage.googleapis.com/assets"
+	if got, _ := disk.URL(context.Background(), "a b.png"); got != "https://storage.googleapis.com/assets/a%20b.png" {
+		t.Fatalf("URL() = %q", got)
 	}
 }

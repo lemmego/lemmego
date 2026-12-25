@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 //go:embed invoke_handler.txt
@@ -31,7 +30,7 @@ func (g *InvokeHandlerGenerator) GetPackagePath() string {
 }
 
 func (g *InvokeHandlerGenerator) Generate() error {
-	fs := fsys.NewLocalStorage("")
+	fs := newGeneratedFiles()
 	dir, packageName, err := packageDirectory(g.GetPackagePath(), g.dir)
 	if err != nil {
 		return err

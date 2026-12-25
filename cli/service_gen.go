@@ -8,7 +8,6 @@ import (
 
 	"github.com/iancoleman/strcase"
 	"github.com/spf13/cobra"
-	"lemmego.org/fsys"
 )
 
 //go:embed service.txt
@@ -40,7 +39,7 @@ func (g *ServiceGenerator) Generate() error {
 	if err != nil {
 		return err
 	}
-	storage := fsys.NewLocalStorage("")
+	storage := newGeneratedFiles()
 	if err := ensurePackageDir(storage, dir); err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package bunconnector
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"strings"
@@ -70,12 +71,8 @@ func (rg *RepoGenerator) Generate(appendable ...[]byte) error {
 	}
 
 	fileName := rg.GetPackagePath() + "/" + rg.name + "_repo.go"
-	if exists, _ := fs.Exists(rg.GetPackagePath()); exists {
-		return fs.Write(fileName, []byte(output))
-	}
-
-	fs.CreateDirectory(rg.GetPackagePath())
-	return fs.Write(fileName, []byte(output))
+	// Write creates the package directory when it is missing.
+	return fs.Write(context.Background(), fileName, strings.NewReader(output))
 }
 
 var genBunRepoCmd = func(a app.App) *cobra.Command {

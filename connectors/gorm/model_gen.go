@@ -1,6 +1,7 @@
 package gormconnector
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"slices"
@@ -167,22 +168,8 @@ func (mg *ModelGenerator) Generate(appendable ...[]byte) error {
 		return err
 	}
 
-	if exists, _ := fs.Exists(mg.GetPackagePath()); exists {
-		err = fs.Write(mg.GetPackagePath()+"/"+mg.name+".go", []byte(output))
-
-		if err != nil {
-			return err
-		}
-	} else {
-		fs.CreateDirectory(mg.GetPackagePath())
-		err = fs.Write(mg.GetPackagePath()+"/"+mg.name+".go", []byte(output))
-
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	// Write creates the package directory when it is missing.
+	return fs.Write(context.Background(), mg.GetPackagePath()+"/"+mg.name+".go", strings.NewReader(output))
 }
 
 var genGormModelCmd = func(a app.App) *cobra.Command {

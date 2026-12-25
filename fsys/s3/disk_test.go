@@ -17,11 +17,12 @@ func TestDiskFromEnvReadsItsPrefix(t *testing.T) {
 		"R2_REGION":            "auto",
 		"R2_BUCKET":            "uploads",
 		"R2_ENDPOINT":          "https://acct.r2.cloudflarestorage.com",
+		"R2_URL":               "https://media.example.com",
 	})
 	disk := DiskFromEnv(env, "R2")
 	want := fsys.Settings{
 		"key": "r2-key", "secret": "r2-secret", "region": "auto", "bucket": "uploads",
-		"endpoint": "https://acct.r2.cloudflarestorage.com",
+		"endpoint": "https://acct.r2.cloudflarestorage.com", "url": "https://media.example.com",
 	}
 	if disk.Driver != fsys.DRIVER_S3 || len(disk.Settings) != len(want) {
 		t.Fatalf("disk = %+v", disk)

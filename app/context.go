@@ -5,9 +5,7 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/gob"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -20,7 +18,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -188,30 +185,16 @@ type Downloader interface {
 	Download(path string, filename string) error
 }
 
+// Uploader stores uploads on the application's disks.
 type Uploader interface {
-	// Upload stores a multipart file from a form field. When filename is omitted
-	// or empty, the stored name is random and its suffix comes from the detected
-	// content type. A supplied filename must be chosen by the server, never copied
-	// from the client's multipart header.
-	Upload(uploadedFileName string, dir string, filename ...string) (*os.File, error)
-	// UploadOn is Upload against a named disk. Its optional filename follows the
-	// same server-selected filename contract as Upload.
-	//
-	// It exists because "which disk" is a decision per upload, not per
-	// application: an avatar belongs on a disk that is served over HTTP and a
-	// signed contract belongs on one that is not, and a single default disk
-	// forces both into the same directory. That is how a project ends up
-	// serving its logs to reach its avatars.
-	UploadOn(disk string, uploadedFileName string, dir string, filename ...string) (*os.File, error)
-	// StoreUpload writes an already-opened upload to the configured disk.
-	//
-	// Upload works by form field name, which cannot serve a repeated field:
-	// FormFile returns the first file and nothing can reach the others. An
-	// input bound by httpin already holds every file it was sent, so this
-	// takes the file rather than the name.
-	StoreUpload(file multipart.File, dir string, filename string) (*os.File, error)
-	// StoreUploadOn is StoreUpload against a named disk.
-	StoreUploadOn(disk string, file multipart.File, dir string, filename string) (*os.File, error)
+	// Store validates the upload in a form field and streams it to a
+	// directory on a disk, answering where it went. See Ctx.Store.
+	Store(field, disk, dir string, opts ...StoreOption) (Stored, error)
+	// StoreFile is Store for a file already in hand: one of a repeated
+	// field's files, or one an input bound by httpin holds.
+	StoreFile(header *multipart.FileHeader, disk, dir string, opts ...StoreOption) (Stored, error)
+	// Disk returns a disk by name, or the default one.
+	Disk(name ...string) (Disk, error)
 }
 
 type HttpProvider interface {
@@ -767,120 +750,6 @@ func (f *multipartFile) Close() error {
 	return f.err
 }
 
-func (c *Ctx) Upload(uploadedFileName string, dir string, filename ...string) (*os.File, error) {
-	return c.UploadOn("", uploadedFileName, dir, filename...)
-}
-
-func (c *Ctx) UploadOn(disk string, uploadedFileName string, dir string, filename ...string) (*os.File, error) {
-	file, header, err := c.FormFile(uploadedFileName)
-	if err == nil {
-		defer func() {
-			if err := file.Close(); err != nil {
-				slog.Info("Form file could not be closed", "Error:", err)
-			}
-		}()
-
-		if len(filename) > 0 && filename[0] != "" {
-			header.Filename = filename[0]
-		} else {
-			header.Filename, err = generatedUploadFilename(header)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		fss, err := c.disk(disk)
-		if err != nil {
-			return nil, err
-		}
-
-		return fss.Upload(file, header, dir)
-	}
-
-	if err != nil && !errors.Is(err, http.ErrMissingFile) {
-		return nil, fmt.Errorf("could not get form file: %w", err)
-	}
-	return nil, errors.New("file with the provided uploadedFileName does not exist")
-}
-
-// generatedUploadFilename keeps client-controlled names out of storage paths.
-// The random basename also avoids collisions between uploads with the same
-// original name; the suffix, when one is known, comes from sniffed content.
-func generatedUploadFilename(header *multipart.FileHeader) (string, error) {
-	contentType, err := sniffUpload(header)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", fmt.Errorf("could not identify uploaded file type: %w", err)
-	}
-
-	extension := ""
-	if err == nil {
-		extensions, _ := mime.ExtensionsByType(mediaType(contentType))
-		sort.Strings(extensions)
-		for _, candidate := range extensions {
-			if len(candidate) < 2 || len(candidate) > 16 || candidate[0] != '.' {
-				continue
-			}
-			safe := true
-			for _, r := range candidate[1:] {
-				if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
-					safe = false
-					break
-				}
-			}
-			if safe {
-				extension = candidate
-				break
-			}
-		}
-	}
-
-	random := make([]byte, 16)
-	if _, err := rand.Read(random); err != nil {
-		return "", fmt.Errorf("could not generate uploaded file name: %w", err)
-	}
-	return hex.EncodeToString(random) + extension, nil
-}
-
-// StoreUpload writes an already-opened upload to the configured disk.
-//
-// The filename is the caller's, never the client's: a client-supplied name
-// brings a path traversal, a collision between two people's "screenshot.png",
-// and a cache that cannot be busted. It is required rather than optional for
-// that reason — there is no sensible default that is also safe.
-func (c *Ctx) StoreUpload(file multipart.File, dir string, filename string) (*os.File, error) {
-	return c.StoreUploadOn("", file, dir, filename)
-}
-
-func (c *Ctx) StoreUploadOn(disk string, file multipart.File, dir string, filename string) (*os.File, error) {
-	if file == nil {
-		return nil, errors.New("StoreUpload: no file")
-	}
-	if filename == "" {
-		return nil, errors.New("StoreUpload: a filename is required")
-	}
-
-	fss, err := c.disk(disk)
-	if err != nil {
-		return nil, err
-	}
-
-	return fss.Upload(file, &multipart.FileHeader{Filename: filename}, dir)
-}
-
-// disk resolves a disk by name, or the default when the name is empty.
-func (c *Ctx) disk(name string) (Disk, error) {
-	fm := c.App().FileSystem()
-	if fm == nil {
-		e := errors.New("FileManager not set")
-		slog.Error(e.Error())
-		return nil, e
-	}
-	if name == "" {
-		return fm.Disk()
-	}
-	return fm.Disk(name)
-}
-
 func (c *Ctx) File(path string, headers ...map[string][]string) error {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return c.Error(http.StatusNotFound, fmt.Errorf("file not found: %s", path))
@@ -934,26 +803,29 @@ func (c *Ctx) StreamFile(file io.ReadCloser, filename string, headers ...map[str
 	return err
 }
 
+// StorageFile writes a file from the default disk as the response, inline,
+// with its type from the extension.
 func (c *Ctx) StorageFile(path string, headers ...map[string][]string) error {
-	fm := c.App().FileSystem()
-	//fm := fs.Get(c.App())
-	if fm == nil {
-		e := errors.New("FileManager not set")
-		slog.Error(e.Error())
-		return e
-	}
+	return c.sendStored(path, "inline", filepath.Base(path), mime.TypeByExtension(filepath.Ext(path)), headers...)
+}
 
-	fss, err := fm.Disk()
+// Download writes a file from the default disk as an attachment named
+// filename.
+func (c *Ctx) Download(path string, filename string) error {
+	return c.sendStored(path, "attachment", filename, "application/octet-stream")
+}
 
+func (c *Ctx) sendStored(path, disposition, filename, contentType string, headers ...map[string][]string) error {
+	disk, err := c.Disk()
 	if err != nil {
+		slog.Error(err.Error())
 		return err
 	}
-	if exists, err := fss.Exists(path); err != nil || !exists {
-		return c.Error(http.StatusNotFound, fmt.Errorf("file not found: %s", path))
-	}
-
-	file, err := fss.Open(path)
+	file, err := disk.Read(c, path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return c.Error(http.StatusNotFound, fmt.Errorf("file not found: %s", path))
+		}
 		return c.Error(http.StatusInternalServerError, fmt.Errorf("could not open file: %w", err))
 	}
 	defer func() {
@@ -962,51 +834,19 @@ func (c *Ctx) StorageFile(path string, headers ...map[string][]string) error {
 		}
 	}()
 
-	c.writer.Header().Set("content-type", mime.TypeByExtension(filepath.Ext(file.Name())))
-	c.writer.Header().Set("content-disposition", fmt.Sprintf("inline; filename=%s", filepath.Base(path)))
-
-	if len(headers) > 0 {
-		for key, values := range headers[0] {
+	if contentType != "" {
+		c.writer.Header().Set("content-type", contentType)
+	}
+	if value := mime.FormatMediaType(disposition, map[string]string{"filename": filename}); value != "" {
+		c.writer.Header().Set("content-disposition", value)
+	}
+	for _, set := range headers {
+		for key, values := range set {
 			for _, value := range values {
 				c.writer.Header().Set(key, value)
 			}
 		}
 	}
-
-	_, err = io.Copy(c.writer, file)
-	return err
-}
-
-func (c *Ctx) Download(path string, filename string) error {
-	fm := c.App().FileSystem()
-	//fm := fs.Get(c.App())
-	if fm == nil {
-		e := errors.New("FileManager not set")
-		slog.Error(e.Error())
-		return e
-	}
-
-	fss, err := fm.Disk()
-	if err != nil {
-		return err
-	}
-
-	if exists, err := fss.Exists(path); err != nil || !exists {
-		return c.Error(http.StatusNotFound, fmt.Errorf("file not found: %s", path))
-	}
-
-	file, err := fss.Open(path)
-	if err != nil {
-		return c.Error(http.StatusInternalServerError, fmt.Errorf("could not open file: %w", err))
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			slog.Info("File could not be closed", "Error:", err)
-		}
-	}()
-
-	c.writer.Header().Set("content-type", "application/octet-stream")
-	c.writer.Header().Set("content-disposition", fmt.Sprintf("attachment; filename=%s", filename))
 	_, err = io.Copy(c.writer, file)
 	return err
 }
