@@ -33,7 +33,9 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/config"
+	"lemmego.org/fake"
 	"lemmego.org/inertia"
+	"lemmego.org/orm"
 )
 
 // actingAsHeader carries the subject for Request.ActingAs.
@@ -62,6 +64,10 @@ type App struct {
 	scratch              *scratchDB       // non-nil when WithScratchDB created a database
 	cachePrefix          string           // the namespace this App's cache entries live under
 	cacheDir             string           // where a filesystem-backed cache keeps this App's entries
+	assertDB             *orm.DB          // the database assertions' handle, when the contexts carry none
+	faker                *fake.Faker      // this App's Faker, seeded from the test's name
+	seed                 *uint64          // WithSeed's seed, when given
+	actingAs             string           // ActingAs's subject, sent with every request
 }
 
 type options struct {
@@ -83,6 +89,7 @@ type options struct {
 	strictSSR       bool
 	baseURL         string
 	adminDSN        string
+	seed            *uint64
 }
 
 // Option configures the application a test boots.
@@ -220,7 +227,7 @@ func New(t *testing.T, opts ...Option) *App {
 		base = &url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
 	}
 
-	a := &App{t: t, baseURL: base, skipCSRF: o.skipCSRF}
+	a := &App{t: t, baseURL: base, skipCSRF: o.skipCSRF, seed: o.seed}
 
 	// The application's files are found under its root, not the working
 	// directory, which is one per process — see workdir.go.

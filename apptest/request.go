@@ -23,7 +23,11 @@ type Request struct {
 }
 
 func (a *App) request(method, path string) *Request {
-	return &Request{app: a, method: method, path: path, header: http.Header{}}
+	r := &Request{app: a, method: method, path: path, header: http.Header{}}
+	if a.actingAs != "" {
+		r.header.Set(actingAsHeader, a.actingAs)
+	}
+	return r
 }
 
 // Host sends this one request to a different host.
@@ -113,16 +117,24 @@ func (r *Request) InertiaVersion(version string) *Request {
 	return r
 }
 
-// ActingAs authenticates the request as the user with this id.
+// ActingAs authenticates this request as user: a model, or its id — the
+// one UserProvider.GetID returns, or an integer. ActingAs(nil) sends it as
+// a guest, whatever App.ActingAs set.
 //
 // It establishes a verified subject and lets the application's own UserLoader
 // resolve it, so the handler receives the concrete type it would in
 // production. That is the whole point: a stubbed user would make a test of
 // auth.UserAs[*models.User] prove nothing.
-//
-// The id is the one UserProvider.GetID returns — a string, even when the
-// column is an integer.
-func (r *Request) ActingAs(id string) *Request {
+func (r *Request) ActingAs(user any) *Request {
+	r.app.t.Helper()
+	id, err := subjectOf(user)
+	if err != nil {
+		r.app.t.Fatalf("apptest: ActingAs: %v", err)
+	}
+	if id == "" {
+		r.header.Del(actingAsHeader)
+		return r
+	}
 	r.header.Set(actingAsHeader, id)
 	return r
 }
