@@ -102,16 +102,20 @@ func TestRunScheduledRefusesAnUnknownID(t *testing.T) {
 	}
 }
 
-// The provider offers it, beside tasker:work and tasker:schedule.
-func TestTheProviderOffersTaskerRun(t *testing.T) {
+// The provider offers the schedule commands, and the v0.7 names still answer.
+func TestTheProviderOffersTheScheduleCommands(t *testing.T) {
 	engine := bootWithSchedule(t, nil)
-	var found bool
+	answers := map[string]bool{}
 	for _, command := range (&Provider{}).AddCommands() {
-		if command(engine).Use == "tasker:run [id]" {
-			found = true
+		c := command(engine)
+		answers[strings.Fields(c.Use)[0]] = true
+		for _, alias := range c.Aliases {
+			answers[alias] = true
 		}
 	}
-	if !found {
-		t.Fatal("AddCommands does not include tasker:run")
+	for _, name := range []string{"schedule:work", "schedule:list", "schedule:run", "schedule:run-once", "tasker:run", "tasker:schedule", "tasker:work"} {
+		if !answers[name] {
+			t.Errorf("no command answers to %s", name)
+		}
 	}
 }

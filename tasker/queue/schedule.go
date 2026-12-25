@@ -1,41 +1,48 @@
 package queue
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"reflect"
+	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"lemmego.org/app"
-	"lemmego.org/tasker"
+	"lemmego.org/clock"
 	"lemmego.org/tasker/scheduler"
 )
 
-// Scheduler returns the recurring-job scheduler, or nil if none was configured.
+// Scheduler returns the recurring-task scheduler, or nil if none was
+// configured.
 //
-// It is registered in the container whenever Provider.Schedule is set, so a
-// handler or a command can inspect what is scheduled — List() is the honest
-// answer to "what runs on a timer here", which is otherwise a grep.
+// It is registered in the container whenever Provider.Tasks or
+// Provider.Schedule is set, so a handler, a command or a test can inspect
+// what is scheduled — Tasks() is the honest answer to "what runs on a timer
+// here", which is otherwise a grep.
 func Scheduler(a app.App) *scheduler.Scheduler {
 	sched, _ := a.Services().Lookup[*scheduler.Scheduler]()
 	return sched
 }
 
-// buildScheduler registers the application's recurring jobs.
+// buildScheduler loads the application's recurring tasks.
 //
 // It does not start anything. A scheduler that started wherever it was
 // constructed would run in every web process and every worker, so an hourly job
 // would fire once per instance — and nothing about that failure is visible from
 // inside one process. Starting is the dedicated command's job, and running
-// exactly one of those is a deployment decision the framework cannot make.
+// exactly one of those is a deployment decision the framework cannot make
+// (OnOneRunner covers the tasks that must not run twice when it is made
+// differently).
 func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
-	if p.Schedule == nil {
+	if p.Schedule == nil && p.Tasks == nil {
 		return nil, nil
 	}
 
@@ -46,17 +53,24 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 		return nil, nil
 	}
 
-	sched := scheduler.New(mgr)
-	for _, job := range p.Schedule(a) {
-		if err := registerScheduledKind(job); err != nil {
-			return nil, err
+	var appClock *clock.Clock
+	if a != nil {
+		appClock = a.Clock()
+	}
+	sched := scheduler.New(mgr, scheduler.WithClock(appClock))
+	plan := scheduler.NewSchedule(a)
+	if p.Schedule != nil {
+		for _, job := range p.Schedule(a) {
+			plan.Add(job)
 		}
-		if err := sched.Register(job); err != nil {
-			// A malformed cron expression is a startup failure, not a job that
-			// silently never runs. The alternative is discovering on Tuesday
-			// that Monday's rollup has never fired.
-			return nil, err
-		}
+	}
+	if p.Tasks != nil {
+		p.Tasks(plan)
+	}
+	// A malformed cron expression, an unknown time zone or two tasks with
+	// one name is a startup failure, not a task that silently never runs.
+	if err := sched.Load(plan); err != nil {
+		return nil, err
 	}
 
 	p.mu.Lock()
@@ -65,76 +79,47 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 	return sched, nil
 }
 
-// registerScheduledKind makes sure a worker can decode what the scheduler
-// queues.
-//
-// The scheduler only enqueues; a worker rebuilds each job from its kind
-// through the job registry. A scheduled job nobody registered was queued on
-// every firing and failed permanently on every one — "no job registered for
-// kind" in the worker's log, every minute for a minute's schedule — and
-// nothing at startup said so. This runs in every process, the workers
-// included, because buildScheduler does.
-//
-// The factory returns a shallow copy of the scheduled value, which is what
-// the scheduler dispatches, so unexported dependencies such as an app.App
-// the job was built with survive the trip that JSON alone would drop. The
-// payload is then decoded over the copy as usual. A type the application
-// registered itself — queue.Register, or a RegisterJob factory that makes it
-// — is left alone: its registration is a decision somebody wrote down.
-//
-// A job that is not a non-nil pointer to a struct fails startup instead.
-// The worker decodes into what the factory returns, and a value cannot be
-// decoded into, so such a job could never run.
-func registerScheduledKind(job scheduler.ScheduledJob) error {
-	value := reflect.ValueOf(job.Job)
-	if job.Job == nil || value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
-		return fmt.Errorf("scheduled job %q: Job must be a non-nil pointer to a struct, got %T", job.ID, job.Job)
-	}
-	if _, registered := tasker.KindOf(job.Job); registered {
-		return nil
-	}
-	// Registered under its v0.7 kind, as it was before v0.8, so a v0.7
-	// worker still runs what this scheduler queues during a rolling deploy.
-	kind := fmt.Sprintf("%T", job.Job)
-	prototype := value.Elem()
-	tasker.RegisterJob(kind, func() tasker.Job {
-		clone := reflect.New(prototype.Type())
-		clone.Elem().Set(prototype)
-		return clone.Interface().(tasker.Job)
+// checkCommands fails when a scheduled command names no command of the
+// application, which can only be known once every provider has added its
+// commands.
+func checkCommands(a app.App, sched *scheduler.Scheduler) error {
+	return sched.Check(func(name string) bool {
+		_, ok := app.LookupCommand(a, name)
+		return ok
 	})
-	return nil
 }
 
-// ScheduleCommand runs the scheduler in the foreground.
+// ScheduleCommand runs the scheduler in the foreground: schedule:work, also
+// answering to its v0.7 name, tasker:schedule.
 //
-// One process, deliberately. tasker's scheduler has no leader election, so two
-// of these dispatch every job twice. Run it as a single replica; for jobs where
-// a double dispatch would be harmful anyway — a weekly rollup, an email — take a
-// cache lock inside the job as well, because "exactly one process" is a promise
-// a deployment makes and occasionally breaks.
+// One process, by design. Two of these run every task twice, except the
+// tasks marked OnOneRunner, which take a lock per firing; run it as a single
+// replica, or mark the tasks that must not run twice.
 func ScheduleCommand(a app.App) *cobra.Command {
 	return &cobra.Command{
-		Use:   "tasker:schedule",
-		Short: "Run the recurring-job scheduler",
-		Long: "Dispatches the jobs registered in queue.Provider.Schedule onto the queue " +
-			"on their cron expressions. Workers execute them; this process only " +
-			"dispatches, so run exactly one of it.",
-		Run: func(cmd *cobra.Command, args []string) {
+		Use:     "schedule:work",
+		Aliases: []string{"tasker:schedule"},
+		Short:   "Run the scheduler: dispatch and run the recurring tasks on time",
+		Long: "Runs the tasks declared in queue.Provider.Tasks (and Schedule) on their " +
+			"frequencies: jobs are dispatched onto the queue for the workers, commands " +
+			"and closures run in this process. Run exactly one of it, or mark the tasks " +
+			"that must not run twice OnOneRunner.",
+		RunE: func(cmd *cobra.Command, args []string) error {
 			sched := Scheduler(a)
 			if sched == nil {
-				slog.Error("queue: nothing is scheduled; set queue.Provider.Schedule")
-				os.Exit(1)
+				return errors.New("queue: nothing is scheduled; set queue.Provider.Tasks")
 			}
-
-			jobs := sched.List()
-			if len(jobs) == 0 {
-				slog.Error("queue: the scheduler has no jobs registered")
-				os.Exit(1)
+			tasks := sched.Tasks()
+			if len(tasks) == 0 {
+				return errors.New("queue: the scheduler has no tasks")
+			}
+			if err := checkCommands(a, sched); err != nil {
+				return err
 			}
 
 			// From the command's context, which carries the application, so
-			// a dispatch middleware or a run listener can tell which one
-			// scheduled the job.
+			// a dispatch middleware, a run listener or an event listener can
+			// tell which one scheduled the task.
 			parent := cmd.Context()
 			if parent == nil {
 				parent = app.ContextWithApp(context.Background(), a)
@@ -143,61 +128,191 @@ func ScheduleCommand(a app.App) *cobra.Command {
 			defer cancel()
 
 			if err := sched.Start(ctx); err != nil {
-				slog.Error("queue: the scheduler failed to start", "error", err)
-				os.Exit(1)
+				return fmt.Errorf("queue: the scheduler failed to start: %w", err)
 			}
-			for _, job := range jobs {
-				slog.Info("queue: scheduled", "id", job.ID, "schedule", job.Schedule, "queue", job.Queue)
+			for _, task := range tasks {
+				slog.Info("queue: scheduled", "task", task.Name, "frequency", task.Description,
+					"schedule", task.Expression, "timezone", task.Location.String(), "next", task.Next)
 			}
 
 			signals := make(chan os.Signal, 1)
 			signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-			<-signals
+			select {
+			case <-signals:
+			case <-ctx.Done():
+			}
 
 			slog.Info("queue: stopping the scheduler")
-			if err := sched.Stop(context.Background()); err != nil {
+			stopCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			if err := sched.Stop(stopCtx); err != nil {
 				slog.Error("queue: the scheduler did not stop cleanly", "error", err)
 			}
+			return nil
 		},
 	}
 }
 
-// RunScheduledCommand runs one scheduled job now, in this process, and lists
-// them when given no id.
-//
-// The operator's handle on the schedule: one scheduled job run by hand,
-// without a command per job. It calls the
-// job's Handle directly rather than dispatching it, so it needs no worker and
-// reports the job's own error, and it does not stand in for the scheduler:
-// nothing it runs is recorded as a firing.
-func RunScheduledCommand(a app.App) *cobra.Command {
+// ScheduleListCommand prints every task: its name, its frequency, its time
+// zone and its next run by the application's clock.
+func ScheduleListCommand(a app.App) *cobra.Command {
 	return &cobra.Command{
-		Use:   "tasker:run [id]",
-		Short: "Run one scheduled job now, or list the scheduled jobs",
-		Args:  cobra.MaximumNArgs(1),
+		Use:   "schedule:list",
+		Short: "List the scheduled tasks and when each runs next",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sched := Scheduler(a)
 			if sched == nil {
-				return fmt.Errorf("queue: nothing is scheduled; set queue.Provider.Schedule")
+				return errors.New("queue: nothing is scheduled; set queue.Provider.Tasks")
 			}
-			jobs := sched.List()
+			writeSchedule(cmd, sched.Tasks(), a.Clock().Now())
+			return checkCommands(a, sched)
+		},
+	}
+}
+
+func writeSchedule(cmd *cobra.Command, tasks []scheduler.TaskInfo, now time.Time) {
+	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tRUNS\tFREQUENCY\tCRON\tTIMEZONE\tNEXT RUN")
+	for _, task := range tasks {
+		runs := "in process"
+		if task.Queued {
+			queue := string(task.Queue)
+			if queue == "" {
+				queue = "default"
+			}
+			runs = "queue:" + queue
+		}
+		frequency := task.Description
+		if len(task.Conditions) > 0 {
+			frequency += ", " + strings.Join(task.Conditions, ", ")
+		}
+		var flags []string
+		if task.WithoutOverlapping {
+			flags = append(flags, "without overlapping")
+		}
+		if task.OnOneRunner {
+			flags = append(flags, "on one runner")
+		}
+		if len(flags) > 0 {
+			frequency += " (" + strings.Join(flags, ", ") + ")"
+		}
+		next := "never"
+		if !task.Next.IsZero() {
+			local := task.Next.In(task.Location)
+			next = local.Format("2006-01-02 15:04 MST") + " (in " + until(task.Next.Sub(now)) + ")"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", task.Name, runs, frequency, task.Expression, task.Location, next)
+	}
+	_ = w.Flush()
+}
+
+// until reads a duration the way a person would: 3h12m, 4d2h.
+func until(d time.Duration) string {
+	d = d.Round(time.Minute)
+	if d < time.Minute {
+		return "under a minute"
+	}
+	days := d / (24 * time.Hour)
+	d -= days * 24 * time.Hour
+	hours := d / time.Hour
+	minutes := (d - hours*time.Hour) / time.Minute
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd%dh", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	default:
+		return fmt.Sprintf("%dm", minutes)
+	}
+}
+
+// ScheduleRunCommand runs the tasks due in the current minute, once, and
+// exits — for a platform whose own cron starts a process every minute
+// instead of keeping schedule:work running. It waits for the runs it
+// started.
+func ScheduleRunCommand(a app.App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "schedule:run",
+		Short: "Run the tasks due this minute once, then exit (for an external cron)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sched := Scheduler(a)
+			if sched == nil {
+				return errors.New("queue: nothing is scheduled; set queue.Provider.Tasks")
+			}
+			if err := checkCommands(a, sched); err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = app.ContextWithApp(context.Background(), a)
+			}
+			runs := sched.RunDue(ctx)
+			var failed []error
+			for _, run := range runs {
+				status := "ok"
+				if run.Err != nil {
+					status = "failed: " + run.Err.Error()
+					failed = append(failed, fmt.Errorf("%s: %w", run.ID, run.Err))
+				}
+				cmd.Printf("%s %s (%s)\n", run.ID, status, run.Duration.Round(time.Millisecond))
+			}
+			if len(runs) == 0 {
+				cmd.Println("nothing is due this minute")
+			}
+			return errors.Join(failed...)
+		},
+	}
+}
+
+// RunScheduledCommand runs one scheduled task now, in this process, and
+// lists them when given no name: schedule:run-once, also answering to its
+// v0.7 name, tasker:run.
+//
+// The operator's handle on the schedule: one task run by hand, without a
+// command per task. It calls a job's Handle directly rather than
+// dispatching it, so it needs no worker and reports the job's own error,
+// and it does not stand in for the scheduler: nothing it runs is recorded
+// as a firing, and no lock or condition applies.
+func RunScheduledCommand(a app.App) *cobra.Command {
+	return &cobra.Command{
+		Use:     "schedule:run-once [name]",
+		Aliases: []string{"tasker:run"},
+		Short:   "Run one scheduled task now, or list the scheduled tasks",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sched := Scheduler(a)
+			if sched == nil {
+				return fmt.Errorf("queue: nothing is scheduled; set queue.Provider.Tasks")
+			}
 			if len(args) == 0 {
-				for _, job := range jobs {
+				for _, job := range sched.List() {
 					cmd.Printf("%-36s %s\n", job.ID, job.Schedule)
 				}
 				return nil
 			}
-			for _, job := range jobs {
-				if job.ID == args[0] {
-					started := time.Now()
-					if err := job.Job.Handle(cmd.Context()); err != nil {
-						return fmt.Errorf("queue: %s failed: %w", job.ID, err)
-					}
-					cmd.Printf("%s finished in %s\n", job.ID, time.Since(started).Round(time.Millisecond))
-					return nil
-				}
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = app.ContextWithApp(context.Background(), a)
 			}
-			return fmt.Errorf("queue: no scheduled job %q; run tasker:run with no id to list them", args[0])
+			for _, job := range sched.List() {
+				if job.ID != args[0] {
+					continue
+				}
+				started := time.Now()
+				var out bytes.Buffer
+				err := sched.RunNow(ctx, job.ID, &out)
+				if out.Len() > 0 {
+					cmd.Print(out.String())
+				}
+				if err != nil {
+					return fmt.Errorf("queue: %s failed: %w", job.ID, err)
+				}
+				cmd.Printf("%s finished in %s\n", job.ID, time.Since(started).Round(time.Millisecond))
+				return nil
+			}
+			return fmt.Errorf("queue: no scheduled task %q; run schedule:list to list them", args[0])
 		},
 	}
 }

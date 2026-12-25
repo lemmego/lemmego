@@ -162,6 +162,30 @@ func WithMetadata(k, v string) DispatchOpt {
 	}
 }
 
+// Metadata keys ReleaseLockWhenDone writes.
+const (
+	MetaReleaseLock      = "tasker.release_lock"
+	MetaReleaseLockOwner = "tasker.release_lock_owner"
+)
+
+// ReleaseLockWhenDone has the worker that finishes the job release the
+// driver lock key held by owner — once the job completes or fails for good,
+// not after an attempt that will be retried. The lock was taken by whoever
+// queued the job, through Driver.AcquireLock; it keeps its own expiry, which
+// is what frees it if the job is cancelled or lost.
+//
+// The scheduler's WithoutOverlapping uses it, so a queued job holds its
+// overlap lock from its dispatch until a worker is done with it.
+func ReleaseLockWhenDone(key string, owner NodeID) DispatchOpt {
+	return func(o *dispatchOptions) {
+		if o.metadata == nil {
+			o.metadata = make(map[string]string)
+		}
+		o.metadata[MetaReleaseLock] = key
+		o.metadata[MetaReleaseLockOwner] = string(owner)
+	}
+}
+
 type JobMiddleware func(ctx context.Context, job Job, payload []byte, next func(ctx context.Context) error) error
 
 // DispatchMiddleware wraps an enqueue, the way JobMiddleware wraps an

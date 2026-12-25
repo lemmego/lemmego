@@ -65,22 +65,33 @@ type Provider struct {
 	// predicate over the request and not over a user interface.
 	DashboardAuth func(c app.Context) bool
 
-	// Schedule returns the jobs this application runs on a timer.
+	// Tasks declares the application's recurring tasks — queued jobs,
+	// console commands and closures — on a fluent schedule. The scaffold
+	// keeps it in internal/schedule:
 	//
-	// Registering them is all this does. Nothing is started, because a
-	// scheduler started wherever it was constructed would run in every web
-	// process and every worker, and an hourly job would fire once per
-	// instance — invisibly, from inside any one of them. Start it with
-	// `lemmego run tasker:schedule`, as exactly one process.
+	//	Tasks: schedule.Register,
 	//
-	//	Schedule: func(a app.App) []scheduler.ScheduledJob {
-	//	    return []scheduler.ScheduledJob{
-	//	        {ID: "weekly-rollup", Schedule: "5 0 * * 1", Job: &jobs.RollWeek{}},
-	//	    }
+	//	func Register(s *scheduler.Schedule) {
+	//	    s.Job[*jobs.PruneDrafts]().DailyAt("03:00")
+	//	    s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
+	//	    s.Call("refresh-sitemap", seo.RefreshSitemap).EveryFifteenMinutes()
 	//	}
 	//
-	// A malformed cron expression fails startup rather than producing a job
-	// that never runs.
+	// Declaring them is all this does. Nothing is started, because a
+	// scheduler started wherever it was constructed would run in every web
+	// process and every worker, and an hourly job would fire once per
+	// instance. Start it with `lemmego run schedule:work`, as one process.
+	//
+	// A malformed cron expression, an unknown time zone or two tasks with
+	// one name fails startup rather than producing a task that never runs.
+	Tasks func(s *scheduler.Schedule)
+
+	// Schedule returns jobs to run on cron expressions, the v0.7 form. It
+	// keeps working beside Tasks — each entry is added with Schedule.Add,
+	// read in time.Local as before — and Tasks' s.Add takes the same
+	// values.
+	//
+	// Deprecated: declare the tasks with Tasks; it will be removed in v0.9.0.
 	Schedule func(a app.App) []scheduler.ScheduledJob
 
 	mu           sync.RWMutex
@@ -223,6 +234,8 @@ func (p *Provider) AddCommands() []app.Command {
 			return cmd.WorkCommand(mgr, p.workOptions()...)
 		},
 		ScheduleCommand,
+		ScheduleListCommand,
+		ScheduleRunCommand,
 		RunScheduledCommand,
 	}
 }

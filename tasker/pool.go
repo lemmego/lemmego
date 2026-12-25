@@ -356,6 +356,8 @@ func (w *worker) record(hookCtx context.Context, job *JobRow, lease Lease, lease
 		}
 		if err != nil && !notRecorded(err) {
 			logger.Error("failed to mark job completed", "error", err)
+		} else if err == nil {
+			releaseRequestedLock(ctx, driver, job, logger)
 		}
 
 	case StateRetryable:
@@ -402,9 +404,22 @@ func (w *worker) record(hookCtx context.Context, job *JobRow, lease Lease, lease
 			// stayed empty.
 			logger.Error("job failed permanently", "error", result.err,
 				"attempt", job.Attempt, "max_attempts", job.MaxAttempts)
+			releaseRequestedLock(ctx, driver, job, logger)
 		}
 
 		w.callFailedHook(hookCtx, job, result.err)
+	}
+}
+
+// releaseRequestedLock releases the lock a job was queued holding
+// (ReleaseLockWhenDone), once it is finished for good.
+func releaseRequestedLock(ctx context.Context, driver Driver, job *JobRow, logger *slog.Logger) {
+	key := job.Metadata[MetaReleaseLock]
+	if key == "" {
+		return
+	}
+	if err := driver.ReleaseLock(ctx, key, NodeID(job.Metadata[MetaReleaseLockOwner])); err != nil {
+		logger.Warn("failed to release the lock the job was queued with; it expires on its own", "lock", key, "error", err)
 	}
 }
 

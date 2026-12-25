@@ -3,9 +3,29 @@ package scheduler
 import (
 	"context"
 	"testing"
+	"time"
 
 	"lemmego.org/tasker"
 )
+
+// dispatchJob fires job once, as the scheduler's loop would, on the
+// scheduler's context.
+func (s *Scheduler) dispatchJob(job ScheduledJob) {
+	if job.Schedule == "" {
+		job.Schedule = "@every 1h"
+	}
+	e, err := s.build(NewSchedule(nil).Add(job))
+	if err != nil {
+		panic(err)
+	}
+	s.mu.Lock()
+	ctx := s.ctx
+	s.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.run(ctx, e, time.Now().Truncate(time.Minute))
+}
 
 type dispatchContextDriver struct {
 	tasker.Driver
