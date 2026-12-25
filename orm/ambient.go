@@ -512,8 +512,14 @@ func ContextEntry(conn *DB) (*ctxkey.Key, any) {
 //	})
 //
 // It commits when fn returns nil, and rolls back when fn returns an error or
-// panics (the panic carries on). Use the ctx fn is given: a query made with
-// the outer context runs outside the transaction.
+// panics (the panic carries on).
+//
+// Called with a request's c (*app.Ctx, or any ContextSetter), it also
+// switches c to the transaction until fn returns, so a query made with the c
+// fn captured joins it as well, and puts back what c carried before the
+// transaction commits or rolls back. Called with any other context, only
+// the ctx fn is given joins: a query made with the outer context runs
+// outside the transaction, so use the ctx fn is given.
 //
 // Called inside a transaction, it nests as a savepoint: an error or panic in
 // the inner fn rolls back what it did and leaves the outer transaction
@@ -522,8 +528,8 @@ func ContextEntry(conn *DB) (*ctxkey.Key, any) {
 // AfterCommit callbacks registered inside a savepoint that rolls back are
 // dropped with it.
 //
-// A transaction belongs to one goroutine: do not hand fn's ctx to
-// goroutines that query concurrently. Postgres, MySQL, MariaDB, SQLite and
+// A transaction belongs to one goroutine: do not hand fn's ctx — or c,
+// while fn runs — to goroutines that query concurrently. Postgres, MySQL, MariaDB, SQLite and
 // libSQL all keep savepoints.
 func Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
 	current := ambientOf(ctx)
@@ -538,21 +544,34 @@ func Transaction(ctx context.Context, fn func(ctx context.Context) error) error 
 		return err
 	}
 	ormTx := &Tx{db: current.conn, tx: tx}
-	inner := context.WithValue(ctx, ambientKey, &ambient{conn: current.conn, replica: current.replica, tx: ormTx})
+	inTx := &ambient{conn: current.conn, replica: current.replica, tx: ormTx}
+	inner := context.WithValue(ctx, ambientKey, inTx)
+	// A request's *app.Ctx is switched to the transaction too, so a query
+	// made with the c fn captured joins it rather than running beside it.
+	// What it carried before is put back before the transaction ends — on
+	// commit, error and panic alike — so nothing made with c afterwards
+	// reaches the finished transaction.
+	restore := func() {}
+	if setter, ok := ctx.(ContextSetter); ok {
+		restore = use(setter, inTx)
+	}
 	finished := false
 	defer func() {
 		// A panic — or runtime.Goexit, which recover does not see — leaves
 		// finished false: roll back, and let it carry on.
 		if !finished {
+			restore()
 			_ = ormTx.Rollback()
 		}
 	}()
 	if err := fn(inner); err != nil {
 		finished = true
+		restore()
 		_ = ormTx.Rollback()
 		return err
 	}
 	finished = true
+	restore()
 	return ormTx.CommitContext(ctx)
 }
 

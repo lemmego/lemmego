@@ -60,7 +60,7 @@ err = orm.Transaction(ctx, func(ctx context.Context) error {
 | A query with no handle | `orm.Model[T]()`, `orm.Raw[T](sql, args...)`, `orm.Exec(ctx, sql, args...)`, `orm.Relation[P, C](&p, "Name")` |
 | Switch for a request / a block / a query | `orm.UseConnection(c, conn)` / `orm.WithConnection(ctx, conn)` / `.On(conn)` |
 | A read replica | `orm.UseReplica(c, r)`, `orm.WithReplica(ctx, r)` — reads without a lock go there; writes, locking reads, `Raw` and `Exec` go to the primary; a transaction takes everything |
-| A transaction with no tx parameter | `orm.Transaction(ctx, fn)`; nested, a savepoint (an inner failure undoes only the inner work; its observed changes and `AfterCommit` callbacks are dropped) |
+| A transaction with no tx parameter | `orm.Transaction(ctx, fn)`; called with a request's `c`, `c` joins it too while `fn` runs; nested, a savepoint (an inner failure undoes only the inner work; its observed changes and `AfterCommit` callbacks are dropped) |
 | An explicit transaction in a context | `orm.WithTx(ctx, tx)`, `orm.UseTx(c, tx)`, and `orm.TxFrom(ctx)` back |
 | A record named by a route | `orm.FromRoute[T](c, "id")` — the key read as its own type; malformed or missing is `ErrNotFound` |
 | A default for every context | `p.SetContextValue(orm.ContextEntry(db))` in a provider (ormconnector does it) |

@@ -239,6 +239,97 @@ func TestIntegrationAmbientConnection(t *testing.T) {
 				}
 			})
 
+			// orm.Transaction called with a request's c switches c to the
+			// transaction while fn runs: a query made with the c fn captured
+			// joins it, and c carries what it did before once the
+			// transaction has committed, rolled back or panicked. A nested
+			// transaction leaves c on the outer one.
+			t.Run("CapturedRequestContextJoinsTheTransaction", func(t *testing.T) {
+				reset(t)
+				c := app.NewContext(engine, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+				outside := func(t *testing.T) {
+					t.Helper()
+					if tx, ok := orm.TxFrom(c); ok {
+						t.Fatalf("c still carries the finished transaction %p", tx)
+					}
+					if _, ok := orm.TxFrom(c.RequestContext()); ok {
+						t.Fatal("c's request context still carries the finished transaction")
+					}
+				}
+
+				// Rolled back by an error: the row written with c goes with it.
+				err := orm.Transaction(c, func(ctx context.Context) error {
+					tx, _ := orm.TxFrom(ctx)
+					if got, ok := orm.TxFrom(c); !ok || got != tx {
+						return fmt.Errorf("c carries %p, want the transaction %p", got, tx)
+					}
+					if got, ok := orm.TxFrom(c.RequestContext()); !ok || got != tx {
+						return fmt.Errorf("c's request context carries %p, want the transaction %p", got, tx)
+					}
+					if _, err := q.Create(c, &AmbientItem{Name: "captured-rolled-back"}); err != nil {
+						return err
+					}
+					return errors.New("roll back")
+				})
+				if err == nil || err.Error() != "roll back" {
+					t.Fatalf("Transaction = %v", err)
+				}
+				outside(t)
+				if got := names(t)(q.All(c)); got != "" {
+					t.Fatalf("a row written with the captured c outlived the rollback: %q", got)
+				}
+
+				// Committed: the row written with c is kept, and c is back.
+				if err := orm.Transaction(c, func(context.Context) error {
+					_, err := q.Create(c, &AmbientItem{Name: "captured-kept"})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				outside(t)
+
+				// A panic rolls back and restores c before it carries on.
+				func() {
+					defer func() {
+						if recover() == nil {
+							t.Fatal("the panic did not carry on")
+						}
+					}()
+					_ = orm.Transaction(c, func(context.Context) error {
+						_, _ = q.Create(c, &AmbientItem{Name: "captured-panicked"})
+						panic("boom")
+					})
+				}()
+				outside(t)
+
+				// Nested: the inner transaction is a savepoint of the outer
+				// one, and c is on the outer transaction after it.
+				err = orm.Transaction(c, func(ctx context.Context) error {
+					outer, _ := orm.TxFrom(ctx)
+					inner := orm.Transaction(c, func(context.Context) error {
+						if _, err := q.Create(c, &AmbientItem{Name: "captured-inner"}); err != nil {
+							return err
+						}
+						return errors.New("undo the inner")
+					})
+					if inner == nil {
+						return errors.New("the inner transaction did not fail")
+					}
+					if got, ok := orm.TxFrom(c); !ok || got != outer {
+						return fmt.Errorf("after the inner transaction c carries %p, want the outer %p", got, outer)
+					}
+					_, err := q.Create(c, &AmbientItem{Name: "captured-outer"})
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				outside(t)
+				if got := names(t)(q.Oldest("id").All(c)); got != "captured-kept,captured-outer" {
+					t.Fatalf("rows = %q", got)
+				}
+			})
+
 			// Reads go to the replica, writes and locking reads to the
 			// primary, and everything in a transaction to the transaction.
 			t.Run("ReplicaTakesReadsOnly", func(t *testing.T) {

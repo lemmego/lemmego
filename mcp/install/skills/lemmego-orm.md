@@ -47,13 +47,18 @@ so they need no handle: `lemmego gen repo Post` scaffolds one once
         return repos.Stock().Decrement(ctx, order.SKU)   // joins the transaction
     })
 
-Every query made with **the `ctx` the function receives** joins it; a query
-made with the outer `c` inside the function does not. It commits on nil and
-rolls back on an error or a panic. A nested `orm.Transaction` is a
+Every query made with **the `ctx` the function receives** joins it. Called
+with the request's `c`, it also switches `c` to the transaction while the
+function runs, so a query made with the captured `c` joins too; `c` is put
+back before the commit or rollback (error and panic included). Called with
+any other context (`a.Ctx()`, a job's ctx, a derived context), only the `ctx`
+the function receives joins. It commits on nil and rolls back on an error or
+a panic. A nested `orm.Transaction` is a
 **savepoint**: an inner error undoes only the inner work, the outer
 transaction still commits, and observers and `AfterCommit` callbacks from the
 rolled-back savepoint are dropped. `orm.TxFrom(ctx)` returns the `*orm.Tx`
-(for `AfterCommit`). A transaction ctx belongs to one goroutine.
+(for `AfterCommit`). A transaction ctx — and `c` while the function runs —
+belongs to one goroutine.
 
 `db.Transaction(ctx, func(tx *orm.Tx) error)` still works; code inside it that
 takes only a context needs `orm.WithTx(ctx, tx)` to join it (`orm.UseTx(c, tx)`
