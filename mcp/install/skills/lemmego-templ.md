@@ -8,8 +8,13 @@ When rendering a [templ](https://templ.guide) component from a Lemmego handler.
         return templ.Respond(c, views.Show(post))
     }
 
-    // When the status or a header matters:
-    return templ.New(c, views.Show(post)).Status(201).Render()
+    // When the status or a header matters, set it on the context first:
+    c.SetStatus(201)
+    c.SetHeader("Cache-Control", "no-store")
+    return templ.Respond(c, views.Show(post))
+
+`templ.New` returns the renderer `Respond` hands to `c.Render`; it has no
+`Status` method, and its `Render` takes an `io.Writer`.
 
 That is the module. It is a renderer, not a framework — anything else you want
 is `app.Context`'s job.

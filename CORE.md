@@ -241,7 +241,7 @@ that case.
 | `res` | rendering templates |
 | `db` | connection management, plus the `Unique` and `Exists` validation rules |
 | `session` | sessions over scs, with `memory`, `file`, `redis` and `database` drivers |
-| `middleware` | request logging, recovery, CSRF, tracing |
+| `middleware` | request logging, recovery, CSRF, CORS, method override |
 | `encryption` | symmetric encryption over your `APP_KEY` |
 | `logger` | the provider that owns `slog.SetDefault`, over [`lemmego/log`](https://lemmego.org/log) |
 | `fs`, `providers/fs` | storage disks over [`lemmego/fsys`](https://lemmego.org/fsys) |

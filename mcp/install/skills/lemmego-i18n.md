@@ -13,8 +13,11 @@ key.
 ## Plurals use CLDR form names, not pipe syntax
 
     {
-      "apples": { "one": "{{.Count}} apple", "other": "{{.Count}} apples" }
+      "apples": { "one": ":count apple", "other": ":count apples" }
     }
+
+A placeholder is `:name`, filled from the arguments by name, and `t.Choice`
+binds `:count` for you — not `{{.Count}}`, which is printed as written.
 
 **Not** `"apple|apples"`. This is the one place the module deliberately
 diverges from the common syntax, and the reason is a real bug: a pipe selector
