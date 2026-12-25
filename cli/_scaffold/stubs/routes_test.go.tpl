@@ -7,7 +7,7 @@ import (
 	{{- end}}
 	"os"
 	"testing"
-	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	{{- if or .HasQueue (and .EnableAuth (ne (printf "%s" .SQLDriver) "none"))}}
 	"time"
 	{{- end}}
 
@@ -24,6 +24,7 @@ import (
 	{{- if .HasQueue}}
 	"lemmego.org/tasker/queue"
 	"lemmego.org/tasker/queue/queuetest"
+	"lemmego.org/tasker/scheduler/scheduletest"
 	{{- end}}
 
 	"{{.ModuleName}}/bootstrap"
@@ -394,5 +395,25 @@ func TestTheExampleJobRuns(t *testing.T) {
 	if err := q.RunPushed(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// internal/schedule runs the example job daily, at midnight UTC. The
+// scheduler reads the application's clock, so travelling it is what makes
+// the task due: nothing runs at 23:59, the job is queued at midnight.
+func TestTheExampleJobIsScheduledDaily(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	q := queuetest.Fake(a)
+	scheduletest.AssertScheduled[*jobs.Hello](a, "daily at 00:00")
+
+	a.FreezeTime(time.Date(2026, 12, 24, 23, 59, 0, 0, time.UTC))
+	scheduletest.AssertNotRan(t, scheduletest.RunDue(a), "jobs.Hello")
+	q.AssertNothingPushed()
+
+	a.Travel(time.Minute)
+	scheduletest.AssertRan(t, scheduletest.RunDue(a), "jobs.Hello")
+	q.AssertPushed[*jobs.Hello](func(j *jobs.Hello) bool { return j.Name == "the scheduler" })
 }
 {{- end}}

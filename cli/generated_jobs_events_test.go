@@ -30,6 +30,12 @@ func TestGeneratedProjectsHaveJobsAndEvents(t *testing.T) {
 	if !strings.Contains(readGenerated(t, root, "internal/jobs/hello.go"), "func (j *Hello) Handle(ctx context.Context) error") {
 		t.Fatal("the example job has no Handle")
 	}
+	if !strings.Contains(readGenerated(t, root, "internal/schedule/schedule.go"), `s.Job(&jobs.Hello{Name: "the scheduler"}).Daily()`) {
+		t.Fatal("the schedule does not run the example job")
+	}
+	if !strings.Contains(readGenerated(t, root, "bootstrap/providers.go"), "Tasks: schedule.Register,") {
+		t.Fatal("the queue provider does not read internal/schedule")
+	}
 	if !strings.Contains(readGenerated(t, root, "bootstrap/app.go"), "Listeners:       listeners.Register,") {
 		t.Fatal("the bundle does not register the listeners")
 	}
@@ -39,8 +45,10 @@ func TestGeneratedProjectsHaveJobsAndEvents(t *testing.T) {
 	}
 
 	noQueue := scaffoldContractProject(t, base)
-	if _, err := os.Stat(filepath.Join(noQueue, "internal/jobs")); !os.IsNotExist(err) {
-		t.Fatalf("a project without a queue has internal/jobs (%v)", err)
+	for _, dir := range []string{"internal/jobs", "internal/schedule"} {
+		if _, err := os.Stat(filepath.Join(noQueue, dir)); !os.IsNotExist(err) {
+			t.Fatalf("a project without a queue has %s (%v)", dir, err)
+		}
 	}
 	readGenerated(t, noQueue, "internal/listeners/listeners.go")
 }

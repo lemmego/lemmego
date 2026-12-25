@@ -54,6 +54,8 @@ import (
 	{{- end}}
 	{{- if .HasQueue}}
 	"lemmego.org/tasker/queue"
+
+	"github.com/lemmego/lemmego/internal/schedule"
 	{{- end}}
 	{{- if .HasModule "mail"}}
 	"lemmego.org/mail"
@@ -160,6 +162,9 @@ func LoadProviders() []app.Provider {
 		{{- end}}
 		{{- if .HasQueue}}
 		&queue.Provider{
+			// The recurring tasks, declared in internal/schedule. Run them
+			// with `lemmego run schedule:work`, as one process.
+			Tasks: schedule.Register,
 			{{- if .EnableAuth}}
 			// The queue dashboard can retry, cancel and delete jobs, so it
 			// stays shut until this says otherwise. Add yourself to
