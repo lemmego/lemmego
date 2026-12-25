@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"lemmego.org/app"
 	"lemmego.org/utils"
 )
 
@@ -38,10 +39,11 @@ func (u *User) BeforeCreate(ctx context.Context) error {
 		u.Password = hashed
 	}
 
+	// The application's clock, which a test can freeze (a.FreezeTime), and
 	// UTC, because the columns hold no offset: a local time would be stored
 	// as its wall clock and read back as UTC, off by the zone of whichever
 	// machine wrote it.
-	now := time.Now().UTC()
+	now := app.Now(ctx).UTC()
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = now
 	}

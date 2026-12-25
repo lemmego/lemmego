@@ -15,10 +15,16 @@ import (
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"lemmego.org/db"
 	{{- end}}
+	{{- if .HasModule "mail"}}
+	"lemmego.org/mail/mailtest"
+	{{- end}}
 
 	"{{.ModuleName}}/bootstrap"
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"{{.ModuleName}}/internal/factories"
+	{{- end}}
+	{{- if .HasModule "mail"}}
+	"{{.ModuleName}}/internal/mailables"
 	{{- end}}
 	"{{.ModuleName}}/internal/testapp"
 )
@@ -51,8 +57,10 @@ func TestMain(m *testing.M) { os.Exit(apptest.Main(m)) }
 // on the context they are given. What keeps a test sequential is anything it
 // changes for the whole process: t.Setenv or os.Setenv, apptest.WithChdir, a
 // process-wide default it installs itself (cache.SetGlobal, slog.SetDefault,
-// ratelimit.TrustProxies), the clock, or fixtures it shares with other tests
-// on one database server — WithScratchLibSQL empties a shared server.
+// ratelimit.TrustProxies), time.Local, or fixtures it shares with other
+// tests on one database server — WithScratchLibSQL empties a shared server.
+// The clock is not one of them: each App has its own, which a.FreezeTime and
+// a.Travel adjust for that App alone.
 {{- if .EnableGPA}}
 //
 // With GPA the database tests stay sequential too: repositories find their
@@ -192,13 +200,15 @@ func TestARegistrationIsStampedInUTC(t *testing.T) {
 
 	a := testapp.New(t)
 
-	before := time.Now().UTC()
+	// The App's clock, frozen: the ORM, the models and everything else that
+	// reads it stamp exactly this instant.
+	before := a.FreezeTime(time.Date(2026, 12, 25, 9, 30, 0, 0, time.UTC))
 	registered := a.Post("/api/register").JSON(map[string]any{
 		"name": "Grace", "email": "grace@example.com",
 		"password": "correct horse", "password_confirmation": "correct horse",
 	}).Send()
 	registered.AssertStatus(200)
-	after := time.Now().UTC()
+	after := before
 
 	// The instant is what matters; whatever zone a value is written in, it
 	// has to fall within the request.
@@ -313,5 +323,28 @@ func storedTime(t *testing.T, value any) time.Time {
 	}
 	t.Fatalf("created_at was stored as %q, which is not a timestamp", text)
 	return time.Time{}
+}
+{{- end}}
+{{- if .HasModule "mail"}}
+
+// The welcome email is recorded, not sent. mailtest.Fake makes this App's
+// mailer keep every message until the test ends — built as it would be, so a
+// template error still fails the request — and the assertions read the
+// Mailable it was built from and the message it became. queuetest.Fake(a)
+// does the same for jobs and notifytest.Fake(a) for notifications.
+func TestTheWelcomeEmailIsSent(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	mails := mailtest.Fake(a)
+
+	a.Post("/mail/welcome").JSON(map[string]any{"name": "Ada", "email": "ada@example.com"}).Send().AssertStatus(200)
+
+	mails.AssertSent[mailables.Welcome](func(m mailables.Welcome) bool { return m.Name == "Ada" })
+	if msg := mails.AssertSentTo("ada@example.com"); msg.Subject != "Welcome, Ada" {
+		t.Errorf("the welcome email's subject is %q", msg.Subject)
+	}
+	mails.AssertCount(1)
 }
 {{- end}}
