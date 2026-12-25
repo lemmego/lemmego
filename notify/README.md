@@ -118,22 +118,24 @@ Write your own by implementing `notify.Channel`, and `notify.Supports` so
 ## Wiring
 
 ```go
-conn, _ := db.Resolve(a)
-store, err := sqlstore.New(conn)
-
-&provider.Provider{
-    Channels: []notify.Channel{
-        database.New(store),
-        mail.New(lmail.MustGet(a)),
-        broadcast.New(hubAdapter{hub}),
-    },
-}
+&provider.Provider{}
 ```
 
-Channels are constructed by the application and handed over, exactly as
-`mail.Provider` takes its `Transport`. That is what keeps this module from
-importing a SQL driver, an SMTP client or a WebSocket library in order to
-offer them.
+With no `Channels` the provider builds them from what the application has,
+once, at boot: the database channel over `db.Connection` (in `Table`, default
+`notifications`) and the `*database.Inbox` that reads it (`provider.Inbox(a)`),
+the broadcast channel over the broadcast hub, and the mail channel over
+`*mail.Mailer` — queued when a queue is registered, inline when not. Its needs
+on those services are optional, so it starts after them wherever it is listed;
+with none of them the boot fails. Set `Channels` and they replace the defaults:
+
+```go
+&provider.Provider{Channels: []notify.Channel{database.New(store), mail.New(mailer)}}
+```
+
+The root package stays standard library only; the provider links the channels
+it can default to. A recipient with no `MailAddress` method is mailed at its
+exported `Email` field, with `Name` as the display name.
 
 Use `sqlstore.SchemaStatements(conn.Dialect(), sqlstore.DefaultTable)` when
 writing a versioned migration. Review the DDL and add the matching down

@@ -1747,6 +1747,41 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework v0.8.0 — `broadcast.Publish`, events that broadcast themselves, presence channels, notification defaults and the migration timeout
+
+- **`broadcast.Publish(c, channel, event)`** publishes through the
+  application's hub found from the context, under the event's type name
+  (`BroadcastAs` overrides) with its JSON as the payload (`BroadcastWith`
+  overrides); `broadcast.PublishAs(c, channel, name, payload)` names it.
+  `broadcastprovider.Get` with `NewEvent` and `hub.Publish` keep working. See
+  [Broadcasting](/docs/broadcast/#publish-an-event).
+- **Events that broadcast themselves**: an event type with
+  `BroadcastOn() []broadcast.Channel` is published to those channels whenever
+  it is dispatched, after its listeners, and inside an `orm.Transaction` only
+  once it commits.
+- **Presence channels**: `presence-…` channels, authorized by the provider's
+  `Presence(pattern, func(c, params) (broadcast.Member, error))`, with `here`,
+  `joining` and `leaving` in the client and `usePresence` for React and Vue.
+  Members are shared between replicas on the redis bus. Copy
+  `broadcast/client/broadcast.ts` and `useBroadcast.ts` (or
+  `useBroadcastVue.ts`) from the module over `resources/js/lib/` to use them.
+- **`broadcasttest.Fake(a)`** records publishes: `AssertBroadcast[E]`,
+  `AssertBroadcastTimes[E]`, `AssertNotBroadcast[E]`, `AssertNothingBroadcast`.
+- **`&notifyprovider.Provider{}`** with no `Channels` builds the database
+  channel and its inbox, mail and broadcast from the services registered, and
+  `notifyprovider.Inbox(a)` returns the inbox. A project generated before can
+  replace `internal/plugins/notifications.go` and `&plugins.NotificationsProvider{}`
+  with it, and read the inbox with `notifyprovider.Inbox` instead of
+  `plugins.Inbox`; the provider it has keeps working, since `Channels` set
+  explicitly replace the defaults. The mail channel now sends to a
+  recipient's `Email` field when it has no `MailAddress` method. See
+  [Notifications](/docs/notifications/#wire-it-up).
+- **The migration timeout** is `MIGRATION_TIMEOUT` (or `--timeout` on `up`,
+  `down` and `fresh`; `0` for none), and its default is ten minutes rather
+  than the 30 seconds it was fixed at. A deployment that relied on a run
+  failing after 30 seconds sets `MIGRATION_TIMEOUT=30s`. See
+  [The timeout](/docs/migrations/running-migrations#the-timeout).
+
 ### Framework v0.8.0 — `migration.Add`, steps and schema shortcuts
 
 - **`migration.Add(name, up, down)`** registers a migration from a

@@ -62,6 +62,18 @@ request's transaction or user: put IDs in the job.
 fires only after commit, never on rollback. `event.Muted(ctx)` silences
 events (seeders).
 
+## Events that reach the browser
+
+An event type with `BroadcastOn() []broadcast.Channel` is also published to
+those channels on every dispatch, after its listeners, with the broadcast
+provider registered — and inside `orm.Transaction` only once it commits (no
+`DispatchAfterCommit` needed for that part; the listeners still run at
+dispatch). `BroadcastAs()` names it on the wire, `BroadcastWith()` picks the
+payload. The publish error is joined with the listeners'. A module that acts
+on a capability of any event type registers once with
+`a.Events().OnType(func(t reflect.Type) func(ctx, any) error)`, asked once per
+type and cached. See lemmego-broadcast.
+
 ## Lifecycle and module events
 
 `app.ServerStartedEvent`, `app.ServerStoppingEvent` (release long-lived

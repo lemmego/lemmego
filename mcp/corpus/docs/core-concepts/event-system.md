@@ -149,6 +149,21 @@ err := orm.Transaction(c, func(ctx context.Context) error {
 The listeners' errors are the transaction's after-commit errors: by then the
 data is committed.
 
+## Events that reach the browser
+
+An event with a `BroadcastOn() []broadcast.Channel` method is also published
+to those channels whenever it is dispatched, after its listeners — and, when it
+is dispatched inside an `orm.Transaction`, only once that commits:
+
+```go
+func (e PostUpdated) BroadcastOn() []broadcast.Channel {
+    return []broadcast.Channel{broadcast.Private("post", strconv.FormatUint(e.ID, 10))}
+}
+```
+
+The broadcast provider registers this once for every event type that has the
+method; see [Broadcasting](/docs/broadcast/#events-that-broadcast-themselves).
+
 ## Silencing events
 
 A seeder or an import that writes many records may not want their events to

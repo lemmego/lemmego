@@ -161,12 +161,12 @@ var skillTemplates = map[string]skillTemplate{
 	"notify": {
 		name:        "lemmego-notify",
 		when:        "sending one notification over several channels",
-		description: "Multi-channel notifications: sending after the commit rather than inside it, channel name constants, and the contract test.",
+		description: "Multi-channel notifications: the provider that builds its own channels, a model as the recipient, sending after the commit rather than inside it, channel name constants, and the contract test.",
 	},
 	"broadcast": {
 		name:        "lemmego-broadcast",
-		when:        "pushing events to a connected client, or securing a private channel",
-		description: "Realtime over SSE and WebSocket: why the two differ on origin checking, why the origin allowlist is never empty, and what is deliberately not built.",
+		when:        "pushing events to a connected client, securing a private channel, or showing who is on a page",
+		description: "Realtime over SSE and WebSocket: broadcast.Publish, events that broadcast themselves after the commit, presence channels, why the origin allowlist is never empty, and testing with broadcasttest.",
 	},
 	"media": {
 		name:        "lemmego-media",

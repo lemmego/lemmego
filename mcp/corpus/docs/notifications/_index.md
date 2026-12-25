@@ -113,23 +113,56 @@ no channel names.
 ## Wire it up
 
 ```go
-conn, _ := db.Resolve(a)
+// bootstrap/providers.go
+&notifyprovider.Provider{}, // notifyprovider "lemmego.org/notify/provider"
+```
+
+With no `Channels`, the provider builds them from what your application has,
+once, at boot:
+
+| Channel | Built when | How |
+|---|---|---|
+| `database` | a database connector is registered (`db.Connection`) | over the application's connection, in the `notifications` table (`Table:` moves it); the inbox that reads it is registered too |
+| `broadcast` | the [broadcast provider](/docs/broadcast/) is registered | publishing to `private-<kind>.<id>` through its hub |
+| `mail` | the [mail provider](/docs/mail/) is registered | queued when the queue provider is registered, sent inline when it is not |
+
+It starts after those providers wherever it is listed. With none of them, the
+boot fails saying what to add.
+
+To choose the channels yourself, set `Channels`; they replace the defaults
+entirely and nothing else is built:
+
+```go
+conn := app.Get[db.Connection](a)
 store, err := sqlstore.New(conn)
 
-&provider.Provider{
+&notifyprovider.Provider{
     Channels: []notify.Channel{
         database.New(store),
-        mail.New(app.Get[*lmail.Mailer](a)),
-        broadcast.New(hubAdapter{hub}),
+        mail.New(app.Get[*lmail.Mailer](a), mail.WithLocale(withLocale)),
     },
 }
 ```
 
-Your application constructs the channels and hands them over, the same way
-`mail.Provider` takes its `Transport`. This is what keeps the module from
-importing a SQL driver, an SMTP client or a WebSocket library in order to
-offer them — an application that wants only in-app notifications compiles no
-SMTP client.
+The core `notify` package stays standard library only: a channel and its
+dependencies live in their own package, so a program that uses only the core
+compiles no SMTP client.
+
+### The recipient
+
+Anything with `NotifiableKey() (kind, id string)` can be notified. A model is
+a recipient with one method:
+
+```go
+func (u *User) NotifiableKey() (string, string) { return "user", strconv.FormatUint(u.ID, 10) }
+```
+
+The mail channel sends to the recipient's `Email` field, with its `Name` field
+as the display name, so a model with an email column needs nothing more.
+Implement `MailAddress() (mail.Address, bool)` to choose the address yourself —
+returning false for an unconfirmed one makes it no route rather than a
+failure. `lemmego new` with auth and notifications writes `NotifiableKey` for
+`*models.User` in `internal/models/user_notifiable.go`.
 
 Then publish the migration:
 
@@ -182,7 +215,15 @@ See [Testing](/docs/testing#notifications).
 
 ## The unread count
 
-Read it with a capped query rather than keeping a counter column:
+The inbox the provider registered reads it, for the signed-in user:
+
+```go
+inbox, ok := notifyprovider.Inbox(c.App())
+unread, err := inbox.Unread(c, user)
+rows, next, err := inbox.Page(c, user, database.Cursor{})
+```
+
+Under the hood it is a capped query rather than keeping a counter column:
 
 ```sql
 SELECT count(*) FROM (

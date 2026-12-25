@@ -111,7 +111,8 @@ recognises it as applied: `schema_migrations` holds only the version.
 ## The whole batch is one transaction
 
 `migrate up` opens **one** transaction, runs every pending migration in it,
-and commits once — with a hardcoded 30-second budget for all of them
+and commits once — bounded by `MIGRATION_TIMEOUT` (ten minutes by default; see
+[The timeout](/docs/migrations/running-migrations#the-timeout)) for all of them
 together. That has three consequences worth knowing before you write
 anything unusual:
 
@@ -119,11 +120,13 @@ anything unusual:
   migration that failed. There are no savepoints between them.
 - **`CREATE INDEX CONCURRENTLY` is impossible**, because it cannot run inside
   a transaction.
-- **Thirty seconds is the budget**, so a migration that rewrites a large
-  table needs to be split or run outside the tool.
+- **The timeout bounds the whole run**, so a migration that rewrites a very
+  large table may need `--timeout` raised (or `0`) for that deploy.
 
 PostgreSQL's DDL is transactional, so `CREATE FUNCTION`, `CREATE TRIGGER` and
-`CREATE EXTENSION` are all fine inside it.
+`CREATE EXTENSION` are all fine inside it. MySQL and MariaDB commit each DDL
+statement implicitly, so there a failure rolls back only the statements that
+were not DDL, and the schema changes before it stay applied.
 
 ## Raw SQL
 

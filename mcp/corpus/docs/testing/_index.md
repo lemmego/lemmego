@@ -609,6 +609,28 @@ one entry per recipient with the channels its `Via` named. A recipient is
 matched by its `NotifiableKey`. A channel `Via` names that is not wired still
 fails the send, as it would in production.
 
+### Broadcasts
+
+```go
+sent := broadcasttest.Fake(a) // lemmego.org/broadcast/broadcasttest
+
+a.Put("/posts/1").JSON(in).Send().AssertStatus(200)
+
+sent.AssertBroadcast[events.PostUpdated](broadcast.Private("post", "1"), func(e events.PostUpdated) bool { return e.Title == "Renamed" })
+sent.AssertBroadcastTimes[events.PostUpdated]("", 1) // "" matches any channel
+sent.AssertNotBroadcast[events.PostDeleted]("")
+sent.AssertNothingBroadcast()
+```
+
+Publishes are recorded and nothing reaches the bus: `broadcast.Publish`,
+`PublishAs`, an event that broadcasts itself because it has `BroadcastOn`
+(recorded when its transaction commits, never when it rolls back), the notify
+broadcast channel and the hub's own `Publish`, one entry per channel.
+`sent.Broadcasts()` returns them all. An event published as a value matches
+`AssertBroadcast[E]` as it is; one handed to the hub as bytes matches when its
+name is the one an `E` goes out under and its payload decodes into one.
+Presence joins and leaves are not publishes and are not recorded.
+
 ### Events
 
 ```go

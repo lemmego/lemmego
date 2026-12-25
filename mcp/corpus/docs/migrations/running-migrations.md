@@ -17,9 +17,9 @@ lemmego run migrate status      # what has run and what has not
 lemmego run migrate create -n create_users_table
 ```
 
-Each of `up` and `down` takes `--step` (`-s`), and each of the three takes
-`--driver` (`-d`) and `--dsn` (`-u`) to point at a database other than the
-one the application is configured with.
+Each of `up` and `down` takes `--step` (`-s`), `up`, `down` and `fresh` take
+`--timeout`, and each command takes `--driver` (`-d`) and `--dsn` (`-u`) to
+point at a database other than the one the application is configured with.
 
 ## What `--step` counts
 
@@ -39,14 +39,43 @@ lemmego run migrate down             # the last batch
 ## One transaction per run
 
 `up` opens a single transaction, runs every pending migration inside it, and
-commits once — with a 30-second budget for the whole run. A failure anywhere
-rolls back the entire run; there are no savepoints between migrations. `down`
-works the same way.
+commits once. A failure anywhere rolls back the entire run; there are no
+savepoints between migrations. `down` works the same way.
 
-This is what makes a failed deploy leave a schema that is either entirely
-before or entirely after, and what makes
+On Postgres and SQLite this is what makes a failed deploy leave a schema that
+is either entirely before or entirely after, and what makes
 `CREATE INDEX CONCURRENTLY` impossible — see
 [The whole batch is one transaction](/docs/migrations/writing-migrations#the-whole-batch-is-one-transaction).
+
+{{< callout type="warning" >}}
+**On MySQL and MariaDB a failed run can leave part of itself applied.** Those
+servers commit each DDL statement implicitly — `CREATE TABLE`, `ALTER TABLE`,
+`DROP`, `CREATE INDEX` — so the transaction cannot take them back. When a
+migration fails halfway, or the run times out, the statements before the
+failure stay applied while `schema_migrations` does not record the migration.
+Keep one schema change per migration where you can, and write a migration that
+may be re-run after a failure to tolerate what it already did (`IF NOT EXISTS`,
+`IF EXISTS`).
+{{< /callout >}}
+
+## The timeout
+
+A run is bounded — the whole batch, from `BEGIN` to `COMMIT` — by
+`MIGRATION_TIMEOUT`, ten minutes when it is unset:
+
+```shell
+MIGRATION_TIMEOUT=30m lemmego run migrate up    # this deployment's bound
+lemmego run migrate up --timeout 0              # no bound, for this run
+lemmego run migrate up --timeout 45m            # this run only
+```
+
+The value is a duration with its unit (`90s`, `15m`, `1h`); a bare number is
+refused rather than guessed. `0` means no bound. A run that exceeds it is
+rolled back and fails saying so. The bound is there for a run that hangs —
+waiting on a lock another session holds — not as a budget: an `ALTER` that
+rewrites a large table takes minutes, and on MySQL and MariaDB cancelling it
+halfway leaves the statements before it applied. In code,
+`migration.GetMigrator().SetTimeout(d)` sets it.
 
 ## How it works
 

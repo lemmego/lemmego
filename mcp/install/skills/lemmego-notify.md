@@ -24,7 +24,11 @@ A recipient is one method:
 That pair is the whole contract. Everything else a channel needs — an email
 address, a broadcast channel name — is a **separate optional interface
 declared beside that channel**, so the core never learns what an email address
-is.
+is. The mail channel needs nothing more from a model with an exported string
+`Email` field (and `Name` for the display name); implement
+`MailAddress() (mail.Address, bool)` only to choose another address, or to
+return false for an unconfirmed one. `lemmego new` with auth and notify writes
+`NotifiableKey` for `*models.User` in `internal/models/user_notifiable.go`.
 
 A notification names its channels:
 
@@ -72,22 +76,22 @@ table. An unwired channel in `Via` still fails the send.
 
 ## Wiring
 
-Channels are constructed by the application and handed over:
+    &notifyprovider.Provider{} // notifyprovider "lemmego.org/notify/provider"
 
-    conn, _ := db.Resolve(a)
-    store, err := sqlstore.New(conn)
+With no `Channels` it builds them from what is registered, once, at boot: the
+database channel over `db.Connection` (table `notifications`, `Table:` moves
+it) and the `*database.Inbox` that reads it — `notifyprovider.Inbox(c.App())`
+— the broadcast channel over the broadcast hub (`private-<kind>.<id>`), and
+mail over `*mail.Mailer`, queued when a queue is registered and inline when
+not. It declares those services as optional needs, so it starts after them
+wherever it is listed; with none, the boot fails naming them. **Do not write
+a provider of your own to build these** — that is the glue this replaces.
 
-    &provider.Provider{
-        Channels: []notify.Channel{
-            database.New(store),
-            mail.New(lmail.MustGet(a)),
-            broadcast.New(hubAdapter{hub}),
-        },
-    }
+Set `Channels` to choose them yourself; they replace the defaults entirely and
+no inbox is registered (register `database.NewInbox(store)` yourself if you
+need it):
 
-That is what keeps this module from importing a SQL driver, an SMTP client or a
-WebSocket library to offer them. The provider goes after the database connector
-and after mail.
+    &notifyprovider.Provider{Channels: []notify.Channel{database.New(store), mail.New(mailer, mail.WithLocale(fn))}}
 
 ## The migration is yours
 

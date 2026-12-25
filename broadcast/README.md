@@ -31,8 +31,64 @@ publishes to.
 ## Publish an event
 
 ```go
-event, err := broadcast.NewEvent("notification.created", map[string]any{"id": 7})
-hub.Publish(ctx, broadcast.UserChannel("42"), event)
+err := broadcast.Publish(c, broadcast.Private("post", id), events.PostUpdated{ID: post.ID})
+err := broadcast.PublishAs(c, broadcast.UserChannel("42"), "notification.created", map[string]any{"id": 7})
+```
+
+`Publish` finds the application's hub through the context (a resolver the
+provider installs, so this package stays standard library only; a process-wide
+fallback for a context with no application; `ErrNoBroadcaster` otherwise) and
+sends the event under its type's name with its JSON as the payload. It sends
+now — after the commit, never inside a transaction. `hub.Publish(ctx, ch,
+event)` with `NewEvent` is still there for code holding a hub.
+
+### Events that broadcast themselves
+
+```go
+func (e PostUpdated) BroadcastOn() []broadcast.Channel {
+    return []broadcast.Channel{broadcast.Private("post", strconv.FormatUint(e.ID, 10))}
+}
+
+err := event.Dispatch(ctx, events.PostUpdated{ID: post.ID}) // listeners, then each channel
+```
+
+With the provider registered, an event type implementing `Broadcastable` is
+published on every dispatch, after its listeners, its error joined with
+theirs — and inside an ambient `orm.Transaction` once it commits, never on
+rollback. `BroadcastAs() string` and `BroadcastWith() any` change the name and
+the payload. Each channel's copy has its own id. Whether a type broadcasts is
+decided once per type (`event.Listeners.OnType`).
+
+### Presence channels
+
+```go
+p.Presence("presence-room.{id}", func(c app.Context, params provider.Params) (broadcast.Member, error) {
+    user, ok := auth.UserAs[*models.User](c)
+    if !ok {
+        return broadcast.Member{}, broadcast.ErrUnauthenticated
+    }
+    return broadcast.Member{Info: map[string]string{"name": user.Name}}, nil
+})
+```
+
+```tsx
+const members = usePresence(`presence-room.${id}`, { joining: (m) => toast(m.id) });
+```
+
+A subscriber is told everybody here (`here`), then each member joining and
+leaving; a member is a person, joining with their first connection and leaving
+with their last, and nobody is told about themselves. A member with no ID is
+the signed-in user. Members are kept in a `PresenceStore`: the in-process bus
+for one process, the redis bus for several (one Lua script per change, Redis's
+clock, connections renewed three times per `PresenceTTL`, a dead process's
+members swept and announced). `hub.Presence().Members(ctx, ch)` lists them.
+
+### Testing
+
+```go
+sent := broadcasttest.Fake(a)
+sent.AssertBroadcast[events.PostUpdated](broadcast.Private("post", "1"))
+sent.AssertNothingBroadcast()
 ```
 
 And in the browser:
@@ -45,8 +101,9 @@ useBroadcast(`private-user.${viewer.id}`, {
 
 `client/` holds the browser half: `broadcast.ts`, which imports nothing, plus a
 React hook in `useBroadcast.ts` and a Vue composable in `useBroadcastVue.ts`
-with the signature above. Both expose one `useBroadcast`, so a framework is a
-different import and not a different call.
+with the signature above. Both expose one `useBroadcast`, `usePresence` and
+`useBroadcastState`, so a framework is a different import and not a different
+call.
 
 There is no npm package to install — a Go module carries Go code — so these are
 copied into a project. `lemmego new` does it for you: the client ships in the
@@ -201,7 +258,7 @@ with consumer groups, which also buys the backlog that would make resume real.
 
 ## Limitations
 
-Presence channels · arbitrary client→server application messages (v0 admits
+Arbitrary client→server application messages (v0 admits
 three control commands; anything your application wants to *do* goes through
 an HTTP route, which already has CSRF, validation and authorization) · a
 message backlog and true resume · guaranteed delivery and acks (that is

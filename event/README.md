@@ -31,6 +31,12 @@ if err := event.Dispatch(c, events.UserRegistered{Name: u.Name, Email: u.Email})
   application's queue (`ErrNoQueue` without the queue provider).
 - `DispatchAfterCommit(tx, ctx, e)` waits for a transaction's commit;
   `DispatchValue` dispatches by dynamic type; `Muted(ctx)` silences events.
+  `TransactionFrom(ctx)` returns the ambient transaction (the ORM connector
+  installs the resolver), for work that must wait for its commit.
+- `l.OnType(fn)` registers an observer asked once per event type for a
+  listener to run after that type's own — how the broadcast provider publishes
+  every event with `BroadcastOn`. The answer is cached; a type nobody observes
+  still dispatches with no allocation.
 - Dispatch takes no lock and copies nothing: the table is copy-on-write
   behind an atomic pointer. A dispatch to three listeners is about 35 ns with
   no allocations; with no listener, about 10 ns.

@@ -64,10 +64,18 @@ column is written with Go's zero value unless the field is tagged
 
 ## The whole batch is one transaction
 
-With a hardcoded 30s timeout, so `CREATE INDEX CONCURRENTLY` is impossible and
-the batch is all-or-nothing. Postgres DDL is transactional, so functions and
-triggers are fine. MySQL commits each DDL statement implicitly, so a failure
-there leaves the statements before it applied.
+So `CREATE INDEX CONCURRENTLY` is impossible and, on Postgres and SQLite, the
+batch is all-or-nothing; Postgres DDL is transactional, so functions and
+triggers are fine. **MySQL and MariaDB commit each DDL statement implicitly**,
+so a failure (or a timeout) there leaves the statements before it applied and
+the migration unrecorded: one schema change per migration, and `IF NOT EXISTS`
+/ `IF EXISTS` where a re-run must tolerate a half-applied one.
+
+The run is bounded by `MIGRATION_TIMEOUT` (a duration with a unit; default
+10m; `0` for none), or `--timeout` on `up`, `down` and `fresh` for one run;
+`Migrator.SetTimeout` in code. It guards against a hang on a lock, not a slow
+ALTER — raise it for a deploy that rewrites a big table rather than splitting
+the change to fit.
 
 ## Never migrate through a connection pooler
 
