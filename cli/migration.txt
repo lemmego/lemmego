@@ -6,6 +6,9 @@ import (
 
 var _ = migration.Add("{{.Version}}_{{.Name}}",
   migration.Create("{{.TableName}}", func(t *migration.Table) {
+{{- if .AddID}}
+    t.ID()
+{{- end}}
 {{- range .Fields}}
 {{- $fieldLine := "t."}}
     {{- if .ForeignConstrained}}

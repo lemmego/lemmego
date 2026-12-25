@@ -128,6 +128,9 @@ func TestGeneratorsWriteConfiguredPaths(t *testing.T) {
 	if strings.Contains(generated, "AddMigration") || strings.Contains(generated, `"created_at"`) {
 		t.Errorf("the generated migration is in the old shape:\n%s", generated)
 	}
+	if strings.Contains(generated, "t.ID()") {
+		t.Errorf("a table with a primary key of its own was given t.ID() as well:\n%s", generated)
+	}
 }
 
 func TestAIAgentGeneratorWritesAConfiguredAgent(t *testing.T) {

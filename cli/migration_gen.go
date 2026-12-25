@@ -73,6 +73,21 @@ func NewMigrationGenerator(mc *MigrationConfig) *MigrationGenerator {
 	}
 }
 
+// needsID reports whether the table gets t.ID(): when nothing else is its
+// primary key. A table generated from a bare name otherwise had no columns
+// at all, and CREATE TABLE with none is refused by every database.
+func (mg *MigrationGenerator) needsID() bool {
+	if len(mg.primaryColumns) > 0 {
+		return false
+	}
+	for _, field := range mg.fields {
+		if field.Primary || field.Name == "id" {
+			return false
+		}
+	}
+	return true
+}
+
 func (mg *MigrationGenerator) BumpVersion() *MigrationGenerator {
 	intVersion, _ := strconv.Atoi(mg.version)
 	mg.version = fmt.Sprintf("%d", intVersion+1)
@@ -111,6 +126,7 @@ func (mg *MigrationGenerator) Generate(appendable ...[]byte) error {
 		"UniqueColumns":  mg.uniqueColumns,
 		"ForeignColumns": mg.foreignColumns,
 		"Timestamps":     mg.Timestamps,
+		"AddID":          mg.needsID(),
 	}
 
 	// Always present, because every stub ends with {{.Appendable}} and a key
