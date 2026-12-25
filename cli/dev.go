@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -96,7 +97,7 @@ var devCmd = &cobra.Command{
 		var processes []devProcess
 
 		// Vite first, and then wait for it, so ./public/hot is ready before
-		// air starts the Go app. Without it, the app may resolve a stale or
+		// the Go app starts. Without it, the app may resolve a stale or
 		// missing renderer URL, and strict SSR turns the first render into a
 		// 500 rather than quietly falling back.
 		//
@@ -161,7 +162,7 @@ var devCmd = &cobra.Command{
 			}
 		}
 
-		// The libSQL server before air, for the reason vite comes before air:
+		// The libSQL server before the Go app, for the reason vite comes first:
 		// the Go process cannot boot without its database. The queue migrates
 		// at startup, so a missing server is not a degraded start, it is a
 		// panic -- and the client reports it as `failed to execute SQL:` with
@@ -171,7 +172,7 @@ var devCmd = &cobra.Command{
 			fmt.Println(note)
 		}
 		// A database that is known to be unusable stops `dev` here. Starting
-		// air anyway produces a panic and a stack trace that scroll the
+		// the app anyway produces a panic and a stack trace that scroll the
 		// explanation off the screen, which is how this was reported in the
 		// first place.
 		if fatal {
@@ -184,9 +185,28 @@ var devCmd = &cobra.Command{
 			fmt.Printf("libSQL on http://%s, data in %s\n", addr, dbPath)
 		}
 
-		// Always: air for Go hot reload
-		EnsureBinary("air")
-		processes = append(processes, startDevProcessWithEnv("air", ".", appEnv, "air"))
+		// The Go application: one build at a time, a change cancelling the
+		// build in flight, the running binary replaced only by a build that
+		// succeeded. See devbuild.go.
+		buildCfg, err := readDevBuildConfig(".air.toml")
+		if err != nil {
+			return err
+		}
+		watcher, err := newDevWatcher(".", buildCfg)
+		if err != nil {
+			return fmt.Errorf(".air.toml: %w", err)
+		}
+		buildCtx, stopBuilds := context.WithCancel(context.Background())
+		rebuilder := newDevRebuilder(buildCfg, appEnv, templProxy, os.Stdout)
+		rebuilderDone := make(chan struct{})
+		go func() {
+			defer close(rebuilderDone)
+			rebuilder.Run(buildCtx, watcher.Watch(buildCtx, 300*time.Millisecond))
+		}()
+		defer func() {
+			stopBuilds()
+			<-rebuilderDone
+		}()
 
 		// If templ files exist: templ generate --watch
 		if hasTemplFiles() {
@@ -194,9 +214,7 @@ var devCmd = &cobra.Command{
 			processes = append(processes, startDevProcess("templ", ".", "templ", "generate", "--watch", "--proxy", templProxy))
 		}
 
-		fmt.Println()
-		fmt.Println("Development server started. Press Ctrl+C to stop.")
-		fmt.Println()
+		fmt.Println("Watching for changes; the Go server says Ready when it is listening. Press Ctrl+C to stop.")
 
 		return waitForShutdown(processes)
 	},
@@ -248,8 +266,7 @@ func startDevProcess(name string, dir string, command string, args ...string) de
 }
 
 // startDevProcessWithEnv is startDevProcess with extra variables for the
-// child, which is how the renderer's address reaches the application: air
-// spawns the binary, so anything air inherits the application inherits too.
+// child, which is how the renderer's address reaches Vite.
 func startDevProcessWithEnv(name string, dir string, env []string, command string, args ...string) devProcess {
 	cmd := exec.Command(command, args...)
 	cmd.Dir = dir
@@ -360,7 +377,8 @@ func fileExists(name string) bool {
 
 func processPrefix(name string) string {
 	colors := map[string]string{
-		"air":   "\033[36m", // cyan
+		"go":    "\033[36m", // cyan
+		"app":   "\033[34m", // blue
 		"templ": "\033[32m", // green
 		"vite":  "\033[35m", // magenta
 	}

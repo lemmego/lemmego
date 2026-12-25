@@ -124,20 +124,6 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     }
 }
 
-if (-not (Get-Command air -ErrorAction SilentlyContinue)) {
-    if ($goSupported) {
-        if (Confirm-InstallTool "Air") {
-            Write-Host "Installing the latest Air release with Go"
-            $env:GOBIN = $toolsBin
-            & go install github.com/air-verse/air@latest
-            if ($LASTEXITCODE -ne 0) { throw "Air installation failed with exit code $LASTEXITCODE." }
-            $env:Path = "$toolsBin;$env:Path"
-        }
-    } else {
-        Write-Host "Skipping Air installation because Go 1.27 or newer is not available."
-    }
-}
-
 Add-UserPath @($installDir, $toolsBin, (Join-Path $toolsRoot "go\bin"), (Join-Path $toolsRoot "node"))
 
 $version = $env:LEMMEGO_VERSION

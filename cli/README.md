@@ -178,9 +178,20 @@ command for rotating the key later, when the database does work.
 lemmego dev [--host address] [--port number]
 ```
 
-Starts Vite (if there is a `package.json`), then air, then `templ generate
---watch` (if there are `.templ` files), with each process's output prefixed
-and coloured. Ctrl+C stops all of them.
+Starts Vite (if there is a `package.json`), then the Go application, then
+`templ generate --watch` (if there are `.templ` files), with each process's
+output prefixed and coloured. Ctrl+C stops all of them.
+
+The Go application is rebuilt by `lemmego dev` itself, one build at a time: a
+save during a build cancels it — `go build` and the compiler processes it
+started — and one fresh build starts once the saves stop (200 ms). The running
+application is replaced only by a build that succeeded; a failed build prints
+its error and the previous binary keeps serving. It prints `Building…` or
+`Rebuilding… (change in <file>)`, then `Built in <duration>` and `Ready at
+<url>` once the application is listening. The build command, binary, its
+arguments and what is watched come from the `[build]` table of `.air.toml`
+(`cmd`, `bin`, `args_bin`, `exclude_dir`, `include_ext`, `exclude_regex`);
+air itself is no longer needed.
 
 Use `--host` and `--port` to override the application's bind address for this
 run. For example, `lemmego dev --host 0.0.0.0 --port 8080` makes the app

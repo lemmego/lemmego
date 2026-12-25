@@ -1,3 +1,5 @@
+# lemmego dev reads cmd, bin, args_bin, exclude_dir, include_ext and
+# exclude_regex from [build]; the rest is for air, if you run it yourself.
 root = "."
 testdata_dir = "testdata"
 tmp_dir = "tmp"

@@ -1,0 +1,290 @@
+//go:build !windows
+
+package cli
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// fakeBuild is a build command that takes as long as the file "duration"
+// says, starts a child process standing in for the compiler (its pid in
+// child.pid), records each start in "builds", and fails while "fail" exists.
+const fakeBuild = `echo start >> builds
+sleep 60 & echo $! > child.pid
+sleep "$(cat duration)"
+kill $! 2>/dev/null
+if [ -f fail ]; then echo "boom: syntax error at main.go:3"; exit 1; fi
+exit 0
+`
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type rebuildHarness struct {
+	t       *testing.T
+	dir     string
+	changes chan string
+	log     *syncBuffer
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func startRebuilder(t *testing.T, duration string, readyAddr string) *rebuildHarness {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("build.sh", fakeBuild)
+	write("duration", duration)
+	h := &rebuildHarness{t: t, dir: dir, changes: make(chan string, 16), log: &syncBuffer{}, done: make(chan struct{})}
+	r := &devRebuilder{
+		buildCommand: func() *exec.Cmd {
+			cmd := exec.Command("sh", "build.sh")
+			cmd.Dir = dir
+			return cmd
+		},
+		appCommand: func() *exec.Cmd {
+			cmd := exec.Command("sh", "-c", "echo $$ >> apps; exec sleep 600")
+			cmd.Dir = dir
+			return cmd
+		},
+		debounce:  150 * time.Millisecond,
+		stopGrace: 2 * time.Second,
+		log:       h.log,
+		readyAddr: readyAddr, readyURL: "http://" + readyAddr,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	go func() { defer close(h.done); r.Run(ctx, h.changes) }()
+	t.Cleanup(h.stop)
+	return h
+}
+
+func (h *rebuildHarness) stop() {
+	h.cancel()
+	<-h.done
+}
+
+func (h *rebuildHarness) lines(name string) []string {
+	data, _ := os.ReadFile(filepath.Join(h.dir, name))
+	return strings.Fields(string(data))
+}
+
+func (h *rebuildHarness) set(name, body string) {
+	if err := os.WriteFile(filepath.Join(h.dir, name), []byte(body), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *rebuildHarness) waitFor(what string, cond func() bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("timed out waiting for %s; log:\n%s", what, h.log.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+func pidIn(t *testing.T, h *rebuildHarness, name string) int {
+	t.Helper()
+	lines := h.lines(name)
+	if len(lines) == 0 {
+		t.Fatalf("no pid in %s", name)
+	}
+	pid, err := strconv.Atoi(lines[len(lines)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+// A burst of saves is one build, the application starts only after it, and
+// the output says what is happening: building, how long it took, ready.
+func TestDevRebuilderCoalescesABurstOfChangesIntoOneBuild(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	h := startRebuilder(t, "0.1", ln.Addr().String())
+	h.waitFor("the first build and the application", func() bool { return len(h.lines("apps")) == 1 })
+
+	for i := 0; i < 6; i++ {
+		h.changes <- "internal/handlers/post.go"
+		time.Sleep(30 * time.Millisecond)
+	}
+	h.waitFor("the application from the second build", func() bool { return len(h.lines("apps")) == 2 })
+	time.Sleep(400 * time.Millisecond)
+	if builds := len(h.lines("builds")); builds != 2 {
+		t.Fatalf("the first build and a burst of six changes ran %d builds, want 2\n%s", builds, h.log.String())
+	}
+	out := h.log.String()
+	for _, want := range []string{"Building…", "Rebuilding… (change in internal/handlers/post.go)", "Built in ", "Ready at http://" + ln.Addr().String()} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
+}
+
+// A change during a build cancels it — the build and the compiler process it
+// started — and the fresh build that follows is the only one running.
+func TestDevRebuilderCancelsABuildAndItsChildrenOnAChange(t *testing.T) {
+	h := startRebuilder(t, "30", "")
+	h.waitFor("the build's child process", func() bool { return len(h.lines("child.pid")) == 1 })
+	child := pidIn(t, h, "child.pid")
+	if !alive(child) {
+		t.Fatal("the build's child is not running")
+	}
+
+	h.set("duration", "0.1")
+	h.changes <- "main.go"
+	h.waitFor("the cancelled build's child to die", func() bool { return !alive(child) })
+	h.waitFor("the application from the fresh build", func() bool { return len(h.lines("apps")) == 1 })
+	if builds := len(h.lines("builds")); builds != 2 {
+		t.Fatalf("%d builds started, want the cancelled one and one fresh one", builds)
+	}
+}
+
+// A failed build prints its error and leaves the previous binary serving.
+func TestDevRebuilderKeepsThePreviousAppWhenABuildFails(t *testing.T) {
+	h := startRebuilder(t, "0.1", "")
+	h.waitFor("the first application", func() bool { return len(h.lines("apps")) == 1 })
+	app := pidIn(t, h, "apps")
+
+	h.set("fail", "")
+	h.changes <- "main.go"
+	h.waitFor("the failed build", func() bool { return strings.Contains(h.log.String(), "Build failed") })
+	time.Sleep(300 * time.Millisecond)
+	if apps := len(h.lines("apps")); apps != 1 || !alive(app) {
+		t.Fatalf("after a failed build %d applications were started and the first is alive: %v", apps, alive(app))
+	}
+	out := h.log.String()
+	if !strings.Contains(out, "boom: syntax error at main.go:3") || !strings.Contains(out, "The previous build is still serving.") {
+		t.Fatalf("the failure was not reported:\n%s", out)
+	}
+
+	// Fixed, the next build replaces it.
+	if err := os.Remove(filepath.Join(h.dir, "fail")); err != nil {
+		t.Fatal(err)
+	}
+	h.changes <- "main.go"
+	h.waitFor("the replacement application", func() bool { return len(h.lines("apps")) == 2 })
+	h.waitFor("the previous application to stop", func() bool { return !alive(app) })
+}
+
+// When dev stops, the build and the application stop with it.
+func TestDevRebuilderStopsTheApplicationWhenDevStops(t *testing.T) {
+	h := startRebuilder(t, "0.1", "")
+	h.waitFor("the application", func() bool { return len(h.lines("apps")) == 1 })
+	app := pidIn(t, h, "apps")
+	h.stop()
+	h.waitFor("the application to stop", func() bool { return !alive(app) })
+}
+
+func TestReadDevBuildConfigReadsTheAirKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".air.toml")
+	body := `root = "."
+[build]
+  bin = "./tmp/app" # the binary
+  cmd = "go build -tags 'prod dev' -o ./tmp/app ./cmd/app"
+  args_bin = ["serve", "--port=9"]
+  exclude_dir = ["tmp", "node_modules",
+                 "storage"]
+  include_ext = ["go", "env"]
+  exclude_regex = ["_test.go"]
+[log]
+  time = true
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readDevBuildConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Bin != "./tmp/app" || cfg.Cmd != "go build -tags 'prod dev' -o ./tmp/app ./cmd/app" ||
+		strings.Join(cfg.ArgsBin, ",") != "serve,--port=9" ||
+		strings.Join(cfg.ExcludeDir, ",") != "tmp,node_modules,storage" ||
+		strings.Join(cfg.IncludeExt, ",") != "go,env" || strings.Join(cfg.ExcludeRegex, ",") != "_test.go" {
+		t.Fatalf("read %+v", cfg)
+	}
+	missing, err := readDevBuildConfig(filepath.Join(t.TempDir(), "absent.toml"))
+	if err != nil || missing.Cmd != defaultDevBuildConfig().Cmd {
+		t.Fatalf("an absent file gave %+v, %v", missing, err)
+	}
+}
+
+// The watcher reports a change to a watched file by name, and ignores the
+// excluded directories, tests and generated templ files.
+func TestDevWatcherReportsChangedFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"main.go", "node_modules/x.go", "tmp/main.go", "a_test.go", "page_templ.go", ".env"} {
+		path := filepath.Join(root, f)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := newDevWatcher(root, defaultDevBuildConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := w.Watch(ctx, 20*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+
+	expectQuiet := func(after string) {
+		select {
+		case path := <-changes:
+			t.Fatalf("after %s the watcher reported %s", after, path)
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	for _, ignored := range []string{"node_modules/x.go", "tmp/main.go", "a_test.go", "page_templ.go"} {
+		_ = os.WriteFile(filepath.Join(root, ignored), []byte("changed"), 0o644)
+		expectQuiet("a change to " + ignored)
+	}
+	for _, watched := range []string{"main.go", ".env"} {
+		_ = os.WriteFile(filepath.Join(root, watched), []byte("changed"), 0o644)
+		select {
+		case path := <-changes:
+			if path != watched {
+				t.Fatalf("a change to %s was reported as %s", watched, path)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("a change to %s was not reported", watched)
+		}
+	}
+}

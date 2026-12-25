@@ -156,19 +156,6 @@ if ! command -v node >/dev/null 2>&1; then
     fi
 fi
 
-if ! command -v air >/dev/null 2>&1; then
-    if go_is_supported; then
-        if ask_install Air; then
-            echo "Installing the latest Air release with Go"
-            GOBIN="$TOOLS_BIN" go install github.com/air-verse/air@latest
-            PATH="$TOOLS_BIN:$PATH"
-            export PATH
-        fi
-    else
-        echo "Skipping Air installation because Go 1.27 or newer is not available."
-    fi
-fi
-
 # Persist the user tool directories in common interactive and login shells.
 # The CLI itself may still be installed to a caller-selected system directory.
 PATH_PREFIX="$INSTALL_DIR:$TOOLS_BIN:$TOOLS_DIR/go/bin:$TOOLS_DIR/node/bin"

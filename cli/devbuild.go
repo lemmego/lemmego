@@ -1,0 +1,555 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The Go half of `lemmego dev`: watch the project, rebuild the binary, and
+// run it.
+//
+// It replaces air, which started a new `go build` on each change without
+// stopping the one in flight: on a large application four or five builds ran
+// at once, each wanting several gigabytes, and a save took longer to reload
+// the more often you saved. Here there is one build at a time. A change while
+// one runs cancels it — the whole process group, so the compiler processes
+// `go build` started die with it — and a single fresh build starts once the
+// changes stop arriving. The running application is replaced only by a build
+// that succeeded; a failed one prints its error and leaves the previous
+// binary serving.
+//
+// The project's .air.toml is still its configuration: build.cmd, build.bin,
+// build.args_bin, build.exclude_dir, build.include_ext and
+// build.exclude_regex are read from it, so a project tuned for air behaves
+// the same and air itself still works on it.
+
+// devBuildConfig is what the rebuilder needs from .air.toml.
+type devBuildConfig struct {
+	Cmd          string
+	Bin          string
+	ArgsBin      []string
+	ExcludeDir   []string
+	IncludeExt   []string
+	ExcludeRegex []string
+}
+
+func defaultDevBuildConfig() devBuildConfig {
+	return devBuildConfig{
+		Cmd: "CGO_ENABLED=0 go build -ldflags='-w -s' -o ./tmp/main ./cmd/app",
+		Bin: "./tmp/main",
+		ExcludeDir: []string{"assets", "tmp", "vendor", "node_modules", "testdata", "storage",
+			"public", "static", "resources/js", "resources/css", "bootstrap/ssr"},
+		IncludeExt:   []string{"go", "tpl", "tmpl", "gohtml", "templ", "html", "env"},
+		ExcludeRegex: []string{"_test.go", ".*_templ.go"},
+	}
+}
+
+// readDevBuildConfig reads the keys the rebuilder uses from the [build]
+// table of an air configuration, over the defaults. It reads only those keys,
+// as strings and arrays of strings, which is all they ever are; a file that
+// is absent leaves the defaults.
+func readDevBuildConfig(path string) (devBuildConfig, error) {
+	cfg := defaultDevBuildConfig()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	values := buildTableValues(string(data))
+	if v, ok := values["cmd"]; ok && len(v) == 1 {
+		cfg.Cmd = v[0]
+	}
+	if v, ok := values["bin"]; ok && len(v) == 1 {
+		cfg.Bin = v[0]
+	}
+	for key, target := range map[string]*[]string{
+		"args_bin": &cfg.ArgsBin, "exclude_dir": &cfg.ExcludeDir,
+		"include_ext": &cfg.IncludeExt, "exclude_regex": &cfg.ExcludeRegex,
+	} {
+		if v, ok := values[key]; ok {
+			*target = v
+		}
+	}
+	return cfg, nil
+}
+
+var tomlString = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"|'([^']*)'`)
+
+// buildTableValues returns the string values of each key in the [build]
+// table: one for a string, the elements for an array, which may span lines.
+func buildTableValues(text string) map[string][]string {
+	values := map[string][]string{}
+	inBuild := false
+	var key string
+	var pending strings.Builder
+	open := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := stripTOMLComment(raw)
+		trimmed := strings.TrimSpace(line)
+		if !open && strings.HasPrefix(trimmed, "[") {
+			inBuild = trimmed == "[build]"
+			continue
+		}
+		if !inBuild {
+			continue
+		}
+		if open {
+			pending.WriteString(" " + trimmed)
+		} else {
+			name, value, ok := strings.Cut(trimmed, "=")
+			if !ok {
+				continue
+			}
+			key = strings.TrimSpace(name)
+			pending.Reset()
+			pending.WriteString(strings.TrimSpace(value))
+		}
+		value := pending.String()
+		open = strings.HasPrefix(value, "[") && !strings.Contains(value, "]")
+		if open {
+			continue
+		}
+		var out []string
+		for _, m := range tomlString.FindAllStringSubmatch(value, -1) {
+			if m[1] != "" || strings.HasPrefix(m[0], `"`) {
+				out = append(out, strings.ReplaceAll(strings.ReplaceAll(m[1], `\"`, `"`), `\\`, `\`))
+			} else {
+				out = append(out, m[2])
+			}
+		}
+		if strings.HasPrefix(value, "[") || len(out) > 0 {
+			values[key] = out
+		}
+	}
+	return values
+}
+
+// stripTOMLComment removes a # comment that is not inside a string.
+func stripTOMLComment(line string) string {
+	var quote rune
+	for i, r := range line {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '#':
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// devWatcher reports changes to the files a rebuild depends on, by comparing
+// the tree's modification times and sizes every interval. Polling rather than
+// file-system notifications: it needs no descriptor per file, no dependency,
+// and a stat walk of a project with node_modules and storage excluded takes
+// milliseconds.
+type devWatcher struct {
+	root       string
+	excludeDir map[string]bool
+	includeExt map[string]bool
+	exclude    []*regexp.Regexp
+}
+
+func newDevWatcher(root string, cfg devBuildConfig) (*devWatcher, error) {
+	w := &devWatcher{root: root, excludeDir: map[string]bool{}, includeExt: map[string]bool{}}
+	for _, dir := range cfg.ExcludeDir {
+		w.excludeDir[filepath.Clean(dir)] = true
+	}
+	for _, ext := range cfg.IncludeExt {
+		w.includeExt[strings.TrimPrefix(ext, ".")] = true
+	}
+	for _, expr := range cfg.ExcludeRegex {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			return nil, fmt.Errorf("exclude_regex %q: %w", expr, err)
+		}
+		w.exclude = append(w.exclude, re)
+	}
+	return w, nil
+}
+
+type fileStamp struct {
+	mod  time.Time
+	size int64
+}
+
+func (w *devWatcher) watched(rel string) bool {
+	ext := strings.TrimPrefix(filepath.Ext(rel), ".")
+	if ext == "" {
+		// .env has no extension to match but is a dotfile named for one.
+		ext = strings.TrimPrefix(filepath.Base(rel), ".")
+	}
+	if !w.includeExt[ext] {
+		return false
+	}
+	for _, re := range w.exclude {
+		if re.MatchString(rel) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *devWatcher) snapshot() map[string]fileStamp {
+	stamps := map[string]fileStamp{}
+	_ = filepath.WalkDir(w.root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(w.root, path)
+		if relErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if rel != "." && (w.excludeDir[rel] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !w.watched(rel) {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			stamps[rel] = fileStamp{mod: info.ModTime(), size: info.Size()}
+		}
+		return nil
+	})
+	return stamps
+}
+
+// Watch sends the path of a watched file that was added, changed or removed,
+// until ctx ends. Sends do not block: a change already waiting to be read
+// stands for any that follow it.
+func (w *devWatcher) Watch(ctx context.Context, interval time.Duration) <-chan string {
+	changes := make(chan string, 1)
+	go func() {
+		previous := w.snapshot()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			current := w.snapshot()
+			if path, changed := firstChange(previous, current); changed {
+				select {
+				case changes <- path:
+				default:
+				}
+			}
+			previous = current
+		}
+	}()
+	return changes
+}
+
+// firstChange names a file that differs between two snapshots.
+func firstChange(before, after map[string]fileStamp) (string, bool) {
+	for path, stamp := range after {
+		if old, ok := before[path]; !ok || old != stamp {
+			return path, true
+		}
+	}
+	for path := range before {
+		if _, ok := after[path]; !ok {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// devRebuilder runs one build at a time and the application it produced.
+type devRebuilder struct {
+	// buildCommand makes the build process; it is run in a process group of
+	// its own so that cancelling it reaches the compiler processes too.
+	buildCommand func() *exec.Cmd
+	// appCommand makes the application process.
+	appCommand func() *exec.Cmd
+	// debounce is how long the changes must stop for before a build starts.
+	debounce time.Duration
+	// stopGrace is how long a stopping application has to exit after an
+	// interrupt before it is killed.
+	stopGrace time.Duration
+	// stopBeforeBuild stops the application before building rather than
+	// after: Windows cannot replace a running executable.
+	stopBeforeBuild bool
+	log             io.Writer
+	// readyAddr, when set, is the host:port the application listens on;
+	// "Ready at readyURL" is printed once it accepts connections.
+	readyAddr, readyURL string
+
+	mu  sync.Mutex
+	app *exec.Cmd
+	// appExited is closed when the running application's process exits.
+	appExited chan struct{}
+}
+
+func (r *devRebuilder) logf(format string, args ...any) {
+	if r.log != nil {
+		fmt.Fprintf(r.log, format+"\n", args...)
+	}
+}
+
+type buildResult struct {
+	err    error
+	output string
+}
+
+// Run builds and starts the application, then rebuilds on every change until
+// ctx ends, when it cancels any build and stops the application.
+func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
+	var (
+		cancelBuild context.CancelFunc
+		buildDone   <-chan buildResult
+		timer       = time.NewTimer(0) // the first build starts at once
+		timerC      = timer.C
+		changed     string    // the file whose change the next build is for
+		started     time.Time // when the running build started
+	)
+	defer func() {
+		timer.Stop()
+		if cancelBuild != nil {
+			cancelBuild()
+			<-buildDone
+		}
+		r.stopApp()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case path := <-changes:
+			if cancelBuild != nil {
+				cancelBuild()
+				<-buildDone
+				cancelBuild, buildDone = nil, nil
+			}
+			changed = path
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(r.debounce)
+			timerC = timer.C
+		case <-timerC:
+			timerC = nil
+			if r.stopBeforeBuild {
+				r.stopApp()
+			}
+			if changed == "" {
+				r.logf("Building…")
+			} else {
+				r.logf("Rebuilding… (change in %s)", changed)
+			}
+			changed = ""
+			started = time.Now()
+			buildCtx, cancel := context.WithCancel(ctx)
+			cancelBuild = cancel
+			buildDone = r.startBuild(buildCtx)
+		case result := <-buildDone:
+			cancelBuild()
+			cancelBuild, buildDone = nil, nil
+			if result.err != nil {
+				r.logf("Build failed after %s: %v\n%s", time.Since(started).Round(100*time.Millisecond), result.err, strings.TrimRight(result.output, "\n"))
+				if r.appRunning() {
+					r.logf("The previous build is still serving.")
+				}
+				continue
+			}
+			r.logf("Built in %s", time.Since(started).Round(100*time.Millisecond))
+			r.restartApp(ctx)
+		}
+	}
+}
+
+// startBuild runs the build in its own process group and reports its result.
+// Cancelling ctx kills the whole group.
+func (r *devRebuilder) startBuild(ctx context.Context) <-chan buildResult {
+	done := make(chan buildResult, 1)
+	cmd := r.buildCommand()
+	setProcessGroup(cmd)
+	var output strings.Builder
+	var outMu sync.Mutex
+	cmd.Stdout = lockedWriter{&outMu, &output}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		done <- buildResult{err: err}
+		return done
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	go func() {
+		select {
+		case err := <-waited:
+			outMu.Lock()
+			defer outMu.Unlock()
+			done <- buildResult{err: err, output: output.String()}
+		case <-ctx.Done():
+			killProcessGroup(cmd)
+			<-waited
+			done <- buildResult{err: ctx.Err()}
+		}
+	}()
+	return done
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func (r *devRebuilder) appRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.app == nil {
+		return false
+	}
+	select {
+	case <-r.appExited:
+		return false
+	default:
+		return true
+	}
+}
+
+// restartApp stops the running application, if any, and starts the one just
+// built.
+func (r *devRebuilder) restartApp(ctx context.Context) {
+	r.stopApp()
+	cmd := r.appCommand()
+	setProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		r.logf("starting the application: %v", err)
+		return
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	r.mu.Lock()
+	r.app, r.appExited = cmd, exited
+	r.mu.Unlock()
+	if r.readyAddr != "" {
+		go r.announceReady(ctx, exited)
+	}
+}
+
+// announceReady prints "Ready at …" once the application accepts
+// connections, or nothing if it exits first.
+func (r *devRebuilder) announceReady(ctx context.Context, exited <-chan struct{}) {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if listening(r.readyAddr) {
+			r.logf("Ready at %s", r.readyURL)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-exited:
+			r.logf("The application exited before it was ready.")
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// stopApp interrupts the running application and its children, and kills
+// them if they have not exited within stopGrace.
+func (r *devRebuilder) stopApp() {
+	r.mu.Lock()
+	cmd, exited := r.app, r.appExited
+	r.app, r.appExited = nil, nil
+	r.mu.Unlock()
+	if cmd == nil {
+		return
+	}
+	select {
+	case <-exited:
+		return
+	default:
+	}
+	interruptProcessGroup(cmd)
+	select {
+	case <-exited:
+	case <-time.After(r.stopGrace):
+		killProcessGroup(cmd)
+		<-exited
+	}
+}
+
+// newDevRebuilder is the rebuilder `lemmego dev` runs: the configured build
+// command through the shell, and the configured binary with env added to the
+// environment, their output prefixed.
+func newDevRebuilder(cfg devBuildConfig, env []string, readyURL string, out io.Writer) *devRebuilder {
+	prefix := processPrefix("go")
+	readyAddr := ""
+	if u, err := url.Parse(readyURL); err == nil {
+		readyAddr = u.Host
+	}
+	return &devRebuilder{
+		readyAddr: readyAddr, readyURL: readyURL,
+		buildCommand: func() *exec.Cmd {
+			cmd := shellCommand(cfg.Cmd)
+			cmd.Env = append(os.Environ(), env...)
+			return cmd
+		},
+		appCommand: func() *exec.Cmd {
+			cmd := exec.Command(cfg.Bin, cfg.ArgsBin...)
+			cmd.Env = append(os.Environ(), env...)
+			cmd.Stdout = prefixedWriter(out, processPrefix("app"))
+			cmd.Stderr = cmd.Stdout
+			return cmd
+		},
+		debounce:        200 * time.Millisecond,
+		stopGrace:       5 * time.Second,
+		stopBeforeBuild: runtime.GOOS == "windows",
+		log:             prefixedWriter(out, prefix),
+	}
+}
+
+// prefixedWriter writes each line to out behind prefix.
+func prefixedWriter(out io.Writer, prefix string) io.Writer {
+	pr, pw := io.Pipe()
+	go func() {
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			if line := scanner.Text(); line != "" {
+				fmt.Fprintf(out, "%s %s\n", prefix, line)
+			}
+		}
+	}()
+	return pw
+}
