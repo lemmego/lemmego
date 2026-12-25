@@ -3,6 +3,8 @@ package session
 import (
 	"sync"
 	"time"
+
+	"lemmego.org/clock"
 )
 
 // MemoryStore keeps sessions in the process, for development and tests. It
@@ -14,6 +16,7 @@ type MemoryStore struct {
 	items map[string]memoryItem
 	stop  chan struct{}
 	once  sync.Once
+	clock storeClock
 }
 
 type memoryItem struct {
@@ -32,11 +35,16 @@ func NewMemoryStore(cleanupInterval time.Duration) *MemoryStore {
 	return m
 }
 
+// SetClock judges expiry by c rather than the system clock. The session
+// provider sets the application's, so a test that travels past a session's
+// lifetime finds it gone.
+func (m *MemoryStore) SetClock(c *clock.Clock) { m.clock.set(c) }
+
 func (m *MemoryStore) Find(token string) ([]byte, bool, error) {
 	m.mu.RLock()
 	item, ok := m.items[token]
 	m.mu.RUnlock()
-	if !ok || !time.Now().Before(item.expiry) {
+	if !ok || !m.clock.now().Before(item.expiry) {
 		return nil, false, nil
 	}
 	return item.data, true, nil
@@ -44,7 +52,7 @@ func (m *MemoryStore) Find(token string) ([]byte, bool, error) {
 
 func (m *MemoryStore) Commit(token string, b []byte, expiry time.Time) error {
 	m.mu.Lock()
-	m.items[token] = memoryItem{data: b, expiry: expiry}
+	m.items[token] = memoryItem{data: b, expiry: m.clock.expiry(expiry)}
 	m.mu.Unlock()
 	return nil
 }
@@ -58,7 +66,7 @@ func (m *MemoryStore) Delete(token string) error {
 
 // All returns every session that has not expired, keyed by token.
 func (m *MemoryStore) All() (map[string][]byte, error) {
-	now := time.Now()
+	now := m.clock.now()
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	all := make(map[string][]byte, len(m.items))
@@ -90,7 +98,7 @@ func (m *MemoryStore) cleanup(interval time.Duration) {
 }
 
 func (m *MemoryStore) deleteExpired() {
-	now := time.Now()
+	now := m.clock.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for token, item := range m.items {

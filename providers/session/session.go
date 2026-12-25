@@ -104,11 +104,18 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 	sessionDriver := cfg.Driver
 
 	switch sessionDriver {
+	// The memory and file stores judge expiry by the application's clock,
+	// so a test that travels past a session's lifetime finds it gone. The
+	// Redis and database stores leave expiry to the server.
 	case session.DriverMemory:
-		sess = session.New(session.NewMemoryStore(time.Minute), cookie)
+		store := session.NewMemoryStore(time.Minute)
+		store.SetClock(a.Clock())
+		sess = session.New(store, cookie)
 
 	case session.DriverFile:
-		sess = session.New(session.NewFileSession(cfg.Files), cookie)
+		store := session.NewFileSession(cfg.Files)
+		store.SetClock(a.Clock())
+		sess = session.New(store, cookie)
 
 	case session.DriverRedis:
 		address := cfg.Redis.Addr()

@@ -20,12 +20,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"crypto/sha256"
 	"encoding/hex"
 
 	"lemmego.org/cache"
+	"lemmego.org/clock"
 )
 
 // lockStripes bounds in-process contention without a mutex per key. The old
@@ -51,7 +53,8 @@ type Store struct {
 	dir    string
 	root   string // dir plus a directory of this store's own, see New
 	prefix string
-	now    func() time.Time
+	nowFn  func() time.Time
+	clock  atomic.Pointer[clock.Clock] // read instead of nowFn once SetClock has set it
 	locks  [lockStripes]sync.Mutex
 }
 
@@ -90,9 +93,9 @@ func New(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("cache/file: creating %s: %w", root, err)
 	}
 
-	s := &Store{dir: cfg.Dir, root: root, prefix: cfg.Prefix, now: cfg.Now}
-	if s.now == nil {
-		s.now = time.Now
+	s := &Store{dir: cfg.Dir, root: root, prefix: cfg.Prefix, nowFn: cfg.Now}
+	if s.nowFn == nil {
+		s.nowFn = time.Now
 	}
 	return s, nil
 }
@@ -120,7 +123,7 @@ func (s *Store) expiryFor(ttl time.Duration) time.Time {
 	if ttl <= 0 {
 		return time.Time{}
 	}
-	return s.now().Add(ttl)
+	return s.clockNow().Add(ttl)
 }
 
 // readEntry returns the value and its expiry.
@@ -142,7 +145,7 @@ func (s *Store) readEntry(key string) (value []byte, expiresAt time.Time, err er
 
 	if nanos := int64(binary.BigEndian.Uint64(raw[:headerSize])); nanos != 0 {
 		expiresAt = time.Unix(0, nanos)
-		if !s.now().Before(expiresAt) {
+		if !s.clockNow().Before(expiresAt) {
 			return nil, time.Time{}, cache.ErrMiss
 		}
 	}
@@ -329,7 +332,7 @@ func (s *Store) Flush(context.Context) error {
 // expensive, and every process on the host sharing the directory would
 // otherwise walk it on its own timer.
 func (s *Store) Prune(context.Context) error {
-	now := s.now()
+	now := s.clockNow()
 	return s.walkEntries(func(path string, _ os.FileInfo) error {
 		file, err := os.Open(path)
 		if err != nil {
@@ -375,6 +378,18 @@ func (s *Store) walkEntries(fn func(path string, info os.FileInfo) error) error 
 		}
 		return fn(path, info)
 	})
+}
+
+// SetClock makes entries expire by c rather than the system clock. The cache
+// provider sets the application's, so a test that travels past a TTL finds
+// the entry gone.
+func (s *Store) SetClock(c *clock.Clock) { s.clock.Store(c) }
+
+func (s *Store) clockNow() time.Time {
+	if c := s.clock.Load(); c != nil {
+		return c.Now()
+	}
+	return s.nowFn()
 }
 
 func init() {

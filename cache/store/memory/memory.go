@@ -10,9 +10,11 @@ import (
 	"context"
 	"hash/fnv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lemmego.org/cache"
+	"lemmego.org/clock"
 )
 
 // shardCount trades memory for contention. Every operation locks exactly one
@@ -42,8 +44,10 @@ type Store struct {
 	prefix string
 	shards [shardCount]*shard
 
-	// now is injectable so tests can advance time instead of sleeping.
-	now func() time.Time
+	// nowFn is injectable so tests can advance time instead of sleeping;
+	// clock, once SetClock has set it, is read instead.
+	nowFn func() time.Time
+	clock atomic.Pointer[clock.Clock]
 
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -76,9 +80,9 @@ type Config struct {
 // New returns a memory store and, unless GC is disabled, starts its sweeper.
 // Call Close to stop it.
 func New(cfg Config) *Store {
-	s := &Store{prefix: cfg.Prefix, now: cfg.Now, stop: make(chan struct{}), tagKeys: map[string]map[string]struct{}{}}
-	if s.now == nil {
-		s.now = time.Now
+	s := &Store{prefix: cfg.Prefix, nowFn: cfg.Now, stop: make(chan struct{}), tagKeys: map[string]map[string]struct{}{}}
+	if s.nowFn == nil {
+		s.nowFn = time.Now
 	}
 	for i := range s.shards {
 		s.shards[i] = &shard{entries: map[string]entry{}}
@@ -87,6 +91,18 @@ func New(cfg Config) *Store {
 		go s.sweep(cfg.GCInterval)
 	}
 	return s
+}
+
+// SetClock makes entries expire by c rather than the system clock. The cache
+// provider sets the application's, so a test that travels past a TTL finds
+// the entry gone.
+func (s *Store) SetClock(c *clock.Clock) { s.clock.Store(c) }
+
+func (s *Store) clockNow() time.Time {
+	if c := s.clock.Load(); c != nil {
+		return c.Now()
+	}
+	return s.nowFn()
 }
 
 // Close stops the sweeper. It is safe to call more than once.
@@ -110,7 +126,7 @@ func (s *Store) sweep(interval time.Duration) {
 
 // Prune drops every expired entry.
 func (s *Store) Prune(context.Context) error {
-	now := s.now()
+	now := s.clockNow()
 	for _, sh := range s.shards {
 		sh.mu.Lock()
 		for key, e := range sh.entries {
@@ -140,7 +156,7 @@ func (s *Store) expiryFor(ttl time.Duration) time.Time {
 	if ttl <= 0 {
 		return time.Time{}
 	}
-	return s.now().Add(ttl)
+	return s.clockNow().Add(ttl)
 }
 
 func (s *Store) Get(_ context.Context, key string) ([]byte, error) {
@@ -153,10 +169,10 @@ func (s *Store) Get(_ context.Context, key string) ([]byte, error) {
 	if !ok {
 		return nil, cache.ErrMiss
 	}
-	if e.expired(s.now()) {
+	if e.expired(s.clockNow()) {
 		sh.mu.Lock()
 		// Re-check: another goroutine may have replaced it since the RUnlock.
-		if current, still := sh.entries[key]; still && current.expired(s.now()) {
+		if current, still := sh.entries[key]; still && current.expired(s.clockNow()) {
 			delete(sh.entries, key)
 		}
 		sh.mu.Unlock()
@@ -207,7 +223,7 @@ func (s *Store) Add(_ context.Context, key string, value []byte, ttl time.Durati
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
-	if e, ok := sh.entries[key]; ok && !e.expired(s.now()) {
+	if e, ok := sh.entries[key]; ok && !e.expired(s.clockNow()) {
 		return false, nil
 	}
 	sh.entries[key] = entry{value: append([]byte(nil), value...), expiresAt: s.expiryFor(ttl)}
@@ -221,7 +237,7 @@ func (s *Store) Increment(_ context.Context, key string, delta int64) (int64, er
 	defer sh.mu.Unlock()
 
 	existing, ok := sh.entries[key]
-	if !ok || existing.expired(s.now()) {
+	if !ok || existing.expired(s.clockNow()) {
 		next := delta
 		sh.entries[key] = entry{value: cache.FormatCounter(next)}
 		return next, nil
@@ -250,7 +266,7 @@ func (s *Store) Forget(_ context.Context, key string) (bool, error) {
 	defer sh.mu.Unlock()
 
 	e, ok := sh.entries[key]
-	if !ok || e.expired(s.now()) {
+	if !ok || e.expired(s.clockNow()) {
 		delete(sh.entries, key)
 		return false, nil
 	}

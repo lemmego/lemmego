@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"lemmego.org/app"
+	"lemmego.org/clock"
 )
 
 // Provider wires a cache into an application.
@@ -64,6 +65,12 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	store, err := Build(context.Background(), &cfg)
 	if err != nil {
 		return err
+	}
+	// A store that keeps its own expiry — memory, file — judges it by the
+	// application's clock, so a test that travels past a TTL finds the
+	// entry gone. Redis expires keys itself.
+	if clocked, ok := store.(interface{ SetClock(*clock.Clock) }); ok {
+		clocked.SetClock(a.Clock())
 	}
 
 	codec, _ := codecFor(cfg.Codec)

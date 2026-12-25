@@ -48,7 +48,7 @@ func (l *lock) Release(_ context.Context) (bool, error) {
 	defer sh.mu.Unlock()
 
 	e, ok := sh.entries[l.store.namespaced(l.key)]
-	if !ok || e.expired(l.store.now()) || string(e.value) != l.owner {
+	if !ok || e.expired(l.store.clockNow()) || string(e.value) != l.owner {
 		return false, nil
 	}
 	delete(sh.entries, l.store.namespaced(l.key))
