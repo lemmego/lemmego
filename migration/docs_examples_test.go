@@ -141,32 +141,34 @@ func TestDocsSchemaBuilderExamples(t *testing.T) {
 		}
 	}
 
-	// The page claims TimestampTz with a precision is broken. Asserted, so
-	// the advice cannot quietly stop being true.
-	broken := CreateFor(DriverPostgres, "posts", func(t *Table) {
+	// TimestampTz with a precision renders TIMESTAMP(6) WITH TIME ZONE on
+	// Postgres. It used to append the precision after the whole name —
+	// TIMESTAMP WITH TIME ZONE(6), a syntax error — and the page warned
+	// against it; the warning is gone with the bug.
+	precise := CreateFor(DriverPostgres, "posts", func(t *Table) {
 		t.TimestampTz("created_at", 6)
 	}).Build()
-	if !strings.Contains(broken, "TIMESTAMP WITH TIME ZONE(6)") {
-		t.Errorf("TimestampTz(name, 6) no longer emits the invalid form the "+
-			"page warns about:\n%s", broken)
+	if !strings.Contains(precise, "TIMESTAMP(6) WITH TIME ZONE") {
+		t.Errorf("TimestampTz(name, 6) does not render the precision Postgres "+
+			"accepts:\n%s", precise)
 	}
 
-	// And that ForeignID declares an auto-increment column.
+	// ForeignID declares a plain BIGINT on Postgres, not the BIGSERIAL with
+	// its own sequence the page used to warn about.
 	fk := CreateFor(DriverPostgres, "posts", func(t *Table) {
-		t.BigIncrements("id").Primary()
-		t.ForeignID("user_id").Constrained()
+		t.ID()
+		t.ForeignID("user_id").Constrained().CascadeOnDelete()
 	}).Build()
-	if !strings.Contains(fk, "user_id BIGSERIAL") {
-		t.Errorf("ForeignID no longer emits the BIGSERIAL the page warns "+
-			"about:\n%s", fk)
+	if !strings.Contains(fk, "user_id BIGINT NOT NULL") || strings.Contains(fk, "user_id BIGSERIAL") {
+		t.Errorf("ForeignID does not declare a plain BIGINT:\n%s", fk)
 	}
 
 	// And the Enum split the page describes: a native ENUM on MySQL, a TEXT
-	// with a CHECK on Postgres, and plain TEXT with no constraint on SQLite.
+	// with a CHECK on Postgres and SQLite.
 	//
 	// This assertion is here because the first draft of the page said Enum
 	// enforced nothing outside MySQL — true once, and fixed since — and this
-	// test is what caught it.
+	// test is what caught it. SQLite's CHECK came in v0.8.
 	if pg := CreateFor(DriverPostgres, "posts", func(t *Table) {
 		t.Enum("status", "draft", "published")
 	}).Build(); !strings.Contains(pg, "CHECK") {
@@ -179,8 +181,8 @@ func TestDocsSchemaBuilderExamples(t *testing.T) {
 	}
 	if lite := CreateFor(DriverSQLite, "posts", func(t *Table) {
 		t.Enum("status", "draft", "published")
-	}).Build(); strings.Contains(lite, "CHECK") {
-		t.Errorf("sqlite now constrains an Enum; the page says it does not:\n%s", lite)
+	}).Build(); !strings.Contains(lite, "CHECK (status IN ('draft', 'published'))") {
+		t.Errorf("sqlite does not constrain an Enum:\n%s", lite)
 	}
 
 	// "Modifiers"

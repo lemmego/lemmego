@@ -25,9 +25,14 @@ var stub string
 
 // Migration represents a migration data type
 type Migration struct {
+	// Version is what schema_migrations records for the migration.
 	Version string
-	Up      func(*sql.Tx) error
-	Down    func(*sql.Tx) error
+	// Name is the full name Add was given — the version and a description,
+	// "20261225000000_create_posts" — or empty for one registered with
+	// AddMigration. Output names a migration by it.
+	Name string
+	Up   func(*sql.Tx) error
+	Down func(*sql.Tx) error
 
 	done bool
 	path string
@@ -377,7 +382,7 @@ func (m *Migrator) Up(step int) error {
 			continue
 		}
 
-		fmt.Println("Running migration", mg.Version)
+		fmt.Println("Running migration", mg.label())
 		if err := mg.Up(tx); err != nil {
 			tx.Rollback()
 			return err
@@ -388,7 +393,7 @@ func (m *Migrator) Up(step int) error {
 			return err
 		}
 		completed = append(completed, mg)
-		fmt.Println("Finished running migration", mg.Version)
+		fmt.Println("Finished running migration", mg.label())
 
 		count++
 	}
@@ -524,7 +529,7 @@ func (m *Migrator) Down(step int) error {
 			return errors.New("migration not found")
 		}
 
-		fmt.Println("Reverting Migration", mg.Version)
+		fmt.Println("Reverting migration", mg.label())
 		if err := mg.Down(tx); err != nil {
 			tx.Rollback()
 			return err
@@ -535,7 +540,7 @@ func (m *Migrator) Down(step int) error {
 			return err
 		}
 		reverted = append(reverted, mg)
-		fmt.Println("Finished reverting migration", mg.Version)
+		fmt.Println("Finished reverting migration", mg.label())
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -582,7 +587,7 @@ func (m *Migrator) MigrationStatus() error {
 	defer m.mu.Unlock()
 
 	for _, mg := range m.selectedMigrationsLocked() {
-		v := mg.Version
+		v := mg.label()
 
 		if mg.done {
 			fmt.Println(fmt.Sprintf("Migration %s... completed", v))

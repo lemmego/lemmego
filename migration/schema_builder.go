@@ -1,11 +1,15 @@
 package migration
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"github.com/gertd/go-pluralize"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/gertd/go-pluralize"
 )
 
 type constraint struct {
@@ -14,7 +18,7 @@ type constraint struct {
 	operation      string
 	primaryColumns []string
 	uniqueColumns  []string
-	foreignKey     *foreignKey
+	foreignKey     *ForeignKey
 	index          *index
 	check          *check
 	// ifExists tolerates the object being absent on a drop. See
@@ -60,7 +64,10 @@ type index struct {
 	descending map[string]bool
 }
 
-type foreignKey struct {
+// ForeignKey is the handle ForeignID and Foreign return: the referencing
+// columns, the table and columns they reference, and what happens to a row
+// when the one it references is deleted or its key changes.
+type ForeignKey struct {
 	name    string
 	table   *Table
 	columns []string
@@ -72,6 +79,9 @@ type foreignKey struct {
 	on         string
 	onDelete   string
 	onUpdate   string
+	// column is the column ForeignID declared, so Nullable can reach it. Nil
+	// for Foreign, whose columns are declared on their own.
+	column *Column
 }
 
 // Column type is the column definition
@@ -87,7 +97,7 @@ type Column struct {
 	incrementing bool
 	oldName      string
 	operation    string
-	// foreignKeys  []*foreignKey
+	// foreignKeys  []*ForeignKey
 }
 
 // Table type is the table definition
@@ -100,11 +110,23 @@ type Table struct {
 }
 
 // Schema type is the schema definition
+//
+// A Schema is also a migration [Step]: passed to [Add], it renders its DDL
+// for the database being migrated when the step runs.
 type Schema struct {
 	dialect   string
 	tableName string
 	operation string
 	table     *Table
+	// define is the callback Create and Alter were given. It runs when the
+	// schema is first rendered rather than when it is declared, so a step
+	// registered at package init with Add declares nothing, and reads no
+	// DB_DRIVER, until a migration run asks for its DDL — and each run
+	// renders it afresh for that run's database.
+	define func(*Table)
+	// pinned records a dialect named by the caller (CreateFor, AlterFor,
+	// DropFor, NewSchemaFor), which wins over the run in progress.
+	pinned bool
 }
 
 // determineDialect reads DB_DRIVER and normalises it.
@@ -150,41 +172,29 @@ func NewSchema() *Schema {
 // a test covering all three dialects in one process — because an environment
 // variable is global and a test cannot vary it safely in parallel.
 func NewSchemaFor(dialect string) *Schema {
-	return &Schema{dialect: dialect}
+	return &Schema{dialect: dialect, pinned: true}
 }
 
-// Create provides callback to create a new table, and returns a schema
+// Create provides callback to create a new table, and returns a schema.
+//
+// The callback runs when the schema is rendered — by Build, Statements,
+// Validate, or a migration run applying it as a step — for the database being
+// migrated, or outside a run the one DB_DRIVER names.
 func Create(tableName string, tableFunc func(t *Table)) *Schema {
-	s := NewSchema()
-	s.tableName = tableName
-	s.operation = "create"
-	t := &Table{name: tableName, dialect: s.dialect}
-	s.table = t
-	tableFunc(t)
-	return s
+	return &Schema{tableName: tableName, operation: "create", define: tableFunc}
 }
 
 // CreateFor is Create for an explicitly named dialect, for a caller that
 // knows its target rather than relying on DB_DRIVER.
 func CreateFor(dialect, tableName string, tableFunc func(t *Table)) *Schema {
-	s := NewSchemaFor(dialect)
-	s.tableName = tableName
-	s.operation = "create"
-	t := &Table{name: tableName, dialect: s.dialect}
-	s.table = t
-	tableFunc(t)
-	return s
+	return &Schema{dialect: dialect, pinned: true, tableName: tableName, operation: "create", define: tableFunc}
 }
 
 // DropFor is Drop for an explicitly named dialect.
 func DropFor(dialect, tableName string) *Schema {
-	s := NewSchemaFor(dialect)
-	s.tableName = tableName
-	s.operation = "drop"
-	return s
+	return &Schema{dialect: dialect, pinned: true, tableName: tableName, operation: "drop"}
 }
 
-// Alter provides callback to alter an existing table, and returns a schema
 // AlterFor builds an ALTER for a named dialect, rather than for whatever
 // DB_DRIVER says.
 //
@@ -193,31 +203,34 @@ func DropFor(dialect, tableName string) *Schema {
 // nothing about its portability was testable, and four of its drop helpers
 // emitted a syntax error on Postgres for as long as nobody looked.
 func AlterFor(dialect, tableName string, tableFunc func(t *Table)) *Schema {
-	s := NewSchemaFor(dialect)
-	s.operation = "alter"
-	s.tableName = tableName
-	t := &Table{name: tableName, dialect: s.dialect}
-	tableFunc(t)
-	s.table = t
-	return s
+	return &Schema{dialect: dialect, pinned: true, tableName: tableName, operation: "alter", define: tableFunc}
 }
 
+// Alter provides callback to alter an existing table, and returns a schema.
+// Like Create, the callback runs when the schema is rendered.
 func Alter(tableName string, tableFunc func(t *Table)) *Schema {
-	s := NewSchema()
-	s.tableName = tableName
-	s.operation = "alter"
-	t := &Table{name: tableName, dialect: s.dialect}
-	s.table = t
-	tableFunc(t)
-	return s
+	return &Schema{tableName: tableName, operation: "alter", define: tableFunc}
 }
 
 // Drop returns a schema to drop a table
 func Drop(tableName string) *Schema {
-	s := NewSchema()
-	s.tableName = tableName
-	s.operation = "drop"
-	s.table = &Table{name: tableName, dialect: s.dialect}
+	return &Schema{tableName: tableName, operation: "drop"}
+}
+
+// materialise resolves the dialect, if the caller did not name one, and runs
+// the table callback, once.
+func (s *Schema) materialise() *Schema {
+	if s.table != nil {
+		return s
+	}
+	if !s.pinned && s.dialect == "" {
+		s.dialect = determineDialect()
+	}
+	t := &Table{name: s.tableName, dialect: s.dialect}
+	s.table = t
+	if s.define != nil {
+		s.define(t)
+	}
 	return s
 }
 
@@ -249,6 +262,30 @@ func (t *Table) BigIncrements(name string) *Column {
 	c := t.AddColumn(name, NewDataType(name, ColTypeBigIncrements, t.dialect)).Unsigned()
 	c.incrementing = true
 	return c
+}
+
+// ID declares the table's key: an auto-incrementing big integer named id,
+// the primary key. BIGINT UNSIGNED AUTO_INCREMENT on MySQL and MariaDB,
+// BIGSERIAL on Postgres, INTEGER PRIMARY KEY AUTOINCREMENT on SQLite — the
+// key ForeignID's column references.
+func (t *Table) ID() *Column {
+	return t.BigIncrements("id").Primary()
+}
+
+// Timestamps declares created_at and updated_at, the columns the ORM stamps
+// on insert and update for a model with CreatedAt and UpdatedAt fields:
+// nullable, with microsecond precision — DATETIME(6) on MySQL and MariaDB,
+// TIMESTAMP(6) on Postgres, DATETIME on SQLite.
+func (t *Table) Timestamps() {
+	t.DateTime("created_at", 6).Nullable()
+	t.DateTime("updated_at", 6).Nullable()
+}
+
+// SoftDeletes declares deleted_at, nullable, the column a model's DeletedAt
+// *time.Time field maps to: the ORM hides a row with it set and stamps it
+// instead of deleting.
+func (t *Table) SoftDeletes() *Column {
+	return t.DateTime("deleted_at", 6).Nullable()
 }
 
 // String adds a varchar column to the table
@@ -556,7 +593,7 @@ func (t *Table) Index(columns ...string) *IndexBuilder {
 	// each wanting an index on (user_id, position) would both ask for
 	// `user_id_position_index`. The whole batch runs in one transaction, so
 	// the second would take the migration down with it.
-	indexName := t.name + "_" + strings.Join(columns, "_") + "_index"
+	indexName := fitIdentifier(t.name + "_" + strings.Join(columns, "_") + "_index")
 	c := &constraint{
 		name:      indexName,
 		operation: "add",
@@ -682,7 +719,7 @@ func (t *Table) UniqueKey(columns ...string) *NamedConstraint {
 	// `email_unique` belonged to whichever table migrated first. A unique
 	// constraint is backed by an index in Postgres, so the name is
 	// schema-global just the same.
-	constraintName := t.name + "_" + strings.Join(columns, "_") + "_unique"
+	constraintName := fitIdentifier(t.name + "_" + strings.Join(columns, "_") + "_unique")
 	c := &constraint{
 		name:          constraintName,
 		operation:     "add",
@@ -766,29 +803,45 @@ func (b *DropBuilder) IfExists() *DropBuilder {
 	return b
 }
 
-// ForeignID accepts an id column that references the primary column of another table
-func (t *Table) ForeignID(column string) *foreignKey {
-	fk := &foreignKey{
+// ForeignID declares a column holding another table's id, and returns its
+// foreign key to constrain:
+//
+//	t.ForeignID("user_id").Constrained().CascadeOnDelete()
+//	t.ForeignID("author_id").Constrained("users")
+//	t.ForeignID("parent_id").Nullable().Constrained("comments").NullOnDelete()
+//
+// The column is the type of the key ID and BigIncrements declare, without
+// their sequence: BIGINT UNSIGNED on MySQL and MariaDB, BIGINT on Postgres,
+// INTEGER on SQLite. It used to be declared with BigIncrements' own type,
+// which on Postgres is a BIGSERIAL — a column with a sequence of its own and
+// a nextval() default, so an insert that left user_id out was given the next
+// number in that sequence instead of being refused.
+//
+// The column is NOT NULL unless Nullable is chained. Without Constrained or
+// On it is only a column: no constraint is emitted.
+func (t *Table) ForeignID(column string) *ForeignKey {
+	dataType := NewDataType(column, colTypeForeignID, t.dialect)
+	// After NewDataType, so it renders UNSIGNED on MySQL — matching the
+	// BIGINT UNSIGNED that BigIncrements declares, which a MySQL foreign key
+	// requires exactly — and adds no CHECK on Postgres.
+	dataType.unsigned = true
+	fk := &ForeignKey{
 		table:      t,
 		columns:    []string{column},
 		references: []string{"id"},
+		column:     t.AddColumn(column, dataType),
 	}
-	fkName := column
-	c := &constraint{
-		name:       fkName + "_fkey",
+	t.constraints = append(t.constraints, &constraint{
+		name:       column + "_fkey",
 		operation:  "add",
 		foreignKey: fk,
-	}
-	// fk.name = c.name
-	t.constraints = append(t.constraints, c)
-	t.AddColumn(column, NewDataType(column, ColTypeBigIncrements, t.dialect))
-
+	})
 	return fk
 }
 
 // Foreign adds a foreign key to the table
-func (t *Table) Foreign(columns ...string) *foreignKey {
-	fk := &foreignKey{
+func (t *Table) Foreign(columns ...string) *ForeignKey {
+	fk := &ForeignKey{
 		table:   t,
 		columns: columns,
 	}
@@ -798,21 +851,55 @@ func (t *Table) Foreign(columns ...string) *foreignKey {
 		operation:  "add",
 		foreignKey: fk,
 	}
-	// fk.name = c.name
 	t.constraints = append(t.constraints, c)
 	return fk
 }
 
-// Constrained is shorthand of .References("id").On("pluralized_table_name")
-func (f *foreignKey) Constrained() *foreignKey {
-	f.references = []string{"id"}
-	referencedTable := guessPluralizedTableNameFromColumnName(f.columns[0])
-	f.on = referencedTable
+// Nullable lets the column ForeignID declared hold NULL, for a reference that
+// is optional. A key declared with Foreign has its columns declared on their
+// own, and is made nullable there; calling this on one panics.
+func (f *ForeignKey) Nullable() *ForeignKey {
+	if f.column == nil {
+		panic("migration: Nullable is for a column ForeignID declares; " +
+			"a key declared with Foreign has its columns declared separately — " +
+			"make them nullable where they are declared")
+	}
+	f.column.Nullable()
 	return f
 }
 
+// Constrained references the id column of a table: the one named, or the
+// plural of the column's name without its _id — user_id references users,
+// blog_post_id references posts. At most one table.
+func (f *ForeignKey) Constrained(table ...string) *ForeignKey {
+	if len(table) > 1 {
+		panic("migration: Constrained takes at most one table")
+	}
+	f.references = []string{"id"}
+	if len(table) == 1 && table[0] != "" {
+		f.on = table[0]
+		return f
+	}
+	f.on = guessPluralizedTableNameFromColumnName(f.columns[0])
+	return f
+}
+
+// CascadeOnDelete deletes this row when the row it references is deleted.
+func (f *ForeignKey) CascadeOnDelete() *ForeignKey { return f.OnDelete("CASCADE") }
+
+// NullOnDelete sets the column to NULL when the row it references is
+// deleted. The column has to be nullable, which Validate checks for one
+// ForeignID declared.
+func (f *ForeignKey) NullOnDelete() *ForeignKey { return f.OnDelete("SET NULL") }
+
+// RestrictOnDelete refuses to delete a row this one references.
+func (f *ForeignKey) RestrictOnDelete() *ForeignKey { return f.OnDelete("RESTRICT") }
+
+// CascadeOnUpdate follows a change to the referenced key.
+func (f *ForeignKey) CascadeOnUpdate() *ForeignKey { return f.OnUpdate("CASCADE") }
+
 // ConstrainedFunc sets the table and name of the foreign key
-func (f *foreignKey) ConstrainedFunc(fn func(t *Table) (table, indexName string)) *foreignKey {
+func (f *ForeignKey) ConstrainedFunc(fn func(t *Table) (table, indexName string)) *ForeignKey {
 	table, indexName := fn(f.table)
 	f.name = indexName
 	f.references = []string{"id"}
@@ -832,7 +919,7 @@ func (f *foreignKey) ConstrainedFunc(fn func(t *Table) (table, indexName string)
 // every dialect. Validate checks the count against the referencing columns;
 // whether the target is actually unique is the database's to refuse, since
 // the target table is usually not the one being built here.
-func (f *foreignKey) References(columns ...string) *foreignKey {
+func (f *ForeignKey) References(columns ...string) *ForeignKey {
 	if len(columns) == 0 {
 		return f
 	}
@@ -841,7 +928,7 @@ func (f *foreignKey) References(columns ...string) *foreignKey {
 }
 
 // On sets the table that the foreign key references
-func (f *foreignKey) On(table string) *foreignKey {
+func (f *ForeignKey) On(table string) *ForeignKey {
 	f.on = table
 	return f
 }
@@ -859,7 +946,7 @@ func (f *foreignKey) On(table string) *foreignKey {
 // replaced: a composite key added as
 // `ALTER TABLE endorsements ADD CONSTRAINT endorsements_claimed_skill ...`
 // can now be declared with the table and keep its name.
-func (f *foreignKey) Name(name string) *foreignKey {
+func (f *ForeignKey) Name(name string) *ForeignKey {
 	if name == "" {
 		return f
 	}
@@ -868,13 +955,13 @@ func (f *foreignKey) Name(name string) *foreignKey {
 }
 
 // OnDelete adds the ON DELETE clause to the foreign key
-func (f *foreignKey) OnDelete(onDelete string) *foreignKey {
+func (f *ForeignKey) OnDelete(onDelete string) *ForeignKey {
 	f.onDelete = onDelete
 	return f
 }
 
 // OnUpdate adds the ON UPDATE clause to the foreign key
-func (f *foreignKey) OnUpdate(onUpdate string) *foreignKey {
+func (f *ForeignKey) OnUpdate(onUpdate string) *ForeignKey {
 	f.onUpdate = onUpdate
 	return f
 }
@@ -1074,6 +1161,7 @@ var unindexableMySQLTypes = map[string]bool{
 // surface while building the statement rather than as a driver error part-way
 // through a migration.
 func (s *Schema) Validate() error {
+	s.materialise()
 	// First, and deliberately before the table == nil return below, because a
 	// Drop carries no table and would otherwise skip this entirely.
 	//
@@ -1136,6 +1224,21 @@ func (s *Schema) Validate() error {
 						s.tableName, c.index.name, column)
 				}
 			}
+		}
+		if fk := c.foreignKey; fk != nil && fk.column == nil && fk.on == "" && c.operation == "add" {
+			// It used to be rendered anyway, as REFERENCES (id) with no
+			// table, which every database refuses.
+			return fmt.Errorf(
+				"migration: %s: foreign key on (%s) names no table; chain "+
+					"On(table) or Constrained()",
+				s.tableName, strings.Join(fk.columns, ", "))
+		}
+		if fk := c.foreignKey; fk.emitted() && fk.column != nil && !fk.column.nullable &&
+			strings.EqualFold(fk.onDelete, "SET NULL") {
+			return fmt.Errorf(
+				"migration: %s.%s: NullOnDelete sets the column to NULL, and it "+
+					"is NOT NULL; chain Nullable() before Constrained",
+				s.tableName, fk.columns[0])
 		}
 		if c.foreignKey != nil && len(c.foreignKey.references) > 0 &&
 			len(c.foreignKey.references) != len(c.foreignKey.columns) {
@@ -1228,6 +1331,7 @@ func (s *Schema) Build() string {
 // itself needs them separately — and splitting Build's output on semicolons
 // afterwards is guesswork the builder does not have to make anyone do.
 func (s *Schema) Statements() []string {
+	s.materialise()
 	if err := s.Validate(); err != nil {
 		panic(err)
 	}
@@ -1460,7 +1564,7 @@ func (s *Schema) buildAddAction(c *constraint) string {
 	case c.check != nil:
 		s.requireAlterableConstraints("adding")
 		return "ADD CONSTRAINT " + c.check.name + " CHECK (" + c.check.expression + ")"
-	case c.foreignKey != nil:
+	case c.foreignKey.emitted():
 		s.requireAlterableConstraints("adding")
 		return "ADD " + strings.TrimSpace(s.buildForeignKey(c.foreignKey))
 	}
@@ -1545,24 +1649,28 @@ func (s *Schema) buildCreateSQLite() string {
 }
 
 func (s *Schema) HasUniqueConstraints() bool {
+	s.materialise()
 	return slices.ContainsFunc(s.table.constraints, func(c *constraint) bool {
 		return len(c.uniqueColumns) > 0
 	})
 }
 
 func (s *Schema) HasForeignKeys() bool {
+	s.materialise()
 	return slices.ContainsFunc(s.table.constraints, func(c *constraint) bool {
-		return c.foreignKey != nil
+		return c.foreignKey.emitted()
 	})
 }
 
 func (s *Schema) HasNonPrimaryConstraints() bool {
+	s.materialise()
 	return slices.ContainsFunc(s.table.constraints, func(c *constraint) bool {
-		return len(c.uniqueColumns) > 0 || c.foreignKey != nil
+		return len(c.uniqueColumns) > 0 || c.foreignKey.emitted()
 	})
 }
 
 func (s *Schema) HasPrimaryKeyOnTable() bool {
+	s.materialise()
 	for _, constraint := range s.table.constraints {
 		if len(constraint.primaryColumns) > 0 {
 			return true
@@ -1573,6 +1681,7 @@ func (s *Schema) HasPrimaryKeyOnTable() bool {
 }
 
 func (s *Schema) HasCompositePrimaryKey() bool {
+	s.materialise()
 	for _, constraint := range s.table.constraints {
 		if len(constraint.primaryColumns) > 1 {
 			return true
@@ -1747,7 +1856,7 @@ func (s *Schema) buildConstraints() string {
 				sql += verb + "CONSTRAINT " + constraint.check.name +
 					" CHECK (" + constraint.check.expression + "), "
 			}
-			if constraint.foreignKey != nil {
+			if constraint.foreignKey.emitted() {
 				sql += s.buildForeignKey(constraint.foreignKey) + ", "
 			}
 		case "drop":
@@ -1763,7 +1872,14 @@ func (s *Schema) buildConstraints() string {
 	return sql
 }
 
-func (s *Schema) buildForeignKey(fk *foreignKey) string {
+// emitted reports whether a foreign key is rendered as a constraint: it
+// names a table. A ForeignID never constrained is a column and nothing more;
+// a Foreign without a table is refused by Validate.
+func (f *ForeignKey) emitted() bool {
+	return f != nil && f.on != ""
+}
+
+func (s *Schema) buildForeignKey(fk *ForeignKey) string {
 	sql := ""
 	if fk.name != "" {
 		sql += "\nCONSTRAINT " + fk.name + " "
@@ -1817,6 +1933,29 @@ func (s *Schema) buildColumns(columns []string) string {
 // String returns the SQL query for the schema
 func (s *Schema) String() string {
 	return s.Build()
+}
+
+// maxIdentifier is the longest name every supported database keeps whole:
+// Postgres truncates an identifier to 63 bytes, MySQL and MariaDB refuse one
+// over 64 characters, and SQLite has no limit.
+const maxIdentifier = 63
+
+// fitIdentifier keeps a derived index or constraint name within
+// maxIdentifier. A name that fits is returned unchanged, so every index
+// already created under one keeps it. A longer one is cut and given eight hex
+// digits of its SHA-256: Postgres used to truncate it silently, so two long
+// names sharing their first 63 bytes became the same index and the second
+// CREATE INDEX failed the batch, and MySQL refused the name outright.
+func fitIdentifier(name string) string {
+	if len(name) <= maxIdentifier {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	cut := maxIdentifier - 9
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + "_" + hex.EncodeToString(sum[:4])
 }
 
 func guessPluralizedTableNameFromColumnName(columnName string) string {

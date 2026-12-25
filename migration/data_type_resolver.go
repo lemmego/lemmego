@@ -44,6 +44,10 @@ const (
 	ColTypeSet           = "set"
 	ColTypeUUID          = "uuid"
 	ColTypeULID          = "ulid"
+
+	// colTypeForeignID is the column ForeignID declares: the key ID and
+	// BigIncrements declare, without their sequence.
+	colTypeForeignID = "foreignId"
 )
 
 // DataType represents a column type
@@ -107,6 +111,7 @@ var dataTypes = []DataType{
 	{genericName: ColTypeSet, sqliteName: "TEXT", mysqlName: "SET", postgresName: "TEXT"},
 	{genericName: ColTypeUUID, sqliteName: "TEXT", mysqlName: "CHAR", postgresName: "UUID"},
 	{genericName: ColTypeULID, sqliteName: "TEXT", mysqlName: "CHAR", postgresName: "CHAR"},
+	{genericName: colTypeForeignID, sqliteName: "INTEGER", mysqlName: "BIGINT", postgresName: "BIGINT"},
 }
 
 // NewDataType creates a new DataType
@@ -150,8 +155,16 @@ func (dataType *DataType) WithEnumValues(enumValues []string) *DataType {
 	// point and the constraint was never emitted. A column declared as an
 	// enum that accepts any string is worse than no column, since the schema
 	// claims it is constrained.
-	if dataType.driver == DriverPostgres && len(enumValues) > 0 &&
-		(dataType.genericName == ColTypeEnum || dataType.genericName == ColTypeSet) {
+	//
+	// SQLite gets the same CHECK: its column is TEXT, which accepted any
+	// string, so an Enum constrained nothing there until it did. MySQL and
+	// MariaDB keep their native ENUM, which refuses a value outside the list
+	// in strict mode (their default) and is what tables built there already
+	// have.
+	if len(enumValues) > 0 &&
+		((dataType.driver == DriverPostgres &&
+			(dataType.genericName == ColTypeEnum || dataType.genericName == ColTypeSet)) ||
+			(dataType.driver == DriverSQLite && dataType.genericName == ColTypeEnum)) {
 		dataType.AppendSufix(fmt.Sprintf("CHECK (%s IN (%s))",
 			dataType.columnName, dataType.quotedEnumValues()))
 	}
@@ -208,6 +221,16 @@ func (dataType *DataType) ToString() string {
 	// which GORM refuses to scan into a time.Time. So the bare name.
 	if dataType.driver == DriverSQLite && dataType.temporal() {
 		return columnType
+	}
+
+	// Postgres puts a timestamp's precision before WITH TIME ZONE:
+	// TIMESTAMP(6) WITH TIME ZONE. Appended after the whole name, as every
+	// other type's is, it read TIMESTAMP WITH TIME ZONE(6), which Postgres
+	// refuses as a syntax error — so a DateTimeTz or TimestampTz with any
+	// precision could not be created there at all.
+	if dataType.driver == DriverPostgres && dataType.precision > 0 &&
+		(dataType.genericName == ColTypeDateTimeTz || dataType.genericName == ColTypeTimestampTz) {
+		return fmt.Sprintf("TIMESTAMP(%d) WITH TIME ZONE", dataType.precision)
 	}
 
 	if dataType.length > 0 {
