@@ -12,7 +12,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -527,8 +529,35 @@ func (p *Provider) handler(transport broadcast.Transport) app.Handler {
 			return nil
 		}
 
-		return p.hub.ServeAdmission(r.Context(), conn, r, admission)
+		// The stream has begun, so whatever ends it can no longer be a
+		// status: returning it would have the framework log a failed request
+		// and write a 500 header onto a response that has been streaming,
+		// once per disconnect. A client leaving, a failed heartbeat or write,
+		// and a shutdown are how every stream ends; the rest is logged here,
+		// once, as what it is.
+		if err := p.hub.ServeAdmission(r.Context(), conn, r, admission); err != nil {
+			if streamEnded(err) {
+				slog.Debug("broadcast: a stream ended", "error", err, "remote", r.RemoteAddr)
+			} else {
+				slog.Error("broadcast: a stream failed", "error", err, "remote", r.RemoteAddr)
+			}
+		}
+		return nil
 	}
+}
+
+// streamEnded reports whether err is the ordinary end of a stream: the
+// client went, the connection broke or timed out, or the hub closed it.
+func streamEnded(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, broadcast.ErrClosed) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.As(err, &netErr)
 }
 
 // stats answers with counts and no channel names.
