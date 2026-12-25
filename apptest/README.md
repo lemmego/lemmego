@@ -108,16 +108,34 @@ a.Get("/settings").ActingAs("42").Send()  // by id
 
 It sets a header, which a middleware installed **only by this package** turns
 into a verified subject via `auth.SetSubject`. So the application's own
-`UserLoader` runs and the handler receives the same concrete `*models.User` it
-would in production.
+`auth.Users` resolves it with `ByID` and the handler receives the same
+concrete `*models.User` it would in production.
 
 That is the whole point: a fabricated user would make every test of
 `auth.UserAs[*models.User]` vacuous. It is a header rather than a boot option
 because authentication is a property of a request, not of an application, and
 one `App` serves many requests.
 
-The user is a model — its id is what its `GetID() string` returns, or else
-its `ID` field — or the id itself, a string or an integer.
+The user is a model or the id itself, a string or an integer. A model's id is
+what the application's `Users` reports for it — `ormauth` reads the primary
+key, whatever its type (see `auth.Identifier`) — or else an `auth.Account`'s
+`ID`, a `GetID() string` method, or an `ID` field.
+
+## Restarting the browser
+
+`ActingAs` skips the sign-in. To test the sign-in itself, post to the login
+route: cookies are kept on the App. `a.RestartBrowser()` then drops the
+cookies a browser forgets when it restarts — the session cookie and auth's
+`jwt` cookie — and keeps the rest, so a remember-me test reads:
+
+```go
+a.Post("/api/login").JSON(map[string]any{"email": user.Email, "password": "password", "remember": true}).
+    Send().AssertStatus(200).AssertCookie(auth.RememberCookie)
+a.RestartBrowser()
+a.Get("/api/me").Send().AssertStatus(200) // signed back in by the token
+```
+
+`a.ForgetCookies(names...)` drops the cookies you name.
 
 ## Factories and database assertions
 

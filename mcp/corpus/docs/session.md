@@ -80,14 +80,17 @@ id, ok := c.SessionAs[int64]("cart_id")        // typed
 // Write
 c.PutSession("cart_id", id)
 
-// Read and remove — flash messages
-val := c.PopSession("notice")
-notice, ok := c.PopSessionAs[string]("notice")
+// Read and remove
+val := c.PopSession("cart_id")
+cartID, ok := c.PopSessionAs[int64]("cart_id")
 ```
 
 `SessionAs` and `PopSessionAs` report false for a missing key, a value of
 another type and an application without a session, instead of panicking on a
 type assertion. `PopSessionAs` removes the value whatever its type.
+
+For a message that should show once on the next page, use a
+[flash message](#flash-messages) instead.
 
 Outside a request, or for operations on the session itself, reach the manager:
 
@@ -101,6 +104,62 @@ sess.Put(ctx, "last_activity", time.Now())
 ```
 
 It embeds `scs.SessionManager`, so its whole API is available.
+
+## Flash messages
+
+A **flash message** is a value you set now for the next page to show once —
+"Post saved" after a form redirects, "Your link has expired" on the sign-in
+page. Set it with `c.Flash` and redirect:
+
+```go
+func PostStore(c app.Context) error {
+    // ... save the post
+    c.Flash("success", "Post saved")
+    return c.RedirectRoute("posts.index")
+}
+```
+
+The request the redirect lands on reads it, as many times as it likes:
+
+```go
+notice, ok := c.Flashed[string]("success")
+```
+
+Don't worry about clearing it. As the next request arrives, the flash is moved
+off the session and onto that request, so it lasts exactly one request whether
+or not anything reads it.
+The requests a browser makes on the way don't count: an image, a stylesheet,
+a favicon (labelled by `Sec-Fetch-Dest`) or a prefetch (`Purpose: prefetch`)
+leaves the flash for the page.
+
+Where it shows up:
+
+| Where | How you read it |
+|---|---|
+| A handler | `c.Flashed[T](key)` — `(T, bool)`, false for a missing key or another type |
+| An Inertia page | `page.flash` — sent with every page, see [Inertia](/docs/frontend/inertia#flash-messages) |
+| A Go template rendered with `res` | `.flash` — `{{ .flash.success }}` |
+| Code holding only a `context.Context` | `app.Flashes(ctx)`, a copy of the whole map |
+
+Three variations:
+
+```go
+// Show it on the page this request renders, not the next one
+c.FlashNow("error", "Fix the fields below")
+
+// This request received a flash and redirects again before anything shows it:
+// carry it over one more hop
+c.Reflash()
+
+// Set a flash from code that has a context but no *Ctx — a service, a middleware
+err := app.FlashTo(ctx, "success", "Imported 40 rows")
+```
+
+A flash value is stored in the session, so it is a string, a number, a bool,
+a `map[string]any`, or a type you register with `gob.Register`. Flash
+messages need the session provider; without it `c.Flash` logs an error and
+`app.FlashTo` returns one. Values wait in the session under the key
+`session.FlashKey` (`"_flash"`).
 
 ## Choosing a driver
 
@@ -154,31 +213,19 @@ queue fall back to the same one.
 SESSION_DRIVER=database
 ```
 
-Sessions live in a `sessions` table in your own database. The driver takes its
-dialect from the connection your SQL connector registered, so the same setting
-works on **PostgreSQL, MySQL and SQLite**.
+Sessions live in a `sessions` table in your own database, over the connection
+your SQL connector registered. The same setting works on **PostgreSQL, MySQL,
+MariaDB, SQLite and libSQL**, with nothing to import.
 
-Three things are required.
+Two things are required.
 
-**1. Import the store for your dialect.** Each one is its own package, so an
-application links only the store it uses:
-
-```go
-import _ "lemmego.org/providers/session/postgresstore" // or mysqlstore, sqlite3store
-```
-
-A libSQL connection is SQLite to the session store, so it takes
-`sqlite3store`. A project made with `lemmego new --session database` has the
-import already. Without it the provider refuses to boot and names the package
-to import.
-
-**2. Register a database connector.** The session provider borrows its
+**1. Register a database connector.** The session provider borrows its
 connection and starts after it wherever either is listed. With no connector it
 refuses to boot and names the fix, rather than falling back to another store
 and signing everybody out.
 
-**3. Create the table yourself.** Each dialect reads `expiry` differently, so
-there is no portable definition:
+**2. Create the table.** Each database stores `expiry` in its own type, so
+the definition differs:
 
 {{< tabs >}}
 {{< tab name="PostgreSQL" >}}
@@ -191,7 +238,7 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_expiry_idx ON sessions (expiry);
 ```
 {{< /tab >}}
-{{< tab name="MySQL" >}}
+{{< tab name="MySQL and MariaDB" >}}
 ```sql
 CREATE TABLE sessions (
     token  CHAR(43) COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
@@ -201,7 +248,7 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_expiry_idx ON sessions (expiry);
 ```
 {{< /tab >}}
-{{< tab name="SQLite" >}}
+{{< tab name="SQLite and libSQL" >}}
 ```sql
 CREATE TABLE sessions (
     token  TEXT NOT NULL PRIMARY KEY,
@@ -218,12 +265,34 @@ chose. Write it as raw `tx.Exec` rather than through the
 [schema builder](/docs/migrations/schema-builder): the builder would add an
 `id` and timestamp columns, producing a table the store cannot query.
 
-Keep the index. Without it, every sweep of expired rows scans the table.
+Expired rows are deleted every five minutes. Keep the index: without it,
+every sweep scans the table. Whether a session has expired is judged by the
+application's clock, so a test that travels past `SESSION_LIFETIME` finds it
+gone.
 
-{{< callout type="info" >}}
-The `database` driver needs `api` v0.6.5 or later. See
-[Upgrade notes](/docs/appendix/upgrading#minimum-versions).
-{{< /callout >}}
+The store is `lemmego.org/session/sqlstore`, and the provider builds it for
+you. To keep sessions in another table or sweep at another interval, build it
+yourself over a pool you open and give it to the provider's `Store` field (see
+below):
+
+```go
+store, err := sqlstore.NewPool(pool, db.Postgres,
+    sqlstore.Table("app_sessions"),
+    sqlstore.CleanupInterval(time.Minute),
+)
+```
+
+`sqlstore.New(conn, opts...)` does the same over a `db.Connection`.
+
+### A store of your own
+
+`session.Provider.Store` takes any `scs.Store` and uses it instead of the one
+`SESSION_DRIVER` names — a store over a cache you already run, say. The
+lifetime and cookie settings still apply:
+
+```go
+&session.Provider{Store: myStore}
+```
 
 ## Sessions and CSRF
 
@@ -236,7 +305,7 @@ This ties the two together in ways worth knowing:
 
 - **Destroying or regenerating a session invalidates its CSRF token.** The
   next request is issued a fresh one.
-- **Signing in does not break the current page.** `auth.Login` rotates the
+- **Signing in does not break the current page.** `auth.Attempt` rotates the
   session id but carries the data across, so the token survives and the
   request immediately after a sign-in is not rejected as expired.
 - **Signing out does.** `auth.Logout` destroys the session, so the next page
@@ -244,7 +313,8 @@ This ties the two together in ways worth knowing:
 
 ## Session fixation
 
-`auth.Login` rotates the session id before writing the user into the session,
+`auth.Attempt` and `auth.LoginAs` rotate the session id before writing the
+user into the session,
 and `auth.Logout` destroys the session rather than only clearing the user.
 Both are handled for you.
 

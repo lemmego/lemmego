@@ -163,7 +163,8 @@ var AuditTrail = audit.Middleware(audit.MiddlewareOptions{
     },
     Actor: func(c app.Context) audit.Actor {
         if user, ok := auth.UserAs[*models.User](c); ok && user != nil {
-            return audit.Actor{Kind: "user", ID: user.GetID(), Name: user.Name}
+            id, _ := auth.UserID(c)
+            return audit.Actor{Kind: "user", ID: id, Name: user.Name}
         }
         return audit.Actor{Kind: "system"}
     },
@@ -288,7 +289,7 @@ if err != nil {
 }
 err = store.Append(ctx, &audit.Entry{
     Scope:     tenant.ID,
-    Actor:     audit.Actor{Kind: "user", ID: user.GetID(), Name: user.Name},
+    Actor:     audit.Actor{Kind: "user", ID: strconv.FormatUint(user.ID, 10), Name: user.Name},
     Action:    "boards.update",
     Subject:   audit.Subject{Type: "board", ID: board.ID, Label: board.Name},
     Changes:   audit.Diff(before, after), // only the fields whose values differ

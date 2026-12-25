@@ -382,8 +382,8 @@ Your handlers, services and [authorization policies](/docs/authz) probably
 already work with the signed-in user. Rather than write a second version of
 each for API keys, you can make an API request act as the user who created
 the key. Hand their id to `auth` with `auth.SetSubject`, and let
-`auth.Check` load them with your application's
-[loader](/docs/security/authentication#the-loader):
+`auth.Check` load them through your application's
+[`Users`](/docs/security/authentication#where-auth-finds-your-users):
 
 ```go
 import (
@@ -419,7 +419,7 @@ api.UseBefore(answerJSON, apiKey, actAsCreator)
 
 `auth.UserAs` then works in your handlers exactly as it does for a signed-in
 request, and the key can do only what its creator may. If the creator's
-account is deleted, your loader returns `auth.ErrUserNotFound` and the request
+account is deleted, `Users.ByID` returns `auth.ErrUserNotFound` and the request
 is refused, so their keys stop working with them. If they should also stop
 working when the creator loses a role, check the role here too.
 

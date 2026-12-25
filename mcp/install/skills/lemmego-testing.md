@@ -107,9 +107,15 @@ opened.
 
 ## Signing in and asserting the database
 
-`a.ActingAs(user)` signs every later request in, through the application's
-own loader; `a.Get(...).ActingAs(other)` for one request, `ActingAs(nil)` as
-a guest. Assert what a request left behind with
+`a.ActingAs(user)` signs every later request in: the model's id is read
+through the application's `auth.Users` (`ormauth` reads the primary key — no
+`GetID` method needed), and the handler gets the user from `ByID`, as in
+production. `a.Get(...).ActingAs(other)` for one request, `ActingAs(nil)` as
+a guest. `ActingAs` skips the sign-in; to test the login itself, post to it —
+cookies stay on the App. `a.RestartBrowser()` drops the session and `jwt`
+cookies and keeps `remember_token`, which is how a remember-me test proves
+the next request signs back in (and, after logout, does not);
+`a.ForgetCookies(names...)` drops specific ones. Assert what a request left behind with
 `a.AssertDatabaseHas("posts", map[string]any{"title": "Hi"})`,
 `AssertDatabaseMissing`, `AssertDatabaseCount(table, n, where)`,
 `AssertSoftDeleted` — `nil` matches NULL, `apptest.NotNull` any value. They

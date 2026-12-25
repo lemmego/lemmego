@@ -118,8 +118,7 @@ is quiet — nothing errors, people are simply logged out — so it is easy to s
 and hard to attribute.
 
 If you already run a database, `database` is the cheapest durable answer. See
-[Session → Database](/docs/session#database) for the table and the store to
-import for your dialect.
+[Session → Database](/docs/session#database) for the table it needs.
 
 ### Managed Postgres and connection poolers
 

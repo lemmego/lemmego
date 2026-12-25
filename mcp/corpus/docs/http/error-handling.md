@@ -185,10 +185,42 @@ func App() app.Bundle {
 }
 ```
 
-Entries are matched by the error's type, so an `app.ErrNotFound` entry
-answers every 404, `orm.ErrNotFound` included. Return the error itself rather
-than wrapped for its entry to match; a wrapped error with a status still gets
-the built-in answer. The handler can read the error with `c.Get("error")`.
+The handler can read the error with `c.Get("error")`.
+
+### How an error finds its entry
+
+An entry answers its error whether you return it bare or wrapped —
+`fmt.Errorf("loading the post: %w", app.ErrForbidden)` reaches the
+`app.ErrForbidden` entry. The application walks the error's chain from the
+outside in, as `errors.Is` does, and the first error in it that has an entry
+answers. At each error it looks for:
+
+1. **The entry that is that error.** An `app.ErrForbidden` entry answers
+   `app.ErrForbidden`; an entry keyed by your package's sentinel answers that
+   sentinel.
+2. **Otherwise, an entry of the same type.** `app.ErrForbidden` is a
+   `*app.ForbiddenError`, so its entry also answers the `*ForbiddenError` that
+   `c.Forbidden(err)` returns, and an entry keyed by `&PaymentError{}` answers
+   every `*PaymentError`.
+
+Errors made with `errors.New`, `fmt.Errorf` or `errors.Join` all share a type,
+so they match by identity only: an entry keyed by your own `errors.New`
+sentinel answers that sentinel, wrapped or bare, and nothing else.
+
+```go
+var ErrQuotaExceeded = errors.New("quota exceeded")
+
+ErrMap: app.ErrMap{
+    ErrQuotaExceeded: func(c app.Context) error {
+        return c.Redirect("/billing")
+    },
+},
+```
+
+An error with its own `Is` or `As` method is asked about each entry only when
+nothing in its chain matched directly. `orm.ErrNotFound`, wrapped or not, is
+answered as `app.ErrNotFound`, so an `app.ErrNotFound` entry answers every
+404.
 
 ## Custom Error Types
 

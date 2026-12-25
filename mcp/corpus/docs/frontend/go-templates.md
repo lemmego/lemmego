@@ -64,6 +64,21 @@ tmpl = tmpl.
     WithValidationErrors(errs)
 ```
 
+Three values are added to every template's data for you:
+
+| Key | Holds |
+|---|---|
+| `.errors` | the validation errors a failed form redirected back with |
+| `.flash` | what the previous request flashed with `c.Flash`, and what this one added with `c.FlashNow` |
+| `._token` | the CSRF token, for a form's hidden `_token` field |
+
+```html
+{{ with .flash.success }}<p class="notice">{{ . }}</p>{{ end }}
+```
+
+A `"flash"` key you pass in the data wins over the session's. See
+[Session → Flash messages](/docs/session#flash-messages).
+
 ## Custom Functions
 
 ```go

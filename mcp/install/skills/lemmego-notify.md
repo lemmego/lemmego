@@ -19,7 +19,7 @@ actually inserted and send on that.
 
 A recipient is one method:
 
-    func (u *User) NotifiableKey() (kind, id string) { return "user", u.GetID() }
+    func (u *User) NotifiableKey() (kind, id string) { return "user", strconv.FormatUint(u.ID, 10) }
 
 That pair is the whole contract. Everything else a channel needs — an email
 address, a broadcast channel name — is a **separate optional interface

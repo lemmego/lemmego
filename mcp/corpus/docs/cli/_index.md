@@ -357,6 +357,30 @@ lemmego g factory Post
 The file is yours afterwards: it carries no `DO NOT EDIT`, `lemmego generate
 --check` ignores it, and a second run refuses to overwrite it.
 
+### `lemmego gen auth-adapter`
+
+Scaffolds the `auth.Users` for a GORM or Bun user model, once, in
+`internal/repos/auth_users.go`: the two lookups `auth` signs people in with,
+by id and by the column they type. It reads the model's ID type and password
+field from its source. The Lemmego ORM needs no adapter — use
+`ormauth.Users[models.User]()`.
+
+```shell
+lemmego gen auth-adapter --orm gorm
+# Creates: internal/repos/auth_users.go
+#   type AuthUsers struct{}   // give it to &auth.Provider{Users: repos.AuthUsers{}}
+```
+
+| Flag | Default | |
+|---|---|---|
+| `--orm` | — | `gorm` or `bun` (required) |
+| `--model` | `User` | the user model |
+| `--login` | `email` | the column people sign in with |
+| `--password` | `Password` | the model's field holding the bcrypt hash |
+
+The file is yours afterwards, and a second run refuses to overwrite it. See
+[Authentication](/docs/security/authentication#gorm-and-bun-a-generated-adapter).
+
 ### `lemmego gen form <name>`
 
 Generates a form component.

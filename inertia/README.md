@@ -54,8 +54,18 @@ flash provider, Vite.
 |---|---|
 | `inertia.Respond(c, "Posts/Show", props)` | render a component |
 | `inertia.Redirect(c, "/posts")` | redirect, with the status Inertia expects |
+| `inertia.RedirectRoute(c, "posts.show", id)` | redirect to a named route |
 | `inertia.Back(c)` | back to the referring page, for a failed form |
 | `inertia.Location(c, url)` | leave the SPA entirely — an external URL, or a sign-in page on another host |
+
+The redirects return an `error` — nil, `ErrNotRegistered` without the
+provider, or an error for an empty URL or unknown route — so a handler
+returns them:
+
+```go
+c.Flash("success", "Post saved")
+return inertia.Redirect(c, "/posts")
+```
 
 `Redirect` answers **303** for a `PUT`, `PATCH` or `DELETE`, because a browser
 following a 302 after one of those re-issues the original method. If you assert
@@ -102,13 +112,19 @@ resolved after your auth middleware has run.
 
 ### Flash and validation errors
 
+A flash is the application's: `c.Flash(key, value)` before a redirect, and
+the next page receives it as `page.flash` (top-level, not under `props`).
+`c.FlashNow` puts one on this request's page and `c.Reflash` carries one over
+another redirect. `inertia.SetFlashValue` writes to the same session key, so
+both arrive together; on a clash `c.Flash` wins. Flash needs the session
+provider.
+
+A validation error a handler returns comes back as `page.props.errors`. To
+set errors yourself before a redirect:
+
 ```go
 ctx := inertia.SetValidationErrors(c.RequestContext(), errs)
-ctx = inertia.SetFlashValue(ctx, "status", "Saved.")
 ```
-
-Both ride the request context and survive the redirect, so a failed form
-re-renders with the messages attached.
 
 ## Vite
 

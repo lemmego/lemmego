@@ -264,13 +264,13 @@ lists every one your project uses. The ones nearly every project meets:
 | Module | Variables | Page |
 |---|---|---|
 | Database | `DB_CONNECTION`, `DB_DRIVER`, `DB_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_SSLMODE`, `DB_PARAMS`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`, `DB_STATEMENT_CACHE`, `DB_STATEMENT_CACHE_SIZE` | [Database](/docs/database/) |
-| Sessions | `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_COOKIE`, `SESSION_DOMAIN`, `SESSION_SECURE_COOKIE`, `SESSION_SAME_SITE` | [Sessions](/docs/session) |
+| Sessions | `SESSION_DRIVER` (`database` keeps sessions on your SQL connection, with nothing to import), `SESSION_LIFETIME`, `SESSION_COOKIE`, `SESSION_DOMAIN`, `SESSION_SECURE_COOKIE`, `SESSION_SAME_SITE` | [Sessions](/docs/session) |
 | Files | `FILESYSTEM_DISK`, `STORAGE_PATH`, `AWS_*` (`AWS_URL` the bucket's public base) | [File storage](/docs/filesystem/) |
 | Cache | `CACHE_DRIVER`, `CACHE_PREFIX`, `CACHE_TTL`, `CACHE_REDIS_*` | [Caching](/docs/cache/) |
 | Queue | `TASKER_DRIVER`, `TASKER_DSN`, `TASKER_WORKERS`, `TASKER_*` | [Queue](/docs/queue) |
 | Logging | `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_FILE`, `LOG_*` | [Logging](/docs/logging) |
 | Mail | `MAIL_MAILER`, `MAIL_HOST`, `MAIL_FROM_ADDRESS`, `MAIL_*` | [Mail](/docs/mail/) |
-| Authentication | `JWT_SECRET`, `JWT_EXPIRATION`, `AUTH_LOGIN_ROUTE`, `AUTH_HOME_ROUTE` | [Authentication](/docs/security/authentication) |
+| Authentication | `JWT_SECRET`, `JWT_EXPIRATION`, `AUTH_LOGIN_ROUTE`, `AUTH_HOME_ROUTE`, `AUTH_DISABLE_SESSION`, `AUTH_REMEMBER_LIFETIME` | [Authentication](/docs/security/authentication) |
 | Inertia | `INERTIA_SSR`, `INERTIA_SSR_URL`, `INERTIA_SSR_PORT`, `INERTIA_DEVTOOLS_ENABLED` | [Inertia](/docs/frontend/inertia) |
 | Password hashing | `BCRYPT_ROUNDS` | [Authentication](/docs/security/authentication#hashing-passwords) |
 

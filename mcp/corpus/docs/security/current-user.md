@@ -28,10 +28,11 @@ id, ok := auth.UserID(c)
 ## How it resolves
 
 A credential does not carry the user. It carries an **id**, which `auth`
-resolves through the `UserLoader` you configured in
-[Setup](../authentication#setup). One loader, one code path, one type,
-whichever way the request authenticated — a session cookie, a JWT and an
-OAuth2 bearer token all arrive in your handler as the same `*models.User`.
+hands to the `ByID` method of the `Users` you configured in
+[Setup](../authentication#setup) — `ormauth.Users[models.User]()`, say. One
+lookup, one code path, one type, whichever way the request authenticated — a
+session cookie, a JWT, a remember-me cookie and an OAuth2 bearer token all
+arrive in your handler as the same `*models.User`.
 
 ## What it costs
 
@@ -96,9 +97,7 @@ An OAuth2 client-credentials token authenticates a client, and there is no
 user behind it. `auth.IsAuthenticated(c)` is true, `auth.UserAs` is false, and
 `auth.AuthUser(c)` is nil.
 
-`Protect` used to put an `*oauth2.Principal` under the user key so that "the
-current user" was never nil. It was never nil and frequently wrong, which is
-worse. Reach for the client through OAuth2's own accessor:
+Reach for the client through OAuth2's own accessor:
 
 ```go
 principal, ok := oauth2.PrincipalFrom(c)   // client, scopes, token id
@@ -108,7 +107,7 @@ principal, ok := oauth2.PrincipalFrom(c)   // client, scopes, token id
 
 Anything that verifies an identity by some other route — an mTLS certificate,
 a header from an upstream proxy, a signed webhook — hands `auth` the subject
-and lets the loader do the rest. This is the same seam `oauth2.Protect` uses:
+and lets your `Users` do the rest. This is the same seam `oauth2.Protect` uses:
 
 ```go
 func TrustedProxyAuth(c app.Context) error {
@@ -116,7 +115,7 @@ func TrustedProxyAuth(c app.Context) error {
     if id == "" {
         return c.Next()
     }
-    auth.SetSubject(c, id)   // auth's loader runs; the type matches everywhere
+    auth.SetSubject(c, id)   // Users.ByID runs; the type matches everywhere
     return c.Next()
 }
 ```

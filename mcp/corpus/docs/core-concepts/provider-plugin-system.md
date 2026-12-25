@@ -185,7 +185,7 @@ func LoadProviders() []app.Provider {
         &session.Provider{},
         &ormconnector.Provider{},
         &inertia.Provider{},
-        &auth.Provider{Opts: &auth.Opts{...}},
+        &auth.Provider{Users: ormauth.Users[models.User]()},
         &MyProvider{},
     }
 }
@@ -404,7 +404,7 @@ cost to leaving it unset in production. In code the name is
 | `session.Provider` | `db.Connection` (optional) | `*session.Session` |
 | `queue.Provider`, observe, search, OAuth2 | `db.Connection` (optional) | — |
 | MCP server | `db.Connection`, `*session.Session` (both optional) | — |
-| `auth.Provider` | `*session.Session` (optional) | `*auth.Auth` |
+| `auth.Provider` | `*session.Session`, `db.Connection` (both optional) | `*auth.Auth` |
 | tenancy | `*orm.DB` (optional) | — |
 | broadcast | `*auth.Auth` (optional) | — |
 | media | `*fs.FileSystem` (optional) | — |

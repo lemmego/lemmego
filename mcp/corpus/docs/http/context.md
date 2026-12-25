@@ -243,12 +243,31 @@ c.PutSession("key", value)
 
 // Read and remove
 val := c.PopSession("key")
-notice, ok := c.PopSessionAs[string]("notice")
+cartID, ok := c.PopSessionAs[int64]("cart_id")
 ```
 
 The typed reads report false for a missing key, a value of another type, or an
 application without a session. `PopSessionAs` removes the value whatever its
 type.
+
+## Flash Messages
+
+A flash is a value for the next request only — a "Saved" notice after a
+redirect:
+
+```go
+c.Flash("success", "Post saved")             // for the next request
+return c.RedirectRoute("posts.index")
+
+notice, ok := c.Flashed[string]("success")   // on that request, as often as you like
+c.FlashNow("error", "Fix the fields below")  // for the page this request renders
+c.Reflash()                                  // carry a received flash over another redirect
+```
+
+An Inertia page receives the flash as `page.flash`, and a template rendered
+with `res` as `.flash`. Code holding only a `context.Context` uses
+`app.FlashTo(ctx, key, value)` and `app.Flashes(ctx)`. Flash messages need the
+session provider; see [Session → Flash messages](/docs/session#flash-messages).
 
 ## Cookie Management
 
@@ -492,9 +511,9 @@ This is what the queue dashboard uses — see
 ## Method Reference
 
 `*Ctx` has every method of the interfaces below, and also `App`, `Config`,
-`Services`, `Inputs` and `Next`, and the typed reads, which are generic methods
+`Services`, `Inputs`, `Next`, `Flash`, `FlashNow` and `Reflash`, and the typed reads, which are generic methods
 and so cannot be declared by any interface: `GetAs`, `SessionAs`,
-`PopSessionAs`, `ParamAs`, `QueryAs`, `QueryOr`, `ParamText`, `QueryText`,
+`PopSessionAs`, `Flashed`, `ParamAs`, `QueryAs`, `QueryOr`, `ParamText`, `QueryText`,
 `QueryTextOr`, `Validate` and `Memo`. The interfaces remain for code that wants to
 accept only part of a request — a helper that only writes a response can take
 an `app.HttpResponder` — and `*Ctx` satisfies each of them.

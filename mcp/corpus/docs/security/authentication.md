@@ -24,29 +24,38 @@ The `auth` package handles the first question. It accepts two kinds of proof —
 a **session cookie**, which the browser sends automatically, and a **JWT**, a
 signed token an API client sends in a header — and both end up handing your
 handler the same user. Neither credential carries the user itself; both carry
-an **id**, and `auth` reads the row back through a loader you supply.
+an **id**, and `auth` reads the row back through a `Users` you give it. A
+third, optional proof — a **remember-me cookie** — signs a returning browser
+back in after it restarts.
 
 [The current user](../current-user) covers what that means in your handlers;
-this page covers configuring it.
+this page covers signing people in and out.
 
 ## Setup
 
+Tell the auth provider where your users live. With the Lemmego ORM that is one
+line:
+
 ```go
+// bootstrap/providers.go
+import (
+    "lemmego.org/auth"
+    "lemmego.org/auth/ormauth"
+
+    "example.com/myapp/internal/models"
+)
+
 func LoadProviders() []app.Provider {
     return []app.Provider{
-        // The connector comes first: the loader below resolves a repository,
-        // and a repository needs a connection.
         &ormconnector.Provider{},
-        &auth.Provider{
-            Opts: &auth.Opts{
-                UserLoader: func(c app.Context, id string) (any, error) {
-                    return repos.User(c.App()).FindByID(c, id)
-                },
-            },
-        },
+        &session.Provider{},
+        &auth.Provider{Users: ormauth.Users[models.User]()},
     }
 }
 ```
+
+Your `User` model implements nothing for this. A project made with
+`lemmego new` has this wiring already, unless you passed `--auth=false`.
 
 The rest of `auth.Config` comes from your `.env`, read once before anything
 starts:
@@ -58,6 +67,7 @@ starts:
 | `AUTH_LOGIN_ROUTE` | empty | `LoginRoute` — where `Protected` sends a signed-out browser |
 | `AUTH_HOME_ROUTE` | `/home` | `HomeRoute` — where `Guest` sends a signed-in visitor |
 | `AUTH_DISABLE_SESSION` | `false` | `DisableSession` — authenticate by JWT alone |
+| `AUTH_REMEMBER_LIFETIME` | `720h` (30 days) | `RememberLifetime` — how long a remember-me token lasts from the sign-in |
 | `APP_URL` | — | `AppURL` — the base of a social provider's redirect URI |
 
 `lemmego new` always writes an `APP_KEY`, so the JWT has a secret even when you
@@ -66,99 +76,161 @@ after the environment is read:
 
 ```go
 &auth.Provider{
+    Users: ormauth.Users[models.User](),
     Configure: func(cfg *auth.Config, c *app.ConfigContext) {
         cfg.LoginRoute = "/login"
         cfg.HomeRoute = "/dashboard"
     },
-    Opts: &auth.Opts{UserLoader: loadUser},
 }
 ```
 
-`Opts` keeps only what code can say: `UserLoader`, `JwtClaims`,
-`SocialProviders`, `SocialStore` and `LinkPolicy`. The JWT cookie takes its
-path, domain, `Secure`, `HttpOnly` and `SameSite` from the session's
-configuration, so the two cookies agree.
+`auth.Provider` has two more fields: `RememberTokens`, for keeping
+remember-me tokens somewhere other than your database (see
+[Remember me](#remember-me)), and `Opts`, which holds `JwtClaims`,
+`SocialProviders`, `SocialStore` and `LinkPolicy`. The JWT and remember-me
+cookies take their path, domain, `Secure`, `HttpOnly` and `SameSite` from the
+session's configuration, so all the cookies agree.
 
-`UserLoader` takes an `app.Context` rather than a plain `context.Context`
-because `LoadProviders` runs before the service container is populated — there
-is no `app.App` in scope to close over. `c.App()` resolves it per request.
+The provider starts after the session provider and the database connector
+wherever you list it.
 
-Without a loader, `auth` can verify a credential but cannot produce a user.
-Protected routes then answer **500**, not 401: a missing loader is a
-misconfiguration, and answering 401 would send you looking for a bad password.
+## Where auth finds your users
 
-## The user model
-
-Your user type implements `UserProvider`:
+`auth` never queries anything itself. It asks a **`Users`** — two lookups you
+provide:
 
 ```go
-type UserProvider interface {
-    GetID() string
-    GetUsername() string
-    GetPassword() string
+type Users interface {
+    ByID(ctx context.Context, id string) (auth.Account, error)       // the id a credential carries
+    ByLogin(ctx context.Context, login string) (auth.Account, error) // what a person types to sign in
 }
 ```
 
-`GetID` returns a **string**, and that string is the identity — it becomes the
-JWT's `sub` and the value stored in the session. `Login` refuses a user whose
-`GetID()` is empty rather than minting a credential whose next request fails.
+Each returns an **`auth.Account`**: the user as `auth` needs it.
 
 ```go
-type User struct {
-    ID       uint64
-    Name     string
-    Email    string
-    Password string
+type Account struct {
+    ID           string // the id in the session, the JWT's sub, a remember-me token
+    PasswordHash string // the bcrypt hash; empty means no password sign-in
+    User         any    // your own user, such as a *models.User
 }
-
-func (u *User) GetID() string       { return strconv.FormatUint(u.ID, 10) }
-func (u *User) GetUsername() string { return u.Email }
-func (u *User) GetPassword() string { return u.Password }
 ```
 
-## Hashing passwords
+`ByID` runs once per authenticated request; `ByLogin` once per sign-in.
+Whatever you put in `User` is what `auth.UserAs[*models.User](c)` hands your
+handlers.
 
-Hash a password with `utils.Bcrypt` before you store it — usually in the
-model's `BeforeCreate` hook, as the scaffolded `User` does — and never store
-or log the password itself. `auth.Login` checks an attempt against the hash.
+### The Lemmego ORM: `ormauth`
+
+`ormauth.Users[models.User]()` is a `Users` over the Lemmego ORM. It runs on
+the connection the request's context carries, so it joins a transaction or a
+tenant's connection the same way your own queries do.
+
+- `ByID` finds the row by primary key. The key's type — an integer, a string,
+  a UUID — comes from the model's ORM metadata, so the id in a session is
+  parsed for you.
+- `ByLogin` finds the row by the `email` column, and reads the hash from the
+  `password` column.
+
+Name other columns with options:
 
 ```go
-hashed, err := utils.Bcrypt(input.Password)
+ormauth.Users[models.User](
+    ormauth.Login("username"),
+    ormauth.Password("password_hash"),
+)
 ```
 
-The cost is `BCRYPT_ROUNDS`, the name existing `.env` files already use: 10
-when it is not set, and a value
-outside bcrypt's range of 4 to 31 is clamped into it. Each step doubles the
-time a hash takes — for you, and for whoever steals the database. A value that
-is not a whole number is an error from `Bcrypt`, not a silent fallback.
-`utils.Bcrypt(password, 12)` names a cost explicitly and ignores the variable.
+The model needs a single-column primary key and a string password column. A
+model without them is reported by the first lookup, naming the column.
+
+`ormauth` also tells `auth` a model's id, so `auth.LoginAs(c, user)` and the
+test helper `a.ActingAs(user)` take the model itself, and it replaces a
+password hash made at an old bcrypt cost as its owner signs in (see
+[Hashing passwords](#hashing-passwords)).
+
+### GORM and Bun: a generated adapter
+
+For a GORM or Bun model, generate the adapter once:
 
 ```bash
-# .env — production can raise it
-BCRYPT_ROUNDS=12
+lemmego gen auth-adapter --orm gorm   # or --orm bun
 ```
 
-Changing `BCRYPT_ROUNDS` never locks anybody out: a bcrypt hash carries its own
-cost, so existing hashes keep verifying and only new ones use the new cost.
-Tests hash at 4; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
+It writes `internal/repos/auth_users.go`, reading the model's ID type and
+password field from its source. The defaults are `--model User`,
+`--login email` (the column people sign in with) and `--password Password`
+(the struct field that holds the hash). The file is yours from then on; the
+generator never rewrites it.
 
-## The loader
+For a `User` with a `uint64` ID, the GORM adapter reads:
 
 ```go
-func (r *UserRepository) FindByID(ctx context.Context, id string) (*models.User, error) {
-    pk, err := strconv.ParseUint(id, 10, 64)
+// internal/repos/auth_users.go
+package repos
+
+import (
+    "context"
+    "errors"
+    "fmt"
+    "strconv"
+
+    "gorm.io/gorm"
+    "lemmego.org/app"
+    "lemmego.org/auth"
+
+    "example.com/myapp/internal/models"
+)
+
+type AuthUsers struct{}
+
+func (AuthUsers) ByID(ctx context.Context, id string) (auth.Account, error) {
+    key, err := strconv.ParseUint(id, 10, 64)
     if err != nil {
-        return nil, fmt.Errorf("%w: %q is not a user id", auth.ErrUserNotFound, id)
+        return auth.Account{}, fmt.Errorf("%w: %q is not a user id", auth.ErrUserNotFound, id)
     }
-    user, err := r.db.Model[models.User]().Where(orm.Eq("id", pk)).First(ctx)
-    if errors.Is(err, orm.ErrNotFound) {
-        return nil, fmt.Errorf("%w: id %d", auth.ErrUserNotFound, pk)
+    return authAccount(ctx, "id = ?", key)
+}
+
+func (AuthUsers) ByLogin(ctx context.Context, login string) (auth.Account, error) {
+    return authAccount(ctx, "email = ?", login)
+}
+
+func authAccount(ctx context.Context, where string, arg any) (auth.Account, error) {
+    a, ok := app.FromContext(ctx)
+    if !ok {
+        return auth.Account{}, errors.New("AuthUsers needs a context from the application")
     }
-    return user, err
+    var user models.User
+    err := app.Get[*gorm.DB](a).WithContext(ctx).Where(where, arg).First(&user).Error
+    if errors.Is(err, gorm.ErrRecordNotFound) {
+        return auth.Account{}, fmt.Errorf("%w: %w", auth.ErrUserNotFound, err)
+    }
+    if err != nil {
+        return auth.Account{}, err
+    }
+    return auth.Account{ID: strconv.FormatUint(uint64(user.ID), 10), PasswordHash: user.Password, User: &user}, nil
 }
 ```
 
-Two rules make the difference between a good day and a bad one:
+Give it to the provider:
+
+```go
+&auth.Provider{Users: repos.AuthUsers{}}
+```
+
+### Writing your own
+
+Any other store is two methods returning an `Account`. Whatever the store,
+keep this contract — it decides whether a bad moment for your database
+becomes an outage:
+
+| Situation | Return | Result |
+|---|---|---|
+| Found | the `Account` | the request is authenticated |
+| Nobody has that id or login | an error satisfying `errors.Is(err, auth.ErrUserNotFound)` | `ByID`: 401 and the credential is destroyed. `ByLogin`: a failed sign-in, like a wrong password |
+| An id you cannot even parse | `ErrUserNotFound` | the same |
+| The store could not answer | any other error | 503, and the credential survives |
 
 **Return `ErrUserNotFound` for an id you cannot even parse.** It is tempting to
 treat a malformed id as an error — it is malformed, after all. But the ids that
@@ -172,52 +244,303 @@ out and answers 503, which is an upgrade that looks exactly like an outage.
 database blip is a blip. Reporting it as not-found would log out everyone who
 happened to make a request during it.
 
-`(nil, nil)` and a typed nil — `(*models.User)(nil)` — are both treated as
+A nil `User`, and a typed nil such as `(*models.User)(nil)`, are treated as
 not-found. Neither authenticates.
 
-## Login
+Fill `PasswordHash` in `ByID` too. A remember-me token is tied to the hash it
+was issued under, so that changing the password revokes it.
+
+Two optional methods add to what your `Users` can do:
+
+| Interface | Method | Gives you |
+|---|---|---|
+| `auth.Identifier` | `IDOf(user any) (string, bool)` | `auth.LoginAs` and `a.ActingAs` accept your model, not only an `Account` |
+| `auth.Rehasher` | `Rehash(ctx, id, hash string) error` | a hash made at an old bcrypt cost is replaced when its owner signs in |
+
+`auth.UsersFrom(c)` returns the configured `Users`, and `auth.IDOf(a, user)`
+asks it for a user's id.
+
+## Hashing passwords
+
+Hash a password with `utils.Bcrypt` before you store it — usually in the
+model's `BeforeCreate` hook, as the scaffolded `User` does — and never store
+or log the password itself. `auth.Attempt` checks a sign-in against the hash.
 
 ```go
-var errInvalidCredentials = errors.New("those credentials do not match")
+hashed, err := utils.Bcrypt(input.Password)
+```
 
-func login(c app.Context) error {
-    // nil for an email nobody has; any other failure is returned.
-    account, err := repos.User(c.App()).ForLogin(c, input.Email)
+The cost is `BCRYPT_ROUNDS`: 10 when it is not set, and a value
+outside bcrypt's range of 4 to 31 is clamped into it. Each step doubles the
+time a hash takes — for you, and for whoever steals the database. A value that
+is not a whole number is an error from `Bcrypt`, not a silent fallback.
+`utils.Bcrypt(password, 12)` names a cost explicitly and ignores the variable.
+
+```bash
+# .env — production can raise it
+BCRYPT_ROUNDS=12
+```
+
+Changing `BCRYPT_ROUNDS` never locks anybody out: a bcrypt hash carries its own
+cost, so existing hashes keep verifying. When your `Users` is a `Rehasher` —
+`ormauth`'s is — each user's hash is replaced at the new cost the next time
+they sign in. A failure to store the new hash is logged, and the sign-in still
+succeeds. Tests hash at 4; see
+[Testing](/docs/testing#password-hashing-is-cheap-in-tests).
+
+## Signing in
+
+`auth.Attempt` takes what the person typed and does the rest: it looks the user
+up with `ByLogin`, compares the password, gives the session a new id, writes
+the user's id into it, mints the JWT and sets its cookie.
+
+For an API:
+
+```go
+func Login(c app.Context) error {
+    in, err := c.Validate[inputs.LoginInput]()
     if err != nil {
         return err
     }
-
-    result := auth.Login(c, account, input.Email, input.Password)
-    if result.Err != nil {
-        return c.Error(422, errInvalidCredentials)
+    if err := auth.Attempt(c, in.Email, in.Password); err != nil {
+        return err
     }
-    return c.JSON(app.M{"token": result.JwtToken})
+    user, _ := auth.UserAs[*models.User](c)
+    return app.M{"token": auth.Token(c), "user": user}
 }
 ```
 
-You still fetch the row yourself, because you need it to check the password.
-`Login` then writes only the id.
-
-**Answer every failed login the same way.** An email nobody has and a wrong
-password get one status and one message, or the login tells anyone which
-emails have accounts. Hand `Login` a nil account for an unknown email rather
-than answering early: it compares the password against a decoy hash at
-`BCRYPT_ROUNDS` before failing, so the two take the same time too. A
-scaffolded project's `ForLogin` returns that nil for the ORM's not-found error.
+`auth.Token(c)` is the JWT minted for this sign-in, for an API to hand to its
+client; it is empty when no JWT secret is configured.
 
 For a browser, send the visitor back to the page they were trying to reach
 when they were asked to sign in. `auth.Intended` returns that page, or the
 fallback you give it when there is none:
 
 ```go
-if result := auth.Login(c, account, input.Email, input.Password); result.Err != nil {
-    return c.Error(422, errInvalidCredentials)
+if err := auth.Attempt(c, in.Email, in.Password, auth.Remember(in.Remember)); err != nil {
+    return err
 }
 return c.Redirect(auth.Intended(c, "/dashboard"))
 ```
 
 See [Sending visitors to the login page](#sending-visitors-to-the-login-page)
-for where that page comes from.
+for where that page comes from, and [Remember me](#remember-me) for
+`auth.Remember`.
+
+### When a sign-in fails
+
+Return the error. Every refusal — an email nobody has, a wrong password, an
+account with no password — is the same `*auth.CredentialsError`, and your
+application answers it as a validation error on the `email` field:
+
+```json
+{"errors": {"email": ["These credentials do not match our records."]}}
+```
+
+That is a **422** for JSON. An HTML or Inertia form goes back to the page with
+the message under `email`, like any other validation error.
+
+Check for it with `errors.Is(err, auth.ErrInvalidCredentials)`. Change the
+field or the message with options:
+
+```go
+err := auth.Attempt(c, in.Username, in.Password,
+    auth.Field("username"),
+    auth.Message("Wrong username or password."),
+)
+```
+
+The answer is the same whatever failed, so a sign-in form cannot be used to
+find out which emails have accounts. The time is the same too: for a login
+nobody has, `Attempt` still spends a bcrypt comparison at `BCRYPT_ROUNDS`
+before refusing.
+
+A sign-in can also fail for reasons that are not the visitor's:
+
+| Error | Answer | Cause |
+|---|---|---|
+| `*auth.UserStoreUnavailableError` | 503 | `ByLogin` returned an error other than `ErrUserNotFound` |
+| `auth.ErrNoUsers` | 500 | the provider has no `Users` |
+| `auth.ErrRememberUnavailable` | 500 | `auth.Remember(true)` with nowhere to keep the token — checked before anyone is signed in |
+
+### More than one kind of account
+
+If two kinds of people sign in on separate forms — staff and customers,
+workspace owners and their members — give `Attempt` the `Users` for the form
+with `auth.Using`:
+
+```go
+err := auth.Attempt(c, in.Email, in.Password, auth.Using(owners))
+```
+
+The account's `ID` is what the session carries from then on, so it must be an
+id the provider's own `Users` resolves with `ByID`. When the two kinds live in
+separate tables with overlapping keys, qualify the ids with
+[`auth/subject`](https://pkg.go.dev/lemmego.org/auth/subject) so that owner 42
+and member 42 cannot be mistaken for each other.
+
+### Sign-in events
+
+`auth` dispatches a [typed event](/docs/core-concepts/event-system) at each
+step, so you can record sign-ins, notify on a new device or lock an account
+after repeated failures without touching the handler:
+
+| Event | Dispatched | Fields |
+|---|---|---|
+| `auth.LoggedIn` | after `Attempt`, `LoginAs` or a remember-me cookie signs somebody in | `ID`, `User`, `Remembered` |
+| `auth.LoginFailed` | when `Attempt` refuses a sign-in | `Login` — what was typed |
+| `auth.LoggedOut` | after `Logout` | `ID` |
+
+```go
+// internal/listeners/listeners.go
+func Register(l *event.Listeners) {
+    event.Listen(l, func(ctx context.Context, e auth.LoginFailed) error {
+        slog.WarnContext(ctx, "failed sign-in", "login", e.Login)
+        return nil
+    })
+}
+```
+
+`LoginFailed` does not say why the sign-in failed, for the same reason the
+response does not. An error from a `LoggedIn` or `LoginFailed` listener is
+returned by `Attempt`; one from a `LoggedOut` listener is logged.
+
+## Remember me
+
+A session cookie lasts until the browser closes. "Remember me" keeps a person
+signed in across browser restarts: when they tick the box, the sign-in also
+sets a long-lived **remember-me cookie**, and a later request that arrives
+with no session signs back in from it.
+
+Pass the checkbox's value to `Attempt`:
+
+```go
+type LoginInput struct {
+    Email    string `json:"email" form:"email"`
+    Password string `json:"password" form:"password"`
+    Remember bool   `json:"remember" form:"remember"`
+}
+
+err := auth.Attempt(c, in.Email, in.Password, auth.Remember(in.Remember))
+```
+
+`auth.Remember(false)` — an unticked box — changes nothing.
+
+### Where tokens are kept
+
+Tokens live in a `remember_tokens` table on your application's SQL connection.
+A project made with `lemmego new` has the migration. In an existing project,
+add one that creates the table with the DDL `auth` gives you for your
+database:
+
+```shell
+lemmego g migration create_remember_tokens_table
+```
+
+```go
+func mig_20261226120000_create_remember_tokens_table_up(tx *sql.Tx) error {
+    for _, statement := range auth.RememberTokensTable(db.Postgres) { // or db.MySQL, db.SQLite
+        if _, err := tx.Exec(statement); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+
+func mig_20261226120000_create_remember_tokens_table_down(tx *sql.Tx) error {
+    _, err := tx.Exec(`DROP TABLE IF EXISTS remember_tokens`)
+    return err
+}
+```
+
+Use `db.MySQL` for MariaDB and `db.SQLite` for libSQL.
+
+The cookie, `remember_token`, holds two random values: a **selector** that
+finds the row, and a **validator** that proves the cookie is genuine. The
+table stores only a SHA-256 of the validator, so a copy of the table signs
+nobody in.
+
+To keep tokens elsewhere — Redis, another database — implement
+`auth.RememberStore` and give it to the provider:
+
+```go
+type RememberStore interface {
+    Save(ctx context.Context, token auth.RememberToken) error
+    Find(ctx context.Context, selector string) (auth.RememberToken, error) // auth.ErrRememberTokenNotFound when missing
+    Delete(ctx context.Context, selector string) error                    // a missing token is not an error
+    DeleteUser(ctx context.Context, userID string) error
+}
+```
+
+```go
+&auth.Provider{Users: ormauth.Users[models.User](), RememberTokens: myStore}
+```
+
+With no database connector and no `RememberTokens`, `auth.Remember(true)`
+returns `auth.ErrRememberUnavailable` and nobody is signed in. Everything
+else about signing in keeps working.
+
+### How long a token lasts
+
+A token lasts `AUTH_REMEMBER_LIFETIME` — 30 days by default — counted from the
+sign-in that issued it. Expiry is judged by the application's clock, so a test
+can travel past it with `a.Travel`.
+
+Each time a token signs a browser in, it is replaced with a new one that keeps
+the original expiry. A stolen cookie therefore works at most until its owner's
+next visit, and remembering never stretches beyond the lifetime you set.
+
+### Revoking tokens
+
+Tokens stop working without you doing anything when:
+
+- **The person logs out.** `auth.Logout` deletes the token that browser
+  carried. Their other remembered browsers stay signed in.
+- **The password changes.** Each token is tied to a fingerprint of the
+  password hash it was issued under, so a new password revokes every token.
+- **Someone presents a guessed or stolen half.** A cookie with a real selector
+  and the wrong validator revokes all of that user's tokens. The owner signs
+  in once more; whoever held the cookie loses it.
+- **The user is gone.** `ByID` answering `ErrUserNotFound` deletes their
+  tokens.
+
+To sign someone out of every remembered browser for another reason — an
+administrator locking an account, a "sign out everywhere" button — call
+`auth.Forget`:
+
+```go
+if err := auth.Forget(c, userID); err != nil {
+    return err
+}
+```
+
+## Signing in without a password
+
+Sometimes the identity is proved some other way: a magic link, a single
+sign-on assertion, an email confirmation, an account that registration just
+created, an administrator impersonating a user. `auth.LoginAs` does everything
+`Attempt` does after the password check:
+
+```go
+// A magic link whose signature you have verified
+user, err := orm.Model[models.User]().Where(orm.Eq("email", link.Email)).First(c)
+if err != nil {
+    return err
+}
+if res := auth.LoginAs(c, user); res.Err != nil {
+    return res.Err
+}
+return c.Redirect(auth.Intended(c, "/dashboard"))
+```
+
+`LoginAs(c, user, opts...)` takes your model when your `Users` can tell its id
+(`ormauth`'s can), or an `auth.Account` from any `Users`. It accepts the same
+`auth.Remember` option, dispatches `LoggedIn`, and returns an
+`*auth.LoginResult` carrying the JWT and any error.
+
+`LoginAs` authenticates whoever you hand it. Verifying the identity first is
+your job.
 
 ## Middleware
 
@@ -227,17 +550,22 @@ r.Get("/login", auth.Guest, handlers.LoginForm)            // redirects if signe
 r.Get("/profile", auth.OptionalAuth, handlers.Profile)     // populates, never blocks
 ```
 
-`Protected` distinguishes three failures that used to look alike:
+`Protected` tells three failures apart:
 
 | Situation | Status |
 |---|---|
 | No credential, or one naming a user who no longer exists | 401, or a redirect to the login page when `LoginRoute` is set |
 | The user store is unreachable | 503 |
-| No `UserLoader` is configured | 500 |
+| No `Users` is configured | 500 |
 
 A 401 also **revokes the credential** — the session is destroyed and the `jwt`
-cookie expired — so a token naming a deleted user stops being presented rather
-than failing a lookup on every request until it expires.
+and `remember_token` cookies expired — so a token naming a deleted user stops
+being presented rather than failing a lookup on every request until it
+expires.
+
+A request with no session and no JWT but a valid remember-me cookie passes
+`Protected`: it is signed in, given a fresh session for the rest of the visit,
+and `LoggedIn` is dispatched with `Remembered: true`.
 
 ### Sending visitors to the login page
 
@@ -257,7 +585,7 @@ r.Post("/login", auth.Guest, handlers.Login)
 
 Now a signed-out `GET /dashboard?tab=billing` is redirected to `/login`, and
 `/dashboard?tab=billing` is remembered in the session under
-`auth.IntendedKey`. After a successful `auth.Login`, redirect to
+`auth.IntendedKey`. After a successful `auth.Attempt`, redirect to
 `auth.Intended(c, "/dashboard")` and the visitor is back where they started.
 `Intended` forgets the page as it returns it, so it is used once.
 
@@ -289,13 +617,18 @@ still redirected, and `Intended` returns the fallback.
 auth.Logout(c)
 ```
 
-This is worth reading closely if you have set `DisableSession`
-(`AUTH_DISABLE_SESSION=true`).
-With no session there is nothing server-side to destroy, so logging out clears
-the cookie and nothing more: **a copy of the token taken beforehand remains
-valid until it expires.** There is no revocation. If that matters — and for a
-browser client it usually does — keep the session on. The JWT still works
-alongside it, so `/api/*` keeps accepting bearer tokens.
+This destroys the session, expires the `jwt` cookie, deletes the remember-me
+token the browser carried and expires its cookie, then dispatches
+`auth.LoggedOut`. Anything you write afterwards — a flash message on the way
+to the login page, say — lands in a fresh session. The person's other
+remembered browsers stay signed in; `auth.Forget(c, id)` signs those out too.
+
+If you have set `DisableSession` (`AUTH_DISABLE_SESSION=true`), read this
+closely. With no session there is nothing server-side to destroy, so logging
+out clears the cookie and nothing more: **a copy of the token taken
+beforehand remains valid until it expires.** There is no revocation. If that
+matters — and for a browser client it usually does — keep the session on. The
+JWT still works alongside it, so `/api/*` keeps accepting bearer tokens.
 
 ## What is in a JWT
 
@@ -303,13 +636,13 @@ alongside it, so `/api/*` keeps accepting bearer tokens.
 { "sub": "42", "iat": 1790531597, "exp": 1790617997 }
 ```
 
-A subject and two timestamps. Nothing else about the user, because a JWT is
-signed, not encrypted: anything in it is readable by anyone holding it.
+A subject and two timestamps, read from the application's clock. Nothing else
+about the user, because a JWT is signed, not encrypted: anything in it is
+readable by anyone holding it.
 
 `Opts.JwtClaims` merges your own claims in, but it cannot set `sub`, `iat` or
-`exp` — those are applied last and unconditionally. A configured `sub` used to
-win, which was harmless while `sub` was decorative and became privilege
-escalation the moment it was the identity.
+`exp` — those are applied last and unconditionally, because `sub` is the id
+`ByID` looks up on every request.
 
 ## Choosing your credentials
 
@@ -326,9 +659,28 @@ set. An application serving pages wants a session. An application serving only a
 API has no cookie jar to renew and can reasonably go token-only, as long as
 you have read the `Logout` note above.
 
+## Moving from `UserLoader`
+
+If your project sets `auth.Opts{UserLoader: …}` and signs in with
+`auth.Login(c, user, email, password)`, it keeps working; both are removed in
+v0.9.0. A `UserLoader` can find a user by id but not by login, so
+`auth.Attempt` answers `auth.ErrNoLogin` until you replace it:
+
+1. Set `Users` on the provider — `ormauth.Users[models.User]()`, the adapter
+   `lemmego gen auth-adapter` writes, or your own — and remove `UserLoader`.
+2. Delete `GetID`, `GetUsername` and `GetPassword` from your model, and any
+   repository method that existed only to feed `auth.Login`.
+3. Replace the login handler's lookup and `auth.Login` call with
+   `auth.Attempt`, and return its error.
+4. For remember-me, add the `remember_tokens` migration.
+
+[Upgrade notes](/docs/appendix/upgrading#framework-v080--auth-finds-users-through-users-and-signs-in-with-authattempt)
+has the details.
+
 ## Next steps
 
 - [The current user](/docs/security/current-user) — reading the signed-in user
   in a handler.
-- [Session](/docs/session) — the store a login writes into.
+- [Session](/docs/session) — the store a sign-in writes into, and flash
+  messages.
 - [Authorization](/docs/authz/) — what that user is then allowed to do.

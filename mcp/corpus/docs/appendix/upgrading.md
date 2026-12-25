@@ -524,6 +524,162 @@ Keeping both is harmless: a driver that is already wrapped is not wrapped
 again, so each statement is recorded once. GORM and Bun still take a driver
 you wrap yourself. See [Record your queries](/docs/observe/#record-your-queries).
 
+### Framework v0.8.0 — Inertia redirects return an error
+
+**`inertia.Redirect`, `inertia.Back` and `inertia.Location`, and the same
+methods on `*inertia.Inertia`, return an `error`.** It is nil on success,
+`inertia.ErrNotRegistered` when the application has no Inertia provider (they
+used to panic there), and an error naming the problem for an empty URL.
+
+A call written as a statement still compiles — Go lets you drop a result — but
+drops the error, and a handler that then returns `nil` answers an empty 200.
+Return the call instead:
+
+```go
+// before
+inertia.Redirect(c, "/posts")
+return nil
+
+// after
+return inertia.Redirect(c, "/posts")
+```
+
+`grep -rn "inertia\.\(Redirect\|Back\|Location\)(" internal/` finds them. Code
+that assigned one of these functions to a variable of type
+`func(app.Context, string)` no longer compiles; change the variable's type to
+return `error`. `inertia.RedirectRoute(c, name, params...)` is new. See
+[Inertia → Redirects](/docs/frontend/inertia#redirects).
+
+### Framework v0.8.0 — auth finds users through `Users`, and signs in with `auth.Attempt`
+
+**The auth provider takes a `Users` — two lookups, by id and by login — and
+your model implements nothing.** `auth.Attempt` signs somebody in from what
+they typed. `Opts.UserLoader`, `auth.LoaderFrom`, `auth.Login` and
+`auth.UserProvider` keep working, and are removed in v0.9.0. A project that
+keeps `UserLoader` can still authenticate requests, but `auth.Attempt` answers
+it with `auth.ErrNoLogin`, because a `UserLoader` cannot find a user by
+login. To move over:
+
+**1. Give the provider a `Users`.** With the Lemmego ORM:
+
+```go
+// before
+&auth.Provider{Opts: &auth.Opts{
+    UserLoader: func(c app.Context, id string) (any, error) {
+        return repos.User(c.App()).FindByID(c, id)
+    },
+}}
+
+// after
+&auth.Provider{Users: ormauth.Users[models.User]()}
+```
+
+`ormauth` finds users by primary key and by the `email` column, against the
+`password` column; `ormauth.Login("username")` and
+`ormauth.Password("password_hash")` name others. With GORM or Bun, run
+`lemmego gen auth-adapter --orm gorm` (or `bun`) and use
+`&auth.Provider{Users: repos.AuthUsers{}}`. Anything else implements
+`ByID(ctx, id) (auth.Account, error)` and `ByLogin(ctx, login)
+(auth.Account, error)` with the error contract your `UserLoader` already
+kept. Keep any other `Opts` fields — `JwtClaims`, the social settings — where
+they are.
+
+**2. Replace the login handler.** `Attempt` does the lookup, the comparison,
+the decoy comparison for an unknown email, and the session, JWT and
+remember-me work:
+
+```go
+// before
+account, err := repos.User(c.App()).ForLogin(c, input.Email)
+if err != nil {
+    return err
+}
+result := auth.Login(c, account, input.Email, input.Password)
+if result.Err != nil {
+    return c.Error(422, errInvalidCredentials)
+}
+return c.JSON(app.M{"token": result.JwtToken})
+
+// after
+if err := auth.Attempt(c, input.Email, input.Password, auth.Remember(input.Remember)); err != nil {
+    return err
+}
+return c.JSON(app.M{"token": auth.Token(c)})
+```
+
+A failed sign-in is now a 422 validation error on `email` saying "These
+credentials do not match our records." — `{"errors": {"email": [...]}}` in
+JSON — where your handler may have answered something else.
+`auth.Field("username")` and `auth.Message("…")` change the field and the
+message. Add `Remember bool` to your login input for the "Remember me" box.
+
+**3. Remove the auth methods from your model.** Delete `GetID`,
+`GetUsername` and `GetPassword`, and the repository's `ForLogin` and any
+`FindByID` that only the loader called. Keep them if you use social sign-in:
+its `SocialStore` still returns `auth.UserProvider`. Code that called
+`user.GetID()` elsewhere reads `auth.UserID(c)`, or formats the key itself.
+
+**4. Add the `remember_tokens` table**, if you use remember-me. Generate a
+migration and create the table with the DDL auth gives you:
+
+```go
+for _, statement := range auth.RememberTokensTable(db.Postgres) { // db.MySQL, db.SQLite
+    if _, err := tx.Exec(statement); err != nil {
+        return err
+    }
+}
+```
+
+Without the table, `auth.Remember(true)` fails when it saves the token; with
+no database connector at all it returns `auth.ErrRememberUnavailable`.
+
+**`auth.LoginAs` takes `(c, user any, opts ...auth.Option)`.** It accepts your
+model when your `Users` can tell its id (`ormauth`'s can), an `auth.Account`,
+or a `UserProvider` as before, so existing calls compile; a method value of
+the old type `func(app.Context, auth.UserProvider) *auth.LoginResult` does
+not. See [Authentication](/docs/security/authentication).
+
+### Framework v0.8.0 — database sessions need no store import
+
+**`SESSION_DRIVER=database` keeps sessions with `lemmego.org/session/sqlstore`
+on SQLite, libSQL, MySQL, MariaDB and PostgreSQL, with nothing to import.**
+Remove the blank import:
+
+```go
+// delete this line
+import _ "lemmego.org/providers/session/postgresstore" // or mysqlstore, sqlite3store
+```
+
+The import still compiles: the three packages are deprecated and do nothing,
+and they are removed in v0.9.0. The `sessions` table is unchanged — the same
+columns, and `expiry` in the same type on each database — so sessions written
+before the upgrade are read after it and nobody is signed out. Expiry is now
+judged by the application's clock rather than the database server's, which
+matters only when the two disagree.
+
+`session.RegisterDatabaseStore` is deprecated; a store registered with it is
+still used for its dialect until v0.9.0. To use a store of your own, set
+`&session.Provider{Store: myStore}` instead. See
+[Session → database](/docs/session#database).
+
+### Framework v0.8.0 — an error map entry matches its error wrapped
+
+**An `ErrMap` entry answers its error wrapped as well as bare.** The error's
+chain is walked from the outside in, as `errors.Is` does, and at each error
+the entry that is that error answers, or else an entry of its type. So
+`fmt.Errorf("saving: %w", app.ErrForbidden)` now reaches your
+`app.ErrForbidden` entry, where it used to get the built-in answer.
+
+**Errors made with `errors.New`, `fmt.Errorf` and `errors.Join` match by
+identity only.** These all share one Go type, and entries used to be matched
+by type, so an entry keyed by one `errors.New` sentinel answered every
+`errors.New` error your handlers returned — including unrelated ones. Each
+such entry now answers only its own sentinel. If you have an entry keyed by an
+`errors.New` value, check that the errors it should answer are that value
+(or wrap it), not merely another error made the same way. Entries keyed by
+typed errors such as `app.ErrNotFound` or `&PaymentError{}` behave as before.
+See [Error handling](/docs/http/error-handling#how-an-error-finds-its-entry).
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1521,6 +1677,38 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — flash messages, remember-me, sign-in events and `RestartBrowser`
+
+- **Flash messages**: `c.Flash(key, value)` for the next request,
+  `c.Flashed[T](key)` to read one, `c.FlashNow` for the page this request
+  renders, `c.Reflash()` to carry one over another redirect, and
+  `app.FlashTo(ctx, key, value)` and `app.Flashes(ctx)` for code holding a
+  context. An Inertia page receives the flash as `page.flash` and a `res`
+  template as `.flash`; `inertia.SetFlashValue` writes to the same place
+  (`session.FlashKey`). See [Session → Flash messages](/docs/session#flash-messages).
+- **Remember me**: `auth.Remember(true)` on `Attempt` or `LoginAs`, the
+  `remember_token` cookie, `AUTH_REMEMBER_LIFETIME` (30 days),
+  `auth.RememberTokensTable(dialect)`, `auth.Forget(c, id)`,
+  `auth.Provider.RememberTokens` and the `auth.RememberStore` interface. See
+  [Authentication → Remember me](/docs/security/authentication#remember-me).
+- **Typed sign-in events**: `auth.LoggedIn`, `auth.LoginFailed` and
+  `auth.LoggedOut`.
+- **`auth`**: `auth.Users`, `auth.Account`, `auth.Attempt`, `auth.Token`,
+  `auth.Using`, the optional `auth.Identifier` and `auth.Rehasher`,
+  `auth.IDOf`, `auth.UsersFrom`, and `lemmego.org/auth/ormauth`.
+  `lemmego gen auth-adapter --orm gorm|bun` writes the GORM or Bun adapter.
+- **`apptest`**: `a.RestartBrowser()` drops the session and JWT cookies and
+  keeps the rest, as a restarted browser does; `a.ForgetCookies(names...)`
+  drops the cookies you name. `a.ActingAs(user)` reads a model's id through
+  the application's `Users`.
+- **`orm.ParseKey[T](raw)` and `orm.FormatKey(row)`** read and write a model's
+  single-column primary key as a string, as a session or a token keeps it.
+- **`inertia.RedirectRoute(c, name, params...)`** redirects to a named route.
+- **`session.Provider.Store`** takes any `scs.Store`, and
+  `lemmego.org/session/sqlstore` is usable on its own:
+  `sqlstore.New(conn, opts...)`, `sqlstore.NewPool(pool, dialect, opts...)`,
+  `sqlstore.Table` and `sqlstore.CleanupInterval`.
 
 ### Framework v0.8.0 — provider dependencies, the boot trace, error pages and upload limits
 

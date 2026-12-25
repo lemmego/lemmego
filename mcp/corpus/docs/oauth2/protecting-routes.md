@@ -89,8 +89,8 @@ claim invites treating a client id as a user id.
 ## Working with the auth package
 
 `Protect` does not resolve users itself. It establishes the identity and hands
-it to `auth`, which loads the row through the application's own `UserLoader` —
-the same one a session cookie or a bearer JWT goes through. So a handler
+it to `auth`, which loads the row through the application's own `Users` —
+the same `ByID` a session cookie or a bearer JWT goes through. So a handler
 written for either of those works unchanged behind a token:
 
 ```go
@@ -108,12 +108,6 @@ nothing about OAuth2. That seam is public, so any guard that verifies an
 identity some other way — mTLS, an upstream proxy header — plugs in the same
 way and produces the same type. See
 [The Current User](/docs/security/current-user).
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-Upgrading from `oauth2` v0.1.x? `Provider.UserResolver` was replaced by
-`auth.Opts.UserLoader` — see
-[Upgrade notes](/docs/appendix/upgrading#oauth2-v020--one-user-loader).
 {{< /callout >}}
 
 ## Combining with session authentication

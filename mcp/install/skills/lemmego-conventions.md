@@ -111,6 +111,12 @@ Models are **plain structs**. They carry tags, hooks and relationships — never
 a database handle. A model holding a live connection cannot be serialised,
 copied between goroutines, or built in a test.
 
+The user model carries no auth methods either: no `GetID`, `GetUsername` or
+`GetPassword`. `auth` reaches users through the `Users` in
+`bootstrap/providers.go` (`ormauth.Users[models.User]()`, or the generated
+`repos.AuthUsers{}` for GORM and Bun), and code that needs the signed-in id
+reads `auth.UserID(c)`.
+
 ## Handlers hold the seven resourceful methods, and nothing else
 
 `lemmego gen handler post` writes exactly these:
@@ -173,12 +179,31 @@ hand — a malformed value is then an error that answers 400 when returned:
     limit, err := ctx.QueryOr[int]("limit", 20)   // 20 when absent; still a 400 for ?limit=all
     key, err := ctx.ParamText[uuid.UUID]("key")   // any type with UnmarshalText
     user, ok := ctx.GetAs[*models.User]("user")   // not ctx.Get("user").(*models.User)
-    notice, ok := ctx.PopSessionAs[string]("notice")
+    notice, ok := ctx.Flashed[string]("success") // what the previous request flashed
 
 There is no `ctx.Input`, `ctx.SessionString` or `ctx.PopSessionString`: v0.7.0
 removed them. Bind with `ctx.Validate[T]()` (or `ctx.ParseInput(&in)` to skip
 validation) and read the session with `ctx.SessionAs[string]` and
-`ctx.PopSessionAs[string]`.
+`ctx.PopSessionAs[string]`. A one-time message for the next page is a flash,
+not a session value: `ctx.Flash("success", "Saved")` before the redirect.
+
+A login handler is the same shape — validate, delegate, respond — and the
+delegate is `auth.Attempt`, whose error is returned as is (a failed sign-in
+is a 422 on `email`):
+
+    func SessionStoreHandler(ctx app.Context) error {
+        in, err := ctx.Validate[inputs.LoginInput]()
+        if err != nil {
+            return err
+        }
+        if err := auth.Attempt(ctx, in.Email, in.Password, auth.Remember(in.Remember)); err != nil {
+            return err
+        }
+        return ctx.Redirect(auth.Intended(ctx, "/dashboard"))
+    }
+
+No repository lookup, no password comparison, no hand-built "invalid
+credentials" message in the handler — see the lemmego-auth skill.
 
 What must **not** be in a handler:
 

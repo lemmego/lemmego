@@ -38,6 +38,33 @@ answers — errors, validation, unauthenticated — so a middleware that sets
 template data or shared props must not skip JSON-preferring requests, or
 those pages render without them.
 
+## Redirects return an error — return it
+
+    c.Flash("success", "Post saved")
+    return inertia.Redirect(c, "/posts")
+
+`inertia.Redirect`, `inertia.Back`, `inertia.Location` and
+`inertia.RedirectRoute(c, "posts.show", post.ID)` return `error`: nil,
+`inertia.ErrNotRegistered` without the provider, or an error for an empty URL
+or unknown route. A bare `inertia.Redirect(c, url)` statement still compiles
+but drops that error, and the handler's `return nil` then answers an empty
+200. Always `return` the call. `PUT`, `PATCH` and `DELETE` get 303.
+
+## Flash messages: `c.Flash`, read as `page.flash`
+
+`c.Flash(key, value)` keeps a value for the next request only; the page the
+redirect lands on receives it as `page.flash` (top-level, **not**
+`page.props.flash`). The client reads it with `router.on("flash", …)`
+registered before `createInertiaApp` — a generated project's
+`resources/js/lib/flash.ts` does this. `c.FlashNow` shows one on this
+request's page, `c.Reflash()` carries one over another redirect, and
+`c.Flashed[string]("success")` reads it in a handler. `inertia.SetFlashValue`
+writes to the same session key, so do not mix in a second flash mechanism or
+stash messages with `c.PutSession`. Flash needs the session provider.
+
+A flash lasts exactly one request, read or not — a `<Link prefetch>` fired
+between the redirect and the page takes it.
+
 ## Never touch a browser global during render
 
 The renderer is Node: `window`, `document` and `localStorage` all throw. A page that

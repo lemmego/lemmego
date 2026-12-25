@@ -46,7 +46,8 @@ func LoadProviders() []app.Provider {
 ```
 
 The provider automatically configures default options: version from manifest
-file, an in-memory flash provider, and server-side rendering, which is on
+file, a flash provider over the session (in memory when the application has
+none), and server-side rendering, which is on
 unless you turn it off.
 
 ### Configuration
@@ -209,15 +210,21 @@ a field read per prop rather than a pass over its tags on every request.
 
 ## Redirects
 
+After a form submission, answer with a redirect. Each of these returns an
+error, so a handler ends with it:
+
 ```go
 // Server-side redirect
-inertia.Redirect(c, "/dashboard")
+return inertia.Redirect(c, "/dashboard")
 
-// Redirect back
-inertia.Back(c)
+// To a named route, built as c.URL builds it
+return inertia.RedirectRoute(c, "posts.show", post.ID)
 
-// External redirect (409 + X-Inertia-Location)
-inertia.Location(c, "https://example.com")
+// Back to the previous page
+return inertia.Back(c)
+
+// Leave the single-page app: a full page load (409 + X-Inertia-Location)
+return inertia.Location(c, "https://example.com")
 ```
 
 For PUT, PATCH, DELETE requests, the redirect uses HTTP 303 (See Other).
@@ -225,6 +232,18 @@ For PUT, PATCH, DELETE requests, the redirect uses HTTP 303 (See Other).
 `Back` returns to the `Referer`. A request without one — a typed or
 bookmarked address, a new tab, a browser whose referrer policy withholds it —
 goes back to `/`, the usual `back()` behaviour.
+
+The error is nil on success. It is `inertia.ErrNotRegistered` when the
+application has no Inertia provider, and an error naming the problem for an
+empty URL or, with `RedirectRoute`, a route name that does not exist.
+
+To show a message on the page you redirect to, flash it first — see
+[Flash messages](#flash-messages):
+
+```go
+c.Flash("success", "Post saved")
+return inertia.Redirect(c, "/posts")
+```
 
 ## Prop Types
 
@@ -324,47 +343,70 @@ inertia.Respond(c, "Posts/Index", map[string]any{
 })
 ```
 
-## Validation & Flash Messages
+## Validation errors
 
-Validation errors from the server are automatically available on the client as `page.props.errors`:
+A validation error your handler returns reaches the page as
+`page.props.errors`: the application redirects back with the messages under
+each field's name.
 
 ```go
 func Store(c app.Context) error {
-    if err := input.Validate(); err != nil {
-        return c.UnprocessableEntity(err)
+    in, err := c.Validate[inputs.PostInput]()
+    if err != nil {
+        return err // back to the form, with page.props.errors filled
     }
+    // ...
 }
 ```
 
-Flash and validation errors use `context.Context` helpers:
+To set errors yourself before a redirect, use the `context.Context` helpers:
 
 ```go
 ctx := c.RequestContext()
 
-// Set validation errors
 ctx = inertia.SetValidationError(ctx, "email", "This email is already taken.")
 ctx = inertia.SetValidationErrors(ctx, inertia.ValidationErrors{"name": {"required"}})
 
-// Get validation errors
 errs := inertia.GetValidationErrors(ctx)
-
-// Set flash messages
-ctx = inertia.SetFlash(ctx, inertia.Flash{"success": "Created!"})
-ctx = inertia.SetFlashValue(ctx, "message", "Welcome")
-
-// Get flash messages
-flash := inertia.GetFlash(ctx)
 ```
+
+## Flash messages
+
+Flash a message with `c.Flash` before you redirect, and the page the redirect
+lands on receives it as `page.flash`:
+
+```go
+func Store(c app.Context) error {
+    // ... save the post
+    c.Flash("success", "Post saved")
+    return inertia.Redirect(c, "/posts")
+}
+```
+
+It is the application's flash, described on the [Session](/docs/session#flash-messages)
+page: `c.FlashNow` shows a message on the page this request renders,
+`c.Reflash` carries one over another redirect, and a handler reads one with
+`c.Flashed[T](key)`. A redirect with `c.Redirect` works the same as
+`inertia.Redirect`.
+
+Inertia's own flash helpers write to the same place, so a message set either
+way arrives in `page.flash`:
+
+```go
+ctx := inertia.SetFlashValue(c.RequestContext(), "message", "Welcome")
+c.SetRequest(c.Request().WithContext(ctx))
+```
+
+When both set the same key, the value from `c.Flash` wins.
 
 ### Where flash data is kept
 
 A flash, and validation errors sent with a redirect, belong to the request the
 redirect lands on, which may be served by another instance and may follow a
-login that renewed the session id. So when the application registers a
-session, Inertia keeps them in it: the next page reads them once and they are
-gone. List the session provider before Inertia's in `LoadProviders`, so it is
-registered when Inertia sets up. Without a session, an in-memory store is
-used, which only works within one process.
+sign-in that renewed the session id. So both are kept in the session, and you
+need the session provider registered. Without a session, Inertia keeps its
+validation errors in memory, which only works within one process, and
+`c.Flash` has nowhere to write.
 
 `inertia.NewSessionFlash(sess)` builds the session store directly, for
 `inertia.WithFlashProvider`.
@@ -406,28 +448,17 @@ A generated project ships this already: `resources/js/lib/flash.ts` turns each
 flash key into a toast, and the client entry calls it. The file imports no
 framework and is byte-identical in the React and Vue overlays.
 
-### Flash data is one-shot, and a sub-resource can eat it
+### A flash lasts one request
 
-Flash data is consumed by the first request that reads it, and the Inertia
-middleware wraps the whole router. So a browser's own favicon request landing
-between a redirect and the page it redirected to used to consume the message,
-and the page rendered without it — intermittently, which is the worst way to
-meet a bug.
+A flash belongs to the next request the browser sends for that session, and
+that request takes it whether or not it shows it. Usually that is the page the
+redirect lands on.
 
-`inertia.Middleware` now skips a request whose `Sec-Fetch-Dest` says it is a
-sub-resource. A navigation (`document`), an Inertia visit (`empty`) and a
-client that sends no such header at all are all treated as page requests.
-
-**This matters if you use link prefetching.** A prefetch is an ordinary
-Inertia GET — same header, same `Sec-Fetch-Dest: empty` — and is therefore
-indistinguishable from a real visit. `<Link prefetch>` on a route that expects
-a flash message will consume it before the visitor arrives. Check that before
-turning prefetching on.
-
-Requires `lemmego/inertia` v0.5.2 and `lemmego/api` v0.12.1, which together
-also fixed the session id being injected inside the route dispatcher — where
-gonertia's own middleware, the thing that restores flash data, could not see
-it.
+Don't worry about the requests a browser makes on the way. An image, a
+stylesheet or a favicon fetched between the redirect and the page leaves the
+flash alone (the browser labels those with `Sec-Fetch-Dest`), and so does a
+`<Link prefetch>` request, which Inertia marks with `Purpose: prefetch`. A
+client that sends neither header — curl, a test — takes the flash like a page.
 
 ## SSR (Server-Side Rendering)
 

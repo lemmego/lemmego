@@ -105,8 +105,8 @@ var skillTemplates = map[string]skillTemplate{
 	// --- Identity. ----------------------------------------------------------
 	"auth": {
 		name:        "lemmego-auth",
-		when:        "signing somebody in, reading the current user, or protecting a route",
-		description: "Authentication in a Lemmego application: the UserLoader you must write, reading the current user, and which middleware does what.",
+		when:        "signing somebody in, adding remember-me, reading the current user, or protecting a route",
+		description: "Authentication in a Lemmego application: the Users the provider needs (ormauth or a generated adapter, nothing on the model), signing in with auth.Attempt, remember-me, sign-in events, reading the current user, and which middleware does what.",
 	},
 	"authz": {
 		name:        "lemmego-authz",
@@ -235,7 +235,7 @@ var skillTemplates = map[string]skillTemplate{
 	"inertia": {
 		name:        "lemmego-inertia",
 		when:        "touching an Inertia page, a layout, or server-side rendering",
-		description: "Work with Inertia pages and server-side rendering in a Lemmego application.",
+		description: "Work with Inertia pages, redirects and flash messages, and server-side rendering in a Lemmego application.",
 	},
 }
 

@@ -39,7 +39,9 @@ it. An error with a status — `app.ErrNotFound`, `orm.ErrNotFound`, a
 validation failure — is answered for you: a redirect back for an Inertia
 request, `templates/<status>.page.gohtml` for a browser (with
 `lemmego.org/res` imported, as `cmd/app/main.go` does), JSON otherwise. An
-`ErrMap` entry answers one error differently.
+`ErrMap` entry answers one error differently, returned bare or wrapped: the
+entry that is the error, or else one of its type (an `errors.New` sentinel
+matches only itself).
 
 You answer **once**. Pick the reply that fits and return it.
 
@@ -96,6 +98,7 @@ r.Get("/posts/{id}", handlers.PostShow).Name("posts.show").Where("id", app.Digit
 r.Resource("posts", handlers.PostResource()).Writes().UseBefore(auth.Protected)
 
 url, err := c.URL("posts.show", post.ID) // absolute, from APP_URL
+c.Flash("success", "Post saved")          // for the next request only
 return c.RedirectRoute("posts.show", post.ID)
 ```
 
@@ -268,7 +271,7 @@ that case.
 | `req` | binding and validating input — JSON, URL-encoded, multipart |
 | `res` | rendering templates |
 | `db` | connection management, plus the `Unique` and `Exists` validation rules |
-| `session` | sessions over scs, with `memory`, `file`, `redis` and `database` drivers |
+| `session` | sessions over scs, with `memory`, `file`, `redis` and `database` drivers — `database` is `session/sqlstore` on SQLite, MySQL, MariaDB and PostgreSQL, with nothing to import — and the flash `c.Flash` writes |
 | `middleware` | request logging, recovery, CSRF, CORS, method override |
 | `encryption` | symmetric encryption over your `APP_KEY` |
 | `logger` | the provider that owns `slog.SetDefault`, over [`lemmego/log`](https://lemmego.org/log) |

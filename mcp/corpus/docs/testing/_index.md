@@ -202,17 +202,54 @@ a.Get("/settings").ActingAs("42").Send()   // by id
 a.Get("/settings").ActingAs(nil).Send()    // as a guest, whatever a.ActingAs set
 ```
 
-`ActingAs` takes the user — a model whose id is what its `GetID() string`
-returns, or else its `ID` field — or the id itself, a string or an integer.
+`ActingAs` takes the user or its id — a string or an integer.
 `a.ActingAs(nil)` goes back to sending requests as a guest.
 
+The id of a model is read the way your application reads it: through the
+`Users` you gave the auth provider. With `ormauth.Users[models.User]()` that
+is the model's primary key, whatever its type. Otherwise `ActingAs` takes an
+`auth.Account`'s `ID`, then a `GetID() string` method, then an `ID` field.
+
 It sets a header that a middleware installed only by this package turns into
-a verified subject via `auth.SetSubject`. Your application's own
-`UserLoader` then runs, so the handler receives the same concrete
+a verified subject via `auth.SetSubject`. Your application's own `Users` then
+resolves it with `ByID`, so the handler receives the same concrete
 `*models.User` it would in production — which is what keeps a test of
 `auth.UserAs[*models.User]` meaningful. It works whether the application
 signs people in with a session or with a token, and a guest asking for JSON
 is answered 401 rather than redirected to the login page.
+
+### Signing in for real, and restarting the browser
+
+`ActingAs` skips the sign-in. To test the sign-in itself, post to your login
+route: cookies are kept on the App, so the next request is signed in as a
+browser's would be.
+
+`a.RestartBrowser()` drops the cookies a browser forgets when it restarts —
+the session cookie and the `jwt` cookie — and keeps the rest, the
+remember-me cookie among them. That is how you test "Remember me":
+
+```go
+func TestRememberMeSurvivesABrowserRestart(t *testing.T) {
+    a := testapp.New(t)
+    user := a.Create(factories.User)
+
+    a.Post("/api/login").
+        JSON(map[string]any{"email": user.Email, "password": "password", "remember": true}).
+        Send().AssertStatus(200).AssertCookie(auth.RememberCookie)
+
+    a.RestartBrowser()
+    a.Get(a.Route("api.me")).Send().AssertStatus(200) // signed back in by the token
+
+    a.Post(a.Route("api.logout")).Send().AssertCookieExpired(auth.RememberCookie)
+    a.RestartBrowser()
+    a.Get(a.Route("api.me")).Header("Accept", "application/json").Send().AssertStatus(401)
+}
+```
+
+`a.ForgetCookies("name", ...)` drops the cookies you name, for anything
+narrower. A token's 30-day lifetime is judged by the App's clock, so
+`a.Travel(31 * 24 * time.Hour)` before a request shows it expiring; see
+[Time](#time).
 
 ## CSRF and the Inertia asset version
 
