@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
+	"lemmego.org/clock"
 	"lemmego.org/db/stmtcache"
 )
 
@@ -32,9 +34,28 @@ type DB struct {
 	// observerState carries the registered observers and their lock. See
 	// observe.go.
 	observerState
+
+	// clock is what CreatedAt, UpdatedAt and DeletedAt are stamped from;
+	// nil reads the system clock. See WithClock.
+	clock *clock.Clock
 }
 
 type Option func(*DB)
+
+// WithClock stamps CreatedAt, UpdatedAt and DeletedAt from c rather than the
+// system clock. The ORM connector passes the application's clock, so a test
+// that freezes it (apptest's a.FreezeTime) knows the exact stamp a write gets.
+func WithClock(c *clock.Clock) Option {
+	return func(db *DB) { db.clock = c }
+}
+
+// now is the instant a write is stamped with, in UTC.
+func (db *DB) now() time.Time {
+	if db == nil {
+		return time.Now().UTC()
+	}
+	return db.clock.Now().UTC()
+}
 
 func WithDialect(dialect Dialect) Option {
 	return func(db *DB) { db.dialect = dialect }

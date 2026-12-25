@@ -1083,7 +1083,7 @@ func (q *queryState) create(ctx context.Context, entity any) (sql.Result, error)
 	}
 	// Timestamps are stamped after the hook so a hook that sets them
 	// explicitly keeps the value it chose.
-	if err := applyCreateTimestamps(info, entity); err != nil {
+	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return nil, err
 	}
 	query, args, err := q.insertSQL(entity)
@@ -1308,7 +1308,7 @@ func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard 
 	if err != nil {
 		return nil, err
 	}
-	if err := applyCreateTimestamps(info, entity); err != nil {
+	if err := applyCreateTimestamps(target.db, info, entity); err != nil {
 		return nil, err
 	}
 	table, err := target.writeTable("CreateIf")
@@ -1415,7 +1415,7 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
-	if err := applyCreateTimestamps(info, entity); err != nil {
+	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return nil, err
 	}
 	query, args, err := q.InsertSQL(entity)
@@ -1510,7 +1510,7 @@ func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflic
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return false, err
 	}
-	if err := applyCreateTimestamps(info, entity); err != nil {
+	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return false, err
 	}
 	query, args, err := q.InsertSQL(entity)
@@ -1547,7 +1547,7 @@ func (q *Query[T]) upsert(ctx context.Context, entity *T, info *ModelInfo, confl
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
-	if err := applyCreateTimestamps(info, entity); err != nil {
+	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return nil, err
 	}
 
@@ -1640,7 +1640,7 @@ func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []a
 		if err := runBeforeCreate(ctx, entity); err != nil {
 			return "", nil, 0, err
 		}
-		if err := applyCreateTimestamps(info, entity); err != nil {
+		if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 			return "", nil, 0, err
 		}
 	}
@@ -1697,7 +1697,7 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyUpdateTimestamp(info, entity); err != nil {
+	if err := applyUpdateTimestamp(q.db, info, entity); err != nil {
 		return nil, err
 	}
 	query, args, err := q.UpdateSQL(entity)
@@ -1820,7 +1820,7 @@ func (q *Query[T]) softDelete(ctx context.Context, info *ModelInfo, entity *T) (
 	if err != nil {
 		return nil, err
 	}
-	if err := setTime(field, time.Now().UTC()); err != nil {
+	if err := setTime(field, q.db.now()); err != nil {
 		return nil, err
 	}
 
@@ -2137,7 +2137,7 @@ func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
 		return nil, ErrUnsafeMutation
 	}
 	if q.softDeleteColumn != "" && !q.withTrashed {
-		return q.UpdateAll(ctx, map[string]any{q.softDeleteColumn: time.Now().UTC()})
+		return q.UpdateAll(ctx, map[string]any{q.softDeleteColumn: q.db.now()})
 	}
 	return q.forceDeleteAll(ctx)
 }
@@ -2263,11 +2263,11 @@ func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error)
 // keeps no offset, so writing local time and reading it back yields a value
 // shifted by the machine's zone offset. Normalising to UTC makes the round
 // trip exact whether or not the column is timezone-aware.
-func applyCreateTimestamps(info *ModelInfo, entity any) error {
+func applyCreateTimestamps(db *DB, info *ModelInfo, entity any) error {
 	if info.CreatedAt == nil && info.UpdatedAt == nil {
 		return nil
 	}
-	now := time.Now().UTC()
+	now := db.now()
 	value := reflect.ValueOf(entity).Elem()
 	for _, column := range []*FieldInfo{info.CreatedAt, info.UpdatedAt} {
 		if column == nil {
@@ -2288,7 +2288,7 @@ func applyCreateTimestamps(info *ModelInfo, entity any) error {
 }
 
 // applyUpdateTimestamp always refreshes UpdatedAt, which is the point of it.
-func applyUpdateTimestamp[T any](info *ModelInfo, entity *T) error {
+func applyUpdateTimestamp[T any](db *DB, info *ModelInfo, entity *T) error {
 	if info.UpdatedAt == nil {
 		return nil
 	}
@@ -2296,7 +2296,7 @@ func applyUpdateTimestamp[T any](info *ModelInfo, entity *T) error {
 	if err != nil {
 		return err
 	}
-	return setTime(field, time.Now().UTC())
+	return setTime(field, db.now())
 }
 
 func (q *Query[T]) entityKey(entity *T) (*ModelInfo, reflect.Value, []FieldInfo, error) {

@@ -139,6 +139,11 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 	g.connName = connName
 	g.dialect, _ = db.ParseDialect(dbConfig.Driver)
 
+	// GORM stamps CreatedAt and UpdatedAt from the application's clock, in
+	// UTC, so a test that freezes it knows the stamp.
+	clk := a.Clock()
+	g.gormDB.Config.NowFunc = func() time.Time { return clk.Now().UTC() }
+
 	// Outside the branch above on purpose. The two arms register mutually
 	// exclusive products — a *gpagorm.Provider or a *gorm.DB — so before the
 	// seam existed there was no type a framework package could ask for that

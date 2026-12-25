@@ -96,7 +96,11 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		return err
 	}
 
-	ormDB, err := ConnectWith(settings, p.Driver, p.Options...)
+	// The application's clock stamps CreatedAt, UpdatedAt and DeletedAt, so
+	// a test that freezes it knows the stamp. First, so an Option of the
+	// application's own has the last word.
+	options := append([]orm.Option{orm.WithClock(a.Clock())}, p.Options...)
+	ormDB, err := ConnectWith(settings, p.Driver, options...)
 	if err != nil {
 		return err
 	}

@@ -483,7 +483,7 @@ func TestAggregatesDropOrderBy(t *testing.T) {
 func TestAutomaticTimestampsAreUTC(t *testing.T) {
 	info := mustInfo[Article](t)
 	article := &Article{Title: "utc"}
-	if err := applyCreateTimestamps(info, article); err != nil {
+	if err := applyCreateTimestamps(nil, info, article); err != nil {
 		t.Fatal(err)
 	}
 	if name, _ := article.CreatedAt.Zone(); name != "UTC" {
@@ -493,7 +493,7 @@ func TestAutomaticTimestampsAreUTC(t *testing.T) {
 		t.Fatalf("UpdatedAt was stamped in %s, want UTC", name)
 	}
 
-	if err := applyUpdateTimestamp(info, article); err != nil {
+	if err := applyUpdateTimestamp(nil, info, article); err != nil {
 		t.Fatal(err)
 	}
 	if name, _ := article.UpdatedAt.Zone(); name != "UTC" {
