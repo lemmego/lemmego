@@ -25,7 +25,7 @@ func serveReturning(t *testing.T, err error) (w *httptest.ResponseRecorder) {
 			t.Fatalf("serving a handler returning %v panicked: %v", err, p)
 		}
 	}()
-	a.serveHandler().ServeHTTP(w, r)
+	mustServe(a).ServeHTTP(w, r)
 	return w
 }
 

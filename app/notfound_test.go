@@ -12,7 +12,7 @@ import (
 
 func serveNotFoundRoute(t *testing.T, a *application, handler Handler, accept string) *httptest.ResponseRecorder {
 	t.Helper()
-	route := &route{Method: http.MethodGet, Path: "/post", Handlers: []Handler{handler}, router: a.router}
+	route := &Route{Method: http.MethodGet, Path: "/post", Handlers: []Handler{handler}, router: a.router}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/post", nil)
 	if accept != "" {

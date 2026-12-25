@@ -47,7 +47,7 @@ func sessionApp(t *testing.T, handler Handler) http.Handler {
 	manager := scs.New()
 	registerTestService(t, a, session.New(manager.Store, manager.Cookie))
 	a.Router().Get("/s", handler)
-	return a.serveHandler()
+	return mustServe(a)
 }
 
 func TestSessionAsAndPopSessionAsReadTypedSessionValues(t *testing.T) {
@@ -325,7 +325,7 @@ func TestAParamErrorAnswers400ThroughARoute(t *testing.T) {
 		}
 		return c.JSON(M{"id": id, "page": page})
 	})
-	handler := a.serveHandler()
+	handler := mustServe(a)
 	serve := func(path, accept string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -363,7 +363,7 @@ func TestTheErrorMapCanAnswerAParamError(t *testing.T) {
 		return err
 	})
 	w := httptest.NewRecorder()
-	a.serveHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/items/abc", nil))
+	mustServe(a).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/items/abc", nil))
 	if w.Code != http.StatusNotFound || strings.TrimSpace(w.Body.String()) != `{"missing":"id"}` {
 		t.Fatalf("error map: %d %s", w.Code, w.Body.String())
 	}
@@ -416,7 +416,7 @@ func TestValidateAnswers422ThroughARoute(t *testing.T) {
 		}
 		return c.JSON(M{"name": in.Name})
 	})
-	handler := a.serveHandler()
+	handler := mustServe(a)
 	for body, want := range map[string]int{`{"name":"Ada"}`: 200, `{"name":""}`: 422, `{`: 400} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/people", strings.NewReader(body))
@@ -497,7 +497,7 @@ func TestQueryOrThroughARoute(t *testing.T) {
 		}
 		return c.JSON(M{"limit": limit})
 	})
-	handler := a.serveHandler()
+	handler := mustServe(a)
 	for path, want := range map[string]string{
 		"/feedback":           `200 {"limit":20}`,
 		"/feedback?limit=":    `200 {"limit":20}`,

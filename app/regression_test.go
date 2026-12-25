@@ -70,13 +70,13 @@ func testErrorHandlerApp(t *testing.T, production bool) *application {
 	return a
 }
 
-func serveErrorRoute(a *application, route *route, w http.ResponseWriter, r *http.Request) {
+func serveErrorRoute(a *application, route *Route, w http.ResponseWriter, r *http.Request) {
 	Get[*session.Session](a).LoadAndSave(http.HandlerFunc(makeHandlerFunc(a, route))).ServeHTTP(w, r)
 }
 
 func TestUnhandledErrorHidesDetailsInProductionJSON(t *testing.T) {
 	a := testErrorHandlerApp(t, true)
-	route := &route{
+	route := &Route{
 		Method:   http.MethodGet,
 		Path:     "/failure",
 		Handlers: []Handler{func(Context) error { return errors.New("database password leaked") }},
@@ -98,7 +98,7 @@ func TestUnhandledErrorHidesDetailsInProductionJSON(t *testing.T) {
 
 func TestUnhandledErrorHidesDetailsInProductionHTML(t *testing.T) {
 	a := testErrorHandlerApp(t, true)
-	route := &route{
+	route := &Route{
 		Method:   http.MethodGet,
 		Path:     "/failure",
 		Handlers: []Handler{func(Context) error { return errors.New("database password leaked") }},
@@ -120,7 +120,7 @@ func TestUnhandledErrorHidesDetailsInProductionHTML(t *testing.T) {
 
 func TestUnhandledErrorRetainsDetailsInDevelopment(t *testing.T) {
 	a := testErrorHandlerApp(t, false)
-	route := &route{
+	route := &Route{
 		Method:   http.MethodGet,
 		Path:     "/failure",
 		Handlers: []Handler{func(Context) error { return errors.New("useful development detail") }},
@@ -139,7 +139,7 @@ func TestUnhandledErrorRetainsDetailsInDevelopment(t *testing.T) {
 
 func TestExplicitHttpErrorMessageRemainsPublicInProduction(t *testing.T) {
 	a := testErrorHandlerApp(t, true)
-	route := &route{
+	route := &Route{
 		Method:   http.MethodGet,
 		Path:     "/failure",
 		Handlers: []Handler{func(Context) error { return &BadRequestError{HttpMessage{http.StatusBadRequest, "email is invalid"}} }},
@@ -158,7 +158,9 @@ func TestExplicitHttpErrorMessageRemainsPublicInProduction(t *testing.T) {
 
 func TestDefaultErrorRouteIsRegisteredAndEscapesMessage(t *testing.T) {
 	a := testErrorHandlerApp(t, false)
-	a.registerRoutes()
+	if err := a.registerRoutes(); err != nil {
+		t.Fatal(err)
+	}
 
 	request := httptest.NewRequest(http.MethodGet, "/error", nil)
 	w := httptest.NewRecorder()

@@ -13,11 +13,11 @@ func init() {
 	slog.SetLogLoggerLevel(slog.LevelWarn)
 }
 
-func testRouter() *httpRouter {
+func testRouter() *HTTPRouter {
 	return newRouter()
 }
 
-func registerTestRoute(r *httpRouter, rt *route) {
+func registerTestRoute(r *HTTPRouter, rt *Route) {
 	pattern := rt.Method + " " + rt.Path
 	r.mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 		allHandlers := append(append([]Handler{}, rt.BeforeMiddleware...), rt.Handlers...)
@@ -220,7 +220,7 @@ func TestRouterUtilMethods(t *testing.T) {
 	names := []string{"PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 	for _, name := range names {
 		rt := testRouter()
-		var route *route
+		var route *Route
 		switch name {
 		case "PUT":
 			route = rt.Put("/test", func(c Context) error { return nil })
@@ -243,7 +243,7 @@ func TestRouterRegistersRemainingHTTPMethodsAndMiddleware(t *testing.T) {
 	r := testRouter()
 	r.UseBefore(func(c Context) error { return c.Next() })
 	r.UseAfter(func(c Context) error { return c.Next() })
-	routes := []*route{
+	routes := []*Route{
 		r.Post("/post"), r.Put("/put"), r.Patch("/patch"), r.Delete("/delete"),
 		r.Connect("/connect"), r.Trace("/trace"),
 	}

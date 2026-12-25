@@ -47,7 +47,7 @@ func TestTheSessionIDIsOnTheContextBeforeHTTPMiddlewareRuns(t *testing.T) {
 		return c.Text([]byte("ok"))
 	})
 
-	handler := a.serveHandler()
+	handler := mustServe(a)
 
 	// The first request establishes the session. Its own token is empty until
 	// scs commits, which is why the assertion is made on the second.

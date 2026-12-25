@@ -19,18 +19,8 @@ func ObserveRoute(ctx context.Context, observe func(RouteInfo)) context.Context 
 	return context.WithValue(ctx, routeObserverKey{}, observe)
 }
 
-func notifyRouteObserver(r *http.Request, route *route) {
+func notifyRouteObserver(r *http.Request, route *Route) {
 	if observe, ok := r.Context().Value(routeObserverKey{}).(func(RouteInfo)); ok && observe != nil {
 		observe(route.info())
-	}
-}
-
-func (r *route) info() RouteInfo {
-	return RouteInfo{
-		Method:      r.Method,
-		Path:        r.Path,
-		Handlers:    len(r.Handlers),
-		Middlewares: len(r.BeforeMiddleware) + len(r.AfterMiddleware),
-		Handler:     lastHandlerName(r.Handlers),
 	}
 }

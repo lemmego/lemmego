@@ -64,7 +64,7 @@ func TestPopulateRoutesThenServingDoesNotDuplicate(t *testing.T) {
 
 	a.PopulateRoutes()
 	// serveHandler is what Run and Handler both go through.
-	if handler := a.(*application).serveHandler(); handler == nil {
+	if handler := mustServe(a.(*application)); handler == nil {
 		t.Fatal("serveHandler() returned nil")
 	}
 

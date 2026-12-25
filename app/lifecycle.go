@@ -68,9 +68,7 @@ func (a *application) shutdownLocked(ctx context.Context) error {
 		return a.shutdownErr
 	}
 	a.closed = true
-	a.mu.Lock()
-	a.isShuttingDown = true
-	a.mu.Unlock()
+	a.shuttingDown.Store(true)
 
 	var errs []error
 	if err := a.eventRegistry.Shutdown(ctx); err != nil {

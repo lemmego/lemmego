@@ -158,7 +158,7 @@ type AppEngine interface {
 // and request handling.
 type application struct {
 	mu                sync.Mutex       // Mutex for thread-safe operations
-	router            *httpRouter      // HTTP router for handling requests
+	router            *HTTPRouter      // HTTP router for handling requests
 	routeCallbacks    []RouteCallback  // Route registration callbacks
 	commands          []Command        // CLI commands
 	preBootCommands   []Command        // CLI commands dispatched before providers boot
@@ -185,8 +185,14 @@ type application struct {
 	startedProviders []Provider
 	handler          http.Handler
 
-	// Graceful shutdown tracking
-	isShuttingDown bool // Flag to indicate shutdown is in progress
+	// shuttingDown is set when Shutdown starts; a request arriving after
+	// that answers 503. Atomic, because every request reads it.
+	shuttingDown atomic.Bool
+
+	// errByType is errMap keyed by each error's dynamic type, built when the
+	// application starts serving, so a request's error is matched with one
+	// map lookup.
+	errByType map[reflect.Type]Handler
 
 	// The configure phase: what the options asked for, and what it resolved.
 	options       *Options
@@ -499,7 +505,7 @@ func (a *application) runRouteCallbacks() {
 	}
 }
 
-func (a *application) registerRoutes() {
+func (a *application) registerRoutes() error {
 	a.runRouteCallbacks()
 
 	// Register the default before routes are copied into the mux.
@@ -510,12 +516,17 @@ func (a *application) registerRoutes() {
 		})
 	}
 
+	// Each route's chain, its path template and the name index are built
+	// here, once; a duplicate name or a constraint on a placeholder the path
+	// lacks stops the application before anything is mounted.
+	if err := a.router.freeze(); err != nil {
+		return err
+	}
+	a.errByType = errorHandlersByType(a.errMap)
+
 	for _, route := range a.router.routes {
-		slog.Debug(fmt.Sprintf("Registering route: %s %s", route.Method, route.Path))
-		a.router.mux.HandleFunc(route.Method+" "+route.Path, func(w http.ResponseWriter, req *http.Request) {
-			notifyRouteObserver(req, route)
-			makeHandlerFunc(a, route)(w, req)
-		})
+		slog.Debug("Registering route", "method", route.Method, "path", route.Path)
+		a.router.mux.HandleFunc(route.Method+" "+route.Path, a.routeHandler(route))
 	}
 
 	// Under the application's root, which is the working directory unless
@@ -554,115 +565,115 @@ func (a *application) registerRoutes() {
 
 	// Catch-all 404 — unmatched routes render the error page
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		ctx := &Ctx{app: a, request: r, writer: w, handlers: []Handler{func(_ Context) error { return ErrNotFound }}, index: -1}
+		ctx := &Ctx{app: a, request: r, writer: w, handlers: notFoundChain, index: -1}
 		if err := ctx.Next(); err != nil {
 			err = notFoundAsHTTP(err)
-			for e, h := range a.errMap {
-				if reflect.TypeOf(err) == reflect.TypeOf(e) {
-					ctx.Set("error", err)
-					h(ctx)
-					return
-				}
+			if h, ok := a.errByType[reflect.TypeOf(err)]; ok {
+				ctx.Set("error", err)
+				h(ctx)
+				return
 			}
 			http.NotFound(w, r)
 		}
 	})
+	return nil
 }
 
-func makeHandlerFunc(app *application, route *route) http.HandlerFunc {
-	fn := func(w http.ResponseWriter, r *http.Request) {
-		// Check if application is shutting down
-		app.mu.Lock()
-		shuttingDown := app.isShuttingDown
-		app.mu.Unlock()
+// notFoundChain is the catch-all's chain, shared by every unmatched request.
+var notFoundChain = []Handler{func(_ Context) error { return ErrNotFound }}
 
-		if shuttingDown {
+// errorHandlersByType keys an error map by each error's dynamic type, which
+// is what a request's error is matched on.
+func errorHandlersByType(errMap ErrMap) map[reflect.Type]Handler {
+	byType := make(map[reflect.Type]Handler, len(errMap))
+	for e, h := range errMap {
+		if e != nil {
+			byType[reflect.TypeOf(e)] = h
+		}
+	}
+	return byType
+}
+
+// routeHandler serves one route. Everything it needs — the route's chain,
+// the error handlers by type — was built when the application started
+// serving, so a request allocates its Ctx and nothing else here.
+func (a *application) routeHandler(route *Route) http.HandlerFunc {
+	chain := route.chain
+	return func(w http.ResponseWriter, r *http.Request) {
+		notifyRouteObserver(r, route)
+		if a.shuttingDown.Load() {
 			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 			return
 		}
-
-		slog.Debug("Handling request for route", "method", route.Method, "path", route.Path)
-		if route.router == nil {
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-
-		allHandlers := append(append([]Handler{}, route.BeforeMiddleware...), route.Handlers...)
-		allHandlers = append(allHandlers, route.AfterMiddleware...)
-
-		ctx := &Ctx{
-			app:      app,
-			request:  r,
-			writer:   w,
-			handlers: allHandlers,
-			index:    -1,
-		}
+		ctx := &Ctx{app: a, request: r, writer: w, handlers: chain, index: -1}
 		defer ctx.cleanupMultipartForm()
-
 		if err := ctx.Next(); err != nil {
-			err = notFoundAsHTTP(err)
-			for e, h := range app.errMap {
-				if reflect.TypeOf(err) == reflect.TypeOf(e) {
-					ctx.Set("error", err)
-					h(ctx)
-					return
-				}
-			}
-
-			if errors.As(err, &shared.ValidationErrors{}) {
-				ctx.ValidationError(err)
-				return
-			}
-
-			var mfr *req.MalformedRequest
-			if errors.As(err, &mfr) {
-				ctx.Error(mfr.Status, mfr)
-				return
-			}
-
-			var httpErr HttpError
-			if errors.As(err, &httpErr) {
-				// The one place a standard HTTP message is rendered, and so
-				// the one place it can be localised. The sentinels themselves
-				// are never touched: see defaultHTTPMessage.
-				message := httpErr.GetHttpMessage()
-				ctx.Error(message.Status, errors.New(ctx.translateHTTP(message)))
-				return
-			}
-
-			// An M is an answer, not a failure: it renders as its JSON with
-			// 200, wrapped (fmt.Errorf's %w, errors.Join) or not. The value
-			// errors.As found is the one rendered — err itself is the wrapper
-			// when there is one, and asserting it to M panicked.
-			var m M
-			if errors.As(err, &m) {
-				ctx.JSON(m)
-				return
-			}
-
-			slog.Error("request failed", "error", err, "method", r.Method, "path", r.URL.Path)
-			if app.InProduction() {
-				ctx.Error(http.StatusInternalServerError, errors.New("Internal Server Error"))
-				return
-			}
-
-			ctx.Error(http.StatusInternalServerError, err)
-			return
+			a.handleError(ctx, err)
 		}
 	}
+}
 
-	return fn
+// handleError answers a request whose chain returned err: the application's
+// error map first, by the error's type, then the framework's own answers.
+func (a *application) handleError(ctx *Ctx, err error) {
+	err = notFoundAsHTTP(err)
+	if h, ok := a.errByType[reflect.TypeOf(err)]; ok {
+		ctx.Set("error", err)
+		h(ctx)
+		return
+	}
+
+	if errors.As(err, &shared.ValidationErrors{}) {
+		ctx.ValidationError(err)
+		return
+	}
+
+	var mfr *req.MalformedRequest
+	if errors.As(err, &mfr) {
+		ctx.Error(mfr.Status, mfr)
+		return
+	}
+
+	var httpErr HttpError
+	if errors.As(err, &httpErr) {
+		// The one place a standard HTTP message is rendered, and so the one
+		// place it can be localised. The sentinels themselves are never
+		// touched: see defaultHTTPMessage.
+		message := httpErr.GetHttpMessage()
+		ctx.Error(message.Status, errors.New(ctx.translateHTTP(message)))
+		return
+	}
+
+	// An M is an answer, not a failure: it renders as its JSON with 200,
+	// wrapped (fmt.Errorf's %w, errors.Join) or not. The value errors.As
+	// found is the one rendered — err itself is the wrapper when there is
+	// one, and asserting it to M panicked.
+	var m M
+	if errors.As(err, &m) {
+		ctx.JSON(m)
+		return
+	}
+
+	r := ctx.Request()
+	slog.Error("request failed", "error", err, "method", r.Method, "path", r.URL.Path)
+	if a.InProduction() {
+		ctx.Error(http.StatusInternalServerError, errors.New("Internal Server Error"))
+		return
+	}
+	ctx.Error(http.StatusInternalServerError, err)
 }
 
 // serveHandler installs middleware and routes and returns the handler stack.
 // Split out of Run so Handler can reach it without starting a listener.
-func (a *application) serveHandler() http.Handler {
+func (a *application) serveHandler() (http.Handler, error) {
 	a.Dispatch(MiddlewareRegistering)
 	a.registerMiddlewares()
 	a.Dispatch(MiddlewareRegistered)
 
 	a.Dispatch(RoutesRegistering)
-	a.registerRoutes()
+	if err := a.registerRoutes(); err != nil {
+		return nil, err
+	}
 	a.Dispatch(RoutesRegistered)
 
 	// An application without session.Provider has no session to load, and
@@ -679,9 +690,9 @@ func (a *application) serveHandler() http.Handler {
 	// the application serving it, and with it that application's
 	// configuration.
 	if sess, ok := Lookup[*session.Session](a); ok && sess != nil {
-		return withApp(a, withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router))))
+		return withApp(a, withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router)))), nil
 	}
-	return withApp(a, withRequestMemo(a.router))
+	return withApp(a, withRequestMemo(a.router)), nil
 }
 
 // withSessionID puts the current session's id on the request context.
@@ -714,16 +725,32 @@ func withSessionID(sess *session.Session, next http.Handler) http.Handler {
 
 // Handler boots the application and returns the handler Run would serve,
 // without binding a port. See the Bootstrapper interface for the contract.
+//
+// It panics when the application cannot serve — boot failed, or the routing
+// table has a problem (two routes with one name, say) — as Run exits on
+// either.
 func (a *application) Handler() http.Handler {
+	h, err := a.handlerOrErr()
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func (a *application) handlerOrErr() (http.Handler, error) {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	if err := a.bootLocked(); err != nil {
-		panic(err)
+		return nil, err
 	}
 	if a.handler == nil {
-		a.handler = a.serveHandler()
+		h, err := a.serveHandler()
+		if err != nil {
+			return nil, err
+		}
+		a.handler = h
 	}
-	return a.handler
+	return a.handler, nil
 }
 
 func (a *application) Run() {
@@ -772,11 +799,18 @@ func (a *application) Run() {
 		os.Exit(0)
 	}
 
+	handler, err := a.handlerOrErr()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		a.shutDown()
+		os.Exit(1)
+	}
+
 	appConfig := a.Config()
 	host, port := appConfig.Host, appConfig.Port
 	srv := &http.Server{
 		Addr:              listenAddress(host, port),
-		Handler:           a.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
