@@ -335,6 +335,11 @@ func (p *Provider) Scoped(c app.Context) error {
 			ctx := context.WithValue(request.Context(), keyBinding, binding)
 			ctx = context.WithValue(ctx, keyTx, tx)
 			c.SetRequest(request.WithContext(ctx))
+			// The tenant transaction is the request's ambient one too, so
+			// orm.Model[T]() queries made with c — tenant-scoped models
+			// included — run in it; restored before it commits, so nothing
+			// after this middleware returns reaches a finished transaction.
+			defer orm.UseTx(c, tx)()
 			return c.Next()
 		})
 }
@@ -479,6 +484,9 @@ func Current(ctx context.Context) (tenancy.Tenant, bool) {
 }
 
 // Tx returns the request's tenant transaction, set only inside Scoped.
+//
+// It is also the context's ambient transaction there, so orm.Model[T]()
+// queries made with the request's context join it without this.
 //
 // Note for anyone reaching for this from an Inertia shared prop: do not. The
 // renderer resolves each prop in its own goroutine and an orm.Tx is owned by
