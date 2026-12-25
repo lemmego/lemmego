@@ -146,3 +146,8 @@ func (p *Provider) Cache() *Cache {
 // cache.Get[User](ctx, key) — so the resolver takes the longer name rather
 // than the API you type every day.
 func FromApp(a app.App) *Cache { return app.Get[*Cache](a) }
+
+// Provides declares the cache this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*Cache]()}
+}

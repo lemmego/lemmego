@@ -69,6 +69,11 @@ type Connection interface {
 	Name() string
 }
 
+func init() {
+	app.ProvidedBy[Connection]("a database connector — &ormconnector.Provider{} (lemmego.org/connectors/orm), " +
+		"&gormconnector.Provider{} (lemmego.org/connectors/gorm) or &bunconnector.Provider{} (lemmego.org/connectors/bun)")
+}
+
 // Resolve returns the application's SQL connection when one is registered.
 //
 // Reporting false is the ordinary answer for a project scaffolded without a

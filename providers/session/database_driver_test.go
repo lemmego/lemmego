@@ -80,11 +80,12 @@ func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
 	}
 }
 
-// This is the failure the error text exists for. Provide runs in LoadProviders
-// order, so listing the session provider before the connector means db.Resolve
-// finds nothing — and the application would otherwise boot looking healthy and
-// sign everybody out, which is indistinguishable from a cookie problem.
-func TestDatabaseDriverWithoutAConnectionNamesTheOrdering(t *testing.T) {
+// This is the failure the error text exists for. The session provider starts
+// after any connector wherever it is listed, so no connection means no
+// connector in the providers — and the application would otherwise boot
+// looking healthy and sign everybody out, which is indistinguishable from a
+// cookie problem.
+func TestDatabaseDriverWithoutAConnectionNamesTheFix(t *testing.T) {
 	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": session.DriverDatabase}))
 
 	provider := &sessionprovider.Provider{}
@@ -95,8 +96,8 @@ func TestDatabaseDriverWithoutAConnectionNamesTheOrdering(t *testing.T) {
 	}
 	// The fix, not just the symptom: an error saying only "no connection"
 	// sends the reader looking for a broken DSN.
-	if !strings.Contains(err.Error(), "LoadProviders") {
-		t.Errorf("error does not point at provider ordering: %v", err)
+	if !strings.Contains(err.Error(), "add a database connector to the providers") {
+		t.Errorf("error does not say to add a connector: %v", err)
 	}
 }
 

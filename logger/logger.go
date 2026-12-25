@@ -303,3 +303,8 @@ func runningUnderTest() bool { return flag.Lookup("test.v") != nil }
 // Ordinary logging does not go through this. Use log/slog: the default logger
 // is this one.
 func Logger(a app.App) (*log.Logger, bool) { return app.Lookup[*log.Logger](a) }
+
+// Provides declares the logger this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*log.Logger]()}
+}

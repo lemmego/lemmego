@@ -495,3 +495,11 @@ type discardWriter struct{}
 func (discardWriter) Header() http.Header         { return http.Header{} }
 func (discardWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (discardWriter) WriteHeader(int)             {}
+
+// Needs orders broadcasting after auth, which private channels are
+// authorised against and which this provider looks up once, at boot.
+// Optional: without auth every subscriber is anonymous, and a warning says
+// so.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[*auth.Auth]().Optional()}
+}

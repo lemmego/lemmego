@@ -104,9 +104,9 @@ func (p *Provider) LoadConfig(c *app.ConfigContext) {
 
 // Provide builds the recorder and installs the request middleware.
 //
-// List it early in LoadProviders — after the database connector, whose
-// connection it borrows, and before anything whose queries you want
-// recorded. It does not create its tables; see AddPublishables.
+// It starts after the database connector, whose connection it borrows,
+// wherever it is listed (see Needs). It does not create its tables; see
+// AddPublishables.
 func (p *Provider) Provide(a *app.ProviderContext) error {
 	cfg, err := app.RequireConfig[Config](a, "observe")
 	if err != nil {
@@ -330,4 +330,10 @@ func init() {
 		r, _ := app.Lookup[*observe.Recorder](a)
 		return r, true
 	})
+}
+
+// Needs orders observe after the database connector whose connection keeps
+// its entries. Optional: with no connection the entries are kept in memory.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional()}
 }

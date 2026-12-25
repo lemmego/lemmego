@@ -1402,3 +1402,12 @@ func (slogLogger) Printf(format string, v ...any) {
 func (slogLogger) Println(v ...any) {
 	slog.Warn("inertia: " + strings.TrimSuffix(fmt.Sprintln(v...), "\n"))
 }
+
+// Provides declares the renderer this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*Inertia]()}
+}
+
+func init() {
+	app.ProvidedBy[*Inertia]("&inertia.Provider{} (lemmego.org/inertia)")
+}

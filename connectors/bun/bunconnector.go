@@ -322,3 +322,9 @@ func postgresURL(config gpa.Config, query url.Values) string {
 	}
 	return u.String()
 }
+
+// Provides declares what the connector registers, so a provider needing the
+// connection starts after it wherever either is listed.
+func (b *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection](), app.KeyOf[*bun.DB]()}
+}

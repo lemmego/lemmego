@@ -246,3 +246,11 @@ func (p *Provider) Server() *Server {
 	defer p.mu.RUnlock()
 	return p.server
 }
+
+// Needs orders the OAuth2 server after the database connector, whose
+// connection its default store keeps clients and tokens on. Optional,
+// because a Store of the application's own needs none; without either the
+// boot fails, saying so.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional()}
+}

@@ -123,3 +123,8 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	queue.RegisterJob(JobName, func() tasker.Job { return &sendJob{} })
 	return nil
 }
+
+// Provides declares the mailer this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*Mailer]()}
+}

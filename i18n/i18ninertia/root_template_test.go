@@ -213,3 +213,34 @@ func TestTheScaffoldRootTemplateCarriesTheLocale(t *testing.T) {
 		})
 	}
 }
+
+// Listed before the renderer it shares a prop into, this provider still
+// starts after it: it declares that it needs *inertia.Inertia. Before it
+// did, this boot failed with ErrNoInertia.
+func TestListedBeforeTheRendererItStillStartsAfterIt(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":                     "module example.com/app\n",
+		"resources/views/root.html":  `<html lang="{{ .htmlLang }}"><body>{{ .inertia }}</body></html>`,
+		"public/build/manifest.json": `{}`,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := apptest.New(t,
+		apptest.WithProjectRoot(dir),
+		apptest.WithEnv(map[string]string{"INERTIA_SSR": "false"}),
+		apptest.WithProviders(&i18ninertia.Provider{}, &inertia.Provider{}, &i18nprovider.Provider{Catalog: catalog(t)}),
+		apptest.WithRoutes(func(a app.App) {
+			a.Router().Get("/page", func(c app.Context) error {
+				return inertia.Respond(c, "Dashboard", map[string]any{"greeting": "hello"})
+			})
+		}),
+	)
+	a.Get("/page").Header("Accept", "text/html").Send().AssertStatus(200).AssertSee(`<html lang="en"`)
+}

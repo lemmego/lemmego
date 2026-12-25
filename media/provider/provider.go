@@ -114,8 +114,8 @@ func (p *Provider) store(a app.App, name string) (media.Store, error) {
 	manager := a.FileSystem()
 	if manager == nil {
 		return nil, errors.New("media: the application has no FileSystem, so " +
-			"there is no disk to write renditions to — register providers/fs " +
-			"before this provider, or set StoreFor")
+			"there is no disk to write renditions to — add providers/fs " +
+			"to the providers, or set StoreFor")
 	}
 
 	var disk media.Store
@@ -133,4 +133,11 @@ func (p *Provider) store(a app.App, name string) (media.Store, error) {
 		return nil, fmt.Errorf("media: resolving the %q disk: %w", name, err)
 	}
 	return disk, nil
+}
+
+// Needs orders media after the file system provider, whose disks its
+// LoadConfig checks MEDIA_DISK against and whose disk renditions are
+// written to. Optional, because StoreFor can supply a store of its own.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[*fs.FileSystem]().Optional()}
 }

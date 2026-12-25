@@ -464,3 +464,9 @@ func ensureMySQLParams(dsn string) string {
 
 // Get returns the ORM handle from the service container.
 func Get(a app.App) *orm.DB { return app.Get[*orm.DB](a) }
+
+// Provides declares what the connector registers, so a provider needing the
+// connection starts after it wherever either is listed.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection](), app.KeyOf[*orm.DB]()}
+}

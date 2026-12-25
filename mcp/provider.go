@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"lemmego.org/app"
+	"lemmego.org/db"
+	"lemmego.org/session"
 )
 
 // Provider registers the `mcp:serve` command on an application.
@@ -18,10 +20,9 @@ import (
 // the server talks to one editor over a pipe, and an HTTP endpoint would be an
 // unauthenticated connection to the database for anything that could reach it.
 //
-// List it last in LoadProviders. It needs the database connection, the session
-// store and the health checks to already be registered — not to serve them,
-// but because a tool that resolves them at call time reports whatever was
-// registered by the time Provide ran.
+// It starts after the database connector and the session provider wherever
+// it is listed (see Needs), and is usually listed last: a tool reports
+// whatever was registered by the time the providers started.
 type Provider struct {
 	// Options are passed to New when the command runs.
 	Options []Option
@@ -107,4 +108,10 @@ func isDisconnect(err error) bool {
 	}
 	message := err.Error()
 	return strings.Contains(message, "EOF") || strings.Contains(message, "closed pipe")
+}
+
+// Needs orders the server after the database connector and the session
+// provider, which its tools report on. Both optional.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional(), app.KeyOf[*session.Session]().Optional()}
 }

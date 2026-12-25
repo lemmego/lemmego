@@ -59,11 +59,12 @@ func PayloadFor(t *i18n.Translator) Payload {
 	}
 }
 
-// ErrNoInertia is returned when this provider runs before Inertia's.
+// ErrNoInertia is returned by Share when no Inertia renderer is registered.
+// The provider itself needs one (see Needs), so its boot stops earlier,
+// saying the same.
 var ErrNoInertia = errors.New(
 	"i18ninertia: no Inertia instance is registered, so there is nothing to " +
-		"share a catalogue with; list &inertia.Provider{} before this one in " +
-		"LoadProviders")
+		"share a catalogue with; add &inertia.Provider{} to the providers")
 
 // Provider shares the catalogue and the <html lang> datum.
 //
@@ -223,4 +224,10 @@ func HTMLLang() app.HTTPMiddleware {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// Needs the renderer, whose shared props the catalogue is registered into:
+// listed anywhere, this provider starts after inertia's.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[*inertia.Inertia]()}
 }

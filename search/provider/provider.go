@@ -25,6 +25,7 @@ import (
 	"fmt"
 
 	"lemmego.org/app"
+	"lemmego.org/db"
 	"lemmego.org/search"
 )
 
@@ -65,9 +66,10 @@ type Provider struct {
 
 	// DB supplies the pool for the postgres engine.
 	//
-	// Needed only when the application's database handle is not in the
-	// container as a *sql.DB or a search.Querier, which is the case for an
-	// ORM that keeps its pool to itself.
+	// Nil, the engine uses a *sql.DB or search.Querier in the container if
+	// there is one, and otherwise the application's database connection
+	// (db.Connection), whichever connector registered it. Set it to search
+	// a different pool.
 	DB func(a app.App) (search.Querier, error)
 
 	// Importables is what search:import walks, one per index.
@@ -198,10 +200,14 @@ func (p *Provider) querier(a app.App) (search.Querier, error) {
 	if db, ok := app.Lookup[search.Querier](a); ok {
 		return db, nil
 	}
+	// The default: the application's own connection, whichever connector
+	// registered it.
+	if conn, ok := db.Resolve(a); ok && conn != nil && conn.SQLDB() != nil {
+		return conn.SQLDB(), nil
+	}
 	return nil, fmt.Errorf("search: the postgres engine needs the application's " +
-		"own pool and nothing in the container supplies one. Register a *sql.DB, " +
-		"or give the provider a DB function — for lemmego/orm that is " +
-		"func(a app.App) (search.Querier, error) { return app.Get[*orm.DB](a).SQLDB(), nil }")
+		"own pool and there is no database connection. Add a database connector " +
+		"to the providers, or give the provider a DB function returning a search.Querier")
 }
 
 // Finder returns the finder this provider built, or nil before Provide runs.
@@ -229,4 +235,11 @@ func (p *Provider) Shutdown(context.Context) error {
 		return closer.Close()
 	}
 	return nil
+}
+
+// Needs orders search after the database connector, whose pool the postgres
+// engine searches when DB is nil. Optional, because the other engines and
+// an application's own DB need none.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional()}
 }

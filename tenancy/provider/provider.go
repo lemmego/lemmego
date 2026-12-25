@@ -505,3 +505,11 @@ func (p *Provider) SetLocal(ctx context.Context, exec interface {
 }, tenantID string) error {
 	return p.RLS.SetLocal(ctx, exec, tenantID)
 }
+
+// Needs orders tenancy after the session provider, whose cookie domain its
+// LoadConfig refuses when it would cross tenants, and after the ORM
+// connector, whose *orm.DB tenant transactions open on. Both optional: the
+// checks run when they are there.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[*session.Session]().Optional(), app.KeyOf[*orm.DB]().Optional()}
+}

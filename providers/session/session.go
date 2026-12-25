@@ -147,13 +147,12 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 		// closes the handle it is given, which is what makes borrowing safe.
 		conn, ok := db.Resolve(a)
 		if !ok {
-			// Ordering, almost always: this provider has to be listed after
-			// the connector that registers the connection, because Provide
-			// runs in LoadProviders order and nothing has published a pool
-			// yet. Said plainly, because the alternative symptom is a
-			// signed-out application with a healthy-looking boot.
+			// No connector: Needs starts this provider after one wherever
+			// it is listed, so there is none in the providers. Said plainly,
+			// because the alternative symptom is a signed-out application
+			// with a healthy-looking boot.
 			return fmt.Errorf("session: driver %q needs the application's SQL connection, "+
-				"but none is registered — list this provider after the database connector in LoadProviders",
+				"but none is registered — add a database connector to the providers",
 				session.DriverDatabase)
 		}
 
@@ -214,4 +213,17 @@ func (s *Provider) Shutdown(context.Context) error {
 func Get(a app.App) *session.Session {
 	return app.Get[*session.Session](a)
 	// return a.Service(reflect.TypeOf(&session.Session{})).(*session.Session)
+}
+
+// Needs orders the session provider after the database connector, whose
+// connection SESSION_DRIVER=database stores sessions on. It is optional
+// because every other driver does without one; the database driver with no
+// connection still refuses to boot, saying so.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional()}
+}
+
+// Provides declares the session store this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*session.Session]()}
 }

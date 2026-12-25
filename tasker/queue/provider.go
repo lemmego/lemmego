@@ -466,3 +466,10 @@ func redactDSN(dsn string) string {
 	}
 	return dsn
 }
+
+// Needs orders the queue after the database connector, whose connection
+// TASKER_DRIVER=database keeps jobs on. Optional, because the redis and
+// memory drivers do without one.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]().Optional()}
+}

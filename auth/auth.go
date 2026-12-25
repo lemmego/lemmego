@@ -124,7 +124,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 		var err error
 		sess, err = a.Services().Require[*session.Session]()
 		if err != nil {
-			return fmt.Errorf("auth: add the session provider before auth in LoadProviders or set DisableSession: %w", err)
+			return fmt.Errorf("auth: add the session provider to the providers, or set DisableSession: %w", err)
 		}
 	}
 	jwtSecret := cfg.JwtSecret
@@ -716,4 +716,15 @@ func Logout(c app.Context) {
 
 func Get(a app.App) *Auth {
 	return app.Get[*Auth](a)
+}
+
+// Provides declares the authenticator this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*Auth]()}
+}
+
+// Needs orders auth after the session provider, whose store keeps the
+// signed-in user. Optional, because DisableSession needs none.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[*session.Session]().Optional()}
 }

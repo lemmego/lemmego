@@ -235,3 +235,8 @@ func (fss *Provider) logServedRoot(cfg *fs.Config, prefix string) {
 		"prefix", prefix, "disk", name, "driver", disk.Driver,
 		"root", root, "dirs", fss.Public, "entire_disk", fss.PublicEntireDisk)
 }
+
+// Provides declares the file system this provider registers.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*fs.FileSystem]()}
+}

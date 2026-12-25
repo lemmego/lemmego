@@ -355,3 +355,9 @@ func SupportedDrivers() []string {
 func Get(a app.App) *gpagorm.Provider {
 	return app.Get[*gpagorm.Provider](a)
 }
+
+// Provides declares what the connector registers, so a provider needing the
+// connection starts after it wherever either is listed.
+func (g *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection](), app.KeyOf[*gorm.DB]()}
+}

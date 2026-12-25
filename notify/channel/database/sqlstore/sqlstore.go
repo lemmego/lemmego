@@ -40,7 +40,7 @@ func WithTable(name string) Option {
 func New(conn db.Connection, opts ...Option) (*Store, error) {
 	if conn == nil {
 		return nil, fmt.Errorf("notify/sqlstore: New needs a connection; " +
-			"is a database connector registered before notify in LoadProviders?")
+			"is a database connector in the application's providers?")
 	}
 	s := &Store{pool: conn.SQLDB(), dialect: conn.Dialect(), table: DefaultTable}
 	for _, opt := range opts {
