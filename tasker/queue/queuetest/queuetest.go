@@ -47,7 +47,11 @@ type FakeQueue struct {
 	ctx   context.Context
 	mgr   *tasker.Manager
 	clock *clock.Clock
+	log   *jobLog
+}
 
+// jobLog is what a FakeQueue and its WithT views share.
+type jobLog struct {
 	mu     sync.Mutex
 	pushed []Pushed
 	nextID tasker.JobID
@@ -63,48 +67,57 @@ func Fake(a *apptest.App) *FakeQueue {
 	if !ok || mgr == nil {
 		t.Fatal("queuetest: the application has no queue to fake — register the queue provider (QUEUE_DRIVER)")
 	}
-	q := &FakeQueue{t: t, ctx: a.Ctx(), mgr: mgr, clock: a.Clock()}
+	q := &FakeQueue{t: t, ctx: a.Ctx(), mgr: mgr, clock: a.Clock(), log: &jobLog{}}
 	previous := mgr.SwapDriver(&driver{q: q})
 	t.Cleanup(func() { mgr.SwapDriver(previous) })
 	return q
 }
 
+// WithT is the same fake reporting its assertions to t — a subtest's, when
+// several share one App.
+func (q *FakeQueue) WithT(t testing.TB) *FakeQueue {
+	view := *q
+	view.t = t
+	return &view
+}
+
 func (q *FakeQueue) record(rows ...*tasker.JobRow) {
 	now := q.clock.Now()
-	q.mu.Lock()
-	defer q.mu.Unlock()
+	l := q.log
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for _, row := range rows {
-		q.nextID++
+		l.nextID++
 		copied := *row
-		copied.ID = q.nextID
-		row.ID = q.nextID
+		copied.ID = l.nextID
+		row.ID = l.nextID
 		delay := row.ScheduledAt.Sub(row.CreatedAt)
 		if delay < 0 {
 			delay = 0
 		}
-		q.pushed = append(q.pushed, Pushed{Row: &copied, Delay: delay, DueAt: now.Add(delay)})
+		l.pushed = append(l.pushed, Pushed{Row: &copied, Delay: delay, DueAt: now.Add(delay)})
 	}
 }
 
 // Pushed returns every job dispatched so far, in order.
 func (q *FakeQueue) Pushed() []Pushed {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return append([]Pushed(nil), q.pushed...)
+	q.log.mu.Lock()
+	defer q.log.mu.Unlock()
+	return append([]Pushed(nil), q.log.pushed...)
 }
 
 // Count is how many jobs were dispatched.
 func (q *FakeQueue) Count() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.pushed)
+	q.log.mu.Lock()
+	defer q.log.mu.Unlock()
+	return len(q.log.pushed)
 }
 
 // Reset forgets every job recorded so far.
 func (q *FakeQueue) Reset() {
-	q.mu.Lock()
-	q.pushed = nil
-	q.mu.Unlock()
+	q.log.mu.Lock()
+	q.log.pushed = nil
+	q.log.mu.Unlock()
 }
 
 // kindOf is the kind tasker gives a job of type J: its Go type string.
@@ -226,10 +239,10 @@ func (q *FakeQueue) AssertCount(n int) {
 func (q *FakeQueue) RunPushed() error {
 	var first error
 	for range 1000 {
-		q.mu.Lock()
-		pending := q.pushed
-		q.pushed = nil
-		q.mu.Unlock()
+		q.log.mu.Lock()
+		pending := q.log.pushed
+		q.log.pushed = nil
+		q.log.mu.Unlock()
 		if len(pending) == 0 {
 			return first
 		}

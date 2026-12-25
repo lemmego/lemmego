@@ -35,7 +35,7 @@ func (r *recorder) Fatal(args ...any) { r.Fatalf("%s", fmt.Sprint(args...)) }
 func fails(t *testing.T, q *FakeQueue, assertion func(*FakeQueue)) (bool, string) {
 	t.Helper()
 	rec := &recorder{TB: t}
-	fake := &FakeQueue{t: rec, pushed: q.Pushed()}
+	fake := q.WithT(rec)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -46,7 +46,7 @@ func fails(t *testing.T, q *FakeQueue, assertion func(*FakeQueue)) (bool, string
 }
 
 func TestAFailedAssertionFailsTheTestAndSaysWhatWasPushed(t *testing.T) {
-	q := &FakeQueue{t: t}
+	q := &FakeQueue{t: t, log: &jobLog{}}
 	payload, _ := json.Marshal(map[string]string{"Month": "2026-11"})
 	q.record(&tasker.JobRow{Kind: "*queuetest.monthly", Queue: "default", Payload: payload})
 
@@ -83,7 +83,7 @@ func TestAFailedAssertionFailsTheTestAndSaysWhatWasPushed(t *testing.T) {
 
 // A payload that does not decode back into its job fails the assertion.
 func TestAPayloadThatDoesNotDecodeFails(t *testing.T) {
-	q := &FakeQueue{t: t}
+	q := &FakeQueue{t: t, log: &jobLog{}}
 	q.record(&tasker.JobRow{Kind: "*queuetest.monthly", Payload: []byte(`{"Month": 7}`)})
 	if failed, msg := fails(t, q, func(q *FakeQueue) { q.AssertPushed[*monthly]() }); !failed || !strings.Contains(msg, "does not decode") {
 		t.Fatalf("an undecodable payload passed (%v): %s", failed, msg)

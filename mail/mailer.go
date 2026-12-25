@@ -23,6 +23,47 @@ type Mailer struct {
 	renderer  Renderer
 	from      Address
 	locale    func(Context) string
+
+	// intercept, when set, receives every message in place of the transport
+	// and the queue. See Intercept.
+	intercept atomic.Pointer[Interceptor]
+}
+
+// Outgoing is one message handed to a mailer: the Mailable it was built from
+// (nil for SendMessage and QueueMessage), the message as the transport would
+// receive it — sender, Message-ID and validation applied — and whether it was
+// queued rather than sent.
+type Outgoing struct {
+	Mailable Mailable
+	Message  *Message
+	Queued   bool
+}
+
+// Interceptor receives a message in place of the transport and the queue.
+type Interceptor func(ctx Context, out Outgoing) error
+
+// Intercept hands every message this mailer sends or queues to fn instead of
+// the transport or the queue, until the returned restore is called. Building,
+// the sender, the Message-ID and validation all happen as before, so what fn
+// receives is exactly what would have left. It is how mailtest.Fake records
+// mail in a test, and it costs a mailer with nothing installed one atomic
+// load per message.
+func (m *Mailer) Intercept(fn Interceptor) (restore func()) {
+	var next *Interceptor
+	if fn != nil {
+		next = &fn
+	}
+	previous := m.intercept.Swap(next)
+	return func() { m.intercept.Store(previous) }
+}
+
+// diverted reports whether an interceptor took the message, and its answer.
+func (m *Mailer) diverted(ctx Context, out Outgoing) (bool, error) {
+	fn := m.intercept.Load()
+	if fn == nil {
+		return false, nil
+	}
+	return true, (*fn)(ctx, out)
 }
 
 // Option configures a Mailer.
@@ -65,12 +106,18 @@ func (m *Mailer) Send(ctx Context, mb Mailable) error {
 	if err != nil {
 		return err
 	}
+	if ok, err := m.diverted(ctx, Outgoing{Mailable: mb, Message: message}); ok {
+		return err
+	}
 	return m.transport.Send(ctx, message)
 }
 
 // SendMessage delivers an already-built message.
 func (m *Mailer) SendMessage(ctx Context, message *Message) error {
 	if err := m.prepare(message); err != nil {
+		return err
+	}
+	if ok, err := m.diverted(ctx, Outgoing{Message: message}); ok {
 		return err
 	}
 	return m.transport.Send(ctx, message)
@@ -92,6 +139,9 @@ func (m *Mailer) QueueMessage(ctx Context, message *Message, opts ...tasker.Disp
 	if err := m.prepare(message); err != nil {
 		return err
 	}
+	if ok, err := m.diverted(ctx, Outgoing{Message: message, Queued: true}); ok {
+		return err
+	}
 	_, err := queue.Dispatch(ctx, &sendJob{Message: message}, opts...)
 	return err
 }
@@ -111,6 +161,9 @@ func (m *Mailer) QueueMessage(ctx Context, message *Message, opts ...tasker.Disp
 func (m *Mailer) Queue(ctx Context, mb Mailable, opts ...tasker.DispatchOpt) error {
 	message, err := m.build(ctx, mb)
 	if err != nil {
+		return err
+	}
+	if ok, err := m.diverted(ctx, Outgoing{Mailable: mb, Message: message, Queued: true}); ok {
 		return err
 	}
 	_, err = queue.Dispatch(ctx, &sendJob{Message: message}, opts...)
