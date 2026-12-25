@@ -111,12 +111,21 @@ DB_PARAMS={{if eq .SQLDriver "postgres"}}sslmode=disable{{end}}
 {{- end}}
 #DB_CONN_MAX_IDLE_TIME=0
 
+{{- if eq .SQLDriver "postgres"}}
+
+# pgx prepares and keeps every statement with arguments on each connection, so
+# DB_STATEMENT_CACHE and DB_STATEMENT_CACHE_SIZE do not apply here and setting
+# either fails the boot. Behind a connection pooler that cannot keep prepared
+# statements (PgBouncer in transaction mode before 1.21, or with
+# max_prepared_statements=0) add default_query_exec_mode=exec to DB_PARAMS.
+{{- else}}
+
 # The Lemmego ORM runs a query with arguments on a statement it prepares once
 # per connection and keeps, up to DB_STATEMENT_CACHE_SIZE of them. Turn it off
-# behind a connection pooler that cannot keep prepared statements: PgBouncer
-# in transaction mode before 1.21, or with max_prepared_statements=0.
+# behind a connection pooler that cannot keep prepared statements.
 #DB_STATEMENT_CACHE=true
 #DB_STATEMENT_CACHE_SIZE=64
+{{- end}}
 {{- end}}
 
 # Logging. Every one of these has a working default, so the whole block can be
