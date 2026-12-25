@@ -1,7 +1,7 @@
 ---
 title: Writes and Transactions
 type: docs
-prev: docs/orm/queries
+prev: docs/orm/raw-sql
 next: docs/orm/connections
 weight: 52
 sidebar:

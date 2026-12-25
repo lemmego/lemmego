@@ -2,7 +2,7 @@
 title: Queries
 type: docs
 prev: docs/orm/
-next: docs/orm/writes
+next: docs/orm/raw-sql
 weight: 51
 sidebar:
   open: true
@@ -90,7 +90,7 @@ db.Model[User]().Where(
 ).All(ctx)
 ```
 
-`orm.RawPredicate` takes literal SQL when the builder cannot express something. Its `?` placeholders are renumbered per dialect, so it composes with built predicates even on PostgreSQL:
+`orm.RawPredicate` takes literal SQL when the builder cannot express something. Its `?` placeholders are numbered for your database where they stand, so it composes with built predicates even on PostgreSQL; a `?` inside a string or a comment is left alone, and a literal `?` — PostgreSQL's jsonb operator — is written `??` (see [Raw SQL](/docs/orm/raw-sql)):
 
 ```go
 .Where(orm.RawPredicate(`"score" > (SELECT AVG(score) FROM "users")`))
@@ -111,7 +111,7 @@ When you do want an expression, say so:
 | an aggregate over an expression | `SelectExpr(orm.Expr("SUM(price * qty) AS total"))` with `As` |
 | a `Having` on an aggregate | `Having(orm.RawPredicate("COUNT(*) > ?", 5))` |
 
-`orm.RawOrdering` binds arguments as a predicate does. Its `?` are numbered for your database in statement order — after the `WHERE`'s and before the `LIMIT`'s, which is what PostgreSQL's `$1`, `$2` need — in a page, a subquery or a limited bulk write alike. Given no arguments, its SQL is written exactly as it is, a `?` included, so an ordering on PostgreSQL's jsonb `?` operator still reads as written:
+`orm.RawOrdering` binds arguments as a predicate does. Its `?` are numbered for your database in statement order — after the `WHERE`'s and before the `LIMIT`'s, which is what PostgreSQL's `$1`, `$2` need — in a page, a subquery or a limited bulk write alike. An ordering on PostgreSQL's jsonb `?` operator writes it `??`: `orm.RawOrdering("(meta ?? 'pinned') DESC")`. Here a value puts the current board first:
 
 ```go
 boards, err := db.Model[Board]().
@@ -361,6 +361,9 @@ posts, err := db.Model[Post]().Scope(Published(), InCategory(3)).All(ctx)
 
 ## Raw SQL
 
+When the builder can't say it, write the statement yourself. Placeholders are
+`?` on every database:
+
 ```go
 type MonthlyReport struct {
     Month string `orm:"column:month"`
@@ -369,14 +372,16 @@ type MonthlyReport struct {
 
 rows, err := db.Raw[MonthlyReport](
     `SELECT strftime('%Y-%m', created_at) AS month, COUNT(*) AS total
-     FROM posts GROUP BY month`,
+     FROM posts WHERE published = ? GROUP BY month`, true,
 ).All(ctx)
 ```
 
-Raw queries tolerate columns the destination does not declare — hand-written SQL routinely returns more than the struct models. Model queries do not, so a mistyped `Select` is reported rather than silently dropped.
+Raw queries tolerate columns the destination does not declare — hand-written SQL routinely returns more than the struct models. Model queries do not, so a mistyped `Select` is reported rather than silently dropped. [Raw SQL](/docs/orm/raw-sql) covers placeholders, `IN` lists and PostgreSQL's jsonb operators.
 
 ## Next steps
 
+- [Raw SQL](/docs/orm/raw-sql) — placeholders, `IN` lists and literal `?` in
+  statements you write yourself.
 - [Writes and transactions](/docs/orm/writes) — creating, updating and rolling
   back.
 - [Relationships](/docs/orm/relationships) — loading the rows hanging off the

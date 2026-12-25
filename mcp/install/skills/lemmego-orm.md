@@ -175,6 +175,27 @@ anything else is `ErrInvalidIdentifier`. Write expressions explicitly:
 `GroupByExpr(orm.Expr(…))`, `orm.RawOrdering(…)`. `Select("a AS b")`,
 `Select("*")` and `Select("users.*")` are fine; a star is `Select`'s alone.
 
+## Raw SQL: `?` on every database
+
+Write `?` placeholders in `Raw`, `Exec`, `RawPredicate`, `Expr`,
+`RawOrdering` whatever the database; the ORM numbers them for PostgreSQL
+(`$1`, `$2`) just before sending. Never write `$1` for portability's sake.
+
+    orm.Raw[Stat]("SELECT user_id, COUNT(*) AS total FROM posts WHERE published = ? GROUP BY user_id", true).All(c)
+    orm.Exec(c, "UPDATE posts SET published = ? WHERE id IN (?)", false, orm.InList(ids))
+    orm.Raw[Doc]("SELECT id FROM docs WHERE data ?? 'key' AND owner_id = ?", owner)   // jsonb ? is ??
+
+- A `?` inside `'…'`, `"…"`, `` `…` ``, `$$…$$`, `E'…'` or a comment is text.
+- A literal `?` — PostgreSQL's jsonb `?`, `?|`, `?&` — is written `??`, `??|`,
+  `??&`. A single one is a placeholder and the statement fails.
+- `?` count ≠ argument count → `orm.ErrArgumentCount`, before the driver.
+  `$1` and `?` mixed → `orm.ErrMixedPlaceholders`. `$1`-only SQL is sent as is.
+- `orm.InList(slice)` is the only way to expand `IN (?)`; a bare slice is one
+  value (a Postgres array, for `= ANY(?)`). Empty list → `IN (NULL)`, no rows;
+  under `NOT IN` → `orm.ErrEmptyNotIn`, so guard with `if len(ids) > 0`.
+- `orm.Verbatim(sql)` sends a statement untouched. `db.Rebind(dialect, sql,
+  args...)` applies the same rules to SQL run on a `db.Connection`'s pool.
+
 ## Subqueries compose
 
     db.Model[User]().Where(orm.InQuery("id", db.Model[Order]().Select("user_id")))

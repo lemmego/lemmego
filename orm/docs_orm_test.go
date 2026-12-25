@@ -295,6 +295,28 @@ func documentedSubqueries(db *orm.DB, ctx context.Context) {
 	_, _ = db.Model[docPost]().FromSub("totals", totals).Where(orm.Gt("posts", 1)).All(ctx)
 }
 
+// raw-sql.md: Raw and Exec with ? placeholders, ??, InList and Verbatim.
+func documentedRawSQL(ctx context.Context, ids []int64) {
+	type postStat struct {
+		UserID int64 `orm:"column:user_id"`
+		Total  int64 `orm:"column:total"`
+	}
+	_, _ = orm.Raw[postStat]("SELECT user_id, COUNT(*) AS total FROM posts WHERE published = ? GROUP BY user_id", true).All(ctx)
+	res, _ := orm.Exec(ctx, "UPDATE posts SET published = ? WHERE user_id = ?", false, 1)
+	_, _ = res.RowsAffected()
+	_, _ = orm.Raw[postStat]("SELECT id FROM docs WHERE data ?? 'key' AND owner_id = ?", 1).All(ctx)
+	_, _ = orm.Exec(ctx, orm.Verbatim("SELECT data ? 'key' FROM docs WHERE id = $1"), 1)
+	_, _ = orm.Exec(ctx, "UPDATE posts SET published = ? WHERE id IN (?)", false, orm.InList(ids))
+	q := orm.Model[docPost]()
+	if len(ids) > 0 {
+		q = q.Where(orm.RawPredicate("id NOT IN (?)", orm.InList(ids)))
+	}
+	_, _ = q.All(ctx)
+	_, _ = orm.Model[docUser]().Where(orm.Eq("active", true), orm.RawPredicate("tags ?? ?", "featured")).
+		OrderBy(orm.RawOrdering("(name = ?) DESC", "x"), orm.Asc("name")).Limit(20).All(ctx)
+	_ = errors.Is(nil, orm.ErrArgumentCount) || errors.Is(nil, orm.ErrMixedPlaceholders) || errors.Is(nil, orm.ErrEmptyNotIn)
+}
+
 func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	// Referenced rather than called: each needs a live connection, and the
 	// signature is what is being checked.
@@ -310,4 +332,5 @@ func TestDocsOrmSurfaceCompiles(t *testing.T) {
 	_ = documentedAliases
 	_ = documentedUpdateSet
 	_ = documentedExpressions
+	_ = documentedRawSQL
 }

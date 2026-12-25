@@ -55,11 +55,14 @@ What a package writing one `INSERT` actually needs is the pool, the dialect,
 and parameter placeholders:
 
 ```go
-query := "INSERT INTO widgets (id, name) VALUES (" +
-    db.Placeholder(dialect, 1) + ", " + db.Placeholder(dialect, 2) + ")"
+query, args, err := db.Rebind(dialect, "INSERT INTO widgets (id, name) VALUES (?, ?)", id, name)
 ```
 
-PostgreSQL numbers its parameters; the others do not.
+PostgreSQL numbers its parameters; the others do not. `db.Rebind` lets you
+write `?` everywhere and numbers them for PostgreSQL, leaving a `?` inside a
+string or a comment alone, with the ORM's rules (see
+[Raw SQL](/docs/orm/raw-sql)). `db.Placeholder(dialect, n)` gives you the
+`n`th placeholder on its own when you build the text piece by piece.
 
 ## Order matters
 

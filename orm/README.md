@@ -86,6 +86,32 @@ db.Raw[Report](query, args...)      tx.Raw[Report](query, args...)
 Builder methods return copies, so a partially built query can be shared and
 branched without aliasing.
 
+### Raw SQL
+
+Hand-written SQL — `Raw`, `Exec`, `RawPredicate`, `Expr`, `RawOrdering` — uses
+`?` placeholders on every database. On PostgreSQL each `?` is numbered (`$1`,
+`$2`, …) just before the statement is sent, by `lemmego.org/db/sqlbind`; a `?`
+inside a string, a quoted name or a comment is left alone, and `??` is a
+literal `?` for the jsonb operators (`??`, `??|`, `??&`):
+
+```go
+rows, err := db.Raw[Stat]("SELECT user_id, COUNT(*) AS total FROM posts WHERE published = ? GROUP BY user_id", true).All(ctx)
+_, err = db.Exec(ctx, "UPDATE posts SET published = ? WHERE id IN (?)", false, orm.InList(ids))
+docs, err := db.Raw[Doc]("SELECT id FROM docs WHERE data ?? 'key' AND owner_id = ?", owner).All(ctx)
+```
+
+| Rule | Behaviour |
+|---|---|
+| `?` and arguments differ in number | `ErrArgumentCount`, before the driver |
+| `$1…` and no bare `?` | sent as written (`??` apart) |
+| `$1` and `?` in one statement | `ErrMixedPlaceholders` |
+| `orm.InList(values)` | its `?` becomes one placeholder per value; empty is `NULL`, and under `NOT IN` is `ErrEmptyNotIn` |
+| a bare slice argument | one value — a PostgreSQL array, for `= ANY(?)` |
+| `orm.Verbatim(sql)` | sent exactly as written |
+
+Each statement's rewrite is remembered by its text (up to 4096 per dialect),
+so a repeated statement costs one map read and no allocation.
+
 `DB.Transaction` is the normal way to run a transaction: it commits, rolls back
 and recovers from panics. `DB.Begin` (and `DB.BeginTx` for isolation levels)
 returns a `*Tx` the caller must finish itself, for code that has to hand the
@@ -120,8 +146,8 @@ column it gets, so a star needs a field for each column the table has.
 
 `orm.RawOrdering` binds arguments as a predicate does, with `?` numbered for
 the dialect in statement order — after the `WHERE`'s, before the `LIMIT`'s —
-in a page, a subquery or a limited bulk write alike. Without arguments its
-SQL is written as it is, a `?` included:
+in a page, a subquery or a limited bulk write alike. A literal `?` (jsonb) is
+written `??`:
 
 ```go
 db.Model[Board]().Where(orm.Eq("public", true)).

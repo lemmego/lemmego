@@ -167,6 +167,37 @@ The application interface gains `Clock() *clock.Clock`. This affects only code
 that implements `app.App` itself, which nothing outside the framework should;
 see the additive notes for what the clock does.
 
+### Framework v0.8.0 — hand-written SQL is written with `?` on every database
+
+**`Raw`, `Exec`, `RawPredicate`, `Expr`, `SelectExpr`, `GroupByExpr` and
+`RawOrdering` take `?` placeholders on every database.** On PostgreSQL each `?`
+is numbered (`$1`, `$2`, …) just before the statement is sent; on MySQL,
+MariaDB and SQLite the SQL goes out as written. A `?` inside a string, a quoted
+name or a comment is left alone. See [Raw SQL](/docs/orm/raw-sql). Most code
+needs nothing; check for these:
+
+- **PostgreSQL jsonb operators are written `??`, `??|` and `??&`.** A single
+  `?` outside quotes is now a placeholder, in `Raw` and `Exec` too, so
+  `data ? 'key'` becomes `data ?? 'key'`. A statement still using one fails
+  with `orm.ErrArgumentCount`, or `orm.ErrMixedPlaceholders` beside `$1`,
+  before anything is sent — so you find them by running your tests. Search for
+  `? '`, `?|` and `?&` in your SQL. `orm.Verbatim(sql)` sends a statement
+  exactly as written.
+- **A `RawOrdering` without arguments is no longer written as it is.** Its
+  `?` is a placeholder like any other: `orm.RawOrdering("(meta ? 'pinned')
+  DESC")` becomes `orm.RawOrdering("(meta ?? 'pinned') DESC")`.
+- **Statements written with `$1`, `$2` keep working.** With no bare `?` they
+  are sent as written. Mixing `$1` and `?` in one statement is refused.
+- **Placeholders and arguments must agree in number.** A statement or fragment
+  that passes more or fewer values than it has `?` fails with
+  `orm.ErrArgumentCount` instead of reaching the driver. Before, a fragment
+  on PostgreSQL also numbered a `?` inside a string literal — `'who?'` was sent
+  as `'who$2'` — and code that worked around that by passing an extra argument
+  now gets this error; drop the extra value.
+
+Also new: `orm.InList(values)` spreads a slice into `IN (?)`, and `db.Rebind`
+applies the same rules to SQL you run on the pool yourself.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
