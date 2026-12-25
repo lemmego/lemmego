@@ -12,7 +12,7 @@ import (
 )
 
 type factoryWidget struct {
-	ID   int64  `gorm:"primaryKey;autoIncrement"`
+	ID   int64 `gorm:"primaryKey;autoIncrement"`
 	Name string
 }
 
