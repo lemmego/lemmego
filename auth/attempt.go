@@ -172,19 +172,24 @@ func (a *Auth) rehash(c app.Context, users Users, account Account, password stri
 
 // signIn establishes the identity, issues a remember-me token when asked,
 // and announces it.
-// It returns the JWT it minted, if any.
+// It returns the JWT it minted, if any. With Remember(true) the token is
+// stored before anybody is signed in, so a store that cannot keep it fails
+// the sign-in rather than leaving a session behind an error.
 func (a *Auth) signIn(c app.Context, account Account, o signIn) (string, error) {
-	res := a.establish(c, account)
-	if res.Err != nil {
-		return "", res.Err
-	}
 	if o.remember {
 		if a.remember == nil || c == nil {
-			return res.JwtToken, ErrRememberUnavailable
+			return "", ErrRememberUnavailable
 		}
 		if err := a.issueRemember(c, account, c.Now().Add(a.rememberLifetime)); err != nil {
-			return res.JwtToken, err
+			return "", err
 		}
+	}
+	res := a.establish(c, account)
+	if res.Err != nil {
+		if o.remember {
+			a.forgetIssued(c)
+		}
+		return "", res.Err
 	}
 	return res.JwtToken, dispatch(c, LoggedIn{ID: account.ID, User: account.User})
 }

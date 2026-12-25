@@ -216,7 +216,20 @@ func (a *Auth) issueRemember(c app.Context, account Account, expires time.Time) 
 		maxAge = 1
 	}
 	c.SetCookie(a.cookie(RememberCookie, selector+":"+validator, maxAge))
+	c.Set(issuedKey, selector)
 	return nil
+}
+
+// issuedKey is the selector of the token this request issued.
+const issuedKey = "auth:remember_issued"
+
+// forgetIssued deletes the token this request issued and expires its cookie,
+// for a sign-in that failed after issuing it.
+func (a *Auth) forgetIssued(c app.Context) {
+	if selector, _ := c.Get(issuedKey).(string); selector != "" && a.remember != nil {
+		_ = a.remember.Delete(c, selector)
+	}
+	c.SetCookie(a.cookie(RememberCookie, "", -1))
 }
 
 // forgetRemember deletes the token the request's cookie names, if any, and
@@ -236,11 +249,11 @@ func (a *Auth) forgetRemember(c app.Context) {
 	c.SetCookie(a.cookie(RememberCookie, "", -1))
 }
 
-// fromRemember signs the request in from its remember-me cookie, when it has
-// a valid one: the token is checked, replaced with a new one, and the user's
-// id is written into a renewed session, so the rest of the visit runs on the
-// session. It returns ErrUserNotFound-free "no" as ("", nil): a missing,
-// expired or revoked token is an anonymous request, not an error.
+// fromRemember finds the account the request's remember-me cookie names,
+// when it has a valid one, replacing the token with a new one; the caller
+// signs that account in, so the rest of the visit runs on the session. A
+// missing, expired or revoked token is an anonymous request (false), not an
+// error; only a store that cannot answer is one.
 func (a *Auth) fromRemember(c app.Context) (Account, bool, error) {
 	if a.remember == nil || a.users == nil {
 		return Account{}, false, nil

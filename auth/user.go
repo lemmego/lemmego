@@ -38,8 +38,8 @@ const (
 //	}
 //
 // The same T succeeds under a session, a JWT cookie and a bearer token,
-// because all three end at the same loader. That is the guarantee this package
-// makes, and its one precondition is that a UserLoader is configured.
+// because all three end at the same Users.ByID. That is the guarantee this package
+// makes, and its one precondition is that Provider.Users is configured.
 //
 // It is a free function rather than a method on Auth: reaching Auth means
 // app.Get, which panics in an application that runs the oauth2 bearer guard
@@ -66,7 +66,7 @@ func UserID(c app.Context) (string, bool) {
 }
 
 // SetSubject records a verified identifier established elsewhere, so this
-// package's loader turns it into the application's user.
+// package's Users turns it into the application's user.
 //
 // This is the seam an external verifier uses — the oauth2 bearer guard, a
 // signed-header gateway, a test harness. It hands over an id rather than a

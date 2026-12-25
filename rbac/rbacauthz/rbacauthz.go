@@ -93,7 +93,7 @@ type Options struct {
 // system role's blanket allow.
 //
 // U is the application's user type, as authz uses it: the type its
-// auth.UserLoader resolves. It appears only in the type parameter, because
+// auth.Users resolves. It appears only in the type parameter, because
 // a permission check does not read the subject — the set was loaded by the
 // middleware that knew who they were.
 func Install[U any](r *authz.Registry, catalog *rbac.Catalog, opts Options) {

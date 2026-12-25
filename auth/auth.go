@@ -357,7 +357,7 @@ func (a *Auth) Protected(c app.Context) error {
 // Check resolves the request's identity.
 //
 // Both mechanisms converge on an identifier, and the identifier is turned into
-// a user by the application's loader. That convergence is the point: a handler
+// a user by the application's Users. That convergence is the point: a handler
 // sees the same concrete type whether the request arrived with a session
 // cookie or a bearer token, because both ended in the same call.
 func (a *Auth) Check(c app.Context) error {
@@ -376,7 +376,7 @@ func (a *Auth) Check(c app.Context) error {
 	// auth needing to know anything about it, and without the dependency
 	// pointing back the other way.
 	//
-	// It is also the per-request memo: the loader runs once even when
+	// It is also the per-request memo: ByID runs once even when
 	// Protected, a group guard and a handler all ask.
 	if existing := c.Get(UserKey); existing != nil {
 		return nil
@@ -583,7 +583,7 @@ func (a *Auth) jwtSubject(rawToken string) (string, error) {
 //
 //	if err := auth.Attempt(c, in.Email, in.Password); err != nil { return err }
 //
-// Login is removed in v0.9.0, with UserProvider.
+// Login is removed in v0.9.0.
 func (a *Auth) Login(c app.Context, userProvider UserProvider, username, password string) *LoginResult {
 	if isNilProvider(userProvider) || userProvider.GetUsername() != username {
 		spendAComparison(password)

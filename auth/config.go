@@ -14,7 +14,7 @@ import (
 //
 // The cookie the JWT travels in takes its path, domain, Secure, HttpOnly and
 // SameSite from *session.Config, so the two cookies agree. What only code
-// can say — the UserLoader, the social providers — stays in Opts.
+// can say — the Users, the social providers — stays in the Provider.
 type Config struct {
 	// JwtSecret signs and verifies the JWT. JWT_SECRET, falling back to
 	// APP_KEY, which `lemmego new` always populates: an empty secret with

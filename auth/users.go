@@ -15,7 +15,7 @@ import (
 //
 //	&auth.Provider{Users: ormauth.Users[models.User]()}
 //
-// ormauth adapts the Lemmego ORM; `lemmego gen auth-users --orm gorm` (or bun)
+// ormauth adapts the Lemmego ORM; `lemmego gen auth-adapter --orm gorm` (or bun)
 // writes an adapter for GORM or Bun into the project; any other store is two
 // methods.
 //

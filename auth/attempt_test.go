@@ -112,3 +112,28 @@ func TestAttemptUsingAnotherUsers(t *testing.T) {
 		t.Fatalf("signed in as %q; want owner:1", id)
 	}
 }
+
+// brokenRemember is a RememberStore whose Save fails, as with no
+// remember_tokens table.
+type brokenRemember struct{ RememberStore }
+
+func (brokenRemember) Save(context.Context, RememberToken) error {
+	return errors.New("no such table: remember_tokens")
+}
+
+// A remember-me token that cannot be stored fails the sign-in before anybody
+// is signed in, rather than returning an error behind a live session.
+func TestAnUnstorableRememberTokenSignsNobodyIn(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("right"), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Auth{users: mapUsers{"ada@example.com": {ID: "1", PasswordHash: string(hash), User: &testUser{ID: "1"}}}, remember: brokenRemember{}}
+	c := newCheckContext(nil, nil)
+	if err := a.Attempt(c, "ada@example.com", "right", Remember(true)); err == nil {
+		t.Fatal("Attempt succeeded with a store that cannot keep the token")
+	}
+	if id, ok := UserID(c); ok {
+		t.Fatalf("the failed sign-in left %q signed in", id)
+	}
+}
