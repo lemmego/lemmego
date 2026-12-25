@@ -67,6 +67,12 @@ func classify(err error) failure {
 	return unrelated
 }
 
+// IsStale reports whether err is a server refusing a prepared statement
+// because the schema changed under it — Postgres's "cached plan must not
+// change result type", MySQL's error 1615, SQLite's SQLITE_SCHEMA. Nothing
+// has executed when a statement fails this way, so it is safe to run again.
+func IsStale(err error) bool { return classify(err) == stale }
+
 // isArgumentCount reports database/sql's own "sql: expected N arguments, got
 // M", which it raises for a prepared statement before the driver sees it.
 func isArgumentCount(err error) bool {

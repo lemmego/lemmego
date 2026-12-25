@@ -88,7 +88,7 @@ func (db *DB) executor() executor {
 	if db.statements != nil {
 		return withLogging(cachedPool{pool: db.db, cache: db.statements}, db.logger)
 	}
-	return withLogging(db.db, db.logger)
+	return withLogging(pool{db: db.db}, db.logger)
 }
 
 // Logger returns the installed statement logger, or nil.

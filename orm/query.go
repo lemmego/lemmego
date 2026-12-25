@@ -1269,6 +1269,8 @@ func executorIdentity(exec executor) uintptr {
 		return executorIdentity(wrapped.inner)
 	case cachedPool:
 		return executorIdentity(wrapped.pool)
+	case pool:
+		return executorIdentity(wrapped.db)
 	case cachedTx:
 		return executorIdentity(wrapped.tx)
 	}
