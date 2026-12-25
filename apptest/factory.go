@@ -15,6 +15,8 @@ func WithSeed(seed uint64) Option {
 // Faker is this App's Faker, which its factories draw from: seeded from the
 // test's name (or WithSeed), so a test makes the same values on every run
 // and every machine, and Unique and the sequences are scoped to this App.
+// Past and Future count from the App's clock, so with it frozen they repeat
+// too.
 func (a *App) Faker() *fake.Faker {
 	if a.faker == nil {
 		seed := fake.SeedOf(a.t.Name())
@@ -22,6 +24,7 @@ func (a *App) Faker() *fake.Faker {
 			seed = *a.seed
 		}
 		a.faker = fake.New(seed)
+		a.faker.SetClock(a.Clock())
 	}
 	return a.faker
 }

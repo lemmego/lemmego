@@ -68,6 +68,7 @@ type App struct {
 	faker                *fake.Faker      // this App's Faker, seeded from the test's name
 	seed                 *uint64          // WithSeed's seed, when given
 	actingAs             string           // ActingAs's subject, sent with every request
+	clockSaved           bool             // the clock's state is recorded, to put back at the end
 }
 
 type options struct {

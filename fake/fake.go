@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lemmego.org/clock"
 )
 
 // Faker makes values from a seeded source. The zero value is not usable;
@@ -38,6 +40,7 @@ type Faker struct {
 	rng       *rand.Rand
 	seen      map[string]struct{} // what Unique has handed out, by kind
 	sequences map[any]int         // Sequence's counters, by key
+	clock     *clock.Clock        // what Past and Future count from; nil is the system clock
 }
 
 // New returns a Faker seeded with seed.
@@ -249,17 +252,35 @@ func (f *Faker) Time(from, to time.Time) time.Time {
 	return from.UTC().Truncate(time.Second).Add(time.Duration(f.Int64(0, span-1)) * time.Second)
 }
 
+// SetClock makes Past and Future count from c rather than the system clock.
+// apptest's Faker counts from the App's clock, so a test that freezes it
+// (a.FreezeTime) draws the same Past and Future on every run.
+func (f *Faker) SetClock(c *clock.Clock) {
+	f.mu.Lock()
+	f.clock = c
+	f.mu.Unlock()
+}
+
+func (f *Faker) now() time.Time {
+	f.mu.Lock()
+	c := f.clock
+	f.mu.Unlock()
+	return c.Now().UTC()
+}
+
 // Past returns an instant up to a year before now, to the second, in UTC.
-// It moves with the clock: for a value a golden file can hold, use Time.
+// It moves with the clock — the system's, or the one SetClock gave it, which
+// a test can freeze: for a value a golden file can hold, freeze the clock or
+// use Time.
 func (f *Faker) Past() time.Time {
-	now := time.Now().UTC()
+	now := f.now()
 	return f.Time(now.AddDate(-1, 0, 0), now)
 }
 
 // Future returns an instant up to a year after now, to the second, in UTC.
-// It moves with the clock: for a value a golden file can hold, use Time.
+// It moves with the clock, as Past does.
 func (f *Faker) Future() time.Time {
-	now := time.Now().UTC().Add(time.Second)
+	now := f.now().Add(time.Second)
 	return f.Time(now, now.AddDate(1, 0, 0))
 }
 

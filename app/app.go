@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 
+	"lemmego.org/clock"
 	"lemmego.org/session"
 
 	"log"
@@ -123,6 +124,11 @@ type AppCore interface {
 	// the same check the HTTP handler runs. See health.go.
 	HealthChecker() *HealthChecker
 
+	// Clock is the application's clock, which the framework reads wherever
+	// time decides what happens — timestamps, expiry, rate-limit windows, when
+	// a job is due — and which a test can freeze or move. It is never nil.
+	Clock() *clock.Clock
+
 	// EventEmitter provides event publishing and subscription capabilities
 	EventEmitter
 }
@@ -177,6 +183,10 @@ type application struct {
 	healthChecker *HealthChecker
 	healthOnce    sync.Once
 
+	// clock is the application's clock; its zero value reads the system
+	// clock. See Clock.
+	clock clock.Clock
+
 	lifecycleMu      sync.Mutex
 	bootAttempted    bool
 	bootErr          error
@@ -206,6 +216,9 @@ type application struct {
 	configs       *configStore
 	env           *config.Env
 }
+
+// Clock returns the application's clock.
+func (a *application) Clock() *clock.Clock { return &a.clock }
 
 func (a *application) On(event string, listener EventListener) {
 	a.eventRegistry.On(event, listener)
