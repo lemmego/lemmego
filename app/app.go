@@ -733,7 +733,7 @@ func (a *application) handleError(ctx *Ctx, err error) {
 
 	var mfr *req.MalformedRequest
 	if errors.As(err, &mfr) {
-		ctx.Error(mfr.Status, mfr)
+		a.renderError(ctx, mfr.Status, mfr)
 		return
 	}
 
@@ -743,7 +743,7 @@ func (a *application) handleError(ctx *Ctx, err error) {
 		// place it can be localised. The sentinels themselves are never
 		// touched: see defaultHTTPMessage.
 		message := httpErr.GetHttpMessage()
-		ctx.Error(message.Status, errors.New(ctx.translateHTTP(message)))
+		a.renderError(ctx, message.Status, errors.New(ctx.translateHTTP(message)))
 		return
 	}
 
@@ -760,10 +760,17 @@ func (a *application) handleError(ctx *Ctx, err error) {
 	r := ctx.Request()
 	slog.Error("request failed", "error", err, "method", r.Method, "path", r.URL.Path)
 	if a.InProduction() {
-		ctx.Error(http.StatusInternalServerError, errors.New("Internal Server Error"))
+		a.renderError(ctx, http.StatusInternalServerError, errors.New("Internal Server Error"))
 		return
 	}
-	ctx.Error(http.StatusInternalServerError, err)
+	// Outside production an Inertia client shows a plain response in a
+	// dialog, which is where a developer wants the error, so only HTML and
+	// JSON get the built-in answer.
+	if ctx.isInertia() {
+		ctx.Error(http.StatusInternalServerError, err)
+		return
+	}
+	a.renderError(ctx, http.StatusInternalServerError, err)
 }
 
 // serveHandler installs middleware and routes and returns the handler stack.
