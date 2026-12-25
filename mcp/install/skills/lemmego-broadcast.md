@@ -136,7 +136,12 @@ through an HTTP route, which already has CSRF, validation and authorization.
 Guaranteed delivery is `tasker`'s job, and an in-app notification is already
 durable in Postgres.
 
-A heartbeat every 15 seconds keeps intermediaries from closing an idle stream.
+A heartbeat every 15 seconds (`BROADCAST_HEARTBEAT`, a duration with its unit)
+keeps intermediaries from closing an idle stream. It finds a dead WebSocket
+within one heartbeat, because a ping is answered; it cannot find a dead event
+stream, whose writes land in the kernel's buffer, so an SSE client that vanished
+without closing stays in its presence channels until TCP gives up. Use `ws`
+where presence must be prompt, and do not write a second heartbeat.
 
 ## Check first
 

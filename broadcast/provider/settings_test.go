@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"lemmego.org/app"
 	"lemmego.org/broadcast"
@@ -32,6 +33,7 @@ func TestSettingsFromEnvReadsEveryVariable(t *testing.T) {
 	env := config.MapEnv(map[string]string{
 		"BROADCAST_ALLOWED_ORIGINS": "https://one.test, https://two.test",
 		"BROADCAST_BUS":             "Redis",
+		"BROADCAST_HEARTBEAT":       "25s",
 		"BROADCAST_REDIS_ADDR":      "bus.internal:6390",
 		"BROADCAST_REDIS_PASSWORD":  "hunter2",
 		"BROADCAST_REDIS_DB":        "5",
@@ -42,7 +44,7 @@ func TestSettingsFromEnvReadsEveryVariable(t *testing.T) {
 	if err := env.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(s.AllowedOrigins, []string{"https://one.test", "https://two.test"}) || s.Bus != "redis" ||
+	if !slices.Equal(s.AllowedOrigins, []string{"https://one.test", "https://two.test"}) || s.Bus != "redis" || s.Heartbeat != 25*time.Second ||
 		s.Redis != (bprovider.RedisSettings{Addr: "bus.internal:6390", Password: "hunter2", DB: 5, Prefix: "acme:", PoolSize: 8}) {
 		t.Errorf("settings = %+v", s)
 	}
@@ -59,10 +61,10 @@ func TestSettingsFromEnvReadsEveryVariable(t *testing.T) {
 }
 
 func TestSettingsProblems(t *testing.T) {
-	env := config.MapEnv(map[string]string{"BROADCAST_BUS": "kafka", "BROADCAST_REDIS_DB": "two"})
+	env := config.MapEnv(map[string]string{"BROADCAST_BUS": "kafka", "BROADCAST_REDIS_DB": "two", "BROADCAST_HEARTBEAT": "20"})
 	bprovider.SettingsFromEnv(env)
 	ps := problemKeys(t, env.Err())
-	for _, key := range []string{"BROADCAST_BUS", "BROADCAST_REDIS_DB"} {
+	for _, key := range []string{"BROADCAST_BUS", "BROADCAST_REDIS_DB", "BROADCAST_HEARTBEAT"} {
 		if _, ok := ps[key]; !ok {
 			t.Errorf("no problem for %s; got %v", key, ps)
 		}
@@ -70,8 +72,9 @@ func TestSettingsProblems(t *testing.T) {
 
 	s := bprovider.DefaultSettings()
 	s.Bus = bprovider.BusRedis
+	s.Heartbeat = 500 * time.Millisecond
 	ps = problemKeys(t, s.Validate())
-	for _, key := range []string{"BROADCAST_ALLOWED_ORIGINS", "BROADCAST_REDIS_PREFIX"} {
+	for _, key := range []string{"BROADCAST_ALLOWED_ORIGINS", "BROADCAST_REDIS_PREFIX", "BROADCAST_HEARTBEAT"} {
 		if _, ok := ps[key]; !ok {
 			t.Errorf("no problem for %s; got %v", key, ps)
 		}

@@ -197,6 +197,9 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 
 	cfg := p.Config
+	if cfg.Heartbeat <= 0 {
+		cfg.Heartbeat = settings.Heartbeat
+	}
 	cfg.Bus = bus
 	cfg.Authorizer = p.authorizer(a)
 	if cfg.Logger == nil {

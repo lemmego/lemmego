@@ -350,6 +350,9 @@ BROADCAST_BUS=memory
 # any page on the internet and a connection with the viewer's cookies. Empty
 # means APP_URL alone.
 BROADCAST_ALLOWED_ORIGINS=
+# How often an idle stream is written to, under your proxy's idle timeout
+# (nginx and the usual load balancers allow 60s).
+#BROADCAST_HEARTBEAT=15s
 # With BROADCAST_BUS=redis: the shared connection below, its own database, and
 # a prefix, required because pub/sub ignores the database and two applications
 # on one Redis would deliver each other's events.

@@ -122,6 +122,17 @@ deployment rather than your code.
 | dependencies | none | `coder/websocket` |
 | browser connection cap | one of ~6 per origin on HTTP/1.1 | ~255 |
 
+Every idle connection is written to once per heartbeat — a comment line on an
+event stream, which never reaches a client handler, and a ping on a WebSocket —
+every 15 seconds unless `BROADCAST_HEARTBEAT` (a duration with its unit, at
+least `1s`) or `Config.Heartbeat` in code says otherwise; keep it under your
+proxy's idle timeout. A WebSocket peer that has gone misses its pong and is
+gone within one heartbeat. An event stream's client that closes its connection
+leaves at once, but one that vanishes without closing — a laptop lid, a dropped
+network — stays connected, and in its presence channels, until the kernel's
+buffer fills or TCP gives up, which can be many minutes: prefer `ws` where
+presence must be prompt.
+
 Behind nginx or Caddy terminating HTTP/2, prefer `sse`: one goroutine instead
 of two, no dependency, and the browser's own reconnect does half the work.
 

@@ -3,6 +3,7 @@ package provider_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log"
 	"log/slog"
 	"net/http"
@@ -112,5 +113,46 @@ func TestAStreamThatEndsIsNotAFailedRequest(t *testing.T) {
 
 	if got := logs.String(); strings.Contains(got, "request failed") || strings.Contains(got, "superfluous") {
 		t.Fatalf("an ended stream was reported as a failure:\n%s", got)
+	}
+}
+
+// BROADCAST_HEARTBEAT sets how often an idle stream is written to, for a
+// proxy whose idle timeout is shorter than the default's; the ready frame
+// tells the client. Provider.Config.Heartbeat, set in code, wins.
+func TestTheHeartbeatComesFromTheEnvironmentUnlessCodeSetsIt(t *testing.T) {
+	readyHeartbeat := func(env map[string]string, p *bprovider.Provider) int {
+		t.Helper()
+		p.Configure = origins("https://example.com")
+		p.Config.AllowPublic = true
+		engine := app.Configure(app.WithEnv(env))
+		engine.WithProviders([]app.Provider{p})
+		server := httptest.NewServer(engine.Handler())
+		t.Cleanup(server.Close)
+		t.Cleanup(func() { p.Hub().Close() })
+		request, _ := http.NewRequestWithContext(context.Background(), http.MethodGet,
+			server.URL+"/broadcast/sse?channel=news", nil)
+		request.Header.Set("Sec-Fetch-Site", "same-origin")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		f := nextFrame(t, bufioReader(response))
+		var ready broadcast.Ready
+		if err := json.Unmarshal(f.Meta, &ready); err != nil {
+			t.Fatal(err)
+		}
+		return ready.HeartbeatMS
+	}
+
+	if got := readyHeartbeat(map[string]string{}, &bprovider.Provider{}); got != 15000 {
+		t.Errorf("default heartbeat %d ms, want 15000", got)
+	}
+	if got := readyHeartbeat(map[string]string{"BROADCAST_HEARTBEAT": "25s"}, &bprovider.Provider{}); got != 25000 {
+		t.Errorf("BROADCAST_HEARTBEAT=25s gave %d ms", got)
+	}
+	inCode := &bprovider.Provider{Config: broadcast.Config{Heartbeat: 20 * time.Second}}
+	if got := readyHeartbeat(map[string]string{"BROADCAST_HEARTBEAT": "25s"}, inCode); got != 20000 {
+		t.Errorf("Config.Heartbeat in code gave %d ms, want 20000", got)
 	}
 }
