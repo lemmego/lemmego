@@ -260,10 +260,12 @@ CREATE INDEX sessions_expiry_idx ON sessions (expiry);
 {{< /tab >}}
 {{< /tabs >}}
 
-`lemmego new --session database` writes this migration for the database you
-chose. Write it as raw `tx.Exec` rather than through the
-[schema builder](/docs/migrations/schema-builder): the builder would add an
-`id` and timestamp columns, producing a table the store cannot query.
+`lemmego new --session database` writes this migration, choosing the
+statements for the database being migrated with `migration.SQLFor`, so the
+same file serves SQLite in development and PostgreSQL or MySQL in production.
+Write it as raw SQL rather than through the
+[schema builder](/docs/migrations/schema-builder): the builder's conventions —
+an `id`, timestamp columns — would produce a table the store cannot query.
 
 Expired rows are deleted every five minutes. Keep the index: without it,
 every sweep scans the table. Whether a session has expired is judged by the

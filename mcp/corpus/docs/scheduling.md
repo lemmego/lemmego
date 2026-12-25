@@ -242,7 +242,7 @@ For a queued job the run is the dispatch: success means the job is on the
 queue, and what it does there is the worker's to report — its retries, its
 failure, the [dashboard](/docs/queue/#web-dashboard).
 
-Every run is also announced as a typed [event](/docs/core-concepts/events/)
+Every run is also announced as a typed [event](/docs/core-concepts/event-system/)
 to the application's listeners, so one listener can watch every task:
 
 ```go
@@ -363,4 +363,4 @@ unless its expression names one with `CRON_TZ=` or its `Location` is set.
 - [Queue & Background Jobs](/docs/queue/) — the workers that run scheduled
   jobs.
 - [Testing](/docs/testing/) — the clock and the fakes.
-- [Events](/docs/core-concepts/events/) — listening to `TaskFailed`.
+- [Events](/docs/core-concepts/event-system/) — listening to `TaskFailed`.

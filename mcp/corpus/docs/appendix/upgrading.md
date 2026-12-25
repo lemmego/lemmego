@@ -620,14 +620,14 @@ its `SocialStore` still returns `auth.UserProvider`. Code that called
 `user.GetID()` elsewhere reads `auth.UserID(c)`, or formats the key itself.
 
 **4. Add the `remember_tokens` table**, if you use remember-me. Generate a
-migration and create the table with the DDL auth gives you:
+migration and create the table with the DDL auth gives you for the database
+being migrated:
 
 ```go
-for _, statement := range auth.RememberTokensTable(db.Postgres) { // db.MySQL, db.SQLite
-    if _, err := tx.Exec(statement); err != nil {
-        return err
-    }
-}
+var _ = migration.Add("20261226120000_create_remember_tokens_table",
+    migration.SQLFor(auth.RememberTokensTable),
+    migration.SQL(`DROP TABLE IF EXISTS remember_tokens`),
+)
 ```
 
 Without the table, `auth.Remember(true)` fails when it saves the token; with
@@ -679,6 +679,75 @@ such entry now answers only its own sentinel. If you have an entry keyed by an
 (or wrap it), not merely another error made the same way. Entries keyed by
 typed errors such as `app.ErrNotFound` or `&PaymentError{}` behave as before.
 See [Error handling](/docs/http/error-handling#how-an-error-finds-its-entry).
+
+### Framework v0.8.0 — the schema builder's DDL for `ForeignID`, `Enum` on SQLite and long index names
+
+Three declarations now render differently. A database migrated before keeps
+what it has — a migration that has run is not run again — so these change
+what a **fresh** database gets: a new install, a test's scratch database, a
+`migrate fresh`. Review them where your test databases and production must
+agree.
+
+**`ForeignID` declares a plain `BIGINT` on PostgreSQL.** It used
+`BigIncrements`' type, a `BIGSERIAL`: a column with a sequence of its own and
+a `nextval()` default, so a row inserted without the column took the next
+number and pointed at whichever row had it, and `Nullable()` could not make it
+nullable. MySQL, MariaDB (`BIGINT UNSIGNED`) and SQLite (`INTEGER`) are
+unchanged. To bring an existing PostgreSQL column in line with what a fresh
+database gets, drop the default and the sequence in a new migration:
+
+```go
+var _ = migration.Add("20261226130000_posts_user_id_without_sequence",
+    migration.Func(func(tx *sql.Tx) error {
+        if migration.RunningDialect() != migration.DriverPostgres {
+            return nil // MySQL, MariaDB and SQLite already have the plain column
+        }
+        _, err := tx.Exec(`ALTER TABLE posts ALTER COLUMN user_id DROP DEFAULT`)
+        if err == nil {
+            _, err = tx.Exec(`DROP SEQUENCE IF EXISTS posts_user_id_seq`)
+        }
+        return err
+    }),
+    nil,
+)
+```
+
+The sequence is named `<table>_<column>_seq`; `\d posts` in `psql` shows the
+default that uses it. After this, a row without `user_id` is refused, as it
+is on a fresh database. Check first that nothing inserts without it.
+
+**A `ForeignID` that is never constrained is only a column.** It was rendered
+as a foreign key with no table, `REFERENCES (id)`, which every database
+refuses — so no migration that applied had one. A `Foreign(...)` with no table
+is now an error from `Validate` rather than that SQL, and so is
+`NullOnDelete()` on a column that is not `Nullable()`.
+
+**`Enum` adds a `CHECK` on SQLite.** Its column was a bare `TEXT` and held any
+string; PostgreSQL's `CHECK` and MySQL's native `ENUM` are unchanged. A fresh
+SQLite database now refuses a value outside the list, so a test that stored
+one fails where it used to pass. SQLite cannot add a constraint to an existing
+table; rebuild a development database (`lemmego run migrate fresh`) to have it
+there too.
+
+**A derived index or unique-key name over 63 bytes is shortened.** It is cut
+to 54 bytes and given eight hex digits of its SHA-256. PostgreSQL used to
+truncate such a name to 63 bytes silently — two of them sharing their first 63
+bytes became one name and failed the run — and MySQL and MariaDB refused it
+(`Error 1059`). Names that fit are unchanged, and names set with `Name(...)`
+are never touched. A PostgreSQL database migrated before holds the truncated
+name while a fresh one holds the shortened one; if a later migration drops
+such an index by name, pin it in the migration that created it with
+`.Name("<the first 63 bytes>")`, which is what PostgreSQL stored.
+
+**`DateTimeTz` and `TimestampTz` with a precision render
+`TIMESTAMP(p) WITH TIME ZONE` on PostgreSQL.** They rendered
+`TIMESTAMP WITH TIME ZONE(p)`, which PostgreSQL refused, so no existing schema
+has one.
+
+**`Create` and `Alter` run their callback when the schema is rendered**, not
+when they are called. Inside a migration, which builds and executes in one
+place, nothing changes. A schema built outside a migration and rendered later
+reads `DB_DRIVER` at `Build`, not at `Create`.
 
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
@@ -1677,6 +1746,34 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — `migration.Add`, steps and schema shortcuts
+
+- **`migration.Add(name, up, down)`** registers a migration from a
+  package-level `var _ =`, the name written once; its leading digits are the
+  version. `migration.AddIn(path, …)` registers in a migration set.
+  `lemmego g migration` and `migrate create` write this shape. See
+  [Writing migrations](/docs/migrations/writing-migrations).
+- **Steps**: a `*Schema` from `Create`, `Alter` or `Drop` is one, and so are
+  `migration.SQL(statements…)`, `migration.SQLFor(fn)`, `migration.Steps(…)`
+  and `migration.Func`. `Migration.Name` holds the full name.
+- **Shortcuts**: `t.ID()`, `t.Timestamps()` and `t.SoftDeletes()`;
+  `ForeignID(...)` returns a `*migration.ForeignKey` with `Nullable()`,
+  `Constrained(table)`, `CascadeOnDelete()`, `NullOnDelete()`,
+  `RestrictOnDelete()` and `CascadeOnUpdate()`. See
+  [Schema builder](/docs/migrations/schema-builder).
+
+Migrations registered with `migration.GetMigrator().AddMigration` keep
+working; nothing needs rewriting. To rewrite one, keep its version as the
+name's prefix — `Version: "20250706000001"` in a file named
+`20250706000001_create_users_table.go` becomes
+`migration.Add("20250706000001_create_users_table", up, down)` — and a
+database that applied it recognises it as applied. An up function you already
+have is a step as `migration.Func(mig_20250706000001_create_users_table_up)`.
+
+A project generated before keeps its sessions, remember-me and notifications
+migrations as written for the database chosen then; regenerated ones choose
+their DDL when they run, with `migration.SQLFor`.
 
 ### Framework v0.8.0 — flash messages, remember-me, sign-in events and `RestartBrowser`
 

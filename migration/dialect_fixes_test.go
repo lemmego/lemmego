@@ -130,6 +130,7 @@ func TestTimeZonedPrecisionOnEveryServer(t *testing.T) {
 				t.ID()
 				t.TimestampTz("seen_at", 6).Nullable()
 				t.DateTimeTz("happened_at", 3).Nullable()
+				t.TimestampTz("recorded_at", 6).Default(CurrentTimestamp)
 			}),
 			Drop("tz_events"))
 		s.up(t)

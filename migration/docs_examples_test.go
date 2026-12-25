@@ -1,7 +1,6 @@
 package migration
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 )
@@ -23,24 +22,38 @@ import (
 
 // --- _index.md -------------------------------------------------------------
 
-func mig_20250706000001_create_users_table_up(tx *sql.Tx) error {
-	schema := Create("users", func(t *Table) {
-		t.BigIncrements("id").Primary()
+// The page's migration. Its CHECK is a PostgreSQL regular expression, so it
+// is rendered for PostgreSQL rather than run on SQLite.
+func TestDocsIndexExample(t *testing.T) {
+	withEmptyMigrator(t)
+	mg := Add("20250706000001_create_users_table",
+		Create("users", func(t *Table) {
+			t.ID()
+			t.String("email", 255)
+			t.String("handle", 30)
+			t.Timestamps()
+
+			t.Check("users_handle_format", `handle ~ '^[a-z0-9][a-z0-9_]{1,29}$'`)
+			t.Index("email").Unique().Name("users_email_key")
+		}),
+		Drop("users"),
+	)
+	if mg.Version != "20250706000001" {
+		t.Fatalf("version %q", mg.Version)
+	}
+	ddl := CreateFor(DriverPostgres, "users", func(t *Table) {
+		t.ID()
 		t.String("email", 255)
 		t.String("handle", 30)
-		t.TimestampTz("created_at", 0).Default(Expr("now()"))
-
+		t.Timestamps()
 		t.Check("users_handle_format", `handle ~ '^[a-z0-9][a-z0-9_]{1,29}$'`)
 		t.Index("email").Unique().Name("users_email_key")
 	}).Build()
-
-	_, err := tx.Exec(schema)
-	return err
-}
-
-func mig_20250706000001_create_users_table_down(tx *sql.Tx) error {
-	_, err := tx.Exec(Drop("users").Build())
-	return err
+	for _, want := range []string{"id BIGSERIAL NOT NULL PRIMARY KEY", "created_at TIMESTAMP(6)", "CREATE UNIQUE INDEX users_email_key"} {
+		if !strings.Contains(ddl, want) {
+			t.Errorf("want %q in:\n%s", want, ddl)
+		}
+	}
 }
 
 // --- schema-builder.md -----------------------------------------------------
@@ -77,25 +90,34 @@ func TestDocsSchemaBuilderExamples(t *testing.T) {
 	}
 
 	// "Create, alter, drop"
+	withEmptyMigrator(t)
+	Add("20250706000001_create_users_table",
+		Create("users", func(t *Table) {
+			t.ID()
+			t.String("email", 255)
+			t.Timestamps()
+		}),
+		Drop("users"),
+	)
 	create := CreateFor(DriverPostgres, "users", func(t *Table) {
-		t.BigIncrements("id").Primary()
+		t.ID()
 		t.String("email", 255)
-		t.TimestampTz("created_at", 0).Default(Expr("now()"))
+		t.Timestamps()
 	}).Build()
 	if !strings.Contains(create, "CREATE TABLE users") {
 		t.Errorf("unexpected create:\n%s", create)
 	}
 
 	statements := CreateFor(DriverPostgres, "users", func(t *Table) {
-		t.BigIncrements("id").Primary()
-		t.Index("id").Name("users_id_idx")
+		t.ID()
+		t.Index("email").Name("users_email_idx")
 	}).Statements()
 	if len(statements) != 2 {
 		t.Errorf("expected a table and an index, got %d statements", len(statements))
 	}
 
 	if err := CreateFor(DriverPostgres, "users", func(t *Table) {
-		t.BigIncrements("id").Primary()
+		t.ID()
 	}).Validate(); err != nil {
 		t.Errorf("the Validate example does not validate: %v", err)
 	}
@@ -110,34 +132,57 @@ func TestDocsSchemaBuilderExamples(t *testing.T) {
 		t.Errorf("unexpected alter:\n%s", alter)
 	}
 
-	if got := DropFor(DriverPostgres, "users").Build(); !strings.Contains(got, "DROP TABLE") {
+	if got := DropFor(DriverPostgres, "users").Build(); got != "DROP TABLE users;" {
 		t.Errorf("unexpected drop: %q", got)
 	}
 
-	// "Columns", and the three traps the page names.
+	// "Columns", and the String-and-Check alternative to Enum.
 	columns := CreateFor(DriverPostgres, "posts", func(t *Table) {
-		t.BigIncrements("id").Primary()
+		t.ID()
 		t.String("email", 255)
 		t.Text("bio")
 		t.Int("view_count").Default(0)
 		t.Boolean("is_published").Default(false)
 		t.Json("payload").Nullable()
-		t.TimestampTz("created_at", 0)
+		t.Enum("state", "draft", "published").Default("draft")
+		t.TimestampTz("published_at", 6).Nullable()
+		t.Timestamps()
+		t.SoftDeletes()
 
 		t.String("status", 16).Default("draft")
 		t.Check("posts_status_valid", "status IN ('draft','published','removed')")
-
-		t.UnsignedBigInt("user_id")
-		t.Foreign("user_id").References("id").On("users").OnDelete("CASCADE")
 	}).Build()
 	for _, want := range []string{
 		"payload JSONB",
-		"created_at TIMESTAMP WITH TIME ZONE NOT NULL",
+		"published_at TIMESTAMP(6) WITH TIME ZONE,",
+		"state TEXT NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'published'))",
+		"deleted_at TIMESTAMP(6)",
 		"CONSTRAINT posts_status_valid CHECK",
-		"FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
 	} {
 		if !strings.Contains(normalizeSchema(columns), normalizeSchema(want)) {
 			t.Errorf("expected %q in:\n%s", want, columns)
+		}
+	}
+
+	// "Foreign keys"
+	keys := CreateFor(DriverPostgres, "comments", func(t *Table) {
+		t.ID()
+		t.ForeignID("user_id").Constrained().CascadeOnDelete()
+		t.ForeignID("author_id").Constrained("users")
+		t.ForeignID("parent_id").Nullable().Constrained("comments").NullOnDelete()
+		t.ForeignID("legacy_id").Nullable()
+		t.UUID("team_id")
+		t.Foreign("team_id").References("id").On("teams").OnDelete("CASCADE")
+	}).Build()
+	for _, want := range []string{
+		"FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+		"FOREIGN KEY (author_id) REFERENCES users(id)",
+		"parent_id BIGINT,",
+		"FOREIGN KEY (parent_id) REFERENCES comments(id) ON DELETE SET NULL",
+		"FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE",
+	} {
+		if !strings.Contains(normalizeSchema(keys), normalizeSchema(want)) {
+			t.Errorf("expected %q in:\n%s", want, keys)
 		}
 	}
 
@@ -342,8 +387,9 @@ func TestDocsAlterExample(t *testing.T) {
 func TestDocsColumnTypeTable(t *testing.T) {
 	// Every row of every mapping table on the page.
 	for _, row := range []struct{ method, postgres, mysql, sqlite string }{
-		{"Increments", "SERIAL", "INT", "INTEGER"},
-		{"BigIncrements", "BIGSERIAL", "BIGINT", "INTEGER"},
+		{"Increments", "SERIAL", "INT UNSIGNED", "INTEGER"},
+		{"BigIncrements", "BIGSERIAL", "BIGINT UNSIGNED", "INTEGER"},
+		{"ForeignID", "BIGINT", "BIGINT UNSIGNED", "INTEGER"},
 		{"TinyInt", "SMALLINT", "TINYINT", "TINYINT"},
 		{"SmallInt", "SMALLINT", "SMALLINT", "SMALLINT"},
 		{"MediumInt", "INTEGER", "MEDIUMINT", "MEDIUMINT"},
@@ -373,12 +419,33 @@ func TestDocsColumnTypeTable(t *testing.T) {
 		})
 	}
 
-	// The soft-delete trio the page shows.
+	// The dates table, with a precision.
+	for _, row := range []struct{ dialect, want string }{
+		{DriverPostgres, "a TIMESTAMP(6), b TIMESTAMP(6) WITH TIME ZONE, c TIMESTAMP(6), d TIMESTAMP(6) WITH TIME ZONE"},
+		{DriverMySQL, "a DATETIME(6), b DATETIME(6), c TIMESTAMP(6), d TIMESTAMP(6)"},
+		{DriverSQLite, "a DATETIME, b DATETIME, c TIMESTAMP, d TIMESTAMP"},
+	} {
+		ddl := CreateFor(row.dialect, "probe", func(t *Table) {
+			t.DateTime("a", 6).Nullable()
+			t.DateTimeTz("b", 6).Nullable()
+			t.Timestamp("c", 6).Nullable()
+			t.TimestampTz("d", 6).Nullable()
+		}).Build()
+		if !strings.Contains(normalizeSchema(ddl), normalizeSchema(row.want)) {
+			t.Errorf("%s: want %q in:\n%s", row.dialect, row.want, ddl)
+		}
+	}
+
+	// Timestamps and soft deletes, and the zoned column with a default.
 	CreateFor(DriverPostgres, "posts", func(t *Table) {
-		t.TimestampTz("created_at", 0).Default(Expr("now()"))
-		t.TimestampTz("updated_at", 0).Default(Expr("now()"))
-		t.TimestampTz("deleted_at", 0).Nullable()
+		t.Timestamps()
+		t.SoftDeletes()
 	}).Build()
+	if ddl := CreateFor(DriverPostgres, "posts", func(t *Table) {
+		t.TimestampTz("created_at", 6).Default(CurrentTimestamp)
+	}).Build(); !strings.Contains(ddl, "TIMESTAMP(6) WITH TIME ZONE NOT NULL DEFAULT") {
+		t.Errorf("unexpected: %s", ddl)
+	}
 
 	// MySQL refuses a JSON column in a key, with advice of its own.
 	err := CreateFor(DriverMySQL, "posts", func(t *Table) {
@@ -396,6 +463,8 @@ func declare(t *Table, method, name string) {
 		t.Increments(name)
 	case "BigIncrements":
 		t.BigIncrements(name)
+	case "ForeignID":
+		t.ForeignID(name)
 	case "TinyInt":
 		t.TinyInt(name)
 	case "SmallInt":
@@ -423,42 +492,93 @@ func declare(t *Table, method, name string) {
 
 // --- writing-migrations.md -------------------------------------------------
 
-func mig_docs_up(tx *sql.Tx) error {
-	schema := Create("posts", func(t *Table) {
-		t.BigIncrements("id").Primary()
-		t.UnsignedBigInt("user_id")
-		t.Text("body").Default("")
-		t.TimestampTz("deleted_at", 0).Nullable()
+// The page's migrations, registered as it shows them and applied up and down
+// on SQLite. The raw-SQL example is PostgreSQL's generated column, so it is
+// registered and not run.
+func TestDocsWritingMigrationsExamples(t *testing.T) {
+	db, m := newSQLiteMigrator(t)
+	Add("20250706000001_create_users_table",
+		Create("users", func(t *Table) {
+			t.ID()
+			t.String("email", 255)
+			t.String("name", 255)
+			t.Timestamps()
 
-		t.Foreign("user_id").References("id").On("users").OnDelete("CASCADE")
-		t.Check("posts_body_present", "length(body) > 0")
-		t.Index("user_id", "deleted_at").Name("posts_author_idx")
-	}).Build()
+			t.Index("email").Unique().Name("users_email_key")
+		}),
+		Drop("users"),
+	)
+	Add("20250706000002_add_published_at_to_posts",
+		Steps(
+			Alter("posts", func(t *Table) {
+				t.DateTime("published_at", 6).Nullable()
+			}),
+			SQL(`UPDATE posts SET published_at = created_at`),
+		),
+		Alter("posts", func(t *Table) {
+			t.DropColumn("published_at")
+		}),
+	)
+	// The posts table the second migration alters, so it has one to alter.
+	Add("202507060000015_create_posts_table_for_the_example",
+		Create("posts", func(t *Table) {
+			t.ID()
+			t.ForeignID("user_id").Constrained().CascadeOnDelete()
+			t.Text("body").Default("")
+			t.Timestamps()
+			t.SoftDeletes()
+		}),
+		Steps(
+			Drop("post_comments_for_the_example"),
+			Drop("posts"),
+		),
+	)
+	_ = docsRawSQLMigration
+	_ = docsRememberTokensTable
 
-	if _, err := tx.Exec(schema); err != nil {
-		return err
+	if err := Migrate(db, DriverSQLite); err != nil {
+		t.Fatalf("the page's migrations do not apply: %v", err)
 	}
-
-	for _, statement := range []string{
-		`ALTER TABLE posts ADD COLUMN search_vector tsvector
-		   GENERATED ALWAYS AS (to_tsvector('english', coalesce(body, ''))) STORED`,
-		`CREATE INDEX posts_search_idx ON posts USING GIN (search_vector)`,
-	} {
-		if _, err := tx.Exec(statement); err != nil {
-			return err
-		}
+	if _, err := db.Exec(`INSERT INTO users (email, name, created_at) VALUES ('a@example.com', 'a', CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
 	}
-	return nil
+	if _, err := db.Exec(`CREATE TABLE post_comments_for_the_example (id INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Down(0); err != nil {
+		t.Fatalf("the page's migrations do not roll back: %v", err)
+	}
 }
 
-func mig_docs_down(tx *sql.Tx) error {
-	for _, table := range []string{"post_comments", "posts"} {
-		if _, err := tx.Exec(Drop(table).Build()); err != nil {
-			return err
-		}
-	}
-	return nil
+func docsRawSQLMigration() *Migration {
+	return Add("20250706000003_create_articles_table",
+		Steps(
+			Create("articles", func(t *Table) {
+				t.ID()
+				t.ForeignID("user_id").Constrained().CascadeOnDelete()
+				t.Text("body").Default("")
+				t.SoftDeletes()
+
+				t.Check("articles_body_present", "length(body) > 0")
+				t.Index("user_id", "deleted_at").Name("articles_author_idx")
+			}),
+			SQL(
+				`ALTER TABLE articles ADD COLUMN search_vector tsvector
+				   GENERATED ALWAYS AS (to_tsvector('english', coalesce(body, ''))) STORED`,
+				`CREATE INDEX articles_search_idx ON articles USING GIN (search_vector)`,
+			),
+		),
+		Drop("articles"),
+	)
 }
+
+// RememberTokensTable's shape, a func of a named string type, as the page
+// passes auth.RememberTokensTable to SQLFor.
+type docsDialect string
+
+func docsRememberTokensTable(d docsDialect) []string { return nil }
+
+var _ = SQLFor(docsRememberTokensTable)
 
 // The IfExists example from the same page.
 func TestDocsDownExample(t *testing.T) {
@@ -468,11 +588,4 @@ func TestDocsDownExample(t *testing.T) {
 	if !strings.Contains(got, "DROP CONSTRAINT IF EXISTS users_handle_not_reserved") {
 		t.Errorf("unexpected: %s", got)
 	}
-
-	// The migration functions above exist to be compiled; referencing them
-	// keeps the compiler from calling them dead.
-	_ = mig_20250706000001_create_users_table_up
-	_ = mig_20250706000001_create_users_table_down
-	_ = mig_docs_up
-	_ = mig_docs_down
 }

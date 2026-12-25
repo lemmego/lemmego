@@ -91,9 +91,9 @@ Or,
 
 **Note:** For all the examples (_migrate up, migrate down, migrate status_) below, we will assume that the `main.go` is located in `projectroot/main.go` and the `go run . <subcommand>` command will be used. Replace this with `go run ./cmd/myapp <subcommand>` if your main.go is in `projectroot/cmd/myapp/main.go`
 
-If you didn't provide a `MIGRATIONS_DIR` env variable, A migration file will be created inside the `projectroot/cmd/migrations/` directory. If the directory is not present in your project root, the `migrate create ...` command will create one for you. Open the migration file and populate the `up()` and `down()` method like this:
+If you didn't provide a `MIGRATIONS_DIR` env variable, A migration file will be created inside the `projectroot/cmd/migrations/` directory. If the directory is not present in your project root, the `migrate create ...` command will create one for you. Open the migration file and fill in its up and down steps — see [Writing a migration](#writing-a-migration).
 
-Migration sets can be separated with `--path`. Paths are relative names for sets of migrations; they do not load Go source files at runtime. The migration packages must be imported by the application so their `init` functions register the compiled migrations. For example, migrations generated under `MIGRATIONS_DIR/tenant` need an import such as `_ "projectroot/cmd/migrations/tenant"` in the executable. Generated scoped migrations use `AddMigrationIn` automatically:
+Migration sets can be separated with `--path`. Paths are relative names for sets of migrations; they do not load Go source files at runtime. The migration packages must be imported by the application so their package-level `migration.Add` calls register the compiled migrations. For example, migrations generated under `MIGRATIONS_DIR/tenant` need an import such as `_ "projectroot/cmd/migrations/tenant"` in the executable. Generated scoped migrations use `AddIn` automatically:
 
 ```sh
 go run . create --path tenant create_orders_table
@@ -105,89 +105,61 @@ go run . fresh --path tenant
 
 Repeat `--path` on lifecycle commands to select more than one set; `create` accepts one output path. Omitting `--path` keeps the existing behavior and selects all registered migrations. `fresh --path tenant` reverts and reruns only migrations registered in `tenant`.
 
-```go
-// 20220729200658_create_users_table.go
+### Writing a migration
 
-package migrations
-
-import (
-	"database/sql"
-	"lemmego.org/migration"
-)
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20220729200658",
-		Up:      mig_20220729200658_create_users_table_up,
-		Down:    mig_20220729200658_create_users_table_down,
-	})
-}
-
-func mig_20220729200658_create_users_table_up(tx *sql.Tx) error {
-	_, err := tx.Exec("CREATE TABLE users ( name varchar(255) );")
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func mig_20220729200658_create_users_table_down(tx *sql.Tx) error {
-	_, err := tx.Exec("DROP TABLE users")
-	if err != nil {
-		return err
-	}
-	return nil
-}
-```
-
-Alternatively, you could also use the db agnostic schema builder API. Which is useful for switching databases without having to rewrite the migrations.
+A migration registers itself with `migration.Add`: its name — the version the
+migrator records, an underscore and a description, written once — a step to
+apply it and a step to undo it.
 
 ```go
 // 20220729200658_create_users_table.go
 
 package migrations
 
-import (
-	"database/sql"
-	"lemmego.org/migration"
+import "lemmego.org/migration"
+
+var _ = migration.Add("20220729200658_create_users_table",
+	migration.Create("users", func(t *migration.Table) {
+		t.ID()
+		t.ForeignID("org_id").Constrained().CascadeOnDelete() // references orgs(id)
+		t.String("first_name", 255)
+		t.String("last_name", 255)
+		t.String("email", 255).Unique()
+		t.String("password", 255)
+		t.Text("bio").Nullable()
+		t.Timestamps()
+		t.SoftDeletes()
+	}),
+	migration.Drop("users"),
 )
-
-func init() {
-	migration.GetMigrator().AddMigration(&migration.Migration{
-		Version: "20220729200658",
-		Up:      mig_20220729200658_create_users_table_up,
-		Down:    mig_20220729200658_create_users_table_down,
-	})
-}
-
-func mig_20220729200658_create_users_table_up(tx *sql.Tx) error {
-  schema := migration.Create("users", func(t *migration.Table) {
-    t.BigIncrements("id").Primary()
-    t.ForeignID("org_id").Constrained() // "org_id" references the "id" column in the "orgs" table
-    t.String("first_name", 255)
-    t.String("last_name", 255)
-    t.String("email", 255).Unique()
-    t.String("password", 255)
-    t.Text("bio").Nullable()
-    t.DateTime("created_at", 0).Default("now()")
-    t.DateTime("updated_at", 0).Default("now()")
-  }).Build()
-
-  if _, err := tx.Exec(schema); err != nil {
-    return err
-  }
-
-  return nil
-}
-
-func mig_20220729200658_create_users_table_down(tx *sql.Tx) error {
-  schema := migration.Drop("users").Build()
-  if _, err := tx.Exec(schema); err != nil {
-    return err
-  }
-  return nil
-}
 ```
+
+A step is anything with `Apply(tx *sql.Tx) error`:
+
+| Step | Does |
+|---|---|
+| `migration.Create`, `Alter`, `Drop` | the schema, rendered when the step runs, for the database being migrated |
+| `migration.SQL(stmt, …)` | each statement in turn, one per argument |
+| `migration.SQLFor(fn)` | the statements `fn` returns for the running dialect (`fn` may take any string type, so `auth.RememberTokensTable` fits) |
+| `migration.Steps(step, …)` | several steps, in order |
+| `migration.Func(func(tx *sql.Tx) error)` | anything else |
+
+```go
+var _ = migration.Add("20220729200659_create_teams_table",
+	migration.SQL(`CREATE TABLE teams (name varchar(255))`),
+	migration.SQL(`DROP TABLE teams`),
+)
+```
+
+A `nil` down cannot be reverted, and says so. Registering renders nothing and
+touches no database: the table callback runs when a run applies the step. A
+malformed name, or two migrations for one version, panics at start-up naming
+both. `migration.AddIn(path, …)` registers in a migration set.
+
+Migrations written for v0.7 and earlier register with
+`migration.GetMigrator().AddMigration(&migration.Migration{Version: …, Up: …, Down: …})`,
+which still works. Rewriting one with `Add` under a name whose prefix is the
+same version keeps it applied wherever it has run.
 
 Once you've made sure that the expected environment variables are present in your `.env` file, you can run `go run . migrate up`
 
@@ -196,8 +168,8 @@ You should see something like the following:
 ```
 Connecting to database...
 Database connected!
-Running migration 20220729200658
-Finished running migration 20220729200658
+Running migration 20220729200658_create_users_table
+Finished running migration 20220729200658_create_users_table
 ```
 
 Open your database client application (e.g. SequelPro, TablePlus) and open the database. You should see two new tables: schema_migrations and users.
@@ -207,8 +179,8 @@ You can revert the migration by running `go run . migrate down`. You should see 
 ```
 Connecting to database...
 Database connected!
-Reverting Migration 20220729200658
-Finished reverting migration 20220729200658
+Reverting migration 20220729200658_create_users_table
+Finished reverting migration 20220729200658_create_users_table
 ```
 
 Both the `migrate up` and the `migrate down` commands take a `--step` integer flag to indicate how many step should the migration run forward or backward:
@@ -245,10 +217,9 @@ migration.Create("endorsements", func(t *migration.Table) {
     t.String("note", 140).Default("")
     t.TimestampTz("created_at", 0).Default(migration.Expr("CURRENT_TIMESTAMP"))
 
-    // A value set, a range, a format. CHECK is standard SQL: Postgres,
-    // MySQL 8.0.16+ and SQLite all enforce one. Enum() does not — it emits
-    // no constraint at all on Postgres — so this is how a closed set is
-    // expressed.
+    // A range, a format, a relation between columns. CHECK is standard SQL:
+    // Postgres, MySQL 8.0.16+ and SQLite all enforce one. (Enum is
+    // constrained too: a native ENUM on MySQL, a CHECK elsewhere.)
     t.Check("endorsements_not_self", "endorser_id <> user_id")
 
     // A document column. Postgres gets JSONB, MySQL gets JSON, SQLite gets
@@ -348,8 +319,7 @@ there rather than quietly dropping the tolerance.
 
 #### What still needs raw SQL
 
-Migrations are `func(tx *sql.Tx) error`, so `tx.Exec` is the sanctioned
-escape hatch. These have no portable form and are not pretending to:
+`migration.SQL` and `migration.Func` are the sanctioned escape hatch. These have no portable form and are not pretending to:
 
 - **Expression and operator-class indexes**, `tsvector`, `GIN`/`GiST` —
   Postgres only.
@@ -370,9 +340,24 @@ and no extra constraint, so one declaration gives you a column a hand-written
 table can match on every dialect.
 
 `Column.Unsigned()` on Postgres emits nothing, and never has:
-`NewDataType` appends suffixes before the column is marked, the same ordering
-that makes `Enum` silent. MySQL honours it, because its `UNSIGNED` is read
-when the type is rendered.
+`NewDataType` appends suffixes before the column is marked. MySQL honours it,
+because its `UNSIGNED` is read when the type is rendered.
+
+`ID()` is `BigIncrements("id").Primary()`, and `ForeignID` declares the column
+that references one — `BIGINT UNSIGNED` on MySQL and MariaDB, `BIGINT` on
+Postgres, `INTEGER` on SQLite — without the sequence `BigIncrements` has. It
+used to declare `BigIncrements`' own type, a `BIGSERIAL` on Postgres, so the
+column drew its own numbers when a row left it out. `ForeignID` without
+`Constrained` or `On` is only a column.
+
+#### Derived names
+
+An index without `Name` is `<table>_<columns>_index`, a unique key
+`<table>_<columns>_unique` — with the table, because index names are
+schema-wide on Postgres and SQLite. One longer than 63 bytes, which Postgres
+truncates silently and MySQL refuses past 64, is cut to 54 bytes and given
+eight hex digits of its SHA-256. Names that fit, and names set with `Name`,
+are used as they are.
 
 ### Adding "migrate" command to an existing command:
 If your project already has a command, say `rootCmd`, you could add the `MigrateCmd` to that command to take full control of the package:

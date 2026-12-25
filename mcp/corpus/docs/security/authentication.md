@@ -434,27 +434,22 @@ A project made with `lemmego new` has the migration. In an existing project,
 add one that creates the table with the DDL `auth` gives you for your
 database:
 
-```shell
-lemmego g migration create_remember_tokens_table
-```
-
 ```go
-func mig_20261226120000_create_remember_tokens_table_up(tx *sql.Tx) error {
-    for _, statement := range auth.RememberTokensTable(db.Postgres) { // or db.MySQL, db.SQLite
-        if _, err := tx.Exec(statement); err != nil {
-            return err
-        }
-    }
-    return nil
-}
+package migrations
 
-func mig_20261226120000_create_remember_tokens_table_down(tx *sql.Tx) error {
-    _, err := tx.Exec(`DROP TABLE IF EXISTS remember_tokens`)
-    return err
-}
+import (
+    "lemmego.org/auth"
+    "lemmego.org/migration"
+)
+
+var _ = migration.Add("20261226120000_create_remember_tokens_table",
+    migration.SQLFor(auth.RememberTokensTable),
+    migration.SQL(`DROP TABLE IF EXISTS remember_tokens`),
+)
 ```
 
-Use `db.MySQL` for MariaDB and `db.SQLite` for libSQL.
+`migration.SQLFor` hands `RememberTokensTable` the database being migrated —
+MariaDB as `mysql`, libSQL as `sqlite` — so the same file serves each.
 
 The cookie, `remember_token`, holds two random values: a **selector** that
 finds the row, and a **validator** that proves the cookie is genuine. The

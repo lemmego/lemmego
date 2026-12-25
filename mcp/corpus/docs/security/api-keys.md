@@ -79,45 +79,25 @@ Keys live in a table called `api_keys`. Create it in a
 package migrations
 
 import (
-    "database/sql"
-    "errors"
-
     "lemmego.org/apikey/sqlstore"
     "lemmego.org/db"
     "lemmego.org/migration"
 )
 
-func init() {
-    migration.GetMigrator().AddMigration(&migration.Migration{
-        Version: "20261216140000",
-        Up:      mig_20261216140000_create_api_keys_up,
-        Down:    mig_20261216140000_create_api_keys_down,
-    })
-}
-
-func mig_20261216140000_create_api_keys_up(tx *sql.Tx) error {
-    statements := sqlstore.SchemaStatements(db.Postgres, sqlstore.DefaultTable)
-    if statements == nil {
-        return errors.New("api_keys: unsupported dialect or table name")
-    }
-    for _, statement := range statements {
-        if _, err := tx.Exec(statement); err != nil {
-            return err
-        }
-    }
-    return nil
-}
-
-func mig_20261216140000_create_api_keys_down(tx *sql.Tx) error {
-    _, err := tx.Exec("DROP TABLE " + sqlstore.DefaultTable)
-    return err
-}
+var _ = migration.Add("20261216140000_create_api_keys",
+    migration.SQLFor(func(dialect db.Dialect) []string {
+        return sqlstore.SchemaStatements(dialect, sqlstore.DefaultTable)
+    }),
+    migration.SQL("DROP TABLE "+sqlstore.DefaultTable),
+)
 ```
 
-Pass `db.MySQL`, `db.Postgres` or `db.SQLite` to match your database. The
+`migration.SQLFor` hands the function the database being migrated, so the
+same file serves SQLite in development and MySQL or Postgres in production. The
 statements create the table, a unique index on the lookup, and an index on
 the scope. Any other dialect, or a table name that isn't a plain identifier of
-at most 48 characters, gets `nil`.
+at most 48 characters, gets `nil`, and
+the migration fails naming the dialect.
 
 If you want the table under another name, pass that name here and
 `sqlstore.WithTable("your_name")` when you open the store.

@@ -11,15 +11,15 @@ sidebar:
 ## Methods
 
 Every method on `*migration.Table` that declares a column, with the type each
-driver gets. The generic name in the first column is the `ColType*` constant,
+database gets. MySQL's column holds for MariaDB too. The generic name in the first column is the `ColType*` constant,
 which you only need when calling `AddColumn` directly.
 
 ### Integers
 
 | Method | PostgreSQL | MySQL | SQLite |
 |---|---|---|---|
-| `Increments(name)` | `SERIAL` | `INT` | `INTEGER` |
-| `BigIncrements(name)` | `BIGSERIAL` | `BIGINT` | `INTEGER` |
+| `Increments(name)` | `SERIAL` | `INT UNSIGNED` | `INTEGER` |
+| `BigIncrements(name)` | `BIGSERIAL` | `BIGINT UNSIGNED` | `INTEGER` |
 | `TinyInt(name)` | `SMALLINT` | `TINYINT` | `TINYINT` |
 | `SmallInt(name)` | `SMALLINT` | `SMALLINT` | `SMALLINT` |
 | `MediumInt(name)` | `INTEGER` | `MEDIUMINT` | `MEDIUMINT` |
@@ -32,6 +32,17 @@ which you only need when calling `AddColumn` directly.
 
 There is no `Integer` or `BigInteger`. The methods are `Int` and `BigInt`.
 
+### Keys
+
+| Method | PostgreSQL | MySQL | SQLite |
+|---|---|---|---|
+| `ID()` | `id BIGSERIAL … PRIMARY KEY` | `id BIGINT UNSIGNED … PRIMARY KEY AUTO_INCREMENT` | `id INTEGER … PRIMARY KEY AUTOINCREMENT` |
+| `ForeignID(name)` | `BIGINT` | `BIGINT UNSIGNED` | `INTEGER` |
+
+`ForeignID` is the referencing column for an `ID()`, with no sequence of its
+own; it returns the foreign key to constrain. See
+[Foreign keys](/docs/migrations/schema-builder#foreign-keys).
+
 ### Decimals
 
 | Method | PostgreSQL | MySQL | SQLite |
@@ -40,8 +51,9 @@ There is no `Integer` or `BigInteger`. The methods are `Int` and `BigInt`.
 | `Double(name, precision, scale)` | `DOUBLE PRECISION` | `DOUBLE` | `DOUBLE` |
 | `Decimal(name, precision, scale)` | `DECIMAL` | `DECIMAL` | `DECIMAL` |
 
-Pass `0, 0` to `Double` unless you mean a precision — see the note under
-dates.
+Pass `0, 0` to `Double` unless you mean a precision: `Double(name, 8, 2)`
+renders `DOUBLE(8,2)`, which MySQL deprecates and PostgreSQL's
+`DOUBLE PRECISION` does not take.
 
 ### Text
 
@@ -72,17 +84,14 @@ without a length.
 |---|---|---|---|
 | `Date(name)` | `DATE` | `DATE` | `DATE` |
 | `Time(name, precision)` | `TIME` | `TIME` | `TIME` |
-| `DateTime(name, precision)` | `TIMESTAMP` | `DATETIME` | `DATETIME` |
-| `DateTimeTz(name, precision)` | `TIMESTAMP WITH TIME ZONE` | `DATETIME` | `DATETIME` |
-| `Timestamp(name, precision)` | `TIMESTAMP` | `TIMESTAMP` | `TIMESTAMP` |
-| `TimestampTz(name, precision)` | `TIMESTAMP WITH TIME ZONE` | `TIMESTAMP` | `TIMESTAMP` |
+| `DateTime(name, precision)` | `TIMESTAMP(p)` | `DATETIME(p)` | `DATETIME` |
+| `DateTimeTz(name, precision)` | `TIMESTAMP(p) WITH TIME ZONE` | `DATETIME(p)` | `DATETIME` |
+| `Timestamp(name, precision)` | `TIMESTAMP(p)` | `TIMESTAMP(p)` | `TIMESTAMP` |
+| `TimestampTz(name, precision)` | `TIMESTAMP(p) WITH TIME ZONE` | `TIMESTAMP(p)` | `TIMESTAMP` |
 
-**Pass `0` for the precision on the `Tz` variants.** It is appended after the
-whole type name, so `TimestampTz("created_at", 6)` emits
-`TIMESTAMP WITH TIME ZONE(6)` and PostgreSQL answers
-`syntax error at or near "("`. With `0` you get the type and no suffix, which
-is what was wanted. `DateTime` and `Timestamp` take a precision safely,
-because theirs is one word.
+`(p)` is the precision in fractional-second digits, and is left out when it is
+`0`. SQLite never gets one: it keeps no precision, and its drivers read a
+value back as a `time.Time` only under the bare name.
 
 ### Other
 
@@ -90,26 +99,25 @@ because theirs is one word.
 |---|---|---|---|
 | `Boolean(name)` | `BOOLEAN` | `BOOLEAN` | `BOOLEAN` |
 | `Binary(name)` | `BYTEA` | `BINARY` | `BINARY` |
-| `Enum(name, values...)` | `TEXT` + `CHECK` | `ENUM(...)` | `TEXT` |
+| `Enum(name, values...)` | `TEXT` + `CHECK` | `ENUM(...)` | `TEXT` + `CHECK` |
 
-**`Enum` enforces nothing on SQLite.** MySQL gets a native `ENUM` and
-PostgreSQL a `TEXT` with a `CHECK (col IN (...))` appended, but SQLite gets
-plain `TEXT` and no constraint at all — so the values are checked on two
-drivers of three. Use a `String` and a `Check` when you need all three:
-
-```go
-t.String("status", 16).Default("draft")
-t.Check("posts_status_valid", "status IN ('draft','published','removed')")
-```
+`Enum` refuses a value outside its list on every database: the `CHECK` is
+`CHECK (name IN (...))`, and MySQL and MariaDB refuse one in strict mode, their
+default. Values with a quote in them are escaped.
 
 ## Timestamps and soft deletes
 
-There are no `Timestamps()` or `SoftDeletes()` shortcuts. Declare them:
+```go
+t.Timestamps()  // created_at and updated_at, nullable DateTime(name, 6)
+t.SoftDeletes() // deleted_at, nullable DateTime("deleted_at", 6)
+```
+
+These are the columns the ORM stamps for a model with `CreatedAt`,
+`UpdatedAt` and `DeletedAt` fields. For a timestamp with a time zone, or a
+database default, declare the column yourself:
 
 ```go
-t.TimestampTz("created_at", 0).Default(migration.Expr("now()"))
-t.TimestampTz("updated_at", 0).Default(migration.Expr("now()"))
-t.TimestampTz("deleted_at", 0).Nullable()
+t.TimestampTz("created_at", 6).Default(migration.CurrentTimestamp)
 ```
 
 A soft-delete column must be nullable, and the model field must be

@@ -99,7 +99,7 @@ var skillTemplates = map[string]skillTemplate{
 	"migration": {
 		name:        "lemmego-migrations",
 		when:        "writing or running a migration, or changing a schema",
-		description: "Write and run Lemmego migrations, including the schema builder's sharp edges on Postgres.",
+		description: "Write and run Lemmego migrations: migration.Add with the name once, schema steps, SQL and SQLFor, ID, ForeignID, Timestamps and SoftDeletes, and what each database gets.",
 	},
 
 	// --- Identity. ----------------------------------------------------------

@@ -160,10 +160,12 @@ how to do something; use ` + "`module-api`" + ` for exact signatures.
   provider that wraps a module's provider implements ` + "`Unwrap() app.Provider`" + `,
   or the module's configuration is never resolved and boot fails with
   ` + "`app.ErrConfigNotResolved`" + `.
-- **Write migrations with raw ` + "`tx.Exec`" + ` when the schema matters.** The schema
-  builder has sharp edges on Postgres: multi-column index names carry no table
-  prefix and collide, ` + "`Enum`" + ` emits no constraint at all, and ` + "`ForeignID`" + ` adds its
-  own sequence.
+- **A migration is one ` + "`migration.Add(name, up, down)`" + `**, the name written once.
+  Declare tables with the schema builder — ` + "`t.ID()`" + `, ` + "`t.ForeignID(\"user_id\").Constrained()`" + `,
+  ` + "`t.Timestamps()`" + ` render correctly on SQLite, MySQL, MariaDB and Postgres — and
+  use ` + "`migration.SQL`" + ` for what only one database can do, ` + "`migration.SQLFor`" + ` for
+  SQL that differs per database. SQLite cannot alter a column or a constraint,
+  so the builder refuses rather than guessing.
 
 ### Verifying your own work
 
