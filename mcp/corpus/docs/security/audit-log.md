@@ -390,37 +390,28 @@ only the people who should see the whole log can open it — see
 An audit log you never trim grows forever, and you may have a policy, or a
 customer contract, that says how long to keep one. `audit.PruneJob` deletes
 every entry older than its `Retention`, across all scopes. Run it daily from
-the [queue's scheduler](/docs/queue#scheduling-recurring-jobs):
+the application's [schedule](/docs/scheduling/):
 
 ```go
+// internal/schedule/schedule.go
 import (
     "time"
 
-    "lemmego.org/app"
     "lemmego.org/audit"
-    "lemmego.org/tasker/queue"
     "lemmego.org/tasker/scheduler"
 )
 
-&queue.Provider{
-    Schedule: func(a app.App) []scheduler.ScheduledJob {
-        return []scheduler.ScheduledJob{
-            {
-                ID:       "audit-log-prune",
-                Schedule: "15 4 * * *", // 04:15 every day
-                Job: &audit.PruneJob{
-                    App:       a,
-                    StoreFor:  auditlog.Store,
-                    Retention: 365 * 24 * time.Hour,
-                },
-            },
-        }
-    },
-},
+func Register(s *scheduler.Schedule) {
+    s.Job(&audit.PruneJob{
+        App:       s.App(),
+        StoreFor:  auditlog.Store,
+        Retention: 365 * 24 * time.Hour,
+    }).DailyAt("04:15").Name("audit-log-prune")
+}
 ```
 
-You don't need to register the job: a scheduled job is registered for you, and the worker receives a copy of the value in this
-list, `App` and `StoreFor` included. A `PruneJob` with no `StoreFor` or no
+You don't need to register the job: a scheduled job is registered for you, and the worker receives a copy of this
+value, `App` and `StoreFor` included. A `PruneJob` with no `StoreFor` or no
 `Retention` fails rather than deleting anything. Each run that removes
 entries logs how many.
 

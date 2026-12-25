@@ -74,7 +74,7 @@ type Provider struct {
 	//	func Register(s *scheduler.Schedule) {
 	//	    s.Job[*jobs.PruneDrafts]().DailyAt("03:00")
 	//	    s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
-	//	    s.Call("refresh-sitemap", seo.RefreshSitemap).EveryFifteenMinutes()
+	//	    s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes()
 	//	}
 	//
 	// Declaring them is all this does. Nothing is started, because a

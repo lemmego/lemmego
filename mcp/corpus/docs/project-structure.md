@@ -82,6 +82,9 @@ my-project/
 │   │   ├── repo.go              # Generic SQLRepo[T] helper
 │   │   └── task_repo.go         # Typed repository wrapper
 │   │
+│   ├── schedule/                # Recurring tasks (with a queue)
+│   │   └── schedule.go          # Register(s): what runs on a timer
+│   │
 │   └── routes/                  # Route definitions
 │       ├── web.go               # Browser-facing routes
 │       └── api.go               # JSON API routes
@@ -178,6 +181,7 @@ func LoadRoutes() []app.RouteCallback {
 | `internal/migrations/` | Database migration files | Via `lemmego g migration` |
 | `internal/repos/` | Data access repositories | Via `lemmego gorm:repo` |
 | `internal/routes/` | HTTP route definitions | Via `lemmego new` |
+| `internal/schedule/` | Recurring tasks: jobs, commands and closures on a schedule | Via `lemmego new` (with a queue) |
 
 ## Next steps
 

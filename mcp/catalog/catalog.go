@@ -158,7 +158,7 @@ var All = []Module{
 	{Name: "cache", Category: Application, Docs: "cache", Provider: true,
 		Summary: "Memory, file, Redis and null stores behind one API, with typed access, atomic locks, tags and events."},
 	{Name: "queue", Category: Application, Docs: "queue", Provider: true,
-		Summary: "Background jobs as a Lemmego provider, wrapping tasker, with a dashboard, a cron scheduler and tasker:run to run a scheduled job by hand."},
+		Summary: "Background jobs as a Lemmego provider, wrapping tasker, with a dashboard and the fluent scheduler (queue.Provider.Tasks): jobs, commands and closures on a schedule, schedule:work, schedule:list and schedule:run-once."},
 	{Name: "tasker", Category: Application, Docs: "queue",
 		Summary: "The distributed, multi-node background job engine underneath queue. Use queue in an application."},
 	{Name: "signedurl", Category: Application, Docs: "security/signed-urls",

@@ -246,7 +246,7 @@ lemmego run migrate up
 lemmego run migrate down
 lemmego run migrate create add_posts_table
 lemmego run appkey
-lemmego run tasker:schedule
+lemmego run schedule:work
 ```
 
 `run` passes everything after it to `go run ./cmd/app`, so it reaches any

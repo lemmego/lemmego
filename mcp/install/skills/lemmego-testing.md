@@ -121,11 +121,27 @@ see committed rows only.
 `a.Travel(25 * time.Hour)` and `a.TravelTo(at)` move it; all are put back at
 the test's end, and each App has its own clock, so parallel tests are safe.
 It reaches the ORM's and GORM's timestamps, signed links, rate-limit windows,
-memory/file session and cache expiry, the Faker and the queue fake. Your code
+memory/file session and cache expiry, the Faker, the queue fake and the
+scheduler (which tasks are due). Your code
 reads it with `c.Now()` / `app.Now(ctx)` — a model or service calling
 `time.Now()` directly will not freeze, so a test asserting an exact stamp
 fails; fix the code, not the test. Redis/database expiry, real queue workers,
 JWT and OAuth2 tokens still read the system clock.
+
+A scheduled task is tested by travelling the clock, not by waiting for it:
+
+    q := queuetest.Fake(a)
+    scheduletest.AssertScheduled[*jobs.Prune](a, "daily at 03:00") // or "0 3 * * *"
+    a.FreezeTime(time.Date(2026, 12, 25, 2, 59, 0, 0, time.UTC))
+    scheduletest.AssertNotRan(t, scheduletest.RunDue(a), "jobs.Prune")
+    a.Travel(time.Minute)
+    scheduletest.AssertRan(t, scheduletest.RunDue(a), "jobs.Prune")
+    q.AssertPushed[*jobs.Prune]()
+
+`RunDue` (lemmego.org/tasker/scheduler/scheduletest) runs the current
+minute's tasks and returns when they have finished; a job's run is its
+dispatch, so pair it with the queue fake. Fluent tasks are in UTC unless
+they name a zone, so freeze the clock in UTC.
 
 ## Fakes: assert what was queued, mailed, notified and dispatched
 

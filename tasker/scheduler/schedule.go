@@ -18,7 +18,7 @@ import (
 //	func Register(s *scheduler.Schedule) {
 //	    s.Job[*jobs.PruneDrafts]().DailyAt("03:00").Timezone("Europe/Paris")
 //	    s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
-//	    s.Call("refresh-sitemap", seo.RefreshSitemap).EveryFifteenMinutes().OnOneRunner()
+//	    s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes().OnOneRunner()
 //	    s.Job[*jobs.SyncStripe]().Cron("*/5 * * * *")
 //	}
 //
@@ -38,7 +38,7 @@ func NewSchedule(a app.App) *Schedule { return &Schedule{app: a} }
 // App is the application the schedule is built for, for a task value that
 // needs it:
 //
-//	s.Job(&jobs.Digest{Mailer: mail.From(s.App())}).Daily()
+//	s.Job(&jobs.Digest{App: s.App()}).Daily()
 func (s *Schedule) App() app.App { return s.app }
 
 // Tasks returns the tasks declared so far, in order.
@@ -82,7 +82,7 @@ func (s *Schedule) Command(name string, args ...string) *Task {
 // Call schedules a function. name identifies it in logs, locks, the
 // dashboard and schedule:list, and must be unique:
 //
-//	s.Call("refresh-sitemap", seo.RefreshSitemap).EveryFifteenMinutes()
+//	s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes()
 //
 // It runs in the scheduler's process unless OnQueue sends it to a worker,
 // which finds the function by name in the same schedule, built in its own

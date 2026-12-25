@@ -493,6 +493,7 @@ What reads the clock:
 | Sessions | expiry in the memory and file stores |
 | Cache | TTLs in the memory and file stores |
 | Queue fake | when each pushed job is due |
+| The scheduler | which tasks are due: travel the clock and run them with `scheduletest.RunDue(a)` ([Task Scheduling](/docs/scheduling/#testing)) |
 | Faker | `Past()` and `Future()` |
 
 Redis and database stores expire entries on the server, and real queue

@@ -17,7 +17,7 @@ import (
 //
 //	s.Job[*jobs.PruneDrafts]().DailyAt("03:00").Timezone("Europe/Paris")
 //	s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
-//	s.Call("refresh-sitemap", seo.RefreshSitemap).EveryFifteenMinutes().OnOneRunner()
+//	s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes().OnOneRunner()
 //	s.Job[*jobs.SyncInvoices]().Cron("*/5 * * * *")
 //
 // Times are read in UTC unless Timezone names a zone. A mistake — "25:00",

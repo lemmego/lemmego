@@ -280,6 +280,53 @@ affects only code that implements `app.App` itself.
 (`ConcreteSubject`, `ConcreteObserver`); it is replaced by the typed events
 package.
 
+### Framework v0.8.0 — the scheduler reads the application's clock and keeps daylight saving straight
+
+Nothing you wrote stops compiling: `queue.Provider.Schedule` and its
+`[]scheduler.ScheduledJob` keep working, read in the server's local time zone
+as before. What changes is how the scheduler runs them:
+
+- **Around a daylight-saving change, a job at a fixed time runs exactly once.**
+  On a server whose local zone changes its clocks, robfig/cron's runner ran
+  a job at 01:30 twice on the night the clock went back and skipped a job at
+  02:30 on the night it went forward. The scheduler now runs the first and
+  catches the second up at the end of the gap (03:00). Interval schedules
+  (every minute, hourly) are unchanged. A server in UTC sees no difference.
+- **It reads the application's clock** (`a.Clock()`), not the system's: a test
+  that freezes or travels it decides which tasks are due. Outside a test the
+  two are the same.
+- **`tasker:schedule` is `schedule:work` and `tasker:run` is
+  `schedule:run-once`.** The old names still answer. `Scheduler.List()`
+  returns the tasks in the order they were declared, and `Stop` waits for
+  runs in flight.
+- **`Provider.Schedule` is deprecated** and goes in v0.9.0. Declare tasks with
+  `Tasks: schedule.Register` instead — see
+  [Task Scheduling](/docs/scheduling/). To move one entry at a time, `s.Add`
+  takes the `ScheduledJob` as it is:
+
+```go
+// before
+&queue.Provider{Schedule: func(a app.App) []scheduler.ScheduledJob {
+    return []scheduler.ScheduledJob{
+        {ID: "prune-drafts", Schedule: "0 3 * * *", Job: &jobs.PruneDrafts{App: a}},
+    }
+}}
+
+// after: bootstrap/providers.go
+&queue.Provider{Tasks: schedule.Register}
+
+// internal/schedule/schedule.go
+func Register(s *scheduler.Schedule) {
+    s.Job(&jobs.PruneDrafts{App: s.App()}).DailyAt("03:00").Name("prune-drafts")
+}
+```
+
+A fluent task reads its times in **UTC** unless it names a zone with
+`Timezone`; a `ScheduledJob` keeps `time.Local`. If your servers run in a
+local zone and you move `"0 3 * * *"` to `DailyAt("03:00")`, add
+`.Timezone(...)` to keep the hour. Keep the old ID with `Name` so the queue
+dashboard and logs carry on under it.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1277,6 +1324,29 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — the fluent scheduler: commands, closures, overlap and one runner
+
+- `queue.Provider.Tasks` takes `func(*scheduler.Schedule)`, and new projects
+  with a queue declare their tasks in `internal/schedule`. `s.Job[*jobs.X]()`,
+  `s.Command("name", args...)` and `s.Call("name", fn)` schedule a queued job,
+  a console command and a closure.
+- Frequencies: `EveryMinute`, `EveryFiveMinutes` and the other minute steps,
+  `EveryNMinutes`, `Hourly`, `HourlyAt`, `EveryNHours`, `Daily`, `DailyAt`,
+  `TwiceDaily`, `Weekly`, `WeeklyOn`, `Monthly`, `MonthlyOn`, `Quarterly`,
+  `Yearly`, `Weekdays`, `Weekends`, `Days`, `At`, and `Cron` for anything
+  else; `Timezone` per task.
+- `Between`, `UnlessBetween`, `When`, `Skip` and `Environments`;
+  `WithoutOverlapping` and `OnOneRunner`, both locking through the queue's
+  driver; `Before`, `After`, `OnSuccess` and `OnFailure`; `OnQueue` to run a
+  command or closure on a worker; `Name`.
+- The typed events `scheduler.TaskFinished`, `TaskFailed` and `TaskSkipped`.
+- `schedule:list` and `schedule:run`.
+- `scheduletest.RunDue(a)` and `AssertScheduled[J](a, "daily at 03:00")`
+  for tests that travel the clock. See [Task Scheduling](/docs/scheduling/).
+- `tasker.ReleaseLockWhenDone(key, owner)` has the worker that finishes a job
+  release a lock taken when it was queued; `app.LookupCommand(a, name)` builds
+  a fresh copy of one of the application's commands.
 
 ### Framework v0.8.0 — the jobs generator, queued listeners and the event fake
 

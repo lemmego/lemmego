@@ -35,20 +35,52 @@ translated libc.
 ## Running it
 
     lemmego run tasker:work --queue=default --workers=3
-    lemmego run tasker:schedule      # the cron scheduler — exactly one process
-
-**`tasker:schedule` must run as exactly one process.** Two schedulers mean
-every cron job fires twice.
+    lemmego run schedule:work        # the scheduler — one process (alias tasker:schedule)
 
 **The web process runs no jobs.** Nothing dispatched is executed until a
 `tasker:work` process is running, and neither `lemmego dev` nor the server
 starts one. A dispatch with no worker is not an error; the job waits.
 
-**`tasker:run <id>` runs one scheduled job now**, in that process, and
-`tasker:run` with no id lists them. It calls the job's `Handle` directly: no
-worker is needed, the job's own error is what you see, and nothing is recorded
-as a scheduled firing. It runs the job for real, so a pruning job deletes real
-rows; it is the operator's handle, not a dry run.
+## Recurring tasks: internal/schedule, the fluent scheduler
+
+Declare them in `internal/schedule/schedule.go`, passed as
+`&queue.Provider{Tasks: schedule.Register}` — **not** in
+`queue.Provider.Schedule`, the deprecated v0.7 `[]scheduler.ScheduledJob`
+form (gone in v0.9.0; `s.Add(ScheduledJob{...})` takes those entries).
+
+    func Register(s *scheduler.Schedule) {
+        s.Job[*jobs.PruneDrafts]().DailyAt("03:00").Timezone("Europe/Paris")
+        s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
+        s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes().OnOneRunner()
+        s.Job[*jobs.SyncInvoices]().Cron("*/5 * * * *")
+    }
+
+- **A job is queued; a command or closure runs in the scheduler's process**
+  (each firing on its own goroutine) unless `.OnQueue("q")` sends it to a
+  worker. Read `module-api tasker/scheduler` for the frequency methods
+  before guessing one; `Cron(expr)` covers anything they cannot say.
+- **Times are UTC unless `.Timezone("Area/City")`.** A `ScheduledJob` keeps
+  `time.Local`. Moving `"0 3 * * *"` to `DailyAt("03:00")` on a server in a
+  local zone moves the hour unless you add the zone.
+- **Mistakes fail boot**, all listed: `"25:00"`, `EveryNMinutes(7)` (must
+  divide 60), an unknown zone, two tasks with one name (`.Name(...)`).
+  A command name no command answers to fails `schedule:work`/`list`/`run`.
+- **One scheduler, or `OnOneRunner()` on every task that must not run twice.**
+  Without it, two `schedule:work` processes run each task twice.
+  `WithoutOverlapping()` skips a firing while the last run holds the lock; a
+  queued job holds it until a worker finishes it. Both lock through the
+  queue's driver — no cache needed.
+- **For a queued job, the run and its hooks (`OnSuccess`, `OnFailure`) are the
+  dispatch**, not the job's outcome — that is the worker's, on the dashboard.
+  Failures of commands/closures are logged, passed to `OnFailure`, and
+  announced as `scheduler.TaskFailed` (also `TaskFinished`, `TaskSkipped`).
+- `schedule:list` shows each task's frequency and next run;
+  `schedule:run` runs the current minute's tasks once (for an external cron);
+  **`schedule:run-once <name>`** (alias `tasker:run`) runs one task now, in
+  that process — real work, no locks or conditions, not a dry run.
+- Test by travelling the clock: `a.FreezeTime(...)`, `a.Travel(time.Minute)`,
+  then `scheduletest.RunDue(a)`; `scheduletest.AssertScheduled[*jobs.X](a,
+  "daily at 03:00")`. The scheduler reads the application's clock.
 
 ## Jobs live in internal/jobs and are registered by `lemmego generate`
 
@@ -85,9 +117,9 @@ so pre-upgrade jobs drain; v0.9 drops that. In a rolling deploy from v0.7,
 upgrade workers first or set `TASKER_LEGACY_KINDS=true` until no v0.7 worker
 remains.
 
-Jobs in `queue.Provider.Schedule` whose type is not registered are registered
-for you, with a copy of the scheduled value as the factory, so unexported
-dependencies survive. A scheduled job must be a non-nil pointer to a struct.
+A scheduled job whose type is not registered is registered for you; given a
+value (`s.Job(&jobs.X{App: s.App()})`), a copy of it is the factory, so
+unexported dependencies survive.
 
 ## A long job runs once; a dead worker's job runs again
 

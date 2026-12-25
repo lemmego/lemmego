@@ -184,12 +184,38 @@ Skips SQL config entirely — set `TASKER_REDIS_ADDR` (default the shared
 
 HTTP startup does not implicitly run workers because the application service container has no start lifecycle. Run `tasker:work` as a separately managed process. The provider stops any active queue resources and closes its database or Redis connection during application shutdown.
 
+## Recurring tasks
+
+`Tasks` declares them on a fluent schedule; new projects keep it in
+`internal/schedule`:
+
+```go
+&queue.Provider{Tasks: schedule.Register}
+
+func Register(s *scheduler.Schedule) {
+    s.Job[*jobs.PruneDrafts]().DailyAt("03:00").Timezone("Europe/Paris")
+    s.Command("posts:prune", "--days=30").Hourly().WithoutOverlapping()
+    s.Call("refresh-sitemap", refreshSitemap).EveryFifteenMinutes().OnOneRunner()
+}
+```
+
+The scheduler is built in every process — so commands can list it and
+workers can find its closures — and started only by `schedule:work`. It reads
+the application's clock and locks through this provider's driver. A mistake in
+the schedule fails boot. `Schedule`, the v0.7 `[]scheduler.ScheduledJob`
+function, keeps working beside it and is deprecated. See
+[../scheduler/README.md](../scheduler/README.md).
+
 ## Commands
 
 Registered automatically via `CommandProvider`:
 
 ```bash
 lemmego run tasker:work --queue=default --workers=3
+lemmego run schedule:work          # the scheduler, one process (alias tasker:schedule)
+lemmego run schedule:list          # each task, its frequency and its next run
+lemmego run schedule:run           # the tasks due this minute, once (for an external cron)
+lemmego run schedule:run-once NAME # one task now, in this process (alias tasker:run)
 ```
 
 ## Routes

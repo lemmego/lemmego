@@ -118,8 +118,10 @@ tasker/
 ├── coordinator/        # Multi-node coordination
 │   └── coordinator.go
 │
-├── scheduler/          # Cron-based recurring jobs
-│   └── scheduler.go
+├── scheduler/          # Recurring tasks: the fluent schedule and its runner
+│   ├── schedule.go     #    Schedule and Task, the builder
+│   ├── scheduler.go    #    the runner: clock, locks, hooks, events
+│   └── scheduletest/   #    RunDue and AssertScheduled for tests
 │
 ├── batch/              # Batch operations
 │   └── batch.go
@@ -265,9 +267,12 @@ schedule is asked: whether 4:20 fired, whether it fired twice, how long it
 has been failing. And a run that **failed to enqueue** leaves no row at all,
 so without the listener it did not happen as far as the queue is concerned.
 
-Both contain a listener's panic. The scheduler's matters most: its cron has
-no recovery chain, so a panic on the firing goroutine would take down the one
-process that runs every scheduled job in the deployment.
+Both contain a listener's panic. The scheduler's matters most: a panic on a
+run's goroutine would take down the one process that runs every scheduled task
+in the deployment. A run is also announced as the typed events
+`scheduler.TaskFinished` and, when it failed, `scheduler.TaskFailed`, to the
+listeners of the application on the scheduler's context. See
+[scheduler/README.md](scheduler/README.md).
 
 ## Job States
 

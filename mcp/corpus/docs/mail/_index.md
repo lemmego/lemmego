@@ -1,7 +1,7 @@
 ---
 title: Mail
 type: docs
-prev: docs/queue
+prev: docs/scheduling
 next: docs/notifications/
 weight: 127
 sidebar:
