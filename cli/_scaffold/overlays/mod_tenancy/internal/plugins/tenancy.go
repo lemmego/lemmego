@@ -195,5 +195,5 @@ func memberOfTenant(ctx context.Context, tx *sql.Tx, tenantID string, principal 
 // and queries run on the bare handle are not. A repository that reaches for
 // the handle instead of this is how a scoped read becomes an unscoped one.
 func TenantTx(c app.Context) (*orm.Tx, bool) {
-	return tenancyprovider.Tx(c.RequestContext())
+	return tenancyprovider.Tx(c)
 }

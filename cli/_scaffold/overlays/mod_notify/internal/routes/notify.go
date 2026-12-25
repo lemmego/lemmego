@@ -43,7 +43,7 @@ func sendNotification(c app.Context) error {
 	// It runs inline, which is enough: the only slow channel is mail, and
 	// that one renders eagerly and enqueues a self-contained message, so the
 	// deferral already happens at the right boundary.
-	if err := notify.Send(c.RequestContext(), to, notifications.Welcome{Name: "Ada"}); err != nil {
+	if err := notify.Send(c, to, notifications.Welcome{Name: "Ada"}); err != nil {
 		return c.SetStatus(502).JSON(app.M{"error": err.Error()})
 	}
 
@@ -61,7 +61,7 @@ func listNotifications(c app.Context) error {
 	// Keyset paging, which is the shape an append-only list wants: an offset
 	// into a list that is being added to at the top skips and repeats rows.
 	// The zero Cursor is the first page.
-	rows, next, err := inbox.Page(c.RequestContext(), to, dbchan.Cursor{})
+	rows, next, err := inbox.Page(c, to, dbchan.Cursor{})
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func listNotifications(c app.Context) error {
 	// changes on read, on mark-all-read and on prune — so a counter column
 	// is two sources of truth that drift the first time anybody prunes, and
 	// the symptom is a badge reading 3 forever that no log explains.
-	unread, err := inbox.Unread(c.RequestContext(), to)
+	unread, err := inbox.Unread(c, to)
 	if err != nil {
 		return err
 	}

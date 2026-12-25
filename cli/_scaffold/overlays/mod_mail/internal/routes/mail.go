@@ -18,7 +18,7 @@ func MailRoutes(a app.App) {
 // result — or the failure — is visible in the response. Real sending wants
 // the other one:
 //
-//	mail.Queue(c.RequestContext(), msg)
+//	mail.Queue(c, msg)
 //
 // Queue renders the body eagerly on this goroutine and enqueues a message
 // that carries everything it needs, so a dead relay becomes a retried job
@@ -42,7 +42,7 @@ func sendWelcome(c app.Context) error {
 		URL: c.Config().URL,
 	}
 
-	if err := mail.Send(c.RequestContext(), msg); err != nil {
+	if err := mail.Send(c, msg); err != nil {
 		return c.SetStatus(502).JSON(app.M{"error": err.Error()})
 	}
 

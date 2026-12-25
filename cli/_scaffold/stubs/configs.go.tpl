@@ -55,7 +55,7 @@ func New(env *config.Env) Settings {
 }
 
 // From returns the settings of the application ctx belongs to: a request's
-// c.RequestContext(), a job's or a command's context, or apptest's a.Ctx().
+// c, a job's or a command's context, or apptest's a.Ctx().
 // It panics on a context that carries no application, which is a mistake to
 // find at once rather than a default to take.
 func From(ctx context.Context) *Settings {

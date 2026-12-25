@@ -22,7 +22,7 @@ func runSearch(c app.Context) error {
 
 	offset, _ := strconv.Atoi(c.Query("offset"))
 
-	results, err := finder.Search(c.RequestContext(), search.Query{
+	results, err := finder.Search(c, search.Query{
 		// Whatever somebody typed, taken raw. It goes through
 		// websearch_to_tsquery, which is the only one of Postgres's four
 		// conversion functions that cannot raise a syntax error on arbitrary

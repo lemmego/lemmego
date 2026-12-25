@@ -30,4 +30,20 @@ func {{.Name | toCamel}}DeleteHandler(ctx app.Context) error {
   return nil
 }
 
+// {{.Name | toCamel}}Resource is the handlers above as a resource. Register it
+// with r.Resource(name, {{.Name | toCamel}}Resource()), where name is the URL
+// segment — usually the plural of {{.Name}} — and the routes are named
+// name.index … name.destroy. Leave a field out to register no route for it.
+func {{.Name | toCamel}}Resource() app.Resource {
+  return app.Resource{
+    Index:   {{.Name | toCamel}}IndexHandler,
+    Create:  {{.Name | toCamel}}CreateHandler,
+    Store:   {{.Name | toCamel}}StoreHandler,
+    Show:    {{.Name | toCamel}}ShowHandler,
+    Edit:    {{.Name | toCamel}}EditHandler,
+    Update:  {{.Name | toCamel}}UpdateHandler,
+    Destroy: {{.Name | toCamel}}DeleteHandler,
+  }
+}
+
 {{.Appendable}}

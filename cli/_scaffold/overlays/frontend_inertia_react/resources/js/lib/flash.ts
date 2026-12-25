@@ -6,7 +6,7 @@ import { toast, type ToastTone } from "./toast";
 //
 // A handler that redirects after doing something writes one in Go:
 //
-//	ctx := inertia.SetFlashValue(c.RequestContext(), "success", "Saved")
+//	ctx := inertia.SetFlashValue(c, "success", "Saved")
 //	c.SetRequest(c.Request().WithContext(ctx))
 //	return inertia.Redirect(c, "/things")
 //

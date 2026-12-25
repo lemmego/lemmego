@@ -22,17 +22,19 @@ var errInvalidCredentials = errors.New("login failed: invalid credentials")
 
 func ApiRoutes(a app.App) {
 	r := a.Router()
-	apiGroup := r.Group("/api")
+	// Routes in this group are named api.ping, api.login …, so a client or a
+	// test builds their URLs with c.URL("api.ping") rather than spelling paths.
+	apiGroup := r.Group("/api").Name("api.")
 	{
 		apiGroup.Get("/ping", func(c app.Context) error {
 			return app.M{"message": "pong"}
-		})
+		}).Name("ping")
 		{{- if .EnableAuth}}
 
 		apiGroup.Post("/logout", func(c app.Context) error {
 			auth.Logout(c)
 			return c.JSON(app.M{"message": "Logged out successfully"})
-		})
+		}).Name("logout")
 
 		// UserAs is the typed accessor: the loader configured in
 		// bootstrap/providers.go put a *models.User on the context, so this
@@ -45,7 +47,7 @@ func ApiRoutes(a app.App) {
 				return c.Error(403, fmt.Errorf("this endpoint needs a user, not a client credential"))
 			}
 			return app.M{"user": user}
-		})
+		}).Name("me")
 
 		apiGroup.Post("/register", func(c app.Context) error {
 			input, err := c.Validate[inputs.RegisterInput]()
@@ -60,15 +62,15 @@ func ApiRoutes(a app.App) {
 			}
 
 			{{- if .EnableGPA}}
-			if err := repos.User().Create(c.RequestContext(), user); err != nil {
+			if err := repos.User().Create(c, user); err != nil {
 			{{- else}}
-			if err := repos.User(a).Create(c.RequestContext(), user); err != nil {
+			if err := repos.User(a).Create(c, user); err != nil {
 			{{- end}}
 				return err
 			}
 
 			return app.M{"user": user, "message": "registration successful"}
-		})
+		}).Name("register")
 
 		apiGroup.Post("/login", func(c app.Context) error {
 			input, err := c.Validate[inputs.LoginInput]()
@@ -80,9 +82,9 @@ func ApiRoutes(a app.App) {
 			// auth.Login nil for an email nobody has, and Login spends the
 			// same password comparison on it before failing.
 			{{- if .EnableGPA}}
-			account, err := repos.User().ForLogin(c.RequestContext(), input.Email)
+			account, err := repos.User().ForLogin(c, input.Email)
 			{{- else}}
-			account, err := repos.User(a).ForLogin(c.RequestContext(), input.Email)
+			account, err := repos.User(a).ForLogin(c, input.Email)
 			{{- end}}
 			if err != nil {
 				return err
@@ -94,7 +96,7 @@ func ApiRoutes(a app.App) {
 			}
 
 			return app.M{"message": "login successful", "token": result.JwtToken, "user": account}
-		})
+		}).Name("login")
 		{{- end}}
 	}
 }

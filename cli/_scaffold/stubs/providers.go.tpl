@@ -173,7 +173,7 @@ func LoadProviders() []app.Provider {
 					return false
 				}
 				user, ok := auth.UserAs[*models.User](c)
-				return ok && slices.Contains(configs.From(c.RequestContext()).TaskerAdmins, user.Email)
+				return ok && slices.Contains(configs.From(c).TaskerAdmins, user.Email)
 			},
 			{{- else}}
 			// This project has no authentication, so there is nobody to
@@ -226,9 +226,9 @@ func LoadProviders() []app.Provider {
 				// over here. c.App() resolves it per request.
 				UserLoader: func(c app.Context, id string) (any, error) {
 					{{- if .UseGPA}}
-					return repos.User().FindByID(c.RequestContext(), id)
+					return repos.User().FindByID(c, id)
 					{{- else}}
-					return repos.User(c.App()).FindByID(c.RequestContext(), id)
+					return repos.User(c.App()).FindByID(c, id)
 					{{- end}}
 				},
 			},

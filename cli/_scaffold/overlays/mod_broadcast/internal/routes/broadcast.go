@@ -48,7 +48,7 @@ func publishDemo(c app.Context) error {
 	// which is the right trade for a bounded buffer: an unbounded one is a
 	// memory leak one slow client wide, and a client that silently misses an
 	// event is worse than one that reconnects.
-	if err := caster.Publish(c.RequestContext(), "demo", event); err != nil {
+	if err := caster.Publish(c, "demo", event); err != nil {
 		// Worth distinguishing in a real handler: an error wrapping
 		// ErrPartialPublish means local subscribers were served and remote
 		// ones were not. It is not retried for you — a queued job can retry,

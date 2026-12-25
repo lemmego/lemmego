@@ -44,7 +44,7 @@ func startCheckout(c app.Context) error {
 
 	base := c.Config().URL
 
-	checkout, err := billingSvc.Checkout(c.RequestContext(), pay.CheckoutRequest{
+	checkout, err := billingSvc.Checkout(c, pay.CheckoutRequest{
 		PriceID: body.PriceID,
 		Email:   body.Email,
 
@@ -72,7 +72,7 @@ func readEntitlement(c app.Context) error {
 		return fmt.Errorf("no database connection")
 	}
 
-	record, err := billing.New(conn).Active(c.RequestContext(), c.Param("reference"))
+	record, err := billing.New(conn).Active(c, c.Param("reference"))
 	if err != nil {
 		return err
 	}

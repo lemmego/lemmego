@@ -38,18 +38,18 @@ func rbacGrant(c app.Context) error {
 	store := plugins.RbacStore()
 	db := app.Get[*orm.DB](c.App())
 
-	err := db.Transaction(c.RequestContext(), func(tx *orm.Tx) error {
-		role, err := store.RoleNamed(c.RequestContext(), tx, "editor")
+	err := db.Transaction(c, func(tx *orm.Tx) error {
+		role, err := store.RoleNamed(c, tx, "editor")
 		if err != nil {
-			role, err = store.CreateRole(c.RequestContext(), tx, "editor", "Can publish notes")
+			role, err = store.CreateRole(c, tx, "editor", "Can publish notes")
 			if err != nil {
 				return err
 			}
 		}
-		if err := store.Grant(c.RequestContext(), tx, role.ID, "note.publish"); err != nil {
+		if err := store.Grant(c, tx, role.ID, "note.publish"); err != nil {
 			return err
 		}
-		return store.Assign(c.RequestContext(), tx, user.GetID(), role.ID)
+		return store.Assign(c, tx, user.GetID(), role.ID)
 	})
 	if err != nil {
 		return err

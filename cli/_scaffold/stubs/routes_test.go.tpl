@@ -68,7 +68,9 @@ func TestTheAPIAnswersAPing(t *testing.T) {
 		apptest.WithRoutes(bootstrap.LoadRoutes()...),
 	)
 
-	a.Get("/api/ping").Send().
+	// a.Route builds a named route's path, so the test names the route
+	// rather than spelling its URL.
+	a.Get(a.Route("api.ping")).Send().
 		AssertStatus(200).
 		AssertJSONPath("message", "pong")
 }
@@ -129,7 +131,9 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 
 	// Through the real middleware chain this time — the session wrapper, the
 	// request logger, CSRF — rather than the bare router above.
-	a.Get("/api/ping").Send().
+	// a.Route builds a named route's path, so the test names the route
+	// rather than spelling its URL.
+	a.Get(a.Route("api.ping")).Send().
 		AssertStatus(200).
 		AssertJSONPath("message", "pong")
 

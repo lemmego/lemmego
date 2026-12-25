@@ -16,7 +16,7 @@ func TestScaffoldedLoginAnswersEveryFailureAlike(t *testing.T) {
 		t.Run(cfg.Name, func(t *testing.T) {
 			root := scaffoldContractProject(t, cfg)
 			api := readGenerated(t, root, "internal/routes/api.go")
-			for _, want := range []string{"ForLogin(c.RequestContext(), input.Email)", "auth.Login(c, account,", "c.Error(http.StatusUnprocessableEntity, errInvalidCredentials)"} {
+			for _, want := range []string{"ForLogin(c, input.Email)", "auth.Login(c, account,", "c.Error(http.StatusUnprocessableEntity, errInvalidCredentials)"} {
 				if !strings.Contains(api, want) {
 					t.Errorf("internal/routes/api.go lacks %q", want)
 				}

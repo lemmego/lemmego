@@ -47,7 +47,7 @@ func uploadImage(c app.Context) error {
 	// format is not known until the pixels have been read.
 	base := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
 
-	result, err := manager.Ingest(c.RequestContext(), file, media.Request{
+	result, err := manager.Ingest(c, file, media.Request{
 		Dir:  "uploads",
 		Base: base,
 

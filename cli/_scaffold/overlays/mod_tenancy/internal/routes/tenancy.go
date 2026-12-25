@@ -20,7 +20,7 @@ func TenancyRoutes(a app.App) {
 }
 
 func tenancyDemo(c app.Context) error {
-	tenant, ok := tenancyprovider.Current(c.RequestContext())
+	tenant, ok := tenancyprovider.Current(c)
 	if !ok {
 		// No tenant bound: the host matched no tenant, or the signed-in user
 		// is not a member of the one named. Those are the same answer on
@@ -33,7 +33,7 @@ func tenancyDemo(c app.Context) error {
 
 	// The transaction every scoped query should run on. A query on the bare
 	// handle is not scoped, whatever this request resolved to.
-	_, hasTx := tenancyprovider.Tx(c.RequestContext())
+	_, hasTx := tenancyprovider.Tx(c)
 
 	return c.JSON(app.M{
 		"tenant":        tenant.Slug,

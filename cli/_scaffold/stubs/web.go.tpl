@@ -57,5 +57,5 @@ func WebRoutes(a app.App) {
 		{{- else}}
 		return c.Render(res.NewTemplate(c, "index.page.gohtml"))
 		{{- end}}
-	})
+	}).Name("home")
 }

@@ -69,7 +69,7 @@ func Observe() app.Provider {
 // serves every statement this application has run to anyone who finds the
 // URL.
 func dashboardToken(c app.Context) bool {
-	want := configs.From(c.RequestContext()).ObserveToken
+	want := configs.From(c).ObserveToken
 	if want == "" {
 		return false
 	}

@@ -354,6 +354,9 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// One example test, so a generated project has a model for testing a
 	// handler and a visible signal that apptest exists.
 	stubs["internal/routes/routes_test.go"] = "routes_test.go.tpl"
+	// The generated files are checked fresh by `go test ./...`, so a stale
+	// one fails the suite rather than only `lemmego generate --check` in CI.
+	stubs["bootstrap/generated_test.go"] = "generated_test.go.tpl"
 	// Health endpoints, for every preset. api ships the handlers and
 	// registers no routes, so without this a deployed project has no path to
 	// point a container platform's health check at.

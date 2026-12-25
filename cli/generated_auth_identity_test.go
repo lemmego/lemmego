@@ -243,7 +243,7 @@ func TestGeneratedAuthProjectsResolveTheUserFromStorage(t *testing.T) {
 			if !strings.Contains(providers, "UserLoader:") {
 				t.Error("the auth provider does not configure a UserLoader, so auth cannot resolve a user at all")
 			}
-			if !strings.Contains(providers, ".FindByID(c.RequestContext(), id)") {
+			if !strings.Contains(providers, ".FindByID(c, id)") {
 				t.Error("the loader does not call FindByID with the id auth hands it")
 			}
 
