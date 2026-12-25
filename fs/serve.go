@@ -55,10 +55,9 @@ type ServeOptions struct {
 
 // Serve returns a handler that serves uploaded files from a disk.
 //
-// The framework has had the writing half of this for a long time —
-// c.Store puts an upload on a disk — and no
-// reading half at all, so an application stored an avatar and then had
-// nothing to serve it with. The failure is quiet in the usual way: the file
+// The framework had the writing half of this for a long time — an upload
+// put on a disk — and no reading half at all, so an application stored an
+// avatar and then had nothing to serve it with. The failure is quiet in the usual way: the file
 // is on disk, the row holds the right path, and the img element asks for a
 // URL that nothing answers. The browser shows a broken image and the server
 // log shows a 404 among the 404s.

@@ -115,3 +115,19 @@ func TestStoreFileStoresAHeader(t *testing.T) {
 		t.Fatalf("StoreFile = %+v, %v", stored, err)
 	}
 }
+
+// A sniffed type is named with the extension people expect, not the first
+// the system's MIME table sorts to: on macOS that was .jfif for a JPEG,
+// .conf for plain text and .m4v for an MP4.
+func TestStoredFilesHaveTheUsualExtension(t *testing.T) {
+	for contentType, want := range map[string]string{
+		"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
+		"application/pdf": ".pdf", "text/plain; charset=utf-8": ".txt", "text/html; charset=utf-8": ".html",
+		"video/mp4": ".mp4", "audio/mpeg": ".mp3", "application/zip": ".zip", "text/csv": ".csv",
+		"application/octet-stream": ".bin",
+	} {
+		if got := extensionFor(contentType); got != want {
+			t.Errorf("extensionFor(%q) = %q, want %q", contentType, got, want)
+		}
+	}
+}

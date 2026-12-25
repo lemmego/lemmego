@@ -192,9 +192,28 @@ func sniffReader(r io.ReadSeeker) (string, error) {
 	return http.DetectContentType(buf[:n]), nil
 }
 
-// extensionFor is the conventional extension for a sniffed type — the first,
-// sorted, that is short and plain — or "" for one with none.
+// usualExtensions names the types http.DetectContentType reports with the
+// extension people expect. The system MIME table lists several for most of
+// them, and sorted its first is rarely the one anybody uses: .jfif for a
+// JPEG, .conf for plain text, .m4v for an MP4.
+var usualExtensions = map[string]string{
+	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
+	"image/bmp": ".bmp", "image/x-icon": ".ico", "image/svg+xml": ".svg",
+	"application/pdf": ".pdf", "application/zip": ".zip", "application/x-gzip": ".gz",
+	"application/json": ".json", "application/octet-stream": ".bin", "application/wasm": ".wasm",
+	"text/plain": ".txt", "text/html": ".html", "text/xml": ".xml", "text/csv": ".csv",
+	"video/mp4": ".mp4", "video/webm": ".webm", "video/avi": ".avi",
+	"audio/mpeg": ".mp3", "audio/wave": ".wav", "audio/ogg": ".ogg", "application/ogg": ".ogg",
+	"audio/aiff": ".aiff", "audio/midi": ".mid", "font/woff": ".woff", "font/woff2": ".woff2",
+	"font/ttf": ".ttf", "font/otf": ".otf",
+}
+
+// extensionFor is the extension for a sniffed type: the usual one, else the
+// first the MIME table lists, sorted, that is short and plain, else "".
 func extensionFor(contentType string) string {
+	if extension, ok := usualExtensions[mediaType(contentType)]; ok {
+		return extension
+	}
 	extensions, _ := mime.ExtensionsByType(mediaType(contentType))
 	sort.Strings(extensions)
 	for _, candidate := range extensions {
