@@ -48,7 +48,8 @@ func assertNoUnusedImports(t *testing.T, path string, file *ast.File) {
 }
 
 // importedName is the identifier a package is referenced by: its alias, or the
-// last element of its path.
+// last element of its path — the one before it for a major-version suffix,
+// as math/rand/v2 is rand.
 func importedName(imported *ast.ImportSpec) string {
 	if imported.Name != nil {
 		return imported.Name.Name
@@ -58,7 +59,11 @@ func importedName(imported *ast.ImportSpec) string {
 		return ""
 	}
 	parts := strings.Split(path, "/")
-	return parts[len(parts)-1]
+	last := parts[len(parts)-1]
+	if len(parts) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		return parts[len(parts)-2]
+	}
+	return last
 }
 
 // Every combination a user can reach must produce Go that parses and has no

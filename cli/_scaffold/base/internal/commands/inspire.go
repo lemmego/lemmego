@@ -1,21 +1,25 @@
 package commands
 
 import (
-	"fmt"
+	"math/rand/v2"
+
 	"github.com/spf13/cobra"
 	"lemmego.org/app"
-	"math/rand"
-	"time"
+	"lemmego.org/cmder/console"
 )
 
+// InspireCommand is a command at its smallest: plain cobra, with console
+// for what it prints. console.From(cmd) writes where cobra was told to, in
+// colour on a terminal and plain text anywhere else, and has Success, Warn,
+// Error, Table, Confirm, Ask, Choose and Progress for a command that does
+// more than this one.
 var InspireCommand = func(a app.App) *cobra.Command {
 	return &cobra.Command{
-		Use: "inspire",
+		Use:   "inspire",
+		Short: "Print an inspiring quote",
 		Run: func(cmd *cobra.Command, args []string) {
-			rand.Seed(time.Now().UnixNano())
-			randomIndex := rand.Intn(len(quotes()))
-			randomItem := quotes()[randomIndex]
-			fmt.Println(randomItem)
+			all := quotes()
+			console.From(cmd).Info("%s", all[rand.IntN(len(all))])
 		},
 	}
 }

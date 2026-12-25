@@ -3,14 +3,21 @@ package {{.PackageName}}
 import (
 	"github.com/spf13/cobra"
 	"lemmego.org/app"
+	"lemmego.org/cmder/console"
 )
 
 // {{.CommandName}}Command adds the {{.Name}} command to the application.
+//
+// console.From(cmd) prints in colour on a terminal and plain text anywhere
+// else: Success, Info, Warn and Error, Table, Confirm, Ask, Choose and
+// Progress. Return an error to exit non-zero.
 var {{.CommandName}}Command app.Command = func(_ app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "{{.Use}}",
 		Short: "TODO: describe this command",
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			out := console.From(cmd)
+			out.Success("{{.Use}} finished")
 			return nil
 		},
 	}
