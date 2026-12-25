@@ -226,6 +226,10 @@ func instanceNameToSource(instanceName ...string) interface{} {
 // SQLProvider Implementation
 // =====================================
 
+// Bun returns the *bun.DB the provider works through, for code that needs
+// Bun itself: a factory persister, a query GPA does not express.
+func (p *Provider) Bun() *bun.DB { return p.db }
+
 // DB returns the underlying database/sql.DB instance
 func (p *Provider) DB() interface{} {
 	return p.db.DB

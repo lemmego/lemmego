@@ -25,6 +25,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/db/dbserver"
+	"lemmego.org/factory"
 	"lemmego.org/gpa"
 	gpabun "lemmego.org/gpa/adapters/bun"
 )
@@ -43,6 +44,7 @@ type Provider struct {
 	Configure func(cfg *db.Config, c *app.ConfigContext)
 
 	sqlDB    *sql.DB
+	bunDB    *bun.DB
 	connName string
 	dialect  db.Dialect
 }
@@ -93,6 +95,7 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(provider); err != nil {
 			return err
 		}
+		b.bunDB = provider.Bun()
 		// The process-wide default gpa.MustGet finds; an application that
 		// shares its process (apptest) only fills an empty slot, and its own
 		// code reaches its provider through its container. See
@@ -112,6 +115,7 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(bunDB); err != nil {
 			return err
 		}
+		b.bunDB = bunDB
 	}
 
 	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
@@ -131,7 +135,22 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 	// exclusive products — a *gpabun.Provider or a *bun.DB — so before the
 	// seam existed there was no type a framework package could ask for that
 	// was present in both modes.
-	_, err = db.Register(a, b)
+	if _, err = db.Register(a, b); err != nil {
+		return err
+	}
+	// Test factories save through Bun: see FactoryPersister.
+	_, err = factory.Register(a, FactoryPersister{DB: b.bunDB})
+	return err
+}
+
+// FactoryPersister saves the values lemmego.org/factory makes with Bun's
+// insert, which writes a generated key back. The provider registers one for
+// its connection, so apptest's a.Create works with no setup.
+type FactoryPersister struct{ DB *bun.DB }
+
+// Persist inserts value, a pointer to a model.
+func (p FactoryPersister) Persist(ctx context.Context, value any) error {
+	_, err := p.DB.NewInsert().Model(value).Exec(ctx)
 	return err
 }
 

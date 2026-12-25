@@ -231,6 +231,10 @@ func instanceNameToSource(instanceName ...string) interface{} {
 // SQLProvider Implementation
 // =====================================
 
+// Gorm returns the *gorm.DB the provider works through, for code that needs
+// GORM itself: a factory persister, a query GPA does not express.
+func (p *Provider) Gorm() *gorm.DB { return p.db }
+
 // DB returns the underlying database/sql.DB instance
 func (p *Provider) DB() interface{} {
 	sqlDB, _ := p.db.DB()

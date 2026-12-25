@@ -15,6 +15,8 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/db/dbconfig"
+	"lemmego.org/factory"
+	"lemmego.org/fake"
 	"lemmego.org/orm"
 )
 
@@ -327,6 +329,36 @@ func TestIntegrationAmbientConnection(t *testing.T) {
 				outside(t)
 				if got := names(t)(q.Oldest("id").All(c)); got != "captured-kept,captured-outer" {
 					t.Fatalf("rows = %q", got)
+				}
+			})
+
+			// The connector registers a factory.Persister that saves with
+			// orm.Create: on the connection, and in a transaction the
+			// context carries, rolled back with it.
+			t.Run("FactoryPersisterSavesWithOrmCreate", func(t *testing.T) {
+				reset(t)
+				items := factory.New(func(f *fake.Faker) AmbientItem { return AmbientItem{Name: f.Unique().Word()} })
+				faker := fake.New(1)
+				if _, ok := factory.PersisterFrom(appCtx); !ok {
+					t.Fatal("no factory.Persister registered")
+				}
+				created, err := factory.Create(appCtx, faker, items)
+				if err != nil || created.ID == 0 {
+					t.Fatalf("Create = %+v, %v", created, err)
+				}
+				_ = orm.Transaction(appCtx, func(ctx context.Context) error {
+					if _, err := factory.Create(ctx, faker, items); err != nil {
+						t.Error(err)
+					}
+					return errors.New("roll back")
+				})
+				if got := names(t)(q.All(appCtx)); got != created.Name {
+					t.Fatalf("rows = %q, want only %q", got, created.Name)
+				}
+				// A context with no connection falls back to the provider's.
+				bare := factory.WithPersister(context.Background(), FactoryPersister{DB: db})
+				if _, err := factory.Create(bare, faker, items); err != nil {
+					t.Fatal(err)
 				}
 			})
 

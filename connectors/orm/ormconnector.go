@@ -14,6 +14,7 @@ package ormconnector
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"lemmego.org/db/dbdriver"
 	"lemmego.org/db/dbserver"
 	"lemmego.org/db/stmtcache"
+	"lemmego.org/factory"
 	"lemmego.org/gpa"
 	gpaorm "lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
@@ -142,11 +144,31 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err != nil || !registered {
 		return err
 	}
+	// Test factories save with orm.Create: see FactoryPersister.
+	if _, err := factory.Register(a, FactoryPersister{DB: ormDB}); err != nil {
+		return err
+	}
 	// The connection that owns the seam is also every context's default:
 	// a request's, a job's, a command's and apptest's carry it, so
 	// orm.Model[T]() queries made with one run here. It costs a request
 	// nothing — no middleware, no allocation. See orm.Model.
 	return a.SetContextValue(orm.ContextEntry(ormDB))
+}
+
+// FactoryPersister saves the values lemmego.org/factory makes with
+// orm.Create: in the transaction or on the connection the context carries —
+// so a factory's rows join an orm.Transaction the test opened — and on DB
+// when it carries none. The provider registers one for its connection, so
+// apptest's a.Create works with no setup.
+type FactoryPersister struct{ DB *orm.DB }
+
+// Persist inserts value, a pointer to a model.
+func (p FactoryPersister) Persist(ctx context.Context, value any) error {
+	_, err := orm.Create(ctx, value)
+	if errors.Is(err, orm.ErrNoConnection) && p.DB != nil {
+		_, err = orm.Create(orm.WithConnection(ctx, p.DB), value)
+	}
+	return err
 }
 
 // AddCommands contributes the descriptor generator as a CLI command, so the

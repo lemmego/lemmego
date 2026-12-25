@@ -23,6 +23,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/db/dbserver"
+	"lemmego.org/factory"
 	"lemmego.org/gpa"
 	gpagorm "lemmego.org/gpa/adapters/gorm"
 )
@@ -42,6 +43,7 @@ type Provider struct {
 
 	gormConfig *gorm.Config
 	sqlDB      *sql.DB
+	gormDB     *gorm.DB
 	connName   string
 	dialect    db.Dialect
 }
@@ -97,6 +99,7 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(provider); err != nil {
 			return err
 		}
+		g.gormDB = provider.Gorm()
 		// The process-wide default gpa.MustGet finds; an application that
 		// shares its process (apptest) only fills an empty slot, and its own
 		// code reaches its provider through its container. See
@@ -120,6 +123,7 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 		if err := a.Register(gormDB); err != nil {
 			return err
 		}
+		g.gormDB = gormDB
 	}
 
 	// Once, at boot: a MariaDB server opened as mysql, or a MySQL one as
@@ -139,8 +143,23 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 	// exclusive products — a *gpagorm.Provider or a *gorm.DB — so before the
 	// seam existed there was no type a framework package could ask for that
 	// was present in both modes.
-	_, err = db.Register(a, g)
+	if _, err = db.Register(a, g); err != nil {
+		return err
+	}
+	// Test factories save through GORM: see FactoryPersister.
+	_, err = factory.Register(a, FactoryPersister{DB: g.gormDB})
 	return err
+}
+
+// FactoryPersister saves the values lemmego.org/factory makes with GORM's
+// Create, which runs its hooks and writes a generated key back. The provider
+// registers one for its connection, so apptest's a.Create works with no
+// setup.
+type FactoryPersister struct{ DB *gorm.DB }
+
+// Persist inserts value, a pointer to a model.
+func (p FactoryPersister) Persist(ctx context.Context, value any) error {
+	return p.DB.WithContext(ctx).Create(value).Error
 }
 
 func (g *Provider) Shutdown(ctx context.Context) error {
