@@ -7,12 +7,66 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Notifier holds the wired channels and delivers notifications over them.
 type Notifier struct {
 	channels map[string]Channel
 	sink     Listener
+
+	// intercept, when set, receives every notification in place of the
+	// channels. See Intercept.
+	intercept atomic.Pointer[Interceptor]
+}
+
+// Interceptor receives a notification for one recipient in place of the
+// channels it would have been delivered on, named in Via's order.
+type Interceptor func(ctx context.Context, to Notifiable, n Notification, channels []string) error
+
+// Intercept hands every notification this notifier sends to fn instead of
+// its channels — the database channel included, so no row is written — until
+// the returned restore is called: once per recipient, with the channels its
+// Via named. A channel Via names that is not wired is still an ErrNoChannel,
+// as it would be in production. It is how notifytest.Fake records
+// notifications in a test, and costs a notifier with nothing installed one
+// atomic load per send.
+func (n *Notifier) Intercept(fn Interceptor) (restore func()) {
+	var next *Interceptor
+	if fn != nil {
+		next = &fn
+	}
+	previous := n.intercept.Swap(next)
+	return func() { n.intercept.Store(previous) }
+}
+
+// intercepted delivers to the interceptor, if one is installed, reporting
+// whether it did and the error the send returns.
+func (n *Notifier) intercepted(ctx context.Context, to Notifiable, notification Notification) (bool, error) {
+	fn := n.intercept.Load()
+	if fn == nil {
+		return false, nil
+	}
+	kind, id := to.NotifiableKey()
+	name := fmt.Sprintf("%T", notification)
+	var channels []string
+	var errs []error
+	for _, channelName := range notification.Via(to) {
+		if _, ok := n.channels[channelName]; !ok {
+			errs = append(errs, n.fail(ctx, &ChannelError{
+				Channel: channelName, Notification: name,
+				OwnerKind: kind, OwnerID: id,
+				Err: fmt.Errorf("%w (wired: %s)", ErrNoChannel,
+					strings.Join(n.Channels(), ", ")),
+			}))
+			continue
+		}
+		channels = append(channels, channelName)
+	}
+	if len(channels) > 0 {
+		errs = append(errs, (*fn)(ctx, to, notification, channels))
+	}
+	return true, errors.Join(errs...)
 }
 
 // Option configures a Notifier.
@@ -109,6 +163,10 @@ func (n *Notifier) Send(ctx context.Context, to Notifiable, notification Notific
 		return errors.New("notify: Send needs a notification")
 	}
 
+	if ok, err := n.intercepted(ctx, to, notification); ok {
+		return err
+	}
+
 	kind, id := to.NotifiableKey()
 	name := fmt.Sprintf("%T", notification)
 
@@ -150,6 +208,18 @@ func (n *Notifier) Send(ctx context.Context, to Notifiable, notification Notific
 func (n *Notifier) SendTo(ctx context.Context, recipients []Notifiable, notification Notification) error {
 	if notification == nil {
 		return errors.New("notify: SendTo needs a notification")
+	}
+
+	if n.intercept.Load() != nil {
+		var errs []error
+		for _, to := range recipients {
+			if to == nil {
+				continue
+			}
+			_, err := n.intercepted(ctx, to, notification)
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
 	}
 
 	name := fmt.Sprintf("%T", notification)
