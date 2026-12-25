@@ -147,6 +147,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		// TASKER_REQUEUE_SEC, and the supervisor reaps a job only once it
 		// has gone that long without a renewal.
 		LeaseTimeout: cfg.RequeueTimeout,
+		LegacyKinds:  cfg.LegacyKinds,
 		BaseContext: func(ctx context.Context) context.Context {
 			return app.ContextWithApp(ctx, application)
 		},

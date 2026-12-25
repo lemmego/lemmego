@@ -97,3 +97,8 @@ func (*monthly) Handle(context.Context) error { return nil }
 type other struct{}
 
 func (*other) Handle(context.Context) error { return nil }
+
+func init() {
+	tasker.Register[*monthly]()
+	tasker.Register[*other]()
+}

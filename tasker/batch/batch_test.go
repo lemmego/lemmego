@@ -43,6 +43,8 @@ type batchJob struct{}
 
 func (batchJob) Handle(context.Context) error { return nil }
 
+func init() { tasker.Register[*batchJob]() }
+
 func TestBatchDispatchRetryCancelAndQueryByBatchID(t *testing.T) {
 	ctx := context.Background()
 	driver := &batchDriver{}

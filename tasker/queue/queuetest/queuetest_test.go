@@ -41,6 +41,9 @@ func (j *broken) Handle(context.Context) error { return errors.New("broken") }
 func init() {
 	queue.RegisterJob("*queuetest_test.welcome", func() tasker.Job { return &welcome{} })
 	queue.RegisterJob("*queuetest_test.broken", func() tasker.Job { return &broken{} })
+	// report is registered by type, as jobs_gen.go registers a job; welcome
+	// and broken the v0.7 way, by name. The fake reads both.
+	queue.Register[*report]()
 }
 
 func boot(t *testing.T) *apptest.App {

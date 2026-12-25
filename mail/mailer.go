@@ -12,9 +12,11 @@ import (
 
 // JobName is the registry key for queued mail.
 //
-// tasker derives a job's Kind from fmt.Sprintf("%T", job), so the key is the
-// type string rather than a friendly name. Stating it as a constant keeps the
-// registration and the dispatch from drifting apart.
+// It is the job's v0.7 kind, fmt.Sprintf("%T"), kept on purpose: a type
+// registered with queue.RegisterJob is dispatched with the name it was
+// registered under, so queued mail keeps one kind across the upgrade and a
+// v0.7 worker draining the queue during a rolling deploy still sends what a
+// v0.8 process queues.
 var JobName = fmt.Sprintf("%T", &sendJob{})
 
 // Mailer builds and sends mailables.

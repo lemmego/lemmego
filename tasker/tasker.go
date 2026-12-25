@@ -42,6 +42,15 @@ type ManagerConfig struct {
 	// waits before it is offered to a worker again. DefaultLockRetryDelay
 	// when not set.
 	LockRetryDelay time.Duration
+
+	// LegacyKinds writes each dispatched job with its v0.7 kind —
+	// fmt.Sprintf("%T"), "*jobs.SendDigest" — instead of the kind its
+	// registration gives it. It is for a rolling deploy in which v0.7
+	// workers still drain the queue: they know jobs only by that name.
+	// Turn it off once every worker runs v0.8. A type whose v0.7 kind
+	// another registered type shares is written with its own kind
+	// regardless, since v0.7 could not tell the two apart either.
+	LegacyKinds bool
 }
 
 func DefaultConfig() ManagerConfig {
@@ -66,6 +75,14 @@ func WithDriver(d Driver) ManagerOption {
 // driverSlot holds the manager's driver, so SwapDriver can replace it while
 // workers and dispatches read it.
 type driverSlot struct{ Driver }
+
+// WithLegacyKinds makes the manager write each job's v0.7 kind; see
+// ManagerConfig.LegacyKinds.
+func WithLegacyKinds(on bool) ManagerOption {
+	return func(m *Manager) {
+		m.config.LegacyKinds = on
+	}
+}
 
 func WithDefaultQueue(name QueueName) ManagerOption {
 	return func(m *Manager) {
@@ -381,6 +398,10 @@ func (m *Manager) Stop(ctx context.Context) error {
 }
 
 func buildJobRow(job Job, cfg ManagerConfig, opts ...DispatchOpt) (*JobRow, error) {
+	kind, err := dispatchKind(job, cfg.LegacyKinds)
+	if err != nil {
+		return nil, err
+	}
 	payload, err := json.Marshal(job)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal job payload: %w", err)
@@ -440,7 +461,7 @@ func buildJobRow(job Job, cfg ManagerConfig, opts ...DispatchOpt) (*JobRow, erro
 	return &JobRow{
 		UUID:        uuid.New().String(),
 		Queue:       queue,
-		Kind:        fmt.Sprintf("%T", job),
+		Kind:        kind,
 		Payload:     payload,
 		State:       state,
 		Priority:    dOpts.priority,

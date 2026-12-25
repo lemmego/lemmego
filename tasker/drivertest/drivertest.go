@@ -16,6 +16,7 @@ package drivertest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,6 +56,7 @@ func Leases(t *testing.T, lease time.Duration, open Open) {
 	t.Run("ALockShorterThanTheJobIsKeptUntilItEnds", func(t *testing.T) { s.jobsWithOneLockKeyNeverOverlap(t, open(t), lease/2) })
 	t.Run("ARunWhoseLockWasTakenStopsButKeepsItsJob", func(t *testing.T) { s.aRunWhoseLockWasTakenStops(t, open(t)) })
 	t.Run("StoppingAPoolRecordsTheJobItWasRunning", func(t *testing.T) { s.stoppingAPoolRecordsTheJob(t, open(t)) })
+	t.Run("AV07RowRunsOnAV08Worker", func(t *testing.T) { s.aV07RowRunsOnAV08Worker(t, open(t)) })
 }
 
 type suite struct{ lease time.Duration }
@@ -302,7 +304,14 @@ func (j *lockedSleeper) LockKey() string            { return j.Key }
 func (j *lockedSleeper) LockTimeout() time.Duration { return j.TTL }
 func (j *lockedSleeper) MaxAttempts() int           { return 1 }
 
+// upgradedJob is registered by type, as a project's jobs_gen.go registers
+// its jobs; v0.7 knew it as "*drivertest.upgradedJob".
+type upgradedJob struct {
+	sleeper
+}
+
 func init() {
+	tasker.Register[*upgradedJob]()
 	tasker.RegisterJob(fmt.Sprintf("%T", (*sleeper)(nil)), func() tasker.Job { return &sleeper{} })
 	tasker.RegisterJob(fmt.Sprintf("%T", (*lockedSleeper)(nil)), func() tasker.Job { return &lockedSleeper{} })
 }
@@ -541,5 +550,54 @@ func (s suite) stoppingAPoolRecordsTheJob(t *testing.T, d tasker.LeaseDriver) {
 	}
 	if got := get(t, d, row.ID); got.State != tasker.StateCompleted {
 		t.Fatalf("after Stop returned the job was %s, want completed", got.State)
+	}
+}
+
+// A row a v0.7 process queued, whose kind is fmt.Sprintf("%T", job), runs on
+// a v0.8 worker beside a row this version dispatched with the type's full
+// kind: the queue drains across the upgrade.
+func (s suite) aV07RowRunsOnAV08Worker(t *testing.T, d tasker.LeaseDriver) {
+	ctx := ctxFor(t)
+	old, fresh := newProbe(t), newProbe(t)
+	payload, err := json.Marshal(&upgradedJob{sleeper{Probe: old, For: time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	v07 := &tasker.JobRow{
+		UUID: fmt.Sprintf("v07-%d", now.UnixNano()), Queue: "default", Kind: "*drivertest.upgradedJob", Payload: payload,
+		State: tasker.StateAvailable, MaxAttempts: 1,
+		ScheduledAt: now.Add(-time.Second), CreatedAt: now.Add(-time.Second),
+	}
+	if err := d.Enqueue(ctx, v07); err != nil {
+		t.Fatalf("enqueue the v0.7 row: %v", err)
+	}
+	mgr := s.work(t, d, 2)
+	v08, err := mgr.Dispatch(ctx, &upgradedJob{sleeper{Probe: fresh, For: time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "lemmego.org/tasker/drivertest.upgradedJob"; v08.Kind != want {
+		t.Fatalf("dispatched with kind %q, want %q", v08.Kind, want)
+	}
+	for _, name := range []string{old, fresh} {
+		select {
+		case <-probeOf(name).started:
+		case <-time.After(15 * time.Second):
+			t.Fatalf("the job of probe %s never ran", name)
+		}
+	}
+	for _, id := range []tasker.JobID{v07.ID, v08.ID} {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			row := get(t, d, id)
+			if row.State == tasker.StateCompleted {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("job %d (%s) is %s, want completed; errors: %v", id, row.Kind, row.State, row.Errors)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }

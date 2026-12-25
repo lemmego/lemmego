@@ -60,6 +60,8 @@ type schedulerTestJob struct{}
 
 func (schedulerTestJob) Handle(context.Context) error { return nil }
 
+func init() { tasker.Register[*schedulerTestJob]() }
+
 type failingDriver struct {
 	tasker.Driver
 	err error

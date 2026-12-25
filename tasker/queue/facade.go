@@ -80,6 +80,31 @@ func GetJob(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
 	return mgr.GetJob(ctx, id)
 }
 
+// Register registers the job type J, so it can be dispatched and a worker
+// can run it, and returns its kind: J's import path and type name.
+//
+//	queue.Register[*jobs.SendDigest]()
+//
+// A project does not write these by hand: `lemmego generate jobs` writes
+// internal/jobs/jobs_gen.go, which registers every type in internal/jobs
+// from init. A job dispatched before its type is registered is refused at
+// the dispatch. See tasker.Register for kinds, options and the v0.7 aliases.
+func Register[J tasker.Job](opts ...tasker.RegisterOption) string {
+	return tasker.Register[J](opts...)
+}
+
+// Kind registers a job type under a kind of your choosing:
+// queue.Register[*jobs.X](queue.Kind("x")). See tasker.Kind.
+func Kind(name string) tasker.RegisterOption { return tasker.Kind(name) }
+
+// WithFactory makes each job a worker runs with f instead of new(T). See
+// tasker.WithFactory.
+func WithFactory[J tasker.Job](f func() J) tasker.RegisterOption { return tasker.WithFactory(f) }
+
+// RegisterJob registers a factory under a kind name. It is how v0.7
+// registered jobs, and it keeps working: the type the factory makes keeps
+// that name. Prefer Register, which `lemmego generate jobs` writes for you;
+// RegisterJob remains for a job built by a factory of your own.
 func RegisterJob(name string, factory tasker.JobFactory) {
 	tasker.RegisterJob(name, factory)
 }

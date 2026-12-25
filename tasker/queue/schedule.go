@@ -69,7 +69,7 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 // queues.
 //
 // The scheduler only enqueues; a worker rebuilds each job from its kind
-// through tasker.RegisterJob. A scheduled job nobody registered was queued on
+// through the job registry. A scheduled job nobody registered was queued on
 // every firing and failed permanently on every one — "no job registered for
 // kind" in the worker's log, every minute for a minute's schedule — and
 // nothing at startup said so. This runs in every process, the workers
@@ -78,9 +78,9 @@ func (p *Provider) buildScheduler(a app.App) (*scheduler.Scheduler, error) {
 // The factory returns a shallow copy of the scheduled value, which is what
 // the scheduler dispatches, so unexported dependencies such as an app.App
 // the job was built with survive the trip that JSON alone would drop. The
-// payload is then decoded over the copy as usual. A kind the application
-// registered itself is left alone: its factory is a decision somebody wrote
-// down.
+// payload is then decoded over the copy as usual. A type the application
+// registered itself — queue.Register, or a RegisterJob factory that makes it
+// — is left alone: its registration is a decision somebody wrote down.
 //
 // A job that is not a non-nil pointer to a struct fails startup instead.
 // The worker decodes into what the factory returns, and a value cannot be
@@ -90,10 +90,12 @@ func registerScheduledKind(job scheduler.ScheduledJob) error {
 	if job.Job == nil || value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("scheduled job %q: Job must be a non-nil pointer to a struct, got %T", job.ID, job.Job)
 	}
-	kind := fmt.Sprintf("%T", job.Job)
-	if _, registered := tasker.GetRegisteredJob(kind); registered {
+	if _, registered := tasker.KindOf(job.Job); registered {
 		return nil
 	}
+	// Registered under its v0.7 kind, as it was before v0.8, so a v0.7
+	// worker still runs what this scheduler queues during a rolling deploy.
+	kind := fmt.Sprintf("%T", job.Job)
 	prototype := value.Elem()
 	tasker.RegisterJob(kind, func() tasker.Job {
 		clone := reflect.New(prototype.Type())

@@ -47,6 +47,8 @@ type facadeQueueJob struct {
 
 func (*facadeQueueJob) Handle(context.Context) error { return nil }
 
+func init() { Register[*facadeQueueJob]() }
+
 func TestFacadeDispatchesQueriesAndCancelsJobs(t *testing.T) {
 	provider := &Provider{Configure: func(cfg *Config, _ *app.ConfigContext) {
 		cfg.Driver, cfg.DriverName, cfg.DSN = "sqlite", "sqlite", ":memory:"

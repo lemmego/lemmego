@@ -59,6 +59,13 @@ type Config struct {
 	// EnableAutoscale is TASKER_AUTOSCALE, default false.
 	EnableAutoscale bool
 
+	// LegacyKinds is TASKER_LEGACY_KINDS, default false: dispatch each job
+	// with its v0.7 kind ("*jobs.SendDigest") rather than its full one, so
+	// v0.7 workers still draining the queue during a rolling deploy can run
+	// what v0.8 processes queue. Turn it off once every worker runs v0.8.
+	// v0.8 workers read both kinds either way.
+	LegacyKinds bool
+
 	// The supervisor's timings: TASKER_HEARTBEAT_SEC (5s, how often a node
 	// reports to the registry), TASKER_REQUEUE_INTERVAL_SEC (30s, how often
 	// expired leases are reaped), TASKER_REQUEUE_SEC (60s, how long a
@@ -127,7 +134,8 @@ func DefaultConfig() Config {
 // TASKER_REDIS_DB, TASKER_REDIS_POOL_SIZE, TASKER_REDIS_PREFIX,
 // TASKER_QUEUE, TASKER_MAX_ATTEMPTS, TASKER_WORKERS, TASKER_HEARTBEAT_SEC,
 // TASKER_REQUEUE_INTERVAL_SEC, TASKER_REQUEUE_SEC,
-// TASKER_PRUNE_INTERVAL_HOURS, TASKER_PRUNE_HOURS and TASKER_AUTOSCALE,
+// TASKER_PRUNE_INTERVAL_HOURS, TASKER_PRUNE_HOURS, TASKER_AUTOSCALE and
+// TASKER_LEGACY_KINDS,
 // starting from DefaultConfig.
 //
 // An application usually has one Redis, so with TASKER_REDIS_ADDR unset the
@@ -162,6 +170,7 @@ func ConfigFromEnv(env *config.Env) Config {
 		return parseWorkers(s, cfg.DefaultQueue)
 	})
 	cfg.EnableAutoscale = env.Bool("TASKER_AUTOSCALE", cfg.EnableAutoscale)
+	cfg.LegacyKinds = env.Bool("TASKER_LEGACY_KINDS", cfg.LegacyKinds)
 
 	cfg.HeartbeatInterval = env.Value("TASKER_HEARTBEAT_SEC", cfg.HeartbeatInterval, config.Seconds)
 	cfg.RequeueInterval = env.Value("TASKER_REQUEUE_INTERVAL_SEC", cfg.RequeueInterval, config.Seconds)

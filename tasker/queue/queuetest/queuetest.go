@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -126,10 +127,14 @@ func (q *FakeQueue) Reset() {
 	q.log.mu.Unlock()
 }
 
-// kindOf is the kind tasker gives a job of type J: its Go type string.
-func kindOf[J any]() string {
-	var zero J
-	return fmt.Sprintf("%T", zero)
+// kindOf names the job type J in a failure message: its Go type, and when
+// it is not registered, that.
+func kindOf[J tasker.Job]() string {
+	name := reflect.TypeFor[J]().String()
+	if !tasker.Registered[J]() {
+		return name + " (not registered: queue.Register[" + name + "]())"
+	}
+	return name
 }
 
 // Jobs decodes every dispatched job of type J, in order — decoded from its
@@ -140,17 +145,23 @@ func (q *FakeQueue) Jobs[J tasker.Job]() []J {
 	return decodeAll[J](q.t, q.Pushed(), "")
 }
 
-func decodeAll[J any](t testing.TB, pushed []Pushed, queue tasker.QueueName) []J {
+// decodeAll decodes the recorded jobs of type J: the rows written with the
+// kind J's registration gives it, or its v0.7 kind when the manager writes
+// legacy kinds.
+func decodeAll[J tasker.Job](t testing.TB, pushed []Pushed, queue tasker.QueueName) []J {
 	t.Helper()
-	kind := kindOf[J]()
+	kind, legacy, ok := tasker.KindsFor[J]()
+	if !ok {
+		return nil
+	}
 	var out []J
 	for _, p := range pushed {
-		if p.Row.Kind != kind || (queue != "" && p.Row.Queue != queue) {
+		if (p.Row.Kind != kind && (legacy == "" || p.Row.Kind != legacy)) || (queue != "" && p.Row.Queue != queue) {
 			continue
 		}
 		var job J
 		if err := json.Unmarshal(p.Row.Payload, &job); err != nil {
-			t.Fatalf("queuetest: a %s was pushed whose payload does not decode back into it: %v\npayload: %s", kind, err, p.Row.Payload)
+			t.Fatalf("queuetest: a %s was pushed whose payload does not decode back into it: %v\npayload: %s", kindOf[J](), err, p.Row.Payload)
 		}
 		out = append(out, job)
 	}
@@ -240,8 +251,8 @@ func (q *FakeQueue) AssertCount(n int) {
 // worker would — decoded through the job registry, with the application on
 // its context, through the middleware and hooks — and forgets each one as it
 // runs. A job one of them dispatches is recorded and run too. It returns the
-// first job's error, after running the rest; a job that is not registered
-// (queue.RegisterJob) is an error, as it would be on a worker.
+// first job's error, after running the rest; a row whose kind no
+// registration answers to is an error, as it would be on a worker.
 func (q *FakeQueue) RunPushed() error {
 	var first error
 	for range 1000 {

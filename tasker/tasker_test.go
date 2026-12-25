@@ -139,6 +139,16 @@ func TestComputeBackoff(t *testing.T) {
 	}
 }
 
+// The test jobs are registered the way a project's jobs_gen.go registers
+// its own: a type nobody registered cannot be dispatched.
+func init() {
+	Register[*testJob]()
+	Register[*queuedJob]()
+	Register[*taggedJob]()
+	Register[*delayedJob]()
+	Register[*retryableJob]()
+}
+
 type testJob struct {
 	ID string
 }

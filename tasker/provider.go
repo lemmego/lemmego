@@ -17,6 +17,8 @@ type Config struct {
 	// BaseContext, when set, derives every job's context. See
 	// WithBaseContext.
 	BaseContext func(context.Context) context.Context
+	// LegacyKinds writes each job's v0.7 kind; see WithLegacyKinds.
+	LegacyKinds bool
 }
 
 func DefaultAppConfig() Config {
@@ -37,5 +39,6 @@ func NewConfiguredManager(cfg Config) *Manager {
 		WithNodeID(cfg.NodeID),
 		WithBaseContext(cfg.BaseContext),
 		WithLeaseTimeout(cfg.LeaseTimeout),
+		WithLegacyKinds(cfg.LegacyKinds),
 	)
 }

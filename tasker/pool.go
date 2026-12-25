@@ -577,9 +577,9 @@ func (w *worker) decodeJob(kind string, payload []byte) (Job, error) {
 
 // decodeJob makes the job registered for kind and decodes payload into it.
 func decodeJob(kind string, payload []byte) (Job, error) {
-	factory, ok := GetRegisteredJob(kind)
-	if !ok {
-		return nil, fmt.Errorf("no job registered for kind: %s", kind)
+	factory, err := resolveKind(kind)
+	if err != nil {
+		return nil, err
 	}
 
 	job := factory()
