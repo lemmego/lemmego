@@ -1,8 +1,10 @@
 // Package ormconnector wires the Lemmego ORM into the application lifecycle.
 //
-// It opens the connection, publishes *orm.DB to the service container, and
-// optionally registers a GPA provider so code written against
-// gpa.Repository[T] keeps working.
+// It opens the connection, publishes *orm.DB to the service container, makes
+// it the connection every context of the application carries — so
+// orm.Model[T]() queries made with a request's, a job's or a command's
+// context run on it — and optionally registers a GPA provider so code
+// written against gpa.Repository[T] keeps working.
 //
 // Import it by name, ormconnector "lemmego.org/connectors/orm", since its name is not
 // its path's last element: goimports leaves a named import alone, and
@@ -136,8 +138,15 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// that need a table can find it without naming *orm.DB. This is outside
 	// the UseGPA branch on purpose: the seam is about the pool, not about
 	// which abstraction the application writes its own queries through.
-	_, err = db.Register(a, p)
-	return err
+	registered, err := db.Register(a, p)
+	if err != nil || !registered {
+		return err
+	}
+	// The connection that owns the seam is also every context's default:
+	// a request's, a job's, a command's and apptest's carry it, so
+	// orm.Model[T]() queries made with one run here. It costs a request
+	// nothing — no middleware, no allocation. See orm.Model.
+	return a.SetContextValue(orm.ContextEntry(ormDB))
 }
 
 // AddCommands contributes the descriptor generator as a CLI command, so the
