@@ -1,8 +1,6 @@
 package plugins
 
 import (
-	"fmt"
-
 	"github.com/lemmego/lemmego/internal/searchable"
 	"lemmego.org/app"
 	"lemmego.org/db"
@@ -30,29 +28,18 @@ type SearchProvider struct {
 
 // Search registers the finder and the import and flush commands.
 //
-// After the database connector, whose pool the postgres engine searches.
+// The postgres engine searches the database connection: the module's
+// provider uses it when DB is nil, and starts after the connector wherever
+// it is listed — a need SearchProvider inherits by embedding it.
 //
 // A configured engine that cannot be reached **fails the boot**, and there
 // is deliberately no lenient mode: a cache that keeps nothing is slow but
 // correct, whereas a search that finds nothing looks exactly like an empty
 // database and is the kind of outage somebody notices a week later.
 func Search() app.Provider {
-	return &SearchProvider{
-		Provider: &searchprovider.Provider{
-			// Which engine to use comes from SEARCH_ENGINE, so a deployment
-			// changes engine with an environment variable rather than by
-			// editing Go. The pool cannot: no configuration
-			// string can name a *sql.DB, which is why this one is a
-			// function.
-			DB: func(a app.App) (search.Querier, error) {
-				conn, ok := db.Resolve(a)
-				if !ok {
-					return nil, fmt.Errorf("search: no database connection")
-				}
-				return conn.SQLDB(), nil
-			},
-		},
-	}
+	// Which engine to use comes from SEARCH_ENGINE, so a deployment changes
+	// engine with an environment variable rather than by editing Go.
+	return &SearchProvider{Provider: &searchprovider.Provider{}}
 }
 
 // Provide fills in the importables and then boots the module's provider.

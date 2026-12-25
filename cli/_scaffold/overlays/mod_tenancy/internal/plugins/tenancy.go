@@ -99,7 +99,7 @@ func newTenancyProvider(appDomain string) *TenancyProvider {
 func (p *TenancyProvider) Provide(a *app.ProviderContext) error {
 	conn, ok := apidb.Resolve(a)
 	if !ok {
-		return fmt.Errorf("tenancy: no database connection; list this provider after the connector")
+		return fmt.Errorf("tenancy: no database connection; add the database connector to the providers")
 	}
 	pool := conn.SQLDB()
 

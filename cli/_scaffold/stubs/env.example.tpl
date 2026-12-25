@@ -177,6 +177,15 @@ AWS_ENDPOINT=
 AWS_URL=
 {{- end}}
 
+# Uploads: what c.Store refuses when a call sets no rules of its own
+# (app.MaxSize and app.FileTypes on a call replace these; app.AnyType lifts
+# the type rule). A size in bytes or with a unit: 512KB, 10MB.
+UPLOAD_MAX_SIZE=10MB
+# Media types sniffed from the file's bytes, never the browser's claim:
+# exact (image/png) or a family (image/*). SVG is left out on purpose: it can
+# carry script, which runs as this application when served from its origin.
+UPLOAD_ALLOWED_TYPES=image/jpeg,image/png,image/gif,image/webp,application/pdf
+
 # Sessions: memory, file, redis or database.
 SESSION_DRIVER={{.SessionDriver}}
 # Minutes, or a duration with a unit such as 2h.

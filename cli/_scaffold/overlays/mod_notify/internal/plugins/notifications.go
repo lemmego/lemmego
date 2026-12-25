@@ -22,13 +22,15 @@ import (
 // exists.
 type NotificationsProvider struct{}
 
+// Needs the database connection the in-app channel writes to, so this
+// provider starts after the connector wherever it is listed, and the boot
+// stops naming the connector when there is none.
+func (p *NotificationsProvider) Needs() []app.Key {
+	return []app.Key{app.KeyOf[db.Connection]()}
+}
+
 func (p *NotificationsProvider) Provide(a *app.ProviderContext) error {
-	conn, ok := db.Resolve(a)
-	if !ok {
-		return fmt.Errorf("notify: no database connection, so the in-app " +
-			"channel has nowhere to write. Register the database connector " +
-			"before this provider.")
-	}
+	conn := app.Get[db.Connection](a)
 
 	// Takes the application's own pool — one pool, one set of limits —
 	// rather than opening a second one whose size nobody configured.

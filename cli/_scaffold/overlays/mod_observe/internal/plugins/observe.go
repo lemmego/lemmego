@@ -11,8 +11,8 @@ import (
 // Observe records what one request did — every query, log line, cache
 // lookup, job and email it caused, in order, with timings.
 //
-// Registered after the database connector whose pool it borrows and before
-// anything whose queries are worth seeing.
+// It starts after the database connector whose pool it borrows, wherever it
+// is listed.
 //
 // **Off unless OBSERVE_ENABLED says otherwise**, and that default is not
 // timidity: an entry holds request headers, bound parameters and every
@@ -34,15 +34,13 @@ import (
 // them in memory, which is only right in one process — `lemmego run
 // mcp:serve` is a different process and would see none of them.
 //
-// **Queries are recorded only through the instrumented driver**, which is
-// registered in observe_driver.go and handed to the connector in
-// bootstrap/providers.go. That wiring is done for the Lemmego ORM, whose
-// connector takes a driver name. It is not done for GORM or Bun: GORM is
-// given a dialector that builds its own pool, and Bun opens a
-// driver.Connector directly, so neither goes through the registry a driver
-// name selects. Both can be instrumented by handing them a *sql.DB opened
-// on ObservedDriver — and until that is done, observe records requests,
-// logs, cache operations and jobs for them, but no SQL.
+// **Queries are recorded only through the instrumented driver**, which the
+// Lemmego ORM's connector opens when it is given Observe: true in
+// bootstrap/providers.go. It is not done for GORM or Bun: GORM is given a
+// dialector that builds its own pool, and Bun opens a driver.Connector
+// directly. Both can be instrumented by handing them a *sql.DB opened on a
+// driver wrapped with observe.Wrap — and until that is done, observe records
+// requests, logs, cache operations and jobs for them, but no SQL.
 //
 // What it records, and how much, is read from OBSERVE_* — see .env.example.
 // OBSERVE_SAMPLE is the fraction of requests kept, decided once where the

@@ -438,24 +438,6 @@ func TestScaffoldLoadsTemplatesAtStartup(t *testing.T) {
 	}
 }
 
-// A browser sends "text/html,...,*/*;q=0.8". The */* in that matches a JSON
-// check, so testing for JSON first served browsers a raw JSON body instead of
-// the error page.
-func TestScaffoldErrorPagesPreferHTML(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("_scaffold", "base", "bootstrap", "errmap.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	html := strings.Index(string(source), "c.WantsHTML()")
-	json := strings.Index(string(source), "c.WantsJSON()")
-	if html < 0 {
-		t.Fatal("the error handler must check WantsHTML")
-	}
-	if json >= 0 && json < html {
-		t.Error("WantsHTML must be checked before WantsJSON, or browsers receive JSON")
-	}
-}
-
 // templ generate writes the _templ.go files that make the templates directory
 // a Go package. Tidying before that runs leaves the project unable to resolve
 // its own import of it.

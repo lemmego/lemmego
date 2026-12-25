@@ -84,20 +84,21 @@ import (
 	{{- end}}{{- end}}
 	// Each optional module is constructed in internal/plugins, one file per
 	// module, rather than inline here. The interesting part of wiring one is
-	// never the literal — it is which service it borrows, what it refuses to
-	// do without, and why it sits where it does in this list — and that reads
-	// better beside the module's own example than in a list of twenty.
+	// never the literal — it is which service it borrows and what it refuses
+	// to do without — and that reads better beside the module's own example
+	// than in a list of twenty.
 	"github.com/lemmego/lemmego/internal/plugins"
 )
 
-// LoadProviders lists the providers the application boots, in order.
+// LoadProviders lists the providers the application boots.
 //
-// Order matters. Providers run one at a time, in this order, and a provider
-// can only resolve services the ones before it registered. The database
-// connector therefore comes first among the providers that own resources:
-// it publishes the connection under db.Connection, which is how any package
-// that needs to store something finds this application's pool instead of
-// opening a second one of its own.
+// Providers start one at a time, and each declares the services it needs
+// from the others — the session store and the queue need the database
+// connection, say — so each starts after what it needs wherever it is
+// listed. Among providers that need nothing of each other, this order is
+// kept. A need nothing provides stops the boot and names the provider that
+// would; LEMMEGO_BOOT_TRACE=1 prints the order they started in and how long
+// each took.
 func LoadProviders() []app.Provider {
 	providers := []app.Provider{
 		// First, and for a reason worth keeping: every provider after this
@@ -132,11 +133,10 @@ func LoadProviders() []app.Provider {
 			UseGPA: true,
 			{{- end}}
 			{{- if .HasModule "observe"}}
-			// The instrumented driver, so observe sees every statement —
-			// see internal/plugins/observe_driver.go. The dialect still
-			// comes from DB_DRIVER, so the migrator and the ORM generate
-			// the same SQL.
-			Driver: plugins.ObservedDriver,
+			// Opens the connection through observe's driver wrapper, so
+			// observe records every statement run on it — the ORM's, raw
+			// SQL, the queue's and the session store's.
+			Observe: true,
 			{{- end}}
 		},
 		{{- end}}
@@ -147,18 +147,14 @@ func LoadProviders() []app.Provider {
 		&bunconnector.Provider{{if .UseGPA}}{UseGPA: true}{{else}}{}{{end}},
 		{{- end}}
 		{{- if .HasModule "observe"}}
-		// After the connector whose pool it borrows, and before anything
-		// whose queries are worth seeing. Off unless OBSERVE_ENABLED says
-		// otherwise, because what it records includes request headers, bound
-		// parameters and SQL.
+		// Off unless OBSERVE_ENABLED says otherwise, because what it records
+		// includes request headers, bound parameters and SQL.
 		plugins.Observe(),
 		{{- end}}
-		// After the connectors, and that ordering is load-bearing rather than
-		// tidy: SESSION_DRIVER=database resolves the application's connection
-		// through db.Resolve, which finds nothing if this runs first. The
-		// provider refuses to boot in that case instead of falling back,
-		// because the fallback is an application that looks healthy and signs
-		// everybody out.
+		// SESSION_DRIVER=database stores sessions on the database
+		// connection. With no connector it refuses to boot rather than fall
+		// back, because the fallback is an application that looks healthy
+		// and signs everybody out.
 		&session.Provider{},
 		{{- if .HasCache}}
 		&cache.Provider{},
@@ -244,24 +240,23 @@ func LoadProviders() []app.Provider {
 		{{- end}}
 		{{- if .HasModule "i18n"}}{{if .InertiaProvider}}
 		// The catalogue as a shared prop, and <html lang> as template data.
-		// After the renderer, whose shared props it registers into.
+		// It needs the renderer, whose shared props it registers into.
 		&i18ninertia.Provider{},
 		{{- end}}{{- end}}
 		{{- if or (.HasModule "authz") (.HasModule "rbac")}}
-		// After auth, because a policy's first question is who is asking and
-		// the answer is resolved by the provider above. One provider carries
-		// both typed policies and database-backed permissions.
+		// One provider carries both typed policies and database-backed
+		// permissions; a policy's first question, who is asking, is answered
+		// by auth.
 		plugins.Authz(),
 		{{- end}}
 		{{- if .HasModule "tenancy"}}
-		// After the connector and after auth: the registry reads the tenants
-		// table, and the binding comes from the signed-in user's membership.
+		// The registry reads the tenants table, and the binding comes from
+		// the signed-in user's membership.
 		plugins.Tenancy(),
 		{{- end}}
 		{{- if .HasModule "oauth2"}}
-		// After auth: the consent screen asks the signed-in user to approve a
-		// client, and ResourceOwner reads them off the context the auth
-		// provider populated.
+		// The consent screen asks the signed-in user to approve a client, and
+		// clients and tokens are kept on the database connection.
 		plugins.OAuth2(),
 		{{- end}}
 		{{- if .HasModule "seo"}}
@@ -271,9 +266,9 @@ func LoadProviders() []app.Provider {
 		plugins.Media(),
 		{{- end}}
 		{{- if .HasModule "search"}}
-		// After the connector, whose pool the postgres engine searches. A
-		// configured engine that cannot be reached fails the boot rather
-		// than answering nothing, which is why this is not lenient.
+		// The postgres engine searches the database connection. A configured
+		// engine that cannot be reached fails the boot rather than answering
+		// nothing.
 		plugins.Search(),
 		{{- end}}
 		{{- if .HasModule "pay"}}
@@ -299,24 +294,19 @@ func LoadProviders() []app.Provider {
 		&mail.Provider{},
 		{{- end}}
 		{{- if .HasModule "broadcast"}}
-		// Realtime, after auth: a private channel is authorised against the
-		// signed-in user, so the auth service has to be registered before a
-		// subscriber arrives.
+		// Realtime: a private channel is authorised against the signed-in
+		// user.
 		plugins.Broadcast(),
 		{{- end}}
 		{{- if .HasModule "notify"}}
-		// Last of the three it wires together: the database channel borrows
-		// this application's pool, and the mail and broadcast channels are
-		// the providers above. A channel registered before the thing it
-		// delivers through would deliver nothing and say nothing about it.
+		// The in-app channel writes to the database connection, which
+		// NotificationsProvider declares it needs.
 		&plugins.NotificationsProvider{},
 		{{- end}}
 		{{- if .UseMCP}}
-		// The MCP server, last and only outside production.
-		//
-		// Last, because it reports on everything the providers above
-		// register — the database connection, the session store, the health
-		// checks — and a provider listed before them would resolve nothing.
+		// The MCP server, only outside production. It reports on what the
+		// providers above register — the database connection, the session
+		// store, the health checks.
 		//
 		// Not in production, because it serves this application's
 		// configuration and database to whatever starts it. It is

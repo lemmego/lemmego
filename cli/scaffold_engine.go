@@ -387,12 +387,6 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	if td.HasModule("notify") {
 		stubs["internal/migrations/20261110000000_create_notifications_table.go"] = "notifications_migration.go.tpl"
 	}
-	// The instrumented driver, which is what makes observe record queries.
-	// A stub rather than an overlay file because the driver it wraps is the
-	// one this project chose, and an overlay is copied verbatim.
-	if td.HasModule("observe") && td.HasDatabase() {
-		stubs["internal/plugins/observe_driver.go"] = "observe_driver.go.tpl"
-	}
 	// One authz provider however many sources of rules there are. A stub
 	// rather than an overlay file because typed policies and database-backed
 	// permissions register into the same registry, and which of them are

@@ -26,7 +26,6 @@ func App() app.Bundle {
 		Middlewares:     LoadMiddlewares(),
 		HTTPMiddlewares: LoadHTTPMiddlewares(),
 		Commands:        LoadCommands(),
-		ErrMap:          LoadErrMap(),
 		Listeners:       listeners.Register,
 	}
 }
