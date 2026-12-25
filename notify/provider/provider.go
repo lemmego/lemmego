@@ -10,13 +10,23 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 
 	"lemmego.org/app"
+	"lemmego.org/broadcast"
+	"lemmego.org/db"
 	"lemmego.org/event"
+	lmail "lemmego.org/mail"
 	"lemmego.org/notify"
+	bcastchan "lemmego.org/notify/channel/broadcast"
+	dbchan "lemmego.org/notify/channel/database"
+	"lemmego.org/notify/channel/database/sqlstore"
+	mailchan "lemmego.org/notify/channel/mail"
+	"lemmego.org/tasker"
 )
 
 // Publisher is the optional interface a channel implements when it has files
@@ -33,15 +43,30 @@ type Publisher interface {
 
 // Provider wires a notifier into an application.
 //
-// The channels are constructed by the application and handed over, which is
-// the shape mail.Provider already has with its Transport — and it is what
-// keeps this package from importing a SQL store, an SMTP client or a
-// WebSocket library in order to offer them. A channel brings its own
-// dependencies into the binary only if the application asked for it.
+// With no Channels it builds them from what the application has, once, at
+// boot:
+//
+//   - database (database.Name), over the application's connection
+//     (db.Connection) in the notifications table — and the inbox that reads
+//     it, registered as *database.Inbox (see Inbox);
+//   - mail (mail.Name), over the application's *mail.Mailer, queued when the
+//     application has a queue and sent inline when it has none;
+//   - broadcast (broadcast.Name), over the application's broadcast hub,
+//     publishing to private-<kind>.<id>.
+//
+// Each is built only when its service is registered, so &Provider{} in a
+// project with a database and mail wires those two. Set Channels and they
+// replace the defaults entirely: a value you could have written yourself,
+// and yours wins.
 type Provider struct {
-	// Channels are the channels to wire. An empty list is a boot error
-	// rather than a notifier that silently delivers nothing.
+	// Channels are the channels to wire. Empty means the defaults above;
+	// with no default available either, the boot fails rather than build a
+	// notifier that silently delivers nothing.
 	Channels []notify.Channel
+
+	// Table is the database channel's table when it is a default. Empty is
+	// sqlstore.DefaultTable ("notifications").
+	Table string
 
 	// Events dispatches this package's events — notify.Sending, notify.Sent
 	// and notify.Failed — to the application's typed listeners:
@@ -67,16 +92,25 @@ type Provider struct {
 	EventSink notify.Listener
 
 	notifier *notify.Notifier
+	channels []notify.Channel // what Provide wired: Channels, or the defaults
 }
 
 func (p *Provider) Provide(a *app.ProviderContext) error {
-	if len(p.Channels) == 0 {
-		// Refused rather than defaulted. A notifier with no channels accepts
-		// every Send, delivers nothing, and reports no error, because Via
-		// naming a channel that is not wired is the one failure this would
-		// produce for every notification at once — and it would look like an
-		// application that simply never notifies anybody.
-		return errors.New("notify: Provider has no channels; wire at least one")
+	p.channels = p.Channels
+	if len(p.channels) == 0 {
+		defaults, err := p.defaults(a)
+		if err != nil {
+			return err
+		}
+		if len(defaults) == 0 {
+			// Refused rather than left empty. A notifier with no channels
+			// accepts every Send, delivers nothing, and reports no error —
+			// it would look like an application that simply never notifies
+			// anybody.
+			return errors.New("notify: Provider has no channels and none to default to; " +
+				"register a database connector, the mail provider or the broadcast provider before it, or set Channels")
+		}
+		p.channels = defaults
 	}
 
 	// Collected rather than set one at a time, because WithEventSink holds a
@@ -105,7 +139,7 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		opts = append(opts, notify.WithEventSink(fanOut(sinks)))
 	}
 
-	p.notifier = notify.NewWithOptions(p.Channels, opts)
+	p.notifier = notify.NewWithOptions(p.channels, opts)
 	if err := a.Register(p.notifier); err != nil {
 		return err
 	}
@@ -117,6 +151,81 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		notify.SwapGlobal(nil, p.notifier)
 	}
 	return nil
+}
+
+// defaults builds the channels the application's services allow, in the
+// order a notification usually names them: the row first, then the push
+// and the email that point at it.
+func (p *Provider) defaults(a *app.ProviderContext) ([]notify.Channel, error) {
+	var channels []notify.Channel
+	if conn, ok := app.Lookup[db.Connection](a); ok && conn != nil {
+		table := p.Table
+		if table == "" {
+			table = sqlstore.DefaultTable
+		}
+		// The application's own pool — one pool, one set of limits.
+		store, err := sqlstore.New(conn, sqlstore.WithTable(table))
+		if err != nil {
+			return nil, fmt.Errorf("notify: the default database channel: %w", err)
+		}
+		channels = append(channels, dbchan.New(store))
+		// The reader shares the store the channel writes through: two
+		// stores over one table would be two caches of one truth.
+		if _, ok := app.Lookup[*dbchan.Inbox](a); !ok {
+			if err := a.Register(dbchan.NewInbox(store)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if hub, ok := app.Lookup[*broadcast.Hub](a); ok && hub != nil {
+		channels = append(channels, bcastchan.New(hubPublisher{hub: hub}))
+	}
+	if mailer, ok := lmail.Get(a); ok && mailer != nil {
+		// Queued when there is a queue to put it on: an SMTP conversation
+		// does not belong on the request path. Without one, Queue would fail
+		// every send, so the mail goes inline.
+		_, hasQueue := app.Lookup[*tasker.Manager](a)
+		channels = append(channels, mailchan.New(mailer, mailchan.WithQueue(hasQueue)))
+	}
+	return channels, nil
+}
+
+// hubPublisher adapts the broadcast hub to the broadcast channel's
+// primitives.
+type hubPublisher struct{ hub *broadcast.Hub }
+
+func (h hubPublisher) Publish(ctx context.Context, channel, name string, data json.RawMessage) error {
+	event, err := broadcast.NewEvent(name, data)
+	if err != nil {
+		return err
+	}
+	return h.hub.Publish(ctx, broadcast.Channel(channel), event)
+}
+
+// Inbox resolves the inbox the default database channel registered, for the
+// routes that list and mark notifications. Lookup rather than Get, so a page
+// rendered without notifications loses the feature rather than the page.
+//
+//	inbox, ok := notifyprovider.Inbox(c.App())
+//	rows, next, err := inbox.Page(c, user, database.Cursor{})
+func Inbox(a app.App) (*dbchan.Inbox, bool) {
+	return app.Lookup[*dbchan.Inbox](a)
+}
+
+// Needs orders the provider after the services its default channels are
+// built over — all optional: each default exists only when its service does.
+func (p *Provider) Needs() []app.Key {
+	return []app.Key{
+		app.KeyOf[db.Connection]().Optional(),
+		app.KeyOf[*lmail.Mailer]().Optional(),
+		app.KeyOf[*broadcast.Hub]().Optional(),
+		app.KeyOf[*tasker.Manager]().Optional(),
+	}
+}
+
+// Provides declares the notifier and the inbox.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*notify.Notifier](), app.KeyOf[*dbchan.Inbox]()}
 }
 
 // init teaches the notify package how to find a context's application's
@@ -140,7 +249,7 @@ func init() {
 // which is how a schema and the queries against it drift apart.
 func (p *Provider) AddPublishables() []*app.Publishable {
 	var out []*app.Publishable
-	for _, channel := range p.Channels {
+	for _, channel := range p.wired() {
 		if publisher, ok := channel.(Publisher); ok {
 			out = append(out, publisher.Publishables()...)
 		}
@@ -158,7 +267,7 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 		notify.SwapGlobal(p.notifier, nil)
 	}
 	var errs []error
-	for _, channel := range p.Channels {
+	for _, channel := range p.wired() {
 		if closer, ok := channel.(io.Closer); ok {
 			if err := closer.Close(); err != nil {
 				errs = append(errs, &notify.ChannelError{Channel: channel.Name(), Err: err})
@@ -169,6 +278,14 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 }
 
 func joinErrors(errs []error) error { return errors.Join(errs...) }
+
+// wired is the channels Provide wired, or the ones configured before it ran.
+func (p *Provider) wired() []notify.Channel {
+	if p.channels != nil {
+		return p.channels
+	}
+	return p.Channels
+}
 
 // Get resolves the notifier from the container.
 func Get(a app.App) (*notify.Notifier, bool) { return app.Lookup[*notify.Notifier](a) }

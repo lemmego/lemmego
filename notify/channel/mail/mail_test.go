@@ -268,3 +268,39 @@ func TestAnUnwiredWithLocaleStillDelivers(t *testing.T) {
 }
 
 type testLocaleKey struct{}
+
+// model is a notifiable with Email and Name fields and no MailAddress.
+type model struct {
+	ID    uint64
+	Name  string
+	Email string
+}
+
+func (m *model) NotifiableKey() (string, string) { return "user", "7" }
+
+// keyOnly has no address at all.
+type keyOnly struct{ ID string }
+
+func (keyOnly) NotifiableKey() (string, string) { return "user", "8" }
+
+// A notifiable that does not implement Recipient is mailed at its Email
+// field, named by its Name field; an empty Email is no route, and a type with
+// no Email field says it has neither.
+func TestAModelWithAnEmailFieldIsMailedWithoutAnAdapter(t *testing.T) {
+	sender, recorder := mailer(t)
+	n := notify.New(mailchan.New(sender, mailchan.WithQueue(false)))
+
+	if err := n.Send(context.Background(), &model{ID: 7, Name: "Ada", Email: "ada@example.com"}, matched{}); err != nil {
+		t.Fatalf("sending: %v", err)
+	}
+	if to := recorder.Last().To; len(to) != 1 || to[0].Email != "ada@example.com" || to[0].Name != "Ada" {
+		t.Fatalf("addressed to %v", to)
+	}
+	if err := n.Send(context.Background(), &model{ID: 7}, matched{}); !errors.Is(err, notify.ErrNoRoute) {
+		t.Fatalf("an empty Email: %v, want ErrNoRoute", err)
+	}
+	err := n.Send(context.Background(), keyOnly{ID: "8"}, matched{})
+	if !errors.Is(err, notify.ErrNoRoute) || !strings.Contains(err.Error(), "Email field") {
+		t.Fatalf("a type with no address: %v", err)
+	}
+}

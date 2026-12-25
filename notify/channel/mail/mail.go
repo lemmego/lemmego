@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sync"
 
 	lmail "lemmego.org/mail"
@@ -39,7 +40,9 @@ type Mailable interface {
 }
 
 // Recipient is the optional interface a notifiable implements to say where
-// its mail goes.
+// its mail goes. A notifiable that does not implement it is mailed at its
+// exported string field Email, when it has one — a model with an email
+// column needs nothing more — with its Name field as the display name.
 //
 // The bool rather than an error, because "this person has not confirmed an
 // address" is a routing decision and not a failure, and because a notifiable
@@ -49,6 +52,61 @@ type Mailable interface {
 // is the hardest kind to be told about.
 type Recipient interface {
 	MailAddress() (lmail.Address, bool)
+}
+
+// addressOf is where mail to a notifiable goes: its MailAddress when it
+// implements Recipient, otherwise its exported string field Email (with Name,
+// when it has one, as the display name) — so a model with an email column is
+// mailable as it is. routable is false when it has neither.
+func addressOf(to notify.Notifiable) (address lmail.Address, ok, routable bool) {
+	if recipient, isRecipient := to.(Recipient); isRecipient {
+		address, ok = recipient.MailAddress()
+		return address, ok, true
+	}
+	v := reflect.ValueOf(to)
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return lmail.Address{}, false, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return lmail.Address{}, false, false
+	}
+	plan := addressPlanFor(v.Type())
+	if plan.email == nil {
+		return lmail.Address{}, false, false
+	}
+	address.Email = v.FieldByIndex(plan.email).String()
+	if plan.name != nil {
+		address.Name = v.FieldByIndex(plan.name).String()
+	}
+	return address, address.Email != "", true
+}
+
+// addressPlan is where a struct type keeps its address, found once per type.
+type addressPlan struct{ email, name []int }
+
+var addressPlans sync.Map // reflect.Type → addressPlan
+
+func addressPlanFor(t reflect.Type) addressPlan {
+	if cached, ok := addressPlans.Load(t); ok {
+		return cached.(addressPlan)
+	}
+	var plan addressPlan
+	field := func(name string) []int {
+		f, ok := t.FieldByName(name)
+		if !ok || !f.IsExported() || f.Type.Kind() != reflect.String {
+			return nil
+		}
+		return f.Index
+	}
+	plan.email = field("Email")
+	if plan.email != nil {
+		plan.name = field("Name")
+	}
+	addressPlans.Store(t, plan)
+	return plan
 }
 
 // Channel sends notifications by email.
@@ -150,12 +208,11 @@ func (c *Channel) Send(ctx context.Context, to notify.Notifiable, n notify.Notif
 			notify.ErrUnsupported, n)
 	}
 
-	recipient, ok := to.(Recipient)
-	if !ok {
-		return fmt.Errorf("%w: %T does not implement mail.Recipient (missing MailAddress)",
+	address, ok, routable := addressOf(to)
+	if !routable {
+		return fmt.Errorf("%w: %T does not implement mail.Recipient (missing MailAddress) and has no Email field",
 			notify.ErrNoRoute, to)
 	}
-	address, ok := recipient.MailAddress()
 	if !ok || address.Email == "" {
 		// A state rather than a bug — an unconfirmed address, usually — which
 		// is why notify logs ErrNoRoute at debug and the others at error.
