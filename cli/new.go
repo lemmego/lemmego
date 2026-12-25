@@ -82,6 +82,14 @@ var newCmd = &cobra.Command{
 			return err
 		}
 		copyEnvFile(dirPath)
+		// The keys are crypto/rand and files, and need nothing the commands
+		// below provide. Written first, because a command that fails — go
+		// mod tidy, npm install — ends `lemmego new`, and a project left
+		// with APP_KEY= cannot sign anybody in.
+		generateAppKey(dirPath)
+		if cfg.HasModule("oauth2") {
+			generateOAuthKeys(dirPath)
+		}
 		// Only a SQLite project names a file: DB_DATABASE is
 		// ./storage/database.sqlite. MySQL and Postgres are servers, and so is
 		// libSQL, whose data directory belongs to sqld (storage/data/libsql),
@@ -106,10 +114,6 @@ var newCmd = &cobra.Command{
 		}
 
 		installGoModules(dirPath)
-		generateAppKey(dirPath)
-		if cfg.HasModule("oauth2") {
-			generateOAuthKeys(dirPath)
-		}
 
 		fmt.Printf("\nSuccessfully created a new Lemmego app with module name: %s in directory: %s\n", cfg.ModuleName, dirname)
 		fmt.Println("> Navigate to your new project, and run:")
