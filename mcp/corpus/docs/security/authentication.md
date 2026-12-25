@@ -1,5 +1,5 @@
 ---
-title: Authentication
+title: Authentication (auth)
 type: docs
 prev: docs/security/
 next: docs/security/current-user
@@ -7,6 +7,9 @@ weight: 101
 sidebar:
   open: true
 ---
+
+**Authentication (`auth`)** — who is making this request. Looking for who may
+do what? See [Authorization (`authz`)](/docs/authz/).
 
 HTTP forgets you between requests. Each one arrives on its own, with no memory
 of the last, so "being signed in" is something you have to arrange: the

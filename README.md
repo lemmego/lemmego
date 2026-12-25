@@ -128,7 +128,8 @@ Lemmego provides packages for:
   templates, and Inertia with React or Vue.
 - **Data and background work:** ORM, migrations, database adapters, cache,
   search, queues, and scheduled tasks.
-- **Application features:** authentication, OAuth2, authorization, tenancy,
+- **Application features:** authentication (`auth`), OAuth2, authorization
+  (`authz`), tenancy,
   billing, notifications, mail, media, and file storage.
 - **Operations:** structured logging, health checks, observability, and MCP
   tools.

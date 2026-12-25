@@ -15,7 +15,7 @@ reading the signed-in user in a handler. **CSRF protection** is already on in
 a scaffolded project; read it when a form starts returning 419.
 
 {{< cards >}}
-{{< card link="authentication" title="Authentication" subtitle="Session & JWT auth with middleware" >}}
+{{< card link="authentication" title="Authentication (auth)" subtitle="Session & JWT auth with middleware" >}}
 {{< card link="current-user" title="The Current User" subtitle="One type on every authenticated path" >}}
 {{< card link="csrf" title="CSRF Protection" subtitle="Cross-site request forgery prevention" >}}
 {{< card link="signed-urls" title="Signed URLs" subtitle="Links that expire and cannot be altered" >}}

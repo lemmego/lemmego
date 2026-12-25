@@ -1,3 +1,5 @@
+> Looking for who may do what? See Authorization (`authz`), the lemmego-authz skill.
+
 ## When to use this skill
 
 When signing somebody in, reading the current user, protecting a route, or

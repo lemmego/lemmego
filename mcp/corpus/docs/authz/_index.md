@@ -1,5 +1,5 @@
 ---
-title: Authorization
+title: Authorization (authz)
 type: docs
 prev: docs/session
 next: docs/rbac/
@@ -7,6 +7,9 @@ weight: 111
 sidebar:
   open: true
 ---
+
+**Authorization (`authz`)** — what a user may do. Looking for signing users in?
+See [Authentication (`auth`)](/docs/security/authentication).
 
 `lemmego/authz` decides what a request is allowed to do. You register typed
 policies once at boot and ask them per request.

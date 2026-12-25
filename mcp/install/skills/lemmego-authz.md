@@ -1,3 +1,5 @@
+> Looking for signing users in? See Authentication (`auth`), the lemmego-auth skill.
+
 ## When to use this skill
 
 When deciding whether *this* user may do *this* to *this record*. Roles and

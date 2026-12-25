@@ -1,4 +1,6 @@
-// Package authz answers "may this request do this to that".
+// Package authz is authorization: it answers "may this request do this to
+// that". For signing users in and reading who they are — authentication —
+// see lemmego.org/auth.
 //
 // auth establishes who is making a request. authz decides what they are
 // allowed to do, which is a separate question with a separate answer, and the
