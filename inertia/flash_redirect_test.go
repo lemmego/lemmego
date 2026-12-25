@@ -95,6 +95,12 @@ func TestFlashLastsOneRequestAndSetFlashValueStillWorks(t *testing.T) {
 	a.Post("/legacy").Inertia().Send().AssertRedirect("/page")
 	a.Get("/elsewhere").Send().AssertStatus(200)
 	a.Get("/page").Inertia().Send().AssertJSONPathAbsent("flash.info")
+
+	// A favicon or a prefetch fetched in between leaves it for the page.
+	a.Post("/legacy").Inertia().Send().AssertRedirect("/page")
+	a.Get("/elsewhere").Header("Sec-Fetch-Dest", "image").Send().AssertStatus(200)
+	a.Get("/elsewhere").Header("Purpose", "prefetch").Send().AssertStatus(200)
+	a.Get("/page").Inertia().Send().AssertJSONPath("flash.info", "Old way")
 }
 
 // A server-rendered page reads the flash as .flash in a res template and with

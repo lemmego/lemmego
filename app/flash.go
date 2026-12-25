@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"strings"
 	"sync"
 
 	"lemmego.org/session"
@@ -33,13 +34,40 @@ func bagOf(ctx context.Context) *flashBag {
 // redirect lands on — whether or not that request reads it. Inside
 // LoadAndSave, so the session is loaded; a session with nothing flashed costs
 // one lookup in its already-loaded data.
+//
+// A request a browser makes for a sub-resource — an image, a stylesheet, a
+// favicon — or a prefetch leaves the flash where it is: fetched between a
+// redirect and the page it lands on, it would take the message that page was
+// going to show.
 func withFlash(sess *session.Session, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if keepsFlash(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if flashed := sess.TakeFlash(r.Context()); flashed != nil {
 			r = r.WithContext(context.WithValue(r.Context(), flashBagKey{}, &flashBag{values: flashed}))
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// keepsFlash reports a request that does not take the flash: a browser's
+// sub-resource fetch (Sec-Fetch-Dest other than a document, a frame or the
+// fetch an Inertia visit makes) or a prefetch. A client sending neither header
+// takes it, as a page does.
+func keepsFlash(r *http.Request) bool {
+	if strings.EqualFold(r.Header.Get("Purpose"), "prefetch") || strings.Contains(strings.ToLower(r.Header.Get("Sec-Purpose")), "prefetch") {
+		return true
+	}
+	if r.Header.Get("X-Inertia") != "" {
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "", "document", "empty", "iframe", "frame", "object", "embed":
+		return false
+	}
+	return true
 }
 
 // Flash keeps value under key for the next request, and only that one:
