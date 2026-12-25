@@ -17,14 +17,15 @@ func init() {
 // The sessions table, for SESSION_DRIVER=database.
 //
 // Written as raw SQL rather than through the schema builder because the schema
-// is not this project's to choose: providers/session hands the connection
-// to one of the scs SQL stores, and each issues fixed SQL against fixed column
-// names and types. The builder would produce the house conventions — an id,
+// is not this project's to choose: lemmego.org/session/sqlstore, the store
+// behind SESSION_DRIVER=database, issues fixed SQL against fixed column names
+// and types. The builder would produce the house conventions — an id,
 // timestamps — and a table the store cannot query.
 //
-// That is also why the types differ per database rather than being one
-// portable definition: scs ships a separate store per dialect, and each reads
-// `expiry` differently. This file was generated for {{.SQLDriver}}.
+// The types differ per database because each database stores `expiry` its
+// own way — a TIMESTAMPTZ, a UTC TIMESTAMP(6), a Julian day number — and they
+// are the types sessions tables have always had, so the store reads tables
+// created before it. This file was generated for {{.SQLDriver}}.
 //
 // The index is what keeps the store's periodic sweep of expired rows cheap;
 // without it every sweep scans the table.

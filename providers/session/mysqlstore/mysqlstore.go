@@ -1,21 +1,7 @@
-// Package mysqlstore registers the MySQL store for SESSION_DRIVER=database.
-// Import it for its side effect:
+// Package mysqlstore once registered the scs mysql store for
+// SESSION_DRIVER=database. It does nothing now.
 //
-//	import _ "lemmego.org/providers/session/mysqlstore"
+// Deprecated: SESSION_DRIVER=database keeps sessions with
+// lemmego.org/session/sqlstore on every database, on the same sessions table,
+// with no import. Remove the blank import; this package is removed in v0.9.0.
 package mysqlstore
-
-import (
-	"database/sql"
-	"time"
-
-	"github.com/alexedwards/scs/mysqlstore"
-	"github.com/alexedwards/scs/v2"
-	"lemmego.org/db"
-	sessionprovider "lemmego.org/providers/session"
-)
-
-func init() {
-	sessionprovider.RegisterDatabaseStore(db.MySQL, func(pool *sql.DB, cleanupInterval time.Duration) scs.Store {
-		return mysqlstore.NewWithCleanupInterval(pool, cleanupInterval)
-	})
-}

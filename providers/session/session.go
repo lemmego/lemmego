@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
@@ -14,10 +13,15 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/db"
 	"lemmego.org/session"
+	"lemmego.org/session/sqlstore"
 )
 
 // DatabaseStore builds the session store for one SQL dialect over the
 // application's pool. cleanupInterval is how often it sweeps expired rows.
+//
+// Deprecated: SESSION_DRIVER=database uses lemmego.org/session/sqlstore on
+// every dialect, so no store needs registering; set Provider.Store for a store
+// of your own. RegisterDatabaseStore is removed in v0.9.0.
 type DatabaseStore func(pool *sql.DB, cleanupInterval time.Duration) scs.Store
 
 var (
@@ -25,17 +29,13 @@ var (
 	databaseStores   = map[db.Dialect]DatabaseStore{}
 )
 
-// RegisterDatabaseStore makes SESSION_DRIVER=database available for one
-// dialect. The stores register themselves when imported, one package each:
+// RegisterDatabaseStore replaces the store SESSION_DRIVER=database uses for
+// one dialect.
 //
-//	import _ "lemmego.org/providers/session/postgresstore"
-//	import _ "lemmego.org/providers/session/mysqlstore"
-//	import _ "lemmego.org/providers/session/sqlite3store"
-//
-// Importing them here instead linked all three stores into every
-// application, including the SQLite one into an application that has never
-// opened a SQLite database, and the store is an application's choice in the
-// same way its database driver is.
+// Deprecated: the database driver keeps sessions with
+// lemmego.org/session/sqlstore on SQLite, MySQL, MariaDB and PostgreSQL alike,
+// and Provider.Store takes a store of your own. A store registered here is
+// still used for its dialect until v0.9.0, when this is removed.
 func RegisterDatabaseStore(dialect db.Dialect, store DatabaseStore) {
 	if store == nil {
 		panic("session: RegisterDatabaseStore with a nil store for " + string(dialect))
@@ -52,25 +52,6 @@ func databaseStore(dialect db.Dialect) (DatabaseStore, bool) {
 	return store, ok
 }
 
-func registeredDatabaseDialects() []string {
-	databaseStoresMu.RLock()
-	defer databaseStoresMu.RUnlock()
-	names := make([]string, 0, len(databaseStores))
-	for dialect := range databaseStores {
-		names = append(names, string(dialect))
-	}
-	sort.Strings(names)
-	return names
-}
-
-// storePackages names the package that registers each dialect's store, for
-// the error that tells an application which import it is missing.
-var storePackages = map[db.Dialect]string{
-	db.Postgres: "lemmego.org/providers/session/postgresstore",
-	db.MySQL:    "lemmego.org/providers/session/mysqlstore",
-	db.SQLite:   "lemmego.org/providers/session/sqlite3store",
-}
-
 type Provider struct {
 	// Configure changes the session configuration after it is read from
 	// SESSION_* and before it is validated:
@@ -82,6 +63,11 @@ type Provider struct {
 	// The result is published as *session.Config, which auth, the CSRF
 	// middleware and tenancy read too.
 	Configure func(cfg *session.Config, c *app.ConfigContext)
+
+	// Store keeps the sessions instead of the store SESSION_DRIVER names —
+	// any scs.Store, such as one over a cache the application already runs.
+	// The rest of the configuration (lifetime, cookie) still applies.
+	Store scs.Store
 
 	sess      *session.Session
 	redisPool *redis.Pool
@@ -103,21 +89,24 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 	cookie := cfg.SessionCookie()
 	sessionDriver := cfg.Driver
 
-	switch sessionDriver {
-	// The memory and file stores judge expiry by the application's clock,
-	// so a test that travels past a session's lifetime finds it gone. The
-	// Redis and database stores leave expiry to the server.
-	case session.DriverMemory:
+	switch {
+	case s.Store != nil:
+		sess = session.New(s.Store, cookie)
+
+	// The memory, file and database stores judge expiry by the
+	// application's clock, so a test that travels past a session's lifetime
+	// finds it gone. The Redis store leaves expiry to the server.
+	case sessionDriver == session.DriverMemory:
 		store := session.NewMemoryStore(time.Minute)
 		store.SetClock(a.Clock())
 		sess = session.New(store, cookie)
 
-	case session.DriverFile:
+	case sessionDriver == session.DriverFile:
 		store := session.NewFileSession(cfg.Files)
 		store.SetClock(a.Clock())
 		sess = session.New(store, cookie)
 
-	case session.DriverRedis:
+	case sessionDriver == session.DriverRedis:
 		address := cfg.Redis.Addr()
 		password := cfg.Redis.Password
 		database := cfg.Redis.DB
@@ -141,10 +130,10 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 		s.redisPool = pool
 		sess = session.New(redisstore.New(pool), cookie)
 
-	case session.DriverDatabase:
+	case sessionDriver == session.DriverDatabase:
 		// Borrowed, never owned: the connector that opened this pool closes
-		// it at shutdown, so the store must not. None of the scs SQL stores
-		// closes the handle it is given, which is what makes borrowing safe.
+		// it at shutdown, so the store must not, and Shutdown stops its sweep
+		// first.
 		conn, ok := db.Resolve(a)
 		if !ok {
 			// No connector: Needs starts this provider after one wherever
@@ -156,32 +145,21 @@ func (s *Provider) Provide(a *app.ProviderContext) error {
 				session.DriverDatabase)
 		}
 
-		// The dialect decides the store, so the configuration names the
-		// capability and the connection supplies the product. Each store
-		// writes its own SQL and expects its own column types, which is why
-		// this cannot be one store with a dialect argument — and why the
-		// `sessions` table is the application's to migrate, per dialect.
-		//
-		// NewWithCleanupInterval rather than New, so the sweep interval is
-		// this package's decision and not a library default that could
-		// change. Five minutes against a lifetime measured in hours leaves
-		// an expired row for at most a sweep, and costs one indexed DELETE.
-		const cleanupInterval = 5 * time.Minute
+		// One store for every dialect, writing the dialect's SQL against
+		// the sessions table its migration creates; expiry is judged by the
+		// application's clock. A store registered for the dialect (the
+		// deprecated RegisterDatabaseStore) is used instead until v0.9.0.
 		dialect := conn.Dialect()
-		store, ok := databaseStore(dialect)
-		if !ok {
-			// Refusing at boot names the real mistake; the alternative is a
-			// store issuing another dialect's SQL and failing one request at
-			// a time. A dialect with a store package names the import.
-			if pkg, known := storePackages[dialect]; known {
-				return fmt.Errorf("session: driver %q has no store registered for the connection %q (dialect %q): "+
-					"import _ %q to register it", session.DriverDatabase, conn.Name(), dialect, pkg)
-			}
-			return fmt.Errorf("session: driver %q has no store for the registered connection %q (dialect %q): "+
-				"stores exist for %q, %q and %q; registered: %v",
-				session.DriverDatabase, conn.Name(), dialect, db.Postgres, db.MySQL, db.SQLite, registeredDatabaseDialects())
+		if register, ok := databaseStore(dialect); ok {
+			sess = session.New(register(conn.SQLDB(), sqlstore.DefaultCleanupInterval), cookie)
+			break
 		}
-		sess = session.New(store(conn.SQLDB(), cleanupInterval), cookie)
+		store, err := sqlstore.New(conn)
+		if err != nil {
+			return fmt.Errorf("session: driver %q on the connection %q: %w", session.DriverDatabase, conn.Name(), err)
+		}
+		store.SetClock(a.Clock())
+		sess = session.New(store, cookie)
 
 	default:
 		return fmt.Errorf("session: unsupported driver %q (supported: %s, %s, %s, %s)",

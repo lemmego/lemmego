@@ -6,10 +6,7 @@ require (
 	cloud.google.com/go/storage v1.71.1
 	dario.cat/mergo v1.0.2
 	github.com/a-h/templ v0.3.1118
-	github.com/alexedwards/scs/mysqlstore v0.0.0-20251002162104-209de6e426de
-	github.com/alexedwards/scs/postgresstore v0.0.0-20251002162104-209de6e426de
 	github.com/alexedwards/scs/redisstore v0.0.0-20240316134038-7e11d57e8885
-	github.com/alexedwards/scs/sqlite3store v0.0.0-20251002162104-209de6e426de
 	github.com/alexedwards/scs/v2 v2.9.0
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/anthropics/anthropic-sdk-go v1.84.0
@@ -120,7 +117,6 @@ require (
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/klauspost/compress v1.20.2 // indirect
-	github.com/lib/pq v1.12.3 // indirect
 	github.com/lucasb-eyer/go-colorful v1.2.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

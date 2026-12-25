@@ -1,12 +1,10 @@
 // Package storeless_test boots the session provider in a binary that imports
-// no store package, which is the situation of an application that chose the
-// database driver and forgot the import.
+// no store package.
 package storeless_test
 
 import (
 	"database/sql"
 	"database/sql/driver"
-	"strings"
 	"testing"
 
 	"lemmego.org/app"
@@ -27,27 +25,26 @@ func (c connection) SQLDB() *sql.DB      { return c.pool }
 func (c connection) Dialect() db.Dialect { return db.Postgres }
 func (c connection) Name() string        { return "pgsql" }
 
-// Without the import the provider refuses to boot, and the error names the
-// package to import rather than only the dialect it lacks.
-func TestDatabaseDriverWithoutAStoreImportNamesThePackage(t *testing.T) {
+// A binary that imports no store package boots with the database driver: the
+// SQL store serves every dialect. Before it, this was the binary that forgot
+// the import and refused to boot.
+func TestDatabaseDriverNeedsNoStoreImport(t *testing.T) {
 	pool, err := sql.Open("lemmego-session-storeless", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
+	provider := &sessionprovider.Provider{}
 	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": session.DriverDatabase}))
 	a.WithProviders([]app.Provider{
 		app.ProviderFunc(func(p *app.ProviderContext) error {
 			_, err := db.Register(p, connection{pool: pool})
 			return err
 		}),
-		&sessionprovider.Provider{},
+		provider,
 	})
-	err = a.Boot()
-	if err == nil {
-		t.Fatal("Provide() with no registered store returned no error")
+	if err := a.Boot(); err != nil {
+		t.Fatalf("Boot() with the database driver and no store import: %v", err)
 	}
-	if !strings.Contains(err.Error(), "lemmego.org/providers/session/postgresstore") {
-		t.Errorf("error does not name the store package to import: %v", err)
-	}
+	_ = provider.Shutdown(t.Context())
 }

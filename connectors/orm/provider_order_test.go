@@ -8,7 +8,6 @@ import (
 	ormconnector "lemmego.org/connectors/orm"
 	"lemmego.org/db"
 	"lemmego.org/providers/session"
-	_ "lemmego.org/providers/session/sqlite3store"
 	"lemmego.org/tasker/queue"
 )
 

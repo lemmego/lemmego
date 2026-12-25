@@ -511,23 +511,20 @@ func TestScaffoldInertiaEntriesAreTypecheckable(t *testing.T) {
 	}
 }
 
-// A project whose sessions live in its database imports the store for its
-// dialect, and only that one. The stores register themselves on import, so a
-// missing import still compiles and only fails at boot — which no compile
-// gate catches.
-func TestGeneratedDatabaseSessionProjectImportsItsStore(t *testing.T) {
+// A project whose sessions live in its database imports no store package:
+// lemmego.org/session/sqlstore serves every dialect, and the per-database
+// packages are deprecated no-ops.
+func TestGeneratedDatabaseSessionProjectImportsNoStore(t *testing.T) {
 	const prefix = "lemmego.org/providers/session/"
 	for _, tt := range []struct {
 		driver  SQLDriver
 		session SessionDriver
-		want    string
 	}{
-		{SQLPostgres, SessionDatabase, "postgresstore"},
-		{SQLMySQL, SessionDatabase, "mysqlstore"},
-		{SQLSQLite, SessionDatabase, "sqlite3store"},
-		// libSQL's connection registers as SQLite.
-		{SQLLibSQL, SessionDatabase, "sqlite3store"},
-		{SQLPostgres, SessionFile, ""},
+		{SQLPostgres, SessionDatabase},
+		{SQLMySQL, SessionDatabase},
+		{SQLSQLite, SessionDatabase},
+		{SQLLibSQL, SessionDatabase},
+		{SQLPostgres, SessionFile},
 	} {
 		t.Run(string(tt.driver)+"-"+string(tt.session), func(t *testing.T) {
 			cfg := ProjectConfig{
@@ -548,27 +545,9 @@ func TestGeneratedDatabaseSessionProjectImportsItsStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var stores []string
 			for _, spec := range file.Imports {
-				imp := strings.Trim(spec.Path.Value, `"`)
-				if strings.HasPrefix(imp, prefix) && strings.HasSuffix(imp, "store") {
-					if spec.Name == nil || spec.Name.Name != "_" {
-						t.Errorf("%s is imported by name; it registers itself and must be a blank import", imp)
-					}
-					stores = append(stores, strings.TrimPrefix(imp, prefix))
-				}
-			}
-			want := []string{}
-			if tt.want != "" {
-				want = []string{tt.want}
-			}
-			if strings.Join(stores, " ") != strings.Join(want, " ") {
-				t.Fatalf("bootstrap/providers.go imports session stores %v, want %v", stores, want)
-			}
-			if tt.want != "" {
-				// The package the project imports has to exist in this module.
-				if _, err := os.Stat(filepath.Join("..", "providers", "session", tt.want)); err != nil {
-					t.Fatalf("the imported store package is not in the module: %v", err)
+				if imp := strings.Trim(spec.Path.Value, `"`); strings.HasPrefix(imp, prefix) && strings.HasSuffix(imp, "store") {
+					t.Errorf("bootstrap/providers.go imports %s, which does nothing now", imp)
 				}
 			}
 		})

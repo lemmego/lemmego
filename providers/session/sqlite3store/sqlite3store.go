@@ -1,21 +1,7 @@
-// Package sqlite3store registers the SQLite store for SESSION_DRIVER=database.
-// Import it for its side effect:
+// Package sqlite3store once registered the scs sqlite3 store for
+// SESSION_DRIVER=database. It does nothing now.
 //
-//	import _ "lemmego.org/providers/session/sqlite3store"
+// Deprecated: SESSION_DRIVER=database keeps sessions with
+// lemmego.org/session/sqlstore on every database, on the same sessions table,
+// with no import. Remove the blank import; this package is removed in v0.9.0.
 package sqlite3store
-
-import (
-	"database/sql"
-	"time"
-
-	"github.com/alexedwards/scs/sqlite3store"
-	"github.com/alexedwards/scs/v2"
-	"lemmego.org/db"
-	sessionprovider "lemmego.org/providers/session"
-)
-
-func init() {
-	sessionprovider.RegisterDatabaseStore(db.SQLite, func(pool *sql.DB, cleanupInterval time.Duration) scs.Store {
-		return sqlite3store.NewWithCleanupInterval(pool, cleanupInterval)
-	})
-}

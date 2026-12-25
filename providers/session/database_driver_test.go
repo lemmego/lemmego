@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alexedwards/scs/v2"
 	"lemmego.org/app"
 	"lemmego.org/db"
 	sessionprovider "lemmego.org/providers/session"
-	_ "lemmego.org/providers/session/mysqlstore"
-	_ "lemmego.org/providers/session/postgresstore"
-	_ "lemmego.org/providers/session/sqlite3store"
+	_ "lemmego.org/providers/session/mysqlstore" // deprecated, still compiles
 	"lemmego.org/session"
+	"lemmego.org/session/sqlstore"
 )
 
 // A driver that is registered but never dialled. sql.Open does not connect, and
@@ -55,11 +55,9 @@ func appWithConnection(t *testing.T, dialect db.Dialect, name string) app.AppEng
 	return a
 }
 
-// The three dialects scs ships a store for, each registered by importing its
-// package. One name in configuration, the product supplied by whichever
-// connector registered the connection — which is the whole reason this driver
-// is called "database" and not after one of them.
-func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
+// One store serves every dialect, with nothing to import: the configuration
+// names the capability and the connection supplies the dialect.
+func TestDatabaseDriverUsesTheSQLStoreOnEveryDialect(t *testing.T) {
 	for _, dialect := range []db.Dialect{db.Postgres, db.MySQL, db.SQLite} {
 		t.Run(string(dialect), func(t *testing.T) {
 			a := appWithConnection(t, dialect, string(dialect))
@@ -69,14 +67,25 @@ func TestDatabaseDriverSelectsAStorePerDialect(t *testing.T) {
 			if err := a.Boot(); err != nil {
 				t.Fatalf("Provide() with a %s connection error = %v", dialect, err)
 			}
+			t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
 			sess := app.Get[*session.Session](a)
-			if sess == nil {
-				t.Fatal("no session was registered")
-			}
-			if sess.Store == nil {
-				t.Fatal("the session was registered with no store")
+			if _, ok := sess.Store.(*sqlstore.Store); !ok {
+				t.Fatalf("the session store is %T; want *sqlstore.Store", sess.Store)
 			}
 		})
+	}
+}
+
+// Provider.Store replaces whatever the driver would have built.
+func TestProviderStoreReplacesTheDriversStore(t *testing.T) {
+	a := app.Configure(app.WithEnv(map[string]string{"SESSION_DRIVER": session.DriverMemory}))
+	own := session.NewMemoryStore(0)
+	a.WithProviders([]app.Provider{&sessionprovider.Provider{Store: own}})
+	if err := a.Boot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.Get[*session.Session](a).Store; got != scs.Store(own) {
+		t.Fatalf("the session store is %T; want the one Provider.Store named", got)
 	}
 }
 
@@ -101,9 +110,8 @@ func TestDatabaseDriverWithoutAConnectionNamesTheFix(t *testing.T) {
 	}
 }
 
-// A store issuing another dialect's SQL fails one request at a time, long after
-// boot. Refusing here turns that into a startup error that names the
-// connection.
+// A dialect the store writes no SQL for is refused at boot, naming the
+// connection, rather than failing one request at a time.
 func TestDatabaseDriverRefusesADialectWithNoStore(t *testing.T) {
 	a := appWithConnection(t, db.SQLServer, "mssql")
 

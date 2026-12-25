@@ -198,7 +198,7 @@ func validate(c ProjectConfig) error {
 	if c.SessionDriver == SessionDatabase && !c.HasDatabase() {
 		return fmt.Errorf("database sessions need a database: choose one, or use the file, memory or redis session driver")
 	}
-	if c.SessionDriver == SessionDatabase && c.SQLDriver.SessionStorePackage() == "" {
+	if c.SessionDriver == SessionDatabase && !c.SQLDriver.HasSessionStore() {
 		return fmt.Errorf("database sessions have no store for the %s database: use the file, memory or redis session driver", c.SQLDriver)
 	}
 	if err := validateModules(c); err != nil {

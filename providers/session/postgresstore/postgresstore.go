@@ -1,21 +1,7 @@
-// Package postgresstore registers the PostgreSQL store for
-// SESSION_DRIVER=database. Import it for its side effect:
+// Package postgresstore once registered the scs postgres store for
+// SESSION_DRIVER=database. It does nothing now.
 //
-//	import _ "lemmego.org/providers/session/postgresstore"
+// Deprecated: SESSION_DRIVER=database keeps sessions with
+// lemmego.org/session/sqlstore on every database, on the same sessions table,
+// with no import. Remove the blank import; this package is removed in v0.9.0.
 package postgresstore
-
-import (
-	"database/sql"
-	"time"
-
-	"github.com/alexedwards/scs/postgresstore"
-	"github.com/alexedwards/scs/v2"
-	"lemmego.org/db"
-	sessionprovider "lemmego.org/providers/session"
-)
-
-func init() {
-	sessionprovider.RegisterDatabaseStore(db.Postgres, func(pool *sql.DB, cleanupInterval time.Duration) scs.Store {
-		return postgresstore.NewWithCleanupInterval(pool, cleanupInterval)
-	})
-}
