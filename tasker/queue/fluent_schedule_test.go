@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,14 +44,18 @@ func execute(t *testing.T, cmd *cobra.Command, ctx context.Context, args ...stri
 	return out.String(), err
 }
 
-// pruneCommand is an application command with a flag, to schedule.
+// pruneCommand is an application command with a flag, to schedule. Two
+// tasks may run it at once, so it records under a lock.
 func pruneCommand(runs *[]string) app.Command {
+	var mu sync.Mutex
 	return func(a app.App) *cobra.Command {
 		var days int
 		cmd := &cobra.Command{
 			Use: "posts:prune",
 			RunE: func(cmd *cobra.Command, args []string) error {
+				mu.Lock()
 				*runs = append(*runs, strings.Join(append([]string{cmd.Flag("days").Value.String()}, args...), " "))
+				mu.Unlock()
 				cmd.Printf("pruned posts older than %d days\n", days)
 				return nil
 			},
