@@ -1121,6 +1121,37 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework v0.8.0 — one-line test boot, factories, database assertions and `ActingAs(user)`
+
+Nothing you have written changes behaviour. New:
+
+- **`app.Bundle` and `app.Run(b)`.** A new project's `bootstrap/app.go`
+  returns one `app.Bundle` of its settings, providers, routes, middleware,
+  commands and error map; `cmd/app/main.go` is `app.Run(bootstrap.App())`.
+  The `app.Configure(...).With…` chain keeps working. To adopt it, add
+  `bootstrap/app.go` as [Testing](/docs/testing#boot-the-application-in-one-line)
+  shows and replace the chain in `main`.
+- **`apptest.WithBundle(bootstrap.App())`** boots that bundle in a test, and a
+  new project's `internal/testapp.New(t)` adds its scratch database, so a
+  full-stack test is one line. The individual `apptest.With…` options stay.
+- **Database assertions** on the App: `AssertDatabaseHas`,
+  `AssertDatabaseMissing`, `AssertDatabaseCount`, `AssertSoftDeleted`,
+  `AssertNotSoftDeleted`.
+- **`a.ActingAs(user)`** signs a user in for every later request.
+  `Request.ActingAs` now takes `any` — a user or its id — so
+  `ActingAs("42")` compiles and behaves as before; `ActingAs(nil)` sends one
+  request as a guest.
+- **Factories and fake data**: `lemmego.org/factory` and `lemmego.org/fake`,
+  `a.Make`, `a.Create`, `a.MakeMany`, `a.CreateMany`, `a.Faker()` seeded from
+  the test's name, and `lemmego gen factory <Model>`. Each database connector
+  registers the persister factories save through; a new project with
+  authentication gets `internal/factories/user.go`. See
+  [Testing](/docs/testing#factories).
+- **`orm.Create(ctx, entity any)`** inserts a pointer to any model, as
+  `orm.Model[T]().Create` does where `T` is written.
+- The GPA adapters expose the handle they work through:
+  `gpagorm.Provider.Gorm()` and `gpabun.Provider.Bun()`.
+
 ### Framework v0.8.0 — the connection and transaction travel in the context
 
 **`orm.Model[T]()` builds a query with no handle; it runs on the connection,
@@ -1134,7 +1165,9 @@ written changes behaviour; three things are worth knowing:
 - **`orm.Transaction(ctx, func(ctx context.Context) error)` nests as a
   savepoint.** An inner failure rolls back only the inner work and leaves the
   outer transaction to commit; inner work is committed with the outer
-  transaction, never before. `db.Transaction` keeps working as it did — code
+  transaction, never before. Called with the request's `c`, it also switches
+  `c` to the transaction while the function runs, so a query made with a
+  captured `c` joins it, and puts `c` back before the commit or rollback. `db.Transaction` keeps working as it did — code
   inside it that takes only a context joins it once you pass
   `orm.WithTx(ctx, tx)`.
 - **Tenancy's `Scoped` makes the tenant transaction ambient**, so

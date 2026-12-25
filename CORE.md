@@ -311,7 +311,11 @@ GOWORK=off go test ./...   # as a published module
 
 For testing an application built on this, use
 [`lemmego/apptest`](https://lemmego.org/apptest), which boots the real
-application against a scratch Postgres schema.
+application — `apptest.WithBundle(bootstrap.App())`, the `app.Bundle` main
+runs with `app.Run` — against a scratch database, with database assertions,
+`ActingAs(user)`, and [`lemmego/factory`](https://lemmego.org/factory)
+factories drawing from a seeded [`lemmego/fake`](https://lemmego.org/fake)
+Faker.
 
 ## Contributing
 

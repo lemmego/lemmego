@@ -48,20 +48,28 @@ interpolated value, so `Continue with GitHub` is emitted as
 ## What the harness gives you
 
 A real boot with every provider, a request builder, Inertia assertions,
-`ActingAs`, a Postgres schema per test, and `Server()`/`Client()` when a test needs a
+`ActingAs`, database assertions, factories, a Postgres schema per test, and `Server()`/`Client()` when a test needs a
 real connection — `httptest.NewRecorder` cannot be hijacked, so a WebSocket
 upgrade fails and an SSE handler blocks forever without them.
 
+## Boot the application in one line
+
+`a := testapp.New(t)` boots `bootstrap.App()` — the `app.Bundle` `cmd/app`
+runs with `app.Run` — on a scratch database (`internal/testapp` wraps
+`apptest.WithBundle(bootstrap.App())` and the scratch option). Do not
+reassemble the stack with `WithProviders(bootstrap.LoadProviders()...)` and
+friends in new tests: a list that leaves out the middleware or the error map
+tests an application that does not ship. A project generated before v0.8.0
+may have no `bootstrap/app.go` yet; adding it is the fix, not a longer list.
+
 ## Each test's configuration is its own
 
-Register the settings the way `cmd/app` does:
-`apptest.WithSettings(configs.New)`. Every module reads its own variables, so
-there is no configuration map to pass. A test that needs a different setting
-says so for its own App only:
+Every module reads its own variables, so there is no configuration map to
+pass. A test that needs a different setting says so for its own App only,
+with options after the bundle:
 
 ```go
-a := apptest.New(t,
-    apptest.WithSettings(configs.New),
+a := testapp.New(t,
     apptest.WithEnv(map[string]string{"APP_ENV": "production"}),        // as if exported
     apptest.Override(func(s *configs.Settings) { s.TestMode = true }), // after every hook
 )
@@ -73,6 +81,39 @@ any configuration problem, fails the test at boot.
 
 To exercise a model hook or a job directly, hand it `a.Ctx()`; it carries the
 App, so `configs.From(ctx)` and `app.ConfigFrom(ctx)` work.
+
+## Data: factories, not insert helpers
+
+Make rows with the factories in `internal/factories`, never a hand-written
+insert per test package:
+
+```go
+user := a.Create(factories.User)                       // saved; user.ID filled in
+posts := a.CreateMany(3, factories.Post, factories.Draft,
+    factory.For(&user, func(p *models.Post, u *models.User) { p.UserID = u.ID }))
+unsaved := a.Make(factories.Post)                       // no database
+```
+
+`lemmego gen factory <Model>` scaffolds one (once; the file is yours). States
+are `factory.Set`, `Sequence`, `For` (existing parent), `ForNew` (parent made
+first), `Has` (children after), `After`; relations are always an explicit link
+function. Values come from `a.Faker()`, seeded from the test's name — the
+same data every run, so goldens stay stable; `apptest.WithSeed(n)` reproduces
+another seed. `Past()`/`Future()` move with the clock: use
+`f.Time(from, to)` for anything a golden holds. Use `f.Unique().Email()` for
+a column with a unique index. Rows save through the connector's persister
+(ORM, GORM or Bun); with the ORM they join an `orm.Transaction` the test
+opened.
+
+## Signing in and asserting the database
+
+`a.ActingAs(user)` signs every later request in, through the application's
+own loader; `a.Get(...).ActingAs(other)` for one request, `ActingAs(nil)` as
+a guest. Assert what a request left behind with
+`a.AssertDatabaseHas("posts", map[string]any{"title": "Hi"})`,
+`AssertDatabaseMissing`, `AssertDatabaseCount(table, n, where)`,
+`AssertSoftDeleted` — `nil` matches NULL, `apptest.NotNull` any value. They
+see committed rows only.
 
 ## Parallel tests
 

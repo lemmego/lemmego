@@ -6,18 +6,18 @@ without binding a port.
 ```go
 func TestAProfileIsPublic(t *testing.T) {
     t.Parallel()
-    a := apptest.New(t,
-        apptest.WithSettings(configs.New),
-        apptest.WithProviders(bootstrap.LoadProviders()...),
-        apptest.WithRoutes(bootstrap.LoadRoutes()...),
-        apptest.WithScratchDB(),
-    )
+    a := apptest.New(t, apptest.WithBundle(bootstrap.App()), apptest.WithScratchDB())
+    grace := a.Create(factories.User)
 
-    a.Get("/@grace").Send().
-        AssertStatus(200).
-        AssertHeadContains(`<title>Grace Hopper`)
+    a.ActingAs(grace)
+    a.Get("/settings").Send().AssertStatus(200)
+    a.AssertDatabaseHas("users", map[string]any{"email": grace.Email})
 }
 ```
+
+`WithBundle(bootstrap.App())` boots the `app.Bundle` main runs with
+`app.Run`; a generated project wraps it with its scratch database as
+`testapp.New(t)`.
 
 ## The one idea worth understanding
 
@@ -101,7 +101,9 @@ page load behaves as a browser would.
 ## `ActingAs` resolves a real user
 
 ```go
-a.Get("/settings").ActingAs("42").Send()
+a.ActingAs(user)                          // every later request, until ActingAs(nil)
+a.Get("/settings").ActingAs(user).Send()  // one request
+a.Get("/settings").ActingAs("42").Send()  // by id
 ```
 
 It sets a header, which a middleware installed **only by this package** turns
@@ -114,8 +116,19 @@ That is the whole point: a fabricated user would make every test of
 because authentication is a property of a request, not of an application, and
 one `App` serves many requests.
 
-The id is whatever `UserProvider.GetID` returns — a string, even when the
-column is an integer.
+The user is a model — its id is what its `GetID() string` returns, or else
+its `ID` field — or the id itself, a string or an integer.
+
+## Factories and database assertions
+
+`a.Create(f, states...)`, `a.CreateMany`, `a.Make` and `a.MakeMany` run
+`lemmego.org/factory` factories with the App's Faker — seeded from the test's
+name, `WithSeed(n)` to override — saving through the persister the
+application's connector registered. `AssertDatabaseHas`,
+`AssertDatabaseMissing`, `AssertDatabaseCount`, `AssertSoftDeleted` and
+`AssertNotSoftDeleted` read the App's database through the ORM, over the
+application's pool when its connector is GORM's or Bun's; `nil` matches NULL
+and `NotNull` any value.
 
 ## CSRF and the Inertia version
 

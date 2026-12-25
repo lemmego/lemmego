@@ -31,6 +31,13 @@ _, err = db.Model[User]().Update(ctx, user)
 
 A generated key is written back onto the entity after insert, using `RETURNING` where the dialect supports it and `LastInsertId` where it does not.
 
+Code that handles models of many types without naming them — a seeder, an
+importer, [test factories](/docs/testing#factories) — inserts with
+`orm.Create(ctx, entity)`, which takes a pointer to any model held as `any`
+and does what `orm.Model[T]().Create` does: the hooks run, the timestamps
+and the tenant are stamped, and the generated key is written back, on the
+transaction or connection `ctx` carries.
+
 ### One model, several tables
 
 When several tables share one shape — a rule table per kind of rule, say — one model serves them all. `Table(name)` points the query at a table, and every read and write honours it: `Create`, `CreateBatch`, `CreateIf`, `Upsert`, `UpsertExpr`, `UpsertBatch`, `InsertIgnore`, `Update`, `Delete`, `Restore`, `UpdateAll`, `DeleteAll`, an `InsertSelect` target, and every read, locking reads included:

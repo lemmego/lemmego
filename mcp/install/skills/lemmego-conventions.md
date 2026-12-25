@@ -17,6 +17,8 @@ of what this skill is about:
     lemmego gen dto post --dir posts --model Post --field id:uint64 --field title:string
     lemmego gen command rebuild_index
     lemmego gen form post             # frontend form
+    lemmego gen repo Post             # internal/repos/post_repo.go, once
+    lemmego gen factory Post          # internal/factories/post.go, once (test data)
 
 `gen` is aliased to `g`, and each subcommand to its first letter, so
 `lemmego g h post` is the same command. Run with no name to be prompted.
@@ -30,6 +32,7 @@ to the conventional layout below. Read them rather than hardcoding
 
     cmd/app/              entry point and CLI commands
     bootstrap/
+      app.go              App() app.Bundle — the whole application, run by main, booted by tests
       providers.go        LoadProviders() — order is load-bearing
       routes.go           LoadRoutes() — a list of route callbacks, nothing more
     internal/
@@ -41,6 +44,8 @@ to the conventional layout below. Read them rather than hardcoding
       middleware/         application middleware
       migrations/         schema
       commands/           CLI commands
+      testapp/            New(t) — the whole application on a scratch database
+      factories/          test data, one factory per model
     resources/            js, css, views
     public/               built assets
 
@@ -280,8 +285,9 @@ configuration file for a module: set the variable, or change the module's
 configuration in its provider's `Configure` hook. The application's own
 variables are fields of `configs.Settings` in `internal/configs/configs.go`,
 read in `New(env *config.Env)` and registered with
-`app.WithSettings(configs.New)` in `cmd/app` and
-`apptest.WithSettings(configs.New)` in tests. A new variable is a field, a line
+`app.WithSettings(configs.New)` in `bootstrap.App()` — the `app.Bundle` that
+`cmd/app` runs and `internal/testapp` boots in tests (older projects pass it
+to `app.Configure` and `apptest.WithSettings` instead). A new variable is a field, a line
 in `New`, and a line in `.env.example`.
 
 Everything is read once, before any provider starts, and boot fails with every

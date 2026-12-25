@@ -325,6 +325,27 @@ lemmego g dto article --dir articles --model Article --field id:uint64 --field t
 Return the DTO rather than the model, so a column added to the table is not
 published by accident.
 
+### `lemmego gen factory <Model>`
+
+Scaffolds a [test factory](/docs/testing#factories) for a model, once, in
+`internal/factories/` beside the models (`--dir` for a package below it). It
+reads the model with the Go type checker and gives each field a fake value by
+its name and type — a unique email for an email, a name for a name, a
+sentence for a title, a paragraph for a body, numbers, booleans and times —
+leaving out the primary key, the timestamps and relations, with a comment
+showing `factory.For` beside a foreign key:
+
+```shell
+lemmego g factory Post
+# Creates: internal/factories/post.go
+#   var Post = factory.New(func(f *fake.Faker) models.Post {
+#       return models.Post{Title: f.Sentence(4), Body: f.Paragraph(), Published: f.Bool()}
+#   })
+```
+
+The file is yours afterwards: it carries no `DO NOT EDIT`, `lemmego generate
+--check` ignores it, and a second run refuses to overwrite it.
+
 ### `lemmego gen form <name>`
 
 Generates a form component.

@@ -16,17 +16,10 @@ reassembled approximation of it.
 ```go
 func TestAProfileIsPublic(t *testing.T) {
     t.Parallel()
-    a := apptest.New(t,
-        apptest.WithSettings(configs.New),
-        apptest.WithProviders(bootstrap.LoadProviders()...),
-        apptest.WithRoutes(bootstrap.LoadRoutes()...),
-        apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
-        apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
-        apptest.WithErrMap(bootstrap.LoadErrMap()),
-        apptest.WithScratchDB(),
-    )
+    a := testapp.New(t)
+    grace := a.Create(factories.User, factory.Set(func(u *models.User) { u.Name = "Grace Hopper" }))
 
-    a.Get("/@grace").Send().
+    a.Get(a.Route("profiles.show", grace.ID)).Send().
         AssertStatus(200).
         AssertHeadContains(`<title>Grace Hopper`)
 }
@@ -38,10 +31,57 @@ func TestAProfileIsPublic(t *testing.T) {
 go get lemmego.org/apptest
 ```
 
-Pass everything `cmd/app` passes. The middleware lists and the error map are
-yours, not the framework's, so a test that leaves them out runs without your
-CSRF check, your shared Inertia props and your error pages — and passes
-against an application that does not ship.
+## Boot the application in one line
+
+A project describes itself once, in `bootstrap/app.go`: an `app.Bundle` of
+its settings, providers, routes, middleware, commands and error map.
+`cmd/app` runs it, and every test boots the same value, so the application
+under test is the application that ships:
+
+```go
+// bootstrap/app.go
+func App() app.Bundle {
+    return app.Bundle{
+        Options:         []app.OptFunc{app.WithSettings(configs.New)},
+        Providers:       LoadProviders(),
+        Routes:          LoadRoutes(),
+        Middlewares:     LoadMiddlewares(),
+        HTTPMiddlewares: LoadHTTPMiddlewares(),
+        Commands:        LoadCommands(),
+        ErrMap:          LoadErrMap(),
+    }
+}
+
+// cmd/app/main.go
+func main() { app.Run(bootstrap.App()) }
+```
+
+`apptest.WithBundle(bootstrap.App())` boots it in a test. A new project wraps
+that once, with its scratch database, in `internal/testapp`:
+
+```go
+// internal/testapp/testapp.go (scaffolded)
+func New(t *testing.T, opts ...apptest.Option) *apptest.App {
+    t.Helper()
+    return apptest.New(t, append([]apptest.Option{
+        apptest.WithBundle(bootstrap.App()),
+        apptest.WithScratchDB(), // or WithScratchSQLite / WithScratchLibSQL
+    }, opts...)...)
+}
+```
+
+So a full-stack test starts with `a := testapp.New(t)`. Options passed to it
+apply after the bundle and override it for that test alone —
+`testapp.New(t, apptest.WithEnv(...))`, `apptest.Override(...)`, an extra
+`apptest.WithProviders(...)`. The bundle's commands are left out; a test has
+no use for them.
+
+A project generated before v0.8.0 can keep passing each option to
+`apptest.New` (the table below), or add `bootstrap/app.go` and
+`internal/testapp` as above. Either way, pass everything `cmd/app` passes: the
+middleware lists and the error map are yours, not the framework's, so a test
+that leaves them out runs without your CSRF check, your shared Inertia props
+and your error pages — and passes against an application that does not ship.
 
 `New` goes through `app.Configure()` and `engine.Handler()` — the same sequence
 `Run` performs before it starts listening — and fails the test if the
@@ -51,6 +91,7 @@ application cannot boot.
 
 | Option | Effect |
 |---|---|
+| `WithBundle(bootstrap.App())` | The whole application `cmd/app` runs: its options, providers, routes, middleware and error map |
 | `WithSettings(configs.New)` | Your application's settings, as `main` registers them |
 | `WithEnv(map)` | Environment variables for this App only |
 | `Override(func(*T))` | Change a resolved configuration for this App |
@@ -68,6 +109,7 @@ application cannot boot.
 | `WithSharedCache()` | Opt out of per-App cache isolation, keeping your configured prefix and directory |
 | `WithProjectRoot(dir)` | Find the project's files under `dir` rather than beside the nearest `go.mod` |
 | `WithChdir()` | Also change the working directory to the project root, for code that opens relative paths itself; keeps the test sequential |
+| `WithSeed(n)` | Seed this App's Faker with `n` instead of the hash of the test's name |
 
 Every module reads its configuration from the environment, so an App booted
 with nothing but providers is configured exactly as `cmd/app` would be on
@@ -142,21 +184,33 @@ page load behaves as a browser would.
 
 ## Authenticating a request
 
+Sign a user in for every request the App sends from then on:
+
 ```go
-a.Get("/settings").ActingAs("42").Send()
+user := a.Create(factories.User)
+a.ActingAs(user)
+a.Get(a.Route("api.me")).Send().AssertStatus(200).AssertJSONPath("user.email", user.Email)
 ```
 
-`ActingAs` sets a header that a middleware installed only by this package
-turns into a verified subject via `auth.SetSubject`. Your application's own
+or for one request:
+
+```go
+a.Get("/settings").ActingAs(user).Send()
+a.Get("/settings").ActingAs("42").Send()   // by id
+a.Get("/settings").ActingAs(nil).Send()    // as a guest, whatever a.ActingAs set
+```
+
+`ActingAs` takes the user — a model whose id is what its `GetID() string`
+returns, or else its `ID` field — or the id itself, a string or an integer.
+`a.ActingAs(nil)` goes back to sending requests as a guest.
+
+It sets a header that a middleware installed only by this package turns into
+a verified subject via `auth.SetSubject`. Your application's own
 `UserLoader` then runs, so the handler receives the same concrete
 `*models.User` it would in production — which is what keeps a test of
-`auth.UserAs[*models.User]` meaningful.
-
-It is per-request rather than a boot option, because one `App` serves many
-requests.
-
-Pass whatever `UserProvider.GetID` returns: a string, even when the column is
-an integer.
+`auth.UserAs[*models.User]` meaningful. It works whether the application
+signs people in with a session or with a token, and a guest asking for JSON
+is answered 401 rather than redirected to the login page.
 
 ## CSRF and the Inertia asset version
 
@@ -224,6 +278,181 @@ leaderboard with no score, a match with no contact details.
 
 `JSONValue(path)` returns the raw value for an assertion this package does not
 model.
+
+## Database assertions
+
+Assert on what a request left in the database:
+
+```go
+a.Post(a.Route("posts.store")).JSON(body).Send().AssertStatus(302)
+
+a.AssertDatabaseHas("posts", map[string]any{"title": "Hello", "user_id": user.ID})
+a.AssertDatabaseMissing("posts", map[string]any{"title": "Draft"})
+a.AssertDatabaseCount("posts", 1, nil)                                 // the whole table
+a.AssertDatabaseCount("posts", 0, map[string]any{"published_at": nil}) // nil matches NULL
+a.AssertDatabaseHas("posts", map[string]any{"published_at": apptest.NotNull})
+a.AssertSoftDeleted("comments", map[string]any{"id": comment.ID})     // deleted_at set
+a.AssertNotSoftDeleted("comments", map[string]any{"id": kept.ID})
+```
+
+Each condition is a column and the value it must hold: `nil` for NULL,
+`apptest.NotNull` for any value. A failed `AssertDatabaseHas` prints the
+first rows the table does hold in those columns, so you can see how close
+the data came.
+
+The assertions read the App's own database — its scratch database — on its
+connection, so they see what requests and factories have committed. They go
+through the ORM whichever connector the application uses: with GORM or Bun,
+over the same pool. `AssertSoftDeleted` assumes the column is `deleted_at`;
+for another name, use `AssertDatabaseHas` with `apptest.NotNull`.
+
+## Factories
+
+A **factory** makes values of one model for tests, from one definition. A
+project keeps them in `internal/factories`, as package-level variables:
+
+```go
+// internal/factories/post.go
+var Post = factory.New(func(f *fake.Faker) models.Post {
+    return models.Post{Title: f.Sentence(4), Body: f.Paragraph(), Published: true}
+})
+
+var Draft = factory.Set(func(p *models.Post) { p.Published = false })
+```
+
+The function is called once for each value, with the test's
+[Faker](#fake-data), so nothing is shared between rows. A **state** such as
+`Draft` changes each value after the definition; pass states after the
+factory, and later ones win:
+
+```go
+post := a.Create(factories.Post)                      // saved; post.ID is filled in
+drafts := a.CreateMany(3, factories.Post, factories.Draft)
+unsaved := a.Make(factories.Post)                      // never touches the database
+three := a.MakeMany(3, factories.Post)
+```
+
+`Create` saves through the application's database connector and returns the
+value as saved, its generated key filled in; a failure fails the test.
+`Make` saves nothing. `With` derives a factory with states of its own and
+leaves the original unchanged:
+
+```go
+var Drafts = factories.Post.With(factories.Draft)
+```
+
+| State | What it does |
+|---|---|
+| `factory.Set(func(*T))` | Changes each value |
+| `factory.Sequence(func(*T, n int))` | Numbers the values 1, 2, 3 … across the test, so two `Create`s never reuse a number |
+| `factory.For(&parent, link)` | Links each value to an existing row |
+| `factory.ForNew(parentFactory, link, states...)` | Makes a parent for each value first — created when the value is created, made when it is only made |
+| `factory.Has(n, childFactory, link, states...)` | Creates `n` children once each value is created |
+| `factory.After(func(ctx, *T) error)` | Runs once each value is saved; not for `Make` |
+
+### Relations are linked by a function you write
+
+The link says which field holds the key, so nothing guesses it from names:
+
+```go
+author := a.Create(factories.User)
+posts := a.CreateMany(3, factories.Post,
+    factory.For(&author, func(p *models.Post, u *models.User) { p.UserID = u.ID }))
+
+post := a.Create(factories.Post,
+    factory.ForNew(factories.User, func(p *models.Post, u *models.User) { p.UserID = u.ID }))
+
+user := a.Create(factories.User,
+    factory.Has(2, factories.Post, func(p *models.Post, u *models.User) { p.UserID = u.ID }))
+```
+
+Give a link a name when it is used often:
+
+```go
+func ByAuthor(u *models.User) factory.State[models.Post] {
+    return factory.For(u, func(p *models.Post, u *models.User) { p.UserID = u.ID })
+}
+```
+
+### Scaffolding a factory
+
+`lemmego gen factory Post` writes `internal/factories/post.go` once, reading
+`models.Post` and giving each field a fake value by its name and type: an
+email a unique email, a name a name, a title a sentence, a body a paragraph,
+numbers, booleans and times. It leaves out the primary key, the timestamps
+and relations, and writes a comment showing `factory.For` beside a foreign
+key. The file is yours afterwards; a second run refuses to overwrite it. A
+new project with authentication already has `factories.User`.
+
+### Where rows are saved
+
+A factory saves through a `factory.Persister`, which the application's
+database connector registers at boot:
+
+- **The Lemmego ORM** saves with `orm.Create`, in the transaction or on the
+  connection the context carries — so rows a factory creates inside
+  `orm.Transaction` roll back with it.
+- **GORM** saves with `Create`, and **Bun** with `NewInsert`. Both run the
+  model's `BeforeCreate(ctx)` and `AfterCreate(ctx)` hooks around the insert,
+  as the scaffolded repositories do, so a factory's user is hashed and
+  stamped like a registered one.
+
+A store of your own needs a few lines. Register it from a provider, before
+the connector's, or pass it for one block:
+
+```go
+type persister struct{ db *sqlx.DB }
+
+func (p persister) Persist(ctx context.Context, value any) error {
+    return insert(ctx, p.db, value) // value is a pointer to the model
+}
+
+// in a provider's Provide:
+_, err := factory.Register(c, persister{db})
+
+// or around some calls:
+ctx := factory.WithPersister(a.Ctx(), persister{db})
+post, err := factory.Create(ctx, a.Faker(), factories.Post)
+```
+
+### Outside a test
+
+`factory.Make`, `MakeMany`, `Create` and `CreateMany` take the Faker and, to
+save, a context themselves — for a seeder or a command:
+
+```go
+f := fake.New(1)
+users, err := factory.CreateMany(ctx, f, 50, factories.User)
+```
+
+## Fake data
+
+`lemmego.org/fake` makes plausible values deterministically. Each App has a
+Faker seeded from the hash of the test's name, so a test makes the same
+values on every run and every machine, and a golden file written from them
+stays byte-identical. `a.Faker()` returns it; `apptest.WithSeed(n)` seeds it
+with `n` instead, to reproduce values a failure printed — `Create` failures
+print the seed.
+
+| Method | Example |
+|---|---|
+| `Name()`, `FirstName()`, `LastName()` | `Grace Hopper` |
+| `Email()` | `grace.hopper@example.org` — always at a domain reserved for examples, which never delivers |
+| `Username()` | `grace_hopper` |
+| `Phone()` | `+1 555-0142-1234`, in the range set aside for fiction |
+| `Company()`, `URL()` | `Harbor Labs`, `https://example.com/amber-river` |
+| `Word()`, `Words(n)`, `Sentence(n)`, `Paragraph()`, `Slug(n)` | `meadow`, …, `Amber river stone.` |
+| `Int(min, max)`, `Int64(min, max)`, `Float64(min, max)`, `Bool()`, `Digits(n)` | |
+| `Pick(items...)` | One of the items |
+| `UUID()` | A version 4 UUID, drawn from the seed |
+| `Time(from, to)` | An instant in the range, depending only on the seed |
+| `Past()`, `Future()` | Up to a year either side of now — these move with the clock, so use `Time` for a value a golden file holds |
+
+`f.Unique()` hands out each value once per Faker — `f.Unique().Email()`,
+`Username()`, `Name()`, `Word()`, `Slug(n)`, `Digits(n)` — for a column with
+a unique index. It never fails: after a few repeats it numbers the value.
+`Sequence(key)` counts 1, 2, 3 … per key, and is what `factory.Sequence`
+uses. `fake.New(seed)` makes a Faker anywhere else.
 
 ## A database per test, on Postgres or MySQL
 

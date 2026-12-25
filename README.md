@@ -93,6 +93,8 @@ generators, flags, and example invocations are:
 | `lemmego gen command <name>` | `--dir <path>` | Generate a Cobra application command. Register it in `bootstrap.LoadCommands()`. | `lemmego gen command sync_records --dir admin` |
 | `lemmego gen service <name>` | `--dir <path>` | Generate a service type and constructor for application business logic. | `lemmego gen service publish_invoice --dir billing` |
 | `lemmego gen dto <name>` | `--dir <path>`, `--field name:type` (repeatable), `--model <Model>` | Generate a JSON-tagged response struct in `internal/dto` (`DTO_PATH`), with constructors from a model. | `lemmego gen dto article --dir articles --model Article --field id:uint64 --field title:string` |
+| `lemmego gen repo <Model>` | `--dir <path>` | Scaffold a repository over `orm.Model` beside the models, once; an existing file is never overwritten. | `lemmego gen repo Invoice` |
+| `lemmego gen factory <Model>` | `--dir <path>` | Scaffold a test factory beside the models, once, giving each field a fake value by its name and type; an existing file is never overwritten. | `lemmego gen factory Invoice` |
 
 The `-i` / `--interactive` flag prompts for names and fields on generators
 that support interactive configuration. Every `--dir` path is relative to that
@@ -108,7 +110,10 @@ migration, apply it with `lemmego run migrate up`. See the
 
 ### 6. Test and build
 
-Run the app's tests, then build its frontend assets for deployment:
+Run the app's tests — each boots the whole application with
+`testapp.New(t)` on a scratch database, makes its data with the factories in
+`internal/factories`, and signs a user in with `a.ActingAs(user)` — then
+build its frontend assets for deployment:
 
 ```sh
 go test ./...
@@ -133,6 +138,8 @@ Lemmego provides packages for:
   billing, notifications, mail, media, and file storage.
 - **Operations:** structured logging, health checks, observability, and MCP
   tools.
+- **Testing:** a real boot per test (`apptest`), factories (`factory`) and
+  seeded fake data (`fake`).
 
 The [documentation](https://lemmego.github.io) has task-based guides. Start with
 the [CLI guide](cli/README.md), or browse the package API on

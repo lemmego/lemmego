@@ -166,8 +166,19 @@ err := orm.Transaction(c, func(ctx context.Context) error {
 It commits when your function returns `nil`, and rolls back when it returns
 an error or panics (the panic carries on after the rollback).
 
-Use the `ctx` the function gives you. A query made with `c` inside the
-function runs on the connection, outside the transaction.
+Called with the request's `c`, as above, `orm.Transaction` also switches `c`
+to the transaction while your function runs, so a query made with `c` inside
+it — a helper that captured `c`, say — joins the transaction too. `c` carries
+what it did before once the transaction has committed or rolled back,
+including after an error or a panic, so nothing you run with `c` afterwards
+reaches a finished transaction. A nested `orm.Transaction` leaves `c` on the
+outer one.
+
+Only `c` is switched. Called with any other context — `a.Ctx()` in a test, a
+job's or a command's context, or one derived with `context.WithValue` — only
+the `ctx` your function receives joins, and a query made with the outer
+context runs on the connection, outside the transaction. Using the `ctx` the
+function gives you is right in every case.
 
 Repositories, `orm.Raw`, `orm.Exec` and `orm.Relation` all join it the same
 way. To run something after the commit, such as sending an email, get the
@@ -178,8 +189,8 @@ tx, _ := orm.TxFrom(ctx)
 return tx.AfterCommit(func(ctx context.Context) error { return sendReceipt(ctx, order) })
 ```
 
-A transaction belongs to one goroutine. Don't hand its `ctx` to goroutines
-that query at the same time.
+A transaction belongs to one goroutine. Don't hand its `ctx` — or `c`, while
+the function runs — to goroutines that query at the same time.
 
 ### Nested transactions
 
