@@ -309,9 +309,10 @@ func (c *Ctx) Validator() *Validator {
 // T returns the request's translator.
 //
 // The per-request, locale-bound one when a translating middleware has set
-// one; the container's otherwise; and nil when no provider is registered at
-// all — which the validator reads as "use the embedded English", so an
-// application without i18n behaves exactly as it did before there was any.
+// one; the container's otherwise; and, when no provider is registered at
+// all, one that answers every key with the key and has no messages — which
+// the validator reads as "use the embedded English", so an application
+// without i18n behaves exactly as it did before there was any. Never nil.
 func (c *Ctx) T() Translator {
 	if t, ok := c.Get(translatorKey).(Translator); ok && t != nil {
 		return t
@@ -327,7 +328,7 @@ func (c *Ctx) T() Translator {
 			return l
 		}
 	}
-	return nil
+	return keyTranslator{}
 }
 
 // translateHTTP localises one of the standard HTTP messages.

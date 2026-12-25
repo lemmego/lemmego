@@ -29,6 +29,10 @@ func (f *fakeTranslator) Get(key string, repl ...map[string]any) string {
 	return Interpolate(text, values)
 }
 
+func (f *fakeTranslator) Choice(key string, _ int, repl ...map[string]any) string {
+	return f.Get(key, repl...)
+}
+
 func (f *fakeTranslator) Has(key string) bool {
 	_, ok := f.messages[key]
 	return ok

@@ -224,11 +224,6 @@ func (t *Template) renderData(token string) map[string]any {
 type renderScope struct {
 	csrfField  template.HTML
 	translator app.Translator
-	chooser    chooser
-}
-
-type chooser interface {
-	Choice(key string, n int, repl ...map[string]any) string
 }
 
 func (s *renderScope) bind(ctx app.Context, token string) {
@@ -237,10 +232,7 @@ func (s *renderScope) bind(ctx app.Context, token string) {
 			`" value="` + template.HTMLEscapeString(token) + `">`)
 	}
 	if ctx != nil {
-		if translator := ctx.T(); translator != nil {
-			s.translator = translator
-			s.chooser, _ = translator.(chooser)
-		}
+		s.translator = ctx.T()
 	}
 }
 
@@ -256,10 +248,10 @@ func (s *renderScope) funcs() template.FuncMap {
 			return s.translator.Get(key, templateReplacements(pairs))
 		},
 		"choice": func(key string, n int, pairs ...any) string {
-			if s.chooser == nil {
+			if s.translator == nil {
 				return key
 			}
-			return s.chooser.Choice(key, n, templateReplacements(pairs))
+			return s.translator.Choice(key, n, templateReplacements(pairs))
 		},
 	}
 }

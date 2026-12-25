@@ -283,8 +283,11 @@ func TestContextFormParsersReportMalformedAndMissingInput(t *testing.T) {
 type contextCoverageTranslator struct{}
 
 func (contextCoverageTranslator) Get(string, ...map[string]any) string { return "translated" }
-func (contextCoverageTranslator) Has(string) bool                      { return true }
-func (contextCoverageTranslator) Locale() string                       { return "fr" }
+func (contextCoverageTranslator) Choice(string, int, ...map[string]any) string {
+	return "translated"
+}
+func (contextCoverageTranslator) Has(string) bool { return true }
+func (contextCoverageTranslator) Locale() string  { return "fr" }
 
 func TestContextUsesRequestTranslatorForLocaleAndHTTPMessages(t *testing.T) {
 	c := NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))

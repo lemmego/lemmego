@@ -23,16 +23,36 @@ import (
 // interface does not mind. Deliberately no Locale() returning a
 // language.Tag — that one signature would be the x/text import this
 // interface exists to avoid.
+//
+// A request always has one: c.T() answers with the key when no provider is
+// registered, so a handler calls it unconditionally.
+//
+//	c.T().Get("posts.title")
+//	c.T().Choice("posts.count", len(posts)) // ":count posts", :count bound to n
 type Translator interface {
 	// Get returns the message for a key with its placeholders substituted,
 	// or the key itself when there is no such message.
 	Get(key string, repl ...map[string]any) string
+
+	// Choice returns the plural form of a message for a count, the count
+	// bound to :count unless repl supplies it, or the key itself when there
+	// is no such message.
+	Choice(key string, n int, repl ...map[string]any) string
 
 	// Has reports whether a message exists, so a caller can choose between a
 	// translated label and something else without the absence being recorded
 	// as a problem.
 	Has(key string) bool
 }
+
+// keyTranslator is the translator of a request with none registered: every
+// key is its own message, and it has none, so a caller that asks Has — the
+// validator, the HTTP messages — falls back to the framework's English.
+type keyTranslator struct{}
+
+func (keyTranslator) Get(key string, _ ...map[string]any) string           { return key }
+func (keyTranslator) Choice(key string, _ int, _ ...map[string]any) string { return key }
+func (keyTranslator) Has(string) bool                                      { return false }
 
 // Localizer is the service the container holds: a translator that can be
 // narrowed to one locale.

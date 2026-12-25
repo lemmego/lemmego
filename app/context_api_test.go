@@ -62,7 +62,7 @@ func TestContextRequestResponseAndContentHelpers(t *testing.T) {
 	if got, err := c.Body(); err != nil || len(got["name"]) != 1 || got["name"][0] != "Ada" {
 		t.Fatalf("Body = %v, %v", got, err)
 	}
-	if c.T() != nil || c.Locale() != "" || c.Validator() == nil {
+	if c.T().Has("validation.required") || c.Locale() != "" || c.Validator() == nil {
 		t.Fatal("context without a translator should use its default validator")
 	}
 	c.Set("key", "value")
