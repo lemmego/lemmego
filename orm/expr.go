@@ -39,7 +39,12 @@ type Predicate struct {
 }
 
 // RawPredicate embeds literal SQL. Placeholders are written as ? and are
-// renumbered per dialect; identifiers are passed through untouched.
+// numbered for the dialect where they stand — never one inside a string, a
+// quoted name or a comment — and ?? is a literal ? (PostgreSQL's jsonb ?
+// operators). An orm.InList argument fills its ? with one placeholder per
+// value. The placeholders and the arguments must agree in number, or the
+// query fails with ErrArgumentCount before it is sent. Identifiers are
+// passed through untouched.
 func RawPredicate(sql string, args ...any) Predicate {
 	return Predicate{kind: predicateRaw, raw: sql, args: append([]any(nil), args...)}
 }
@@ -120,7 +125,7 @@ type SQLExpr struct {
 }
 
 // Expr constructs a SQL expression with optional bound arguments. Placeholders
-// use ? and are renumbered for the active dialect. In an upsert's
+// use ? and are numbered for the active dialect, as RawPredicate's are. In an upsert's
 // assignment an orm.Inserted or orm.Added argument is written in place of
 // its ? rather than bound; any other expression as an argument is refused.
 func Expr(sql string, args ...any) SQLExpr {
@@ -234,21 +239,18 @@ func Desc(column string) Ordering { return Ordering{column: column, direction: "
 //
 //	q.OrderBy(orm.RawOrdering("(slug = ?) DESC", slug), orm.Asc("name"))
 //
-// Given arguments, its ? placeholders are numbered for the dialect after
-// every argument before the ORDER BY and before the LIMIT's, as a
-// RawPredicate's are, in a subquery and a paginated query too. Given none,
-// the SQL is written as it is, ? included — so an ordering on PostgreSQL's
-// jsonb ? operator reads as it always did.
+// Its ? placeholders are numbered for the dialect after every argument
+// before the ORDER BY and before the LIMIT's, as a RawPredicate's are, in a
+// subquery and a paginated query too. A literal ? — PostgreSQL's jsonb ?
+// operator — is written ??.
 func RawOrdering(sql string, args ...any) Ordering {
 	return Ordering{raw: sql, args: append([]any(nil), args...)}
 }
 
 func (o Ordering) compile(dialect Dialect, next *int) (string, []any) {
 	if o.raw != "" {
-		if len(o.args) == 0 {
-			return o.raw, nil
-		}
-		return expandPlaceholders(dialect, o.raw, next), append([]any(nil), o.args...)
+		sql, args := bindFragment(dialect, o.raw, o.args, next)
+		return sql, append([]any(nil), args...)
 	}
 	if o.column == "" {
 		return "", nil
@@ -262,7 +264,8 @@ func (p Predicate) compile(dialect Dialect, next *int) (string, []any) {
 		return "", nil
 
 	case predicateRaw:
-		return expandPlaceholders(dialect, p.raw, next), append([]any(nil), p.args...)
+		sql, args := bindFragment(dialect, p.raw, p.args, next)
+		return sql, append([]any(nil), args...)
 
 	case predicateSimple:
 		return p.compileSimple(dialect, next)
@@ -357,23 +360,6 @@ func compared(expression SQLExpr, dialect Dialect, next *int, wrapped bool) stri
 func nextPlaceholder(dialect Dialect, next *int) string {
 	*next++
 	return dialect.Placeholder(*next)
-}
-
-// expandPlaceholders renumbers ? markers in user-supplied SQL so raw
-// predicates compose with built ones under $N dialects.
-func expandPlaceholders(dialect Dialect, sql string, next *int) string {
-	if !strings.Contains(sql, "?") {
-		return sql
-	}
-	var builder strings.Builder
-	for _, char := range sql {
-		if char == '?' {
-			builder.WriteString(nextPlaceholder(dialect, next))
-			continue
-		}
-		builder.WriteRune(char)
-	}
-	return builder.String()
 }
 
 // checkColumn reports a name that is not a column: the builder's string

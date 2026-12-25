@@ -559,7 +559,7 @@ func (q *queryState) buildSelectAt(projection string, next *int) (string, []any,
 		args = append(args, projectionArgs...)
 	}
 	if q.from != nil {
-		builder.WriteString(" FROM " + expandPlaceholders(q.dialect, q.from.render(q.dialect, false), next) +
+		builder.WriteString(" FROM " + renumber(q.dialect, q.from.render(q.dialect, false), next) +
 			" AS " + q.dialect.Quote(q.table))
 		args = append(args, q.from.args...)
 	} else {
@@ -637,11 +637,16 @@ func (q *queryState) constructionErr() error {
 		}
 	}
 	for _, expression := range q.groupExprs {
-		if err := expression.failure(); err != nil {
+		if err := expression.failure(q.dialect); err != nil {
 			return err
 		}
 	}
 	for _, ordering := range q.orders {
+		if ordering.raw != "" {
+			if err := fragmentErr(q.dialect, "orm.RawOrdering", ordering.raw, ordering.args); err != nil {
+				return err
+			}
+		}
 		if ordering.raw == "" && ordering.column != "" {
 			use := "Asc"
 			if ordering.direction == "DESC" {
@@ -653,7 +658,7 @@ func (q *queryState) constructionErr() error {
 		}
 	}
 	for _, expression := range q.selectExprs {
-		if err := expression.failure(); err != nil {
+		if err := expression.failure(q.dialect); err != nil {
 			return err
 		}
 	}
@@ -662,7 +667,7 @@ func (q *queryState) constructionErr() error {
 		joins[i] = join.on
 	}
 	for _, predicates := range [][]Predicate{q.preds, q.having, joins} {
-		if err := predicatesErr(predicates); err != nil {
+		if err := predicatesErr(q.dialect, predicates); err != nil {
 			return err
 		}
 	}
@@ -1435,7 +1440,7 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	sort.Strings(columns)
 	for _, column := range columns {
 		expression := assignments[column]
-		if err := expression.failure(); err != nil {
+		if err := expression.failure(q.dialect); err != nil {
 			return nil, err
 		}
 		compiled[column] = q.qualifyStored(expression.render(q.dialect, &next, false))
@@ -2106,7 +2111,7 @@ func (q *queryState) setClause(values map[string]any, next *int, qualify bool) (
 		sets[i] = target + " = "
 		switch value := values[column].(type) {
 		case SQLExpr:
-			if err := value.failure(); err != nil {
+			if err := value.failure(q.dialect); err != nil {
 				return "", nil, err
 			}
 			// MySQL reads the table it updates only from a derived table
@@ -2367,6 +2372,20 @@ func (q *queryState) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args
 }
 
 // RawQuery is a typed handle over hand-written SQL.
+//
+// The SQL is written with ? placeholders on every database. When it runs:
+//
+//   - each ? outside a string, a quoted name and a comment becomes the
+//     dialect's placeholder — $1, $2, … on PostgreSQL, ? elsewhere;
+//   - ?? becomes a literal ?, for PostgreSQL's jsonb operators (??, ??|, ??&);
+//   - an orm.InList argument fills its ? with one placeholder per value;
+//   - a statement written with $1… and no bare ? is sent as it is, and one
+//     mixing the two fails with ErrMixedPlaceholders;
+//   - placeholders and arguments that differ in number fail with
+//     ErrArgumentCount, before anything is sent;
+//   - orm.Verbatim(sql) is sent exactly as written.
+//
+// SQL returns the statement as it was written.
 type RawQuery[T any] struct {
 	err          error
 	executor     executor
@@ -2395,7 +2414,11 @@ func (q *RawQuery[T]) All(ctx context.Context) ([]T, error) {
 		}
 		exec, dialect = h.exec, h.db.dialect
 	}
-	return readAll[T](ctx, budget{exec: exec, dialect: dialect, limit: q.maxExecution}, q.query, q.args, false)
+	query, args, err := rebind(dialect, q.query, q.args)
+	if err != nil {
+		return nil, err
+	}
+	return readAll[T](ctx, budget{exec: exec, dialect: dialect, limit: q.maxExecution}, query, args, false)
 }
 
 // On runs the raw query on conn rather than the context's connection — a

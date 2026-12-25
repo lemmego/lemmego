@@ -173,7 +173,7 @@ func aliasedProjection[S any](source *Query[S], columns []string, next *int) (st
 		items = append(items, selected+" AS "+dialect.Quote(columns[len(items)]))
 	}
 	for _, expression := range source.selectExprs {
-		if err := expression.failure(); err != nil {
+		if err := expression.failure(dialect); err != nil {
 			return "", nil, err
 		}
 		expression.alias = ""

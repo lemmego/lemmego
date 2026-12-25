@@ -137,11 +137,22 @@ func (db *DB) executor() executor {
 // Logger returns the installed statement logger, or nil.
 func (db *DB) Logger() Logger { return db.logger }
 
+// Raw starts a typed query over hand-written SQL. Placeholders are written ?
+// on every database and numbered for PostgreSQL ($1, $2, …) when it runs;
+// ?? is a literal ?, and nothing inside a string, a quoted name or a comment
+// is touched. A statement written with $1… and no bare ? is sent as it is.
+// See RawQuery.
 func (db *DB) Raw[T any](query string, args ...any) *RawQuery[T] {
 	return &RawQuery[T]{executor: db.executor(), dialect: db.dialect, query: query, args: append([]any(nil), args...)}
 }
 
+// Exec runs a hand-written statement. Its placeholders are written ? on
+// every database, as Raw's are.
 func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	query, args, err := rebind(db.dialect, query, args)
+	if err != nil {
+		return nil, err
+	}
 	result, err := db.executor().ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, db.dialect.ClassifyError(err)
@@ -275,6 +286,10 @@ func (tx *Tx) Dialect() Dialect { return tx.db.dialect }
 func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if tx.closed {
 		return nil, ErrClosed
+	}
+	query, args, err := rebind(tx.db.dialect, query, args)
+	if err != nil {
+		return nil, err
 	}
 	result, err := tx.executor().ExecContext(ctx, query, args...)
 	if err != nil {

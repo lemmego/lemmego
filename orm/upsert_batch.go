@@ -179,7 +179,7 @@ func (q *queryState) batchConflictClause(conflict []string, assignments map[stri
 	sets := make([]string, len(columns))
 	for i, column := range columns {
 		value := assignments[column]
-		if err := value.failure(); err != nil {
+		if err := value.failure(q.dialect); err != nil {
 			return "", nil, err
 		}
 		sets[i] = q.dialect.Quote(column) + " = " + q.qualifyStored(value.render(q.dialect, next, false))
@@ -224,7 +224,7 @@ func (q *queryState) readsStoredRow(assignments map[string]SQLExpr) bool {
 		if value.addsInserted() {
 			return true
 		}
-		if value.failure() != nil {
+		if value.failure(q.dialect) != nil {
 			continue
 		}
 		next := 0

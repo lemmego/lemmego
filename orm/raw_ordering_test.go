@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -107,13 +108,20 @@ func TestRawOrderingArgumentsInALimitedMutation(t *testing.T) {
 	}
 }
 
-// Without arguments a RawOrdering is written as it is, a ? included, as it
-// was before it took any.
-func TestRawOrderingWithoutArgumentsIsWrittenAsItIs(t *testing.T) {
-	query, args := Open(nil, Postgres()).Model[User]().Where(Eq("id", 1)).
-		OrderBy(RawOrdering("(meta ? 'pinned') DESC")).SQL()
+// A literal ? in a RawOrdering — PostgreSQL's jsonb ? operator — is
+// written ??; a single ? is a placeholder, with or without arguments, and
+// one with no argument to fill it is refused before anything is sent.
+func TestRawOrderingLiteralQuestionMarkIsDoubled(t *testing.T) {
+	pg := Open(nil, Postgres())
+	query, args := pg.Model[User]().Where(Eq("id", 1)).
+		OrderBy(RawOrdering("(meta ?? 'pinned') DESC")).SQL()
 	if !strings.Contains(query, `ORDER BY (meta ? 'pinned') DESC`) || len(args) != 1 {
 		t.Fatalf("%s %v", query, args)
+	}
+	_, _, err := pg.Model[User]().Where(Eq("id", 1)).
+		OrderBy(RawOrdering("(meta ? 'pinned') DESC")).buildSelect("")
+	if !errors.Is(err, ErrArgumentCount) || !strings.Contains(err.Error(), "orm.RawOrdering") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

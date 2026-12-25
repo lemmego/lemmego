@@ -387,7 +387,7 @@ func (q *queryState) handle() handle {
 // Raw starts a hand-written typed query bound to no connection: All and
 // First run it in the context's transaction, or on its connection — never
 // its replica, since a hand-written statement may write; .On(replica) sends
-// it there. The SQL is the database's own, placeholders included.
+// it there. Placeholders are written ? on every database, as DB.Raw's are.
 //
 //	rows, err := orm.Raw[Totals]("SELECT user_id, SUM(cents) AS cents FROM orders GROUP BY user_id").All(c)
 func Raw[T any](query string, args ...any) *RawQuery[T] {
@@ -395,9 +395,15 @@ func Raw[T any](query string, args ...any) *RawQuery[T] {
 }
 
 // Exec runs a hand-written statement in ctx's transaction, or on its
-// connection.
+// connection. Placeholders are written ? on every database, as DB.Raw's are:
+//
+//	orm.Exec(ctx, "DELETE FROM sessions WHERE user_id = ? AND id NOT IN (?)", userID, orm.InList(keep))
 func Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	h, err := resolve(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	query, args, err = rebind(h.db.dialect, query, args)
 	if err != nil {
 		return nil, err
 	}

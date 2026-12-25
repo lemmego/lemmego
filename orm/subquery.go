@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"lemmego.org/db/sqlbind"
 )
 
 // subquery is a query rendered for use inside another: its SELECT with ?
@@ -210,10 +212,13 @@ func (e SQLExpr) render(dialect Dialect, next *int, wrapped bool) string {
 	if e.sub != nil {
 		sql = e.sub.render(dialect, wrapped)
 	}
-	if e.nestsInserted() {
+	switch {
+	case e.sub != nil:
+		sql = renumber(dialect, sql, next)
+	case e.nestsInserted():
 		sql = expandNested(dialect, sql, e.Args, next)
-	} else {
-		sql = expandPlaceholders(dialect, sql, next)
+	default:
+		sql, _ = bindFragment(dialect, sql, e.Args, next)
 	}
 	if e.alias != "" {
 		sql += " AS " + dialect.Quote(e.alias)
@@ -259,14 +264,19 @@ func (e SQLExpr) addsInserted() bool {
 }
 
 // bound is the arguments the expression binds: its Args, less those
-// written in place of their ? — orm.Inserted and orm.Added.
+// written in place of their ? — orm.Inserted and orm.Added — and with each
+// orm.InList spread into its values.
 func (e SQLExpr) bound() []any {
-	if !e.nestsInserted() {
+	if !e.nestsInserted() && !hasInList(e.Args) {
 		return e.Args
 	}
-	args := make([]any, 0, len(e.Args))
+	args := make([]any, 0, len(e.Args)+4)
 	for _, arg := range e.Args {
 		if nested, ok := arg.(SQLExpr); ok && nested.inserted != "" {
+			continue
+		}
+		if list, ok := arg.(sqlbind.List); ok {
+			args = append(args, list.Values()...)
 			continue
 		}
 		args = append(args, arg)
@@ -274,45 +284,51 @@ func (e SQLExpr) bound() []any {
 	return args
 }
 
-// expandNested renumbers sql's ? markers as expandPlaceholders does, except
-// that one standing for orm.Inserted or orm.Added is replaced by the
-// proposed row's column — EXCLUDED."col", `orm_new`.`col`, VALUES(`col`) —
-// and takes no number. Added is parenthesised, so it stays one operand
-// whatever surrounds it.
-func expandNested(dialect Dialect, sql string, args []any, next *int) string {
-	var builder strings.Builder
-	index := 0
-	for _, char := range sql {
-		if char != '?' {
-			builder.WriteRune(char)
-			continue
+func hasInList(args []any) bool {
+	for _, arg := range args {
+		if _, ok := arg.(sqlbind.List); ok {
+			return true
 		}
-		if index < len(args) {
-			if nested, ok := args[index].(SQLExpr); ok && nested.inserted != "" {
-				index++
-				written := nested.render(dialect, next, false)
-				if nested.added {
-					written = "(" + written + ")"
-				}
-				builder.WriteString(written)
-				continue
-			}
-		}
-		index++
-		builder.WriteString(nextPlaceholder(dialect, next))
 	}
-	return builder.String()
+	return false
+}
+
+// expandNested numbers sql's ? markers as a fragment's are, except that one
+// standing for orm.Inserted or orm.Added is replaced by the proposed row's
+// column — EXCLUDED."col", `orm_new`.`col`, VALUES(`col`) — and takes no
+// number. Added is parenthesised, so it stays one operand whatever
+// surrounds it.
+func expandNested(dialect Dialect, sql string, args []any, next *int) string {
+	b := binder(dialect, next)
+	b.Inline = func(index int) (string, bool) {
+		nested, ok := args[index].(SQLExpr)
+		if !ok || nested.inserted == "" {
+			return "", false
+		}
+		written := nested.render(dialect, next, false)
+		if nested.added {
+			written = "(" + written + ")"
+		}
+		return written, true
+	}
+	out, _ := b.Bind(sql, args)
+	return out
 }
 
 // failure is the error an expression carries from construction — its own,
 // or one of its arguments': an expression other than orm.Inserted and
 // orm.Added cannot be an argument, since it would be bound as a value.
-func (e SQLExpr) failure() error {
+func (e SQLExpr) failure(dialect Dialect) error {
 	if e.err != nil {
 		return e.err
 	}
 	if e.sub != nil {
 		return e.sub.err
+	}
+	if e.inserted == "" {
+		if err := fragmentErr(dialect, "orm.Expr", e.SQL, e.Args); err != nil {
+			return err
+		}
 	}
 	for _, arg := range e.Args {
 		nested, ok := arg.(SQLExpr)
@@ -347,7 +363,7 @@ func predicateTables(predicates []Predicate) []string {
 
 // predicatesErr is the first construction error in predicates, such as a
 // subquery whose query could not be built or a name that is not a column.
-func predicatesErr(predicates []Predicate) error {
+func predicatesErr(dialect Dialect, predicates []Predicate) error {
 	if err := columnsErr(predicates); err != nil {
 		return err
 	}
@@ -356,11 +372,16 @@ func predicatesErr(predicates []Predicate) error {
 			return predicate.sub.err
 		}
 		if expression, ok := comparedExpression(predicate); ok {
-			if err := expression.failure(); err != nil {
+			if err := expression.failure(dialect); err != nil {
 				return err
 			}
 		}
-		if err := predicatesErr(predicate.parts); err != nil {
+		if predicate.kind == predicateRaw {
+			if err := fragmentErr(dialect, "orm.RawPredicate", predicate.raw, predicate.args); err != nil {
+				return err
+			}
+		}
+		if err := predicatesErr(dialect, predicate.parts); err != nil {
 			return err
 		}
 	}
@@ -404,7 +425,7 @@ func (p Predicate) compileSubquery(dialect Dialect, next *int) (string, []any) {
 	// MySQL refuses LIMIT inside IN (error 1235) but reads it from a derived
 	// table.
 	wrapped := p.wrapped || (mysqlFamily(dialect) && p.sub.limited && p.col != "")
-	sql := expandPlaceholders(dialect, p.sub.render(dialect, wrapped), next)
+	sql := renumber(dialect, p.sub.render(dialect, wrapped), next)
 	args := append([]any(nil), p.sub.args...)
 	if p.col == "" {
 		return p.op + " " + sql, args
