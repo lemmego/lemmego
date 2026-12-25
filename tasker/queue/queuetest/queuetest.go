@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"lemmego.org/app"
-	"lemmego.org/apptest"
 	"lemmego.org/clock"
 	"lemmego.org/tasker"
 )
@@ -60,14 +59,21 @@ type jobLog struct {
 // Fake swaps a recording driver into a's queue and puts the real one back
 // when the test ends. The application must have a queue (the queue provider);
 // a test fails at once if it has none.
-func Fake(a *apptest.App) *FakeQueue {
+//
+// a is an *apptest.App, or anything else with the application, the test and
+// a context carrying the application.
+func Fake(a interface {
+	App() app.App
+	T() *testing.T
+	Ctx() context.Context
+}) *FakeQueue {
 	t := a.T()
 	t.Helper()
 	mgr, ok := app.Lookup[*tasker.Manager](a.App())
 	if !ok || mgr == nil {
 		t.Fatal("queuetest: the application has no queue to fake — register the queue provider (QUEUE_DRIVER)")
 	}
-	q := &FakeQueue{t: t, ctx: a.Ctx(), mgr: mgr, clock: a.Clock(), log: &jobLog{}}
+	q := &FakeQueue{t: t, ctx: a.Ctx(), mgr: mgr, clock: a.App().Clock(), log: &jobLog{}}
 	previous := mgr.SwapDriver(&driver{q: q})
 	t.Cleanup(func() { mgr.SwapDriver(previous) })
 	return q

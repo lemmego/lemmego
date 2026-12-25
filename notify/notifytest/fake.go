@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"lemmego.org/app"
-	"lemmego.org/apptest"
 	"lemmego.org/notify"
 )
 
@@ -47,7 +46,12 @@ type notifiedLog struct {
 // (notify.Notifier.Intercept), so notify.Send, SendTo and a *notify.Notifier
 // held directly all reach it. The application must have a notifier (the
 // notify provider).
-func Fake(a *apptest.App) *FakeNotifier {
+//
+// a is an *apptest.App, or anything else with the application and the test.
+func Fake(a interface {
+	App() app.App
+	T() *testing.T
+}) *FakeNotifier {
 	t := a.T()
 	t.Helper()
 	notifier, ok := app.Lookup[*notify.Notifier](a.App())

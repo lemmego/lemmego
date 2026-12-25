@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"lemmego.org/apptest"
+	"lemmego.org/app"
 	"lemmego.org/mail"
 )
 
@@ -38,7 +38,12 @@ type outbox struct {
 // hook (mail.Mailer.Intercept), so mail.Send, mail.Queue and a *mail.Mailer
 // held directly all reach it. The application must have a mailer (the mail
 // provider).
-func Fake(a *apptest.App) *FakeMailer {
+//
+// a is an *apptest.App, or anything else with the application and the test.
+func Fake(a interface {
+	App() app.App
+	T() *testing.T
+}) *FakeMailer {
 	t := a.T()
 	t.Helper()
 	mailer, ok := mail.Get(a.App())
