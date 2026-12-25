@@ -16,6 +16,8 @@ import {
   type Connection,
   type ConnectionState,
   type Handlers,
+  type Member,
+  type PresenceHandlers,
 } from "./broadcast";
 
 /**
@@ -56,6 +58,58 @@ export function useBroadcast(
     // ref on purpose, so they are deliberately not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, options.prefix, options.transport]);
+}
+
+/**
+ * Join a presence channel ("presence-…") for as long as the component is
+ * mounted, and return who is on it — everybody, you included — kept current
+ * as people come and go. `handlers` hear the changes as they happen, and
+ * `events` the channel's ordinary events, if it has any.
+ *
+ *   const members = usePresence(`presence-room.${id}`, {
+ *     joining: (m) => toast(`${(m.info as { name: string }).name} is here`),
+ *   });
+ *
+ * Read through refs like useBroadcast's handlers, so a parent re-rendering
+ * does not rejoin.
+ */
+export function usePresence(
+  channel: string | null | undefined,
+  handlers: PresenceHandlers = {},
+  events: Handlers = {},
+  options: ConnectOptions = {},
+): Member[] {
+  const [members, setMembers] = useState<Member[]>([]);
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  const latestEvents = useRef(events);
+  latestEvents.current = events;
+
+  useEffect(() => {
+    if (!channel) return;
+    const connection = sharedConnection(options);
+    const unsubscribe = connection.subscribe(channel, proxyHandlers(latestEvents), {
+      here: (list) => {
+        setMembers(list);
+        latest.current.here?.(list);
+      },
+      joining: (member) => {
+        setMembers(connection.members(channel));
+        latest.current.joining?.(member);
+      },
+      leaving: (member) => {
+        setMembers(connection.members(channel));
+        latest.current.leaving?.(member);
+      },
+    });
+    return () => {
+      unsubscribe();
+      setMembers([]);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel, options.prefix, options.transport]);
+
+  return members;
 }
 
 /**

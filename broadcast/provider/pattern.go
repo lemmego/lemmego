@@ -1,6 +1,10 @@
 package provider
 
-import "strings"
+import (
+	"strings"
+
+	"lemmego.org/broadcast"
+)
 
 // Params are the brace placeholders from a matched channel pattern.
 type Params map[string]string
@@ -8,10 +12,12 @@ type Params map[string]string
 // Get returns one placeholder.
 func (p Params) Get(name string) string { return p[name] }
 
-// rule is one authorization pattern and its callback.
+// rule is one authorization pattern and its callback: authorize for a
+// private channel, member for a presence channel.
 type rule struct {
 	segments  []string
 	authorize func(c authContext, params Params) error
+	member    func(c authContext, params Params) (broadcast.Member, error)
 }
 
 // match reports whether a channel name fits a pattern, and what the

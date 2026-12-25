@@ -2,6 +2,7 @@ package broadcast
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
@@ -24,6 +25,57 @@ type connState struct {
 
 	mu       sync.Mutex
 	channels []Channel
+	// members is who this connection is on each presence channel it has
+	// joined; read by the hub's renewal loop, hence under mu.
+	members map[Channel]Member
+}
+
+func (s *connState) joined(channel Channel, m Member) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.members == nil {
+		s.members = map[Channel]Member{}
+	}
+	s.members[channel] = m
+}
+
+// left forgets a presence channel, reporting whether the connection was on
+// it.
+func (s *connState) left(channel Channel) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.members[channel]; !ok {
+		return false
+	}
+	delete(s.members, channel)
+	return true
+}
+
+// isOwnPresence reports whether a join or leave on channel is of the member
+// this connection is there.
+func (s *connState) isOwnPresence(channel Channel, data json.RawMessage) bool {
+	s.mu.Lock()
+	own, ok := s.members[channel]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	var meta struct {
+		Member *struct {
+			ID string `json:"id"`
+		} `json:"member"`
+	}
+	return json.Unmarshal(data, &meta) == nil && meta.Member != nil && meta.Member.ID == own.ID
+}
+
+func (s *connState) presenceSnapshot() map[Channel]Member {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[Channel]Member, len(s.members))
+	for ch, m := range s.members {
+		out[ch] = m
+	}
+	return out
 }
 
 func (s *connState) remember(channel Channel) {
@@ -125,6 +177,14 @@ func (s *subscriptions) forward(channel Channel, deliveries <-chan Delivery) {
 
 	for delivery := range deliveries {
 		frame := Frame{Kind: FrameEvent, Channel: delivery.Channel, Event: delivery.Event}
+		if delivery.Event.Name == presenceEventName {
+			// A connection is not told about itself: it is in the "here"
+			// it was sent, and from where it stands it never comes or goes.
+			if s.state.isOwnPresence(delivery.Channel, delivery.Event.Data) {
+				continue
+			}
+			frame = Frame{Kind: FramePresence, Channel: delivery.Channel, Meta: delivery.Event.Data}
+		}
 		select {
 		case s.state.queue <- frame:
 		default:

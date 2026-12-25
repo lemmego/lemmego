@@ -76,6 +76,10 @@ type Config struct {
 
 	Mode   Mode
 	Logger *slog.Logger
+
+	// PresenceTTL is how long a presence connection outlives its last
+	// renewal; zero is DefaultPresenceTTL. See DefaultPresenceTTL.
+	PresenceTTL time.Duration
 }
 
 // Bus carries events between processes.
@@ -85,6 +89,8 @@ type Bus struct {
 	prefix string
 	mode   Mode
 	logger *slog.Logger
+
+	presenceTTL time.Duration
 
 	mu          sync.Mutex
 	closed      bool
@@ -161,6 +167,10 @@ func New(cfg Config) (*Bus, error) {
 		logger:      cfg.Logger,
 		subscribers: map[broadcast.Channel]map[int]*subscriber{},
 		perChannel:  map[broadcast.Channel]*goredis.PubSub{},
+		presenceTTL: cfg.PresenceTTL,
+	}
+	if bus.presenceTTL <= 0 {
+		bus.presenceTTL = DefaultPresenceTTL
 	}
 
 	switch {

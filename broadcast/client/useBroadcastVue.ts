@@ -8,7 +8,16 @@
 // while rendering and answered 500 from the renderer.
 
 import { onMounted, onUnmounted, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
-import { broadcastDefaults, connect, type ConnectOptions, type Connection, type ConnectionState, type Handlers } from "./broadcast";
+import {
+  broadcastDefaults,
+  connect,
+  type ConnectOptions,
+  type Connection,
+  type ConnectionState,
+  type Handlers,
+  type Member,
+  type PresenceHandlers,
+} from "./broadcast";
 
 /**
  * Subscribe to a channel for as long as the component is mounted.
@@ -56,6 +65,55 @@ export function useBroadcast(
     unsubscribe?.();
     unsubscribe = null;
   });
+}
+
+/**
+ * Join a presence channel ("presence-…") for as long as the component is
+ * mounted, and return who is on it — everybody, you included — kept current
+ * as people come and go. `handlers` hear the changes, and `events` the
+ * channel's ordinary events, if it has any. The channel may be a ref or a
+ * getter, as useBroadcast's may.
+ */
+export function usePresence(
+  channel: MaybeRefOrGetter<string | null | undefined>,
+  handlers: PresenceHandlers = {},
+  events: Handlers = {},
+  options: ConnectOptions = {},
+): Ref<Member[]> {
+  const members = ref<Member[]>([]);
+  let unsubscribe: (() => void) | null = null;
+
+  const open = (name: string | null | undefined) => {
+    unsubscribe?.();
+    unsubscribe = null;
+    members.value = [];
+    if (!name) return;
+    const connection = sharedConnection(options);
+    unsubscribe = connection.subscribe(name, events, {
+      here: (list) => {
+        members.value = list;
+        handlers.here?.(list);
+      },
+      joining: (member) => {
+        members.value = connection.members(name);
+        handlers.joining?.(member);
+      },
+      leaving: (member) => {
+        members.value = connection.members(name);
+        handlers.leaving?.(member);
+      },
+    });
+  };
+
+  onMounted(() => {
+    open(toValue(channel));
+    watch(() => toValue(channel), open);
+  });
+  onUnmounted(() => {
+    unsubscribe?.();
+    unsubscribe = null;
+  });
+  return members;
 }
 
 /**

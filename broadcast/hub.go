@@ -61,6 +61,10 @@ type Config struct {
 	// channel onto every private channel name an attacker can guess.
 	Authorizer Authorizer
 
+	// Presence keeps the members of presence channels. Nil uses the bus,
+	// when it is a PresenceStore — the in-process and redis buses both are.
+	Presence PresenceStore
+
 	// AllowPublic permits channels without the "private-" prefix.
 	//
 	// Off by default: an unauthenticated megaphone is a decision, not a
@@ -123,11 +127,39 @@ type Hub struct {
 	publishErrors atomic.Int64
 
 	intercept atomic.Pointer[publishInterceptor]
+
+	presence     PresenceStore
+	renewOnce    sync.Once
+	stopRenewing chan struct{}
+	stopOnce     sync.Once
 }
 
 // New builds a hub.
 func New(cfg Config) *Hub {
-	return &Hub{cfg: cfg.withDefaults(), conns: map[*connState]struct{}{}}
+	cfg = cfg.withDefaults()
+	return &Hub{cfg: cfg, conns: map[*connState]struct{}{},
+		presence: cfg.presenceStore(), stopRenewing: make(chan struct{})}
+}
+
+// Admission is what Admit granted one connection: the channels, the ones
+// refused, and who the subscriber is on each presence channel.
+type Admission struct {
+	Channels []Channel
+	Refused  []Refusal
+	// Members is the subscriber on each granted presence channel, as the
+	// authorizer named them.
+	Members map[Channel]Member
+}
+
+// Admit is Authorize for a connection that may hold presence channels: it
+// also keeps who the authorizer said the subscriber is, for ServeAdmission.
+func (h *Hub) Admit(ctx context.Context, r *http.Request, requested []Channel) (Admission, error) {
+	return h.admit(ctx, r, requested)
+}
+
+// ServeAdmission is Serve for what Admit granted.
+func (h *Hub) ServeAdmission(ctx context.Context, conn Conn, r *http.Request, a Admission) error {
+	return h.serve(ctx, conn, r, a)
 }
 
 var _ Broadcaster = (*Hub)(nil)
@@ -192,28 +224,38 @@ func (h *Hub) publish(ctx context.Context, channel Channel, event Event, value a
 // served, and the ready frame lists what it did not get — a connection
 // silently carrying fewer channels than it asked for is a client waiting for
 // events that will never arrive.
+//
+// A presence channel is admitted by the authorizer's AuthorizePresence;
+// Serve asks it again for who the subscriber is. Admit and ServeAdmission
+// ask once.
 func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channel) ([]Channel, []Refusal, error) {
+	a, err := h.admit(ctx, r, requested)
+	return a.Channels, a.Refused, err
+}
+
+func (h *Hub) admit(ctx context.Context, r *http.Request, requested []Channel) (Admission, error) {
 	h.mu.RLock()
 	draining, closed, open := h.draining, h.closed, len(h.conns)
 	h.mu.RUnlock()
 
 	if closed || draining {
-		return nil, nil, ErrClosed
+		return Admission{}, ErrClosed
 	}
 	if open >= h.cfg.MaxConns {
-		return nil, nil, ErrTooManyConnections
+		return Admission{}, ErrTooManyConnections
 	}
 	if len(requested) == 0 {
-		return nil, nil, ErrNoChannels
+		return Admission{}, ErrNoChannels
 	}
 	if len(requested) > h.cfg.MaxChannelsPerConn {
-		return nil, nil, fmt.Errorf("%w: %d asked for, and the limit is %d",
+		return Admission{}, fmt.Errorf("%w: %d asked for, and the limit is %d",
 			ErrTooManyChannels, len(requested), h.cfg.MaxChannelsPerConn)
 	}
 
 	var (
 		granted []Channel
 		refused []Refusal
+		members map[Channel]Member
 		// Kept so a wholly refused connection can be answered with the right
 		// status: 401 means the credential was missing, which a client can
 		// fix by signing in, and 403 means it was not enough.
@@ -224,12 +266,24 @@ func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channe
 			refused = append(refused, Refusal{Channel: channel, Reason: "bad_name"})
 			continue
 		}
-		if !channel.IsPrivate() && !h.cfg.AllowPublic {
+		if !channel.authorized() && !h.cfg.AllowPublic {
 			refused = append(refused, Refusal{Channel: channel, Reason: "forbidden"})
 			continue
 		}
-		if channel.IsPrivate() {
-			switch err := h.cfg.Authorizer.Authorize(ctx, r, channel); {
+		if channel.authorized() {
+			var err error
+			if channel.IsPresence() {
+				var member Member
+				if member, err = h.authorizePresence(ctx, r, channel); err == nil {
+					if members == nil {
+						members = map[Channel]Member{}
+					}
+					members[channel] = member
+				}
+			} else {
+				err = h.cfg.Authorizer.Authorize(ctx, r, channel)
+			}
+			switch {
 			case err == nil:
 			case errors.Is(err, ErrUnauthenticated):
 				sawUnauthenticated = true
@@ -244,7 +298,7 @@ func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channe
 				// retry forever against a transient fault, so it is a 500.
 				h.cfg.Logger.Error("broadcast: an authorizer failed to decide",
 					"channel", channel, "error", err)
-				return nil, nil, fmt.Errorf("broadcast: authorizing %s: %w", channel, err)
+				return Admission{}, fmt.Errorf("broadcast: authorizing %s: %w", channel, err)
 			}
 		}
 		granted = append(granted, channel)
@@ -252,11 +306,11 @@ func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channe
 
 	if len(granted) == 0 {
 		if sawUnauthenticated {
-			return nil, refused, ErrUnauthenticated
+			return Admission{Refused: refused}, ErrUnauthenticated
 		}
-		return nil, refused, ErrForbidden
+		return Admission{Refused: refused}, ErrForbidden
 	}
-	return granted, refused, nil
+	return Admission{Channels: granted, Refused: refused, Members: members}, nil
 }
 
 // Serve runs one connection until it ends.
@@ -264,6 +318,11 @@ func (h *Hub) Authorize(ctx context.Context, r *http.Request, requested []Channe
 // It blocks, so a transport's handler calls it last. The connection is closed
 // before this returns, whatever ended it.
 func (h *Hub) Serve(ctx context.Context, conn Conn, r *http.Request, granted []Channel, refused []Refusal) error {
+	return h.serve(ctx, conn, r, Admission{Channels: granted, Refused: refused})
+}
+
+func (h *Hub) serve(ctx context.Context, conn Conn, r *http.Request, a Admission) error {
+	granted, refused := a.Channels, a.Refused
 	if conn == nil {
 		return errors.New("broadcast: Serve needs a connection")
 	}
@@ -301,6 +360,32 @@ func (h *Hub) Serve(ctx context.Context, conn Conn, r *http.Request, granted []C
 		conn.Close(CloseReason{Code: CloseServerError, Reconnect: true,
 			After: time.Second, Resync: true})
 		return err
+	}
+
+	// Presence after the subscription and the ready frame: the connection
+	// hears every join and leave from here on, then gets the snapshot.
+	defer h.leaveAll(state)
+	for _, channel := range granted {
+		if !channel.IsPresence() {
+			continue
+		}
+		member, ok := a.Members[channel]
+		if !ok {
+			var err error
+			if member, err = h.authorizePresence(ctx, r, channel); err != nil {
+				subscriptions.remove(channel)
+				state.forget(channel)
+				h.sendError(ctx, state, channel, refusalReason(err))
+				continue
+			}
+		}
+		if err := h.join(ctx, state, channel, member); err != nil {
+			h.cfg.Logger.Error("broadcast: joining a presence channel failed",
+				"channel", channel, "stream", state.stream, "error", err)
+			subscriptions.remove(channel)
+			state.forget(channel)
+			h.sendError(ctx, state, channel, "presence_unavailable")
+		}
 	}
 
 	return h.pump(ctx, state, subscriptions)
@@ -427,6 +512,9 @@ func (h *Hub) handleCommand(ctx context.Context, state *connState, subs *subscri
 
 	case CommandUnsubscribe:
 		for _, channel := range command.Channels {
+			if channel.IsPresence() {
+				h.leave(state, channel)
+			}
 			subs.remove(channel)
 			state.forget(channel)
 		}
@@ -452,17 +540,21 @@ func (h *Hub) addChannel(ctx context.Context, state *connState, subs *subscripti
 		h.sendError(ctx, state, channel, "bad_name")
 		return
 	}
-	if !channel.IsPrivate() && !h.cfg.AllowPublic {
+	if !channel.authorized() && !h.cfg.AllowPublic {
 		h.sendError(ctx, state, channel, "forbidden")
 		return
 	}
-	if channel.IsPrivate() {
+	var member Member
+	switch {
+	case channel.IsPresence():
+		var err error
+		if member, err = h.authorizePresence(ctx, state.request, channel); err != nil {
+			h.sendError(ctx, state, channel, refusalReason(err))
+			return
+		}
+	case channel.IsPrivate():
 		if err := h.cfg.Authorizer.Authorize(ctx, state.request, channel); err != nil {
-			reason := "forbidden"
-			if errors.Is(err, ErrUnauthenticated) {
-				reason = "unauthenticated"
-			}
-			h.sendError(ctx, state, channel, reason)
+			h.sendError(ctx, state, channel, refusalReason(err))
 			return
 		}
 	}
@@ -471,6 +563,30 @@ func (h *Hub) addChannel(ctx context.Context, state *connState, subs *subscripti
 		return
 	}
 	state.remember(channel)
+	if channel.IsPresence() {
+		if err := h.join(ctx, state, channel, member); err != nil {
+			h.cfg.Logger.Error("broadcast: joining a presence channel failed",
+				"channel", channel, "stream", state.stream, "error", err)
+			subs.remove(channel)
+			state.forget(channel)
+			h.sendError(ctx, state, channel, "presence_unavailable")
+		}
+	}
+}
+
+// refusalReason is the stable code a refused subscribe reports.
+func refusalReason(err error) string {
+	if errors.Is(err, ErrUnauthenticated) {
+		return "unauthenticated"
+	}
+	return "forbidden"
+}
+
+// leaveAll takes a finished connection off every presence channel it is on.
+func (h *Hub) leaveAll(state *connState) {
+	for channel := range state.presenceSnapshot() {
+		h.leave(state, channel)
+	}
 }
 
 func (h *Hub) sendError(ctx context.Context, state *connState, channel Channel, reason string) error {
@@ -561,6 +677,7 @@ func (h *Hub) Close() error {
 	}
 	h.closed = true
 	h.mu.Unlock()
+	h.stopOnce.Do(func() { close(h.stopRenewing) })
 
 	if err := h.cfg.Bus.Close(); err != nil {
 		return err

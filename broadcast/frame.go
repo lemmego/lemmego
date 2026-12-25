@@ -48,6 +48,11 @@ const (
 	// FrameClose is the last frame, carrying the reason and whether coming
 	// back can succeed.
 	FrameClose FrameKind = "close"
+
+	// FramePresence reports who is on a presence channel: everybody, when
+	// the connection subscribes, then each member joining and leaving. Its
+	// meta is a PresenceMeta.
+	FramePresence FrameKind = "presence"
 )
 
 // Ready is the body of a FrameReady.

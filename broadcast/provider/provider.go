@@ -130,6 +130,30 @@ func (p *Provider) Channel(pattern string, authorize func(c app.Context, params 
 	return p
 }
 
+// Presence registers who may join a presence channel, and who they are once
+// they have. The pattern is matched as Channel's is; the callback decides as
+// a Channel rule does — broadcast.ErrUnauthenticated, broadcast.ErrForbidden,
+// or nil — and returns the member every subscriber sees. A member with no
+// ID is the signed-in user (auth.UserID):
+//
+//	provider.Presence("presence-room.{id}", func(c app.Context, p provider.Params) (broadcast.Member, error) {
+//	    user, ok := auth.UserAs[*models.User](c)
+//	    if !ok {
+//	        return broadcast.Member{}, broadcast.ErrUnauthenticated
+//	    }
+//	    return broadcast.Member{Info: map[string]string{"name": user.Name}}, nil
+//	})
+//
+// Two tabs of one user are one member, joining with the first connection and
+// leaving with the last.
+func (p *Provider) Presence(pattern string, member func(c app.Context, params Params) (broadcast.Member, error)) *Provider {
+	p.rules = append(p.rules, rule{
+		segments: strings.Split(pattern, "."),
+		member:   member,
+	})
+	return p
+}
+
 // OwnSubject allows a channel whose {subject} placeholder is the signed-in
 // user's own id.
 //
@@ -177,6 +201,14 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 		cfg.Logger = slog.Default()
 	}
 	p.hub = broadcast.New(cfg)
+	if p.hub.Presence() == nil {
+		for _, one := range p.rules {
+			if one.member != nil {
+				return fmt.Errorf("broadcast: a Presence rule is registered (%s), and %w",
+					strings.Join(one.segments, "."), broadcast.ErrNoPresence)
+			}
+		}
+	}
 
 	if err := a.Register(p.hub); err != nil {
 		return err
@@ -305,33 +337,77 @@ func (p *Provider) authorizer(a app.App) broadcast.Authorizer {
 			"channel rule sees an anonymous visitor")
 	}
 
-	return broadcast.AuthorizerFunc(func(_ context.Context, r *http.Request, channel broadcast.Channel) error {
-		// A real context, so the rule can reach auth, the session and the
-		// container. The writer is a discard: a rule answers, it does not
-		// respond.
-		c := app.NewContext(a, discardWriter{}, r)
-		if hasAuth {
-			if err := auth.Check(c); err != nil {
-				// Not fatal: a rule may legitimately allow an anonymous
-				// subscriber. The rule decides.
-				slog.Debug("broadcast: no authenticated user on a subscribe",
-					"channel", channel, "error", err)
-			}
-		}
+	return &ruleAuthorizer{app: a, rules: p.rules, hasAuth: hasAuth}
+}
 
-		for _, one := range p.rules {
-			params, ok := match(one.segments, string(channel))
-			if !ok {
-				continue
-			}
-			return one.authorize(c, params)
-		}
+// ruleAuthorizer answers the hub from the registered rules: Channel rules
+// for private channels, Presence rules for presence channels.
+type ruleAuthorizer struct {
+	app     app.App
+	rules   []rule
+	hasAuth bool
+}
 
-		// No rule matched. Refused, and refused the same way as "not yours",
-		// because a difference between "no such channel" and "not for you" is
-		// a channel-enumeration oracle.
-		return broadcast.ErrForbidden
-	})
+// context builds the context a rule is handed: a real one, so the rule can
+// reach auth, the session and the container. The writer is a discard: a
+// rule answers, it does not respond.
+func (ra *ruleAuthorizer) context(r *http.Request, channel broadcast.Channel) app.Context {
+	c := app.NewContext(ra.app, discardWriter{}, r)
+	if ra.hasAuth {
+		if err := auth.Check(c); err != nil {
+			// Not fatal: a rule may legitimately allow an anonymous
+			// subscriber. The rule decides.
+			slog.Debug("broadcast: no authenticated user on a subscribe",
+				"channel", channel, "error", err)
+		}
+	}
+	return c
+}
+
+func (ra *ruleAuthorizer) Authorize(_ context.Context, r *http.Request, channel broadcast.Channel) error {
+	c := ra.context(r, channel)
+	for _, one := range ra.rules {
+		if one.authorize == nil {
+			continue
+		}
+		params, ok := match(one.segments, string(channel))
+		if !ok {
+			continue
+		}
+		return one.authorize(c, params)
+	}
+	// No rule matched. Refused, and refused the same way as "not yours",
+	// because a difference between "no such channel" and "not for you" is
+	// a channel-enumeration oracle.
+	return broadcast.ErrForbidden
+}
+
+func (ra *ruleAuthorizer) AuthorizePresence(_ context.Context, r *http.Request, channel broadcast.Channel) (broadcast.Member, error) {
+	c := ra.context(r, channel)
+	for _, one := range ra.rules {
+		if one.member == nil {
+			continue
+		}
+		params, ok := match(one.segments, string(channel))
+		if !ok {
+			continue
+		}
+		member, err := one.member(c, params)
+		if err != nil {
+			return broadcast.Member{}, err
+		}
+		if member.ID == "" {
+			// The signed-in user, unless the rule named somebody: a
+			// presence member is a person, and the rule has admitted one.
+			subject, ok := auth.UserID(c)
+			if !ok || subject == "" {
+				return broadcast.Member{}, broadcast.ErrUnauthenticated
+			}
+			member.ID = subject
+		}
+		return member, nil
+	}
+	return broadcast.Member{}, broadcast.ErrForbidden
 }
 
 // AddRoutes mounts the endpoints as framework routes.
@@ -416,7 +492,7 @@ func (p *Provider) handler(transport broadcast.Transport) app.Handler {
 		}
 
 		channels := requestedChannels(r)
-		granted, refused, err := p.hub.Authorize(r.Context(), r, channels)
+		admission, err := p.hub.Admit(r.Context(), r, channels)
 		if err != nil {
 			// A status, before the transport commits to its protocol. A
 			// browser gets almost nothing from a connection that was
@@ -451,7 +527,7 @@ func (p *Provider) handler(transport broadcast.Transport) app.Handler {
 			return nil
 		}
 
-		return p.hub.Serve(r.Context(), conn, r, granted, refused)
+		return p.hub.ServeAdmission(r.Context(), conn, r, admission)
 	}
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "@lemmego/broadcast",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Browser client for lemmego/broadcast: server-sent events and WebSocket behind one contract.",
   "private": true,
   "type": "module",

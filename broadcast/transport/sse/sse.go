@@ -185,7 +185,7 @@ func (c *Conn) Done() <-chan struct{} { return c.done }
 // every control character, so no payload can contain the newline that ends a
 // field or the blank line that ends a frame — which is the injection a
 // line-oriented encoder has to get right and usually does not. The event:
-// field carries only a value from a closed set of four constants.
+// field carries only a value from a closed set of five constants.
 func (c *Conn) Send(_ context.Context, frame broadcast.Frame) error {
 	body, err := json.Marshal(wireFrame{
 		Kind:    frame.Kind,

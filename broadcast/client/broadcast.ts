@@ -35,15 +35,36 @@ export type ConnectOptions = {
 
 export type Handlers = Record<string, (event: BroadcastEvent) => void>;
 
+/** Somebody on a presence channel: one person, however many tabs they have open. */
+export type Member = { id: string; info?: unknown };
+
+/**
+ * What a presence channel reports. `here` is the whole list — on subscribing,
+ * and again after every reconnection, so replace rather than merge. `joining`
+ * and `leaving` follow one member; you are never told about yourself.
+ */
+export type PresenceHandlers = {
+  here?: (members: Member[]) => void;
+  joining?: (member: Member) => void;
+  leaving?: (member: Member) => void;
+};
+
 export type Connection = {
-  /** Subscribe to a channel. Returns a function that unsubscribes. */
-  subscribe(channel: string, handlers: Handlers): () => void;
+  /**
+   * Subscribe to a channel. Returns a function that unsubscribes. On a
+   * presence channel ("presence-…"), `presence` hears who is there.
+   */
+  subscribe(channel: string, handlers: Handlers, presence?: PresenceHandlers): () => void;
+  /** Who is on a presence channel this connection is subscribed to, as last reported. */
+  members(channel: string): Member[];
   state(): ConnectionState;
   close(): void;
 };
 
+type PresenceMeta = { action: "here" | "join" | "leave"; member?: Member; members?: Member[] };
+
 type Frame = {
-  kind: "ready" | "event" | "error" | "close";
+  kind: "ready" | "event" | "error" | "close" | "presence";
   channel?: string;
   seq: number;
   event?: BroadcastEvent | null;
@@ -114,6 +135,7 @@ export function connect(options: ConnectOptions = {}): Connection {
   if (typeof window === "undefined") {
     return {
       subscribe: () => () => {},
+      members: () => [],
       state: () => "closed",
       close: () => {},
     };
@@ -128,6 +150,11 @@ class Client implements Connection {
   private readonly onStateChange?: (state: ConnectionState) => void;
 
   private channels = new Map<string, Set<Handlers>>();
+  // Per presence channel: who listens, and who is there, keyed by member id
+  // so a join of somebody already listed or a leave of somebody not listed
+  // — which a reconnection can produce — changes nothing.
+  private presence = new Map<string, Set<PresenceHandlers>>();
+  private rosters = new Map<string, Map<string, Member>>();
   private source: EventSource | WebSocket | null = null;
   private currentState: ConnectionState = "closed";
   private attempt = 0;
@@ -156,13 +183,25 @@ class Client implements Connection {
     document.addEventListener("visibilitychange", this.onVisible);
   }
 
-  subscribe(channel: string, handlers: Handlers): () => void {
+  subscribe(channel: string, handlers: Handlers, presence?: PresenceHandlers): () => void {
     let set = this.channels.get(channel);
     if (!set) {
       set = new Set();
       this.channels.set(channel, set);
     }
     set.add(handlers);
+    if (presence) {
+      let listeners = this.presence.get(channel);
+      if (!listeners) {
+        listeners = new Set();
+        this.presence.set(channel, listeners);
+      }
+      listeners.add(presence);
+      // A second subscriber to a channel already open is told who is here
+      // now: the server says so once per subscription, not per listener.
+      const roster = this.rosters.get(channel);
+      if (roster) presence.here?.([...roster.values()]);
+    }
 
     // A channel added after the connection is open needs the server to know.
     // An event stream has no inbound path, so it reconnects with the new
@@ -170,13 +209,20 @@ class Client implements Connection {
     this.ensureSubscribed();
 
     return () => {
+      if (presence) this.presence.get(channel)?.delete(presence);
       const current = this.channels.get(channel);
       if (!current) return;
       current.delete(handlers);
       if (current.size > 0) return;
       this.channels.delete(channel);
+      this.presence.delete(channel);
+      this.rosters.delete(channel);
       this.ensureUnsubscribed();
     };
+  }
+
+  members(channel: string): Member[] {
+    return [...(this.rosters.get(channel)?.values() ?? [])];
   }
 
   state(): ConnectionState {
@@ -265,7 +311,7 @@ class Client implements Connection {
     this.source = stream;
     // Named frame kinds, because the server puts the kind in the event:
     // field and all the variable content in the JSON on the data: line.
-    for (const kind of ["ready", "event", "error", "close"]) {
+    for (const kind of ["ready", "event", "error", "close", "presence"]) {
       stream.addEventListener(kind, (e) => this.onPayload((e as MessageEvent).data));
     }
     stream.onerror = () => {
@@ -328,6 +374,30 @@ class Client implements Connection {
         if (event.id && this.alreadySeen(event.id)) return;
         for (const handlers of this.channels.get(frame.channel ?? "") ?? []) {
           handlers[event.name]?.(event);
+        }
+        return;
+      }
+
+      case "presence": {
+        const channel = frame.channel ?? "";
+        const meta = frame.meta as PresenceMeta | undefined;
+        if (!meta || !this.channels.has(channel)) return;
+        const listeners = this.presence.get(channel) ?? [];
+        if (meta.action === "here") {
+          const roster = new Map((meta.members ?? []).map((m) => [m.id, m] as const));
+          this.rosters.set(channel, roster);
+          for (const l of listeners) l.here?.([...roster.values()]);
+          return;
+        }
+        const member = meta.member;
+        const roster = this.rosters.get(channel);
+        if (!member || !roster) return;
+        if (meta.action === "join" && !roster.has(member.id)) {
+          roster.set(member.id, member);
+          for (const l of listeners) l.joining?.(member);
+        } else if (meta.action === "leave" && roster.has(member.id)) {
+          roster.delete(member.id);
+          for (const l of listeners) l.leaving?.(member);
         }
         return;
       }

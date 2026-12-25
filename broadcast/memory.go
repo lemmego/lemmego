@@ -13,6 +13,10 @@ import (
 // subscriber is local and a network bus would add a dependency and a failure
 // mode for nothing.
 type memoryBus struct {
+	// The in-process bus keeps presence too, so presence channels work on
+	// a single process with nothing configured.
+	memoryPresence
+
 	mu          sync.RWMutex
 	closed      bool
 	nextID      int
