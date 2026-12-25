@@ -315,7 +315,9 @@ application — `apptest.WithBundle(bootstrap.App())`, the `app.Bundle` main
 runs with `app.Run` — against a scratch database, with database assertions,
 `ActingAs(user)`, and [`lemmego/factory`](https://lemmego.org/factory)
 factories drawing from a seeded [`lemmego/fake`](https://lemmego.org/fake)
-Faker.
+Faker, the application's [`lemmego/clock`](https://lemmego.org/clock) to
+freeze and move, and fakes for the queue, mail and notifications
+(`queuetest`, `mailtest`, `notifytest`).
 
 ## Contributing
 

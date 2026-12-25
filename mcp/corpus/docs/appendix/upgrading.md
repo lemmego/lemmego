@@ -123,6 +123,50 @@ as you go; `c.RequestContext()` keeps working. Two things to check:
   `c.RequestContext()` instead. Code written before v0.8.0 cannot have done
   this.
 
+### Framework v0.8.0 — SQLite date and time columns are declared without a precision
+
+**On SQLite the schema builder now declares `DateTime`, `DateTimeTz`,
+`Timestamp`, `TimestampTz`, `Date` and `Time` columns by their bare name —
+`DATETIME`, not `DATETIME(6)`.** SQLite keeps no precision for a time, and its
+Go drivers return a value as a `time.Time` only when the declared type is
+exactly `DATE`, `DATETIME` or `TIMESTAMP`; a `DATETIME(6)` column came back as
+text, which GORM refuses to scan (`storing driver.Value type string into type
+*time.Time`), so a generated GORM project on SQLite could not read back a user
+it had stored. MySQL and Postgres keep `DATETIME(6)` and `TIMESTAMP(6)`.
+
+A SQLite database migrated before keeps its old declaration. A development
+database is quickest rebuilt (`lemmego run migrate fresh`, or delete
+`storage/database.sqlite` and migrate); a GORM application with data to keep
+recreates the affected tables with the bare type.
+
+### Framework v0.8.0 — `lemmego dev` builds the application itself
+
+**`lemmego dev` no longer runs air.** It rebuilds the Go application itself,
+one build at a time: a save during a build cancels it, compiler processes
+included, and one build starts once the saves stop. Air started a new build on
+each save without stopping the one in flight, so a large application ran
+several at once. The running application is replaced only by a build that
+succeeded, and the output says `Building…`, `Built in …` and `Ready at …`
+rather than announcing the server before it was built.
+
+`.air.toml` stays the configuration — `cmd`, `bin`, `args_bin`,
+`exclude_dir`, `include_ext` and `exclude_regex` from `[build]` — so there is
+nothing to change. Air can be uninstalled, and `make deps` no longer installs
+it.
+
+### Framework v0.8.0 — `lemmego new` writes the key first
+
+`lemmego new` writes `APP_KEY` — and the OAuth2 keypair, with the oauth2
+module — right after it copies `.env`, before `npm install` and `go mod tidy`.
+Before, a command that failed ended `new` with `APP_KEY=` empty. A project
+created that way gets a key with `lemmego run appkey`.
+
+### Framework v0.8.0 — `app.App` has a clock
+
+The application interface gains `Clock() *clock.Clock`. This affects only code
+that implements `app.App` itself, which nothing outside the framework should;
+see the additive notes for what the clock does.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1151,6 +1195,29 @@ Nothing you have written changes behaviour. New:
   `orm.Model[T]().Create` does where `T` is written.
 - The GPA adapters expose the handle they work through:
   `gpagorm.Provider.Gorm()` and `gpabun.Provider.Bun()`.
+
+### Framework v0.8.0 — the application clock and fakes for the queue, mail and notifications
+
+Nothing you have written changes behaviour. New:
+
+- **`lemmego.org/clock`**, and a clock on every application: `a.Clock()`,
+  `app.Now(ctx)` and `c.Now()`. Until a test adjusts it, it reads the system
+  clock for one atomic load. The ORM's and GORM's timestamps, signed links,
+  rate-limit windows, memory and file session and cache expiry, the Faker's
+  `Past` and `Future` and the queue fake read it. In a test, `a.FreezeTime`,
+  `a.TravelTo` and `a.Travel` adjust this App's clock and put it back at the
+  end. See [Testing](/docs/testing#time). The scaffolded GORM and Bun user
+  models stamp `app.Now(ctx).UTC()`; change `time.Now().UTC()` to that in
+  yours for a frozen clock to reach them.
+- **`queuetest.Fake(a)`, `mailtest.Fake(a)` and `notifytest.Fake(a)`** record
+  jobs, mail and notifications for one App, with generic assertions —
+  `q.AssertPushed[*jobs.X](pred)`, `mails.AssertSent[*mailables.Welcome]()`,
+  `sent.AssertSentTo[notifications.Y](user)` — and `q.RunPushed()` to run the
+  pushed jobs on the spot. See [Testing](/docs/testing#fakes).
+- The extension points they use are public: `tasker.Manager.SwapDriver` and
+  `Execute`, `mail.Mailer.Intercept`, `notify.Notifier.Intercept`, and
+  `SetClock` on the memory and file session and cache stores.
+- `apptest`: `a.T()` is the test an App was booted for.
 
 ### Framework v0.8.0 — the connection and transaction travel in the context
 

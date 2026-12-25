@@ -69,6 +69,12 @@ signal.
 
 ## Testing
 
+To assert what a request sent, `mails := mailtest.Fake(a)` and
+`mails.AssertSent[*mailables.Welcome](pred)`, `mails.AssertQueued[…]()`,
+`mails.AssertSentTo("ada@example.com")` (returns the message: subject,
+bodies, attachments). Messages are still built and validated, so a template
+error fails the request. See the `lemmego-testing` skill.
+
 `NewLogTransport()` records instead of sending. Use it in tests and in local
 development — it is better than a real relay pointed at a catch-all, because
 the assertion is on a value rather than on somebody's inbox.

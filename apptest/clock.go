@@ -18,7 +18,7 @@ func (a *App) Clock() *clock.Clock { return a.engine.Clock() }
 // stopped at. The clock is put back when the test ends.
 //
 //	now := a.FreezeTime()
-//	a.Post("/posts").JSON(in).Send().AssertCreated()
+//	a.Post("/posts").JSON(in).Send().AssertStatus(201)
 //	a.AssertDatabaseHas("posts", map[string]any{"created_at": now})
 func (a *App) FreezeTime(at ...time.Time) time.Time {
 	a.saveClock()
@@ -42,9 +42,9 @@ func (a *App) TravelTo(at time.Time) {
 // Travel moves this App's clock by d — forwards, or back for a negative d —
 // so a test watches a link expire or a trial end without sleeping:
 //
-//	link := a.Route("invites.accept", invite.ID) // signed for 24 hours
+//	link, _ := signedurl.Route(a.Ctx(), "invites.accept", 24*time.Hour, invite.ID)
 //	a.Travel(25 * time.Hour)
-//	a.Get(link).Send().AssertForbidden()
+//	a.Get(link).Send().AssertStatus(403)
 //
 // Put back when the test ends.
 func (a *App) Travel(d time.Duration) {

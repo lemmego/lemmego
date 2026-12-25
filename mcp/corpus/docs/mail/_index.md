@@ -438,6 +438,19 @@ Reporting it would make the queue send the message twice.
 
 ## Testing
 
+To assert on what an application sent — which Mailable, to whom, with what
+subject — fake the mailer for one App:
+
+```go
+mails := mailtest.Fake(a)
+a.Post("/register").JSON(in).Send().AssertStatus(201)
+mails.AssertSent[*mailables.Welcome](func(m *mailables.Welcome) bool { return m.Name == "Ada" })
+msg := mails.AssertSentTo("ada@example.com")
+```
+
+See [Testing](/docs/testing#mail) for the whole surface. For checks at the
+transport level, `Recorder` is a transport that records:
+
 ```go
 import "lemmego.org/mail/mailtest"
 

@@ -130,6 +130,25 @@ application's connector registered. `AssertDatabaseHas`,
 application's pool when its connector is GORM's or Bun's; `nil` matches NULL
 and `NotNull` any value.
 
+## The clock
+
+`a.FreezeTime()` (now, to the microsecond) or `a.FreezeTime(at)` stops this
+App's clock, `a.Travel(d)` and `a.TravelTo(at)` move it, and the state is put
+back when the test ends. `a.Clock()` is the `*clock.Clock`. The ORM's and
+GORM's timestamps, signed links, rate-limit windows, memory and file session
+and cache expiry, the Faker's `Past`/`Future` and the queue fake read it, and
+so does code that calls `c.Now()` or `app.Now(ctx)`.
+
+## Fakes
+
+`queuetest.Fake(a)`, `mailtest.Fake(a)` and `notifytest.Fake(a)` record the
+App's jobs, mail and notifications instead of delivering them, with generic
+assertions (`q.AssertPushed[*jobs.X](pred)`,
+`mails.AssertSent[*mailables.Welcome]()`, `sent.AssertSentTo[N](user)`), and
+restore the real driver, mailer or channels at the end. They live beside
+their modules, so a test binary compiles only the ones it uses; `a.T()` is
+the test they report to.
+
 ## CSRF and the Inertia version
 
 **CSRF.** The harness presents the token on unsafe requests the way a browser
@@ -341,8 +360,8 @@ a.Handler()  // the http.Handler, to drive it directly
 ## Parallel tests
 
 Route tests can be marked `t.Parallel()`. Every App has its own configuration,
-scratch database (`WithScratchDB`, `WithScratchSQLite`), cache, mailer and
-queue; it finds the project's files through `app.Config.Root` instead of the
+scratch database (`WithScratchDB`, `WithScratchSQLite`), cache, mailer,
+queue and clock; it finds the project's files through `app.Config.Root` instead of the
 working directory; and migrations render for the database being migrated
 rather than for `DB_DRIVER`. The package-level functions — `cache.Put`,
 `mail.Send`, `queue.Dispatch`, `notify.Send`, `i18n.FromContext`, observe's
@@ -358,7 +377,7 @@ whichever App filled the slot, so it is not parallel-safe.
 
 What keeps a test sequential is anything it changes for the whole process:
 `t.Setenv`/`os.Setenv` (use `WithEnv`), `WithChdir`, a default it installs
-itself (`cache.SetGlobal`, `ratelimit.TrustProxies`), the clock, or rows it
+itself (`cache.SetGlobal`, `ratelimit.TrustProxies`), `time.Local`, or rows it
 shares with other tests on one server (`WithScratchLibSQL` empties a shared
 server).
 

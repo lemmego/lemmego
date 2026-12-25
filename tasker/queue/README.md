@@ -55,6 +55,27 @@ word:
 }
 ```
 
+## Testing
+
+`queuetest.Fake(a)` (`lemmego.org/tasker/queue/queuetest`) swaps a recording
+driver into an apptest App's manager (`tasker.Manager.SwapDriver`) until the
+test ends, so dispatches are recorded rather than enqueued:
+
+```go
+q := queuetest.Fake(a)
+a.Post("/posts").JSON(in).Send().AssertStatus(201)
+q.AssertPushed[*jobs.NotifyFollowers](func(j *jobs.NotifyFollowers) bool { return j.PostID == 1 })
+q.AssertPushedOn[*jobs.Reindex]("search")
+q.AssertNotPushed[*jobs.SendDigest]()
+if err := q.RunPushed(); err != nil { // run them now, as a worker would
+    t.Fatal(err)
+}
+```
+
+Each assertion decodes the payload into the type named, so a job that does
+not survive JSON fails the test. `q.Pushed()` gives each row with when it is
+due by the App's clock.
+
 ## Configuration Priority
 
 ```

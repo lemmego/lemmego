@@ -78,7 +78,7 @@ lemmego dev
 ```
 
 The `dev` command orchestrates three parallel processes:
-- **air** — Go hot reload on `:1490`
+- **the Go application** — rebuilt and restarted when you save, on `:1490`
 - **templ generate --watch** — Templ file watcher (if `.templ` files exist)
 - **vite dev** — Frontend dev server (if `package.json` exists)
 
@@ -102,7 +102,7 @@ The generated project includes a `Makefile` with common tasks:
 | `make input n=name` | Generate input validation |
 | `make form n=name` | Generate a form component |
 | `make appkey` | Generate a new `APP_KEY` |
-| `make deps` | Tidy modules and install `templ` and `air` |
+| `make deps` | Tidy modules and install `templ` |
 | `make libsql` | Run a [libSQL](/docs/database/libsql/) server on its own |
 | `make ssr-start` | Start the Inertia server-side renderer |
 | `make ssr-stop` | Stop it |

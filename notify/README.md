@@ -76,6 +76,24 @@ func TestNotificationsSatisfyTheirChannels(t *testing.T) {
 value of every type. A notification missing from it is not checked, which is
 why the list and the types live together where a reviewer sees both.
 
+
+## Asserting what was sent
+
+`notifytest.Fake(a)` records what an apptest App sends instead of delivering
+it — on every channel, the database channel included, through
+`Notifier.Intercept` — until the test ends:
+
+```go
+sent := notifytest.Fake(a)
+a.Post("/users/2/follow").ActingAs(ada).Send().AssertStatus(200)
+sent.AssertSentTo[*notifications.Followed](grace)
+sent.AssertSentOn[*notifications.Followed](grace, database.Name)
+sent.AssertNotSentTo[*notifications.Followed](ada)
+```
+
+`AssertSentTimes`, `AssertNothingSent` and `AssertCount` complete it. A
+channel `Via` names that is not wired still fails the send.
+
 ## Channels
 
 | Channel | Package | Needs |

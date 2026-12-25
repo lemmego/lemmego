@@ -62,6 +62,14 @@ The moment a project has a second notification, it owes itself this:
 of every type. **A notification missing from it is not checked**, which is why
 the list and the types live in the same package where a reviewer sees both.
 
+## Asserting what was sent
+
+`sent := notifytest.Fake(a)` records every notification for that App instead
+of delivering it — the database channel too, so assert with
+`sent.AssertSentTo[notifications.Followed](grace)` or
+`AssertSentOn[…](grace, database.Name)`, not by reading the notifications
+table. An unwired channel in `Via` still fails the send.
+
 ## Wiring
 
 Channels are constructed by the application and handed over:

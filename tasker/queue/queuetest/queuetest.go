@@ -3,7 +3,7 @@
 // them — or runs them on the spot with RunPushed.
 //
 //	q := queuetest.Fake(a)
-//	a.Post("/posts").JSON(in).Send().AssertCreated()
+//	a.Post("/posts").JSON(in).Send().AssertStatus(201)
 //	q.AssertPushed[*jobs.NotifyFollowers](func(j *jobs.NotifyFollowers) bool { return j.PostID == 1 })
 //
 // The fake is a tasker.Driver swapped into the application's own manager

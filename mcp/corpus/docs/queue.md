@@ -202,6 +202,20 @@ This is not uniqueness when you dispatch. Three dispatches with the same key
 still run three times, one after another. To stop a duplicate being queued at
 all, check before you dispatch.
 
+## Testing
+
+`queuetest.Fake(a)` records what an App dispatches instead of enqueueing it,
+and asserts on the decoded jobs:
+
+```go
+q := queuetest.Fake(a)
+a.Post("/posts").ActingAs(author).JSON(in).Send().AssertStatus(201)
+q.AssertPushed[*jobs.NotifyFollowers](func(j *jobs.NotifyFollowers) bool { return j.PostID == 1 })
+q.RunPushed() // run them now, as a worker would
+```
+
+See [Testing](/docs/testing#queue).
+
 ## Retry & Backoff
 
 By default, jobs use exponential backoff: `2^attempt * 2s`, max 24h. Max 3 attempts. Configure per job:

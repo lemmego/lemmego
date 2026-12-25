@@ -446,13 +446,133 @@ print the seed.
 | `Pick(items...)` | One of the items |
 | `UUID()` | A version 4 UUID, drawn from the seed |
 | `Time(from, to)` | An instant in the range, depending only on the seed |
-| `Past()`, `Future()` | Up to a year either side of now — these move with the clock, so use `Time` for a value a golden file holds |
+| `Past()`, `Future()` | Up to a year either side of now by the App's clock — freeze it (`a.FreezeTime`) or use `Time` for a value a golden file holds |
 
 `f.Unique()` hands out each value once per Faker — `f.Unique().Email()`,
 `Username()`, `Name()`, `Word()`, `Slug(n)`, `Digits(n)` — for a column with
 a unique index. It never fails: after a few repeats it numbers the value.
 `Sequence(key)` counts 1, 2, 3 … per key, and is what `factory.Sequence`
 uses. `fake.New(seed)` makes a Faker anywhere else.
+
+## Time
+
+Every application has a clock, and the framework reads it wherever time
+decides what happens. `a.FreezeTime` stops this App's clock, `a.Travel` and
+`a.TravelTo` move it, and it is put back when the test ends:
+
+```go
+func TestAnInviteExpiresAfterADay(t *testing.T) {
+    t.Parallel()
+    a := testapp.New(t)
+    now := a.FreezeTime() // now, to the microsecond; or a.FreezeTime(at)
+
+    a.Post("/invites").ActingAs(owner).JSON(in).Send().AssertStatus(201)
+    a.AssertDatabaseHas("invites", map[string]any{"created_at": now})
+    link := lastInviteLink(t, a)
+
+    a.Travel(25 * time.Hour)
+    a.Get(link).Send().AssertStatus(403)
+}
+```
+
+Each App has its own clock, so freezing it never reaches a test running
+beside this one. `a.Clock()` is the `*clock.Clock` itself — `Freeze`,
+`TravelTo`, `Travel`, `Resume`, `Reset`, and `Save`/`Restore` of its state.
+Your own code reads it with `c.Now()` in a handler and `app.Now(ctx)`
+anywhere with a context; outside a test both are `time.Now()`, at the cost of
+one atomic load.
+
+What reads the clock:
+
+| | |
+|---|---|
+| The ORM | `CreatedAt`, `UpdatedAt` and `DeletedAt` on create, update and soft delete (`orm.WithClock`; the connector passes the App's) |
+| GORM | `CreatedAt`/`UpdatedAt` (the connector points `NowFunc` at it). The scaffolded GORM and Bun user models stamp `app.Now(ctx)` |
+| Signed links | `signedurl.Route` signs and the middleware verifies by it |
+| Rate limits | the window a hit falls in, so `Retry-After` is exact |
+| Sessions | expiry in the memory and file stores |
+| Cache | TTLs in the memory and file stores |
+| Queue fake | when each pushed job is due |
+| Faker | `Past()` and `Future()` |
+
+Redis and database stores expire entries on the server, and real queue
+workers schedule by the system clock, which their database also reads; JWT
+and OAuth2 token expiry read the system clock too.
+
+## Fakes
+
+A fake swaps in where the real thing plugs in — the queue's driver, the
+mailer, the notifier — for one App, and puts the real one back when the test
+ends. Nothing in your code changes: `queue.Dispatch`, `mail.Send` and
+`notify.Send` reach the fake through the context as they reach the real
+thing. Assertions are generic methods: the type you name is what is matched.
+
+### Queue
+
+```go
+q := queuetest.Fake(a) // lemmego.org/tasker/queue/queuetest
+
+a.Post("/posts").ActingAs(author).JSON(in).Send().AssertStatus(201)
+
+job := q.AssertPushed[*jobs.NotifyFollowers](func(j *jobs.NotifyFollowers) bool { return j.PostID == 1 })
+q.AssertPushedOn[*jobs.Reindex]("search")
+q.AssertPushedTimes[*jobs.NotifyFollowers](1)
+q.AssertNotPushed[*jobs.SendDigest]()
+q.AssertCount(2) // or q.AssertNothingPushed()
+```
+
+Jobs are recorded, not run, and each assertion decodes the payload into the
+type you name — so a job that does not survive the trip through JSON fails
+here rather than on a worker. `q.Pushed()` lists every row with its delay and
+when it is due by the App's clock. `q.RunPushed()` runs what was pushed on the
+spot, as a worker would — registry, middleware, hooks, the App on the context
+— including jobs those jobs dispatch, and returns the first error. The App
+needs the queue provider.
+
+### Mail
+
+```go
+mails := mailtest.Fake(a) // lemmego.org/mail/mailtest
+
+a.Post("/register").JSON(in).Send().AssertStatus(201)
+
+mails.AssertSent[*mailables.Welcome](func(m *mailables.Welcome) bool { return m.Name == "Ada" })
+mails.AssertQueued[*mailables.Receipt]() // queued with mail.Queue
+mails.AssertNotSent[*mailables.PasswordReset]()
+msg := mails.AssertSentTo("ada@example.com")
+// msg.Subject, msg.HTML, msg.Text, msg.Attachments
+```
+
+Messages are built as they would be — rendered, the sender and a Message-ID
+applied, validated — so a template error still fails the request. Queued mail
+counts as sent for `AssertSent`; `AssertQueued` asks for queued only.
+`AssertNothingSent`, `AssertCount`, `Mailables[M]()`, `Messages()` and
+`To(addr)` complete it. `mailtest.Recorder`, a transport that records, stays
+for checks at the transport level.
+
+### Notifications
+
+```go
+sent := notifytest.Fake(a) // lemmego.org/notify/notifytest
+
+a.Post("/posts/1/comments").ActingAs(reader).JSON(in).Send().AssertStatus(201)
+
+sent.AssertSentTo[notifications.NewComment](author)
+sent.AssertSentOn[notifications.NewComment](author, database.Name)
+sent.AssertNotSentTo[notifications.NewComment](reader)
+sent.AssertSentTimes[notifications.NewComment](1)
+sent.AssertCount(1) // or sent.AssertNothingSent()
+```
+
+Every channel is recorded — the database channel too, so no row is written —
+one entry per recipient with the channels its `Via` named. A recipient is
+matched by its `NotifiableKey`. A channel `Via` names that is not wired still
+fails the send, as it would in production.
+
+A failed assertion lists what was pushed or sent. `WithT(t)` on any fake
+reports to another test — a subtest's, when several share one App. Events and
+storage get fakes of their own with typed events and the storage rework later
+in v0.8.0.
 
 ## A database per test, on Postgres or MySQL
 
@@ -660,7 +780,7 @@ It is not `a.Get[T]()`, because `a.Get(path)` starts a GET request.
 ## Running tests in parallel
 
 Route tests can call `t.Parallel()`. Every App has its own configuration,
-scratch database, cache namespace, mailer and queue, and finds the project's
+scratch database, cache namespace, mailer, queue and clock, and finds the project's
 files through `app.Config.Root` rather than the working directory, so two Apps
 side by side do not see each other.
 
@@ -680,7 +800,6 @@ Some state is one per process, and a test that changes it stays sequential:
 - a process-wide default the test installs itself: `cache.SetGlobal`,
   `tasker.SetGlobal`, `mail.SetGlobal`, `ratelimit.TrustProxies`,
   `slog.SetDefault`, the migration registry;
-- the clock, if the test fakes it;
 - rows shared on one server — `WithScratchLibSQL` empties the server it is
   given, and so does a fixed database name or an external service.
 

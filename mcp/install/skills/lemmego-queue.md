@@ -121,6 +121,15 @@ something in code with `Configure: func(cfg *queue.Config, c
 `ctx` belongs to — pass the request's or job's context, not
 `context.Background()`.
 
+## Testing
+
+`q := queuetest.Fake(a)` records dispatches for that App instead of
+enqueueing them: `q.AssertPushed[*jobs.X](pred)`, `AssertPushedOn`,
+`AssertPushedTimes`, `AssertNotPushed`, `AssertNothingPushed`. Each decodes
+the payload, so a job that does not survive JSON fails there. `q.RunPushed()`
+runs them as a worker would (registered jobs only). Do not read queue stats
+or run a worker in a test to see whether something was queued.
+
 ## Check first
 
 `search-docs` section `queue`, `module-api` on `queue`. The README documents the

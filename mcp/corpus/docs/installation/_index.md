@@ -22,10 +22,6 @@ You'll want to be comfortable with Go. Beyond that:
   are building a frontend with JavaScript or CSS. Lemmego bundles those with
   Vite, which runs on Node. A Go-templates-only project does not need it. If
   missing, the installer offers the latest stable Node.js release.
-- **[Air](https://github.com/air-verse/air)** — watches your `.go` files and
-  rebuilds and restarts your application when you save one, so you are not
-  stopping and starting it by hand. Only needed for `lemmego dev`; if missing,
-  the installer offers to install the latest release with `go install`.
 - **[Templ](https://templ.guide/quick-start/installation)** — optional. A
   template language that compiles your templates into Go code, so a typo in a
   field name is a build error rather than a blank space on the page. Skip it

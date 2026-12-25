@@ -28,7 +28,7 @@ type outbox struct {
 // it, until the test ends:
 //
 //	mails := mailtest.Fake(a)
-//	a.Post("/register").JSON(in).Send().AssertCreated()
+//	a.Post("/register").JSON(in).Send().AssertStatus(201)
 //	mails.AssertSent[*mailables.Welcome](func(m *mailables.Welcome) bool { return m.Name == "Ada" })
 //	msg := mails.AssertSentTo("ada@example.com")
 //

@@ -77,7 +77,7 @@ During development, run Templ in watch mode:
 lemmego dev
 ```
 
-This starts `templ generate --watch` alongside air, so changes to `.templ` files are automatically recompiled and the server reloads.
+This starts `templ generate --watch` alongside the Go application, so changes to `.templ` files are automatically recompiled and the server reloads.
 
 ## Example Component
 

@@ -204,12 +204,23 @@ interfaces on port `1490`.
 1. **the Inertia renderer** — `node --watch bootstrap/ssr/ssr.js` on `:13714`, with `vite build --ssr --watch` keeping that bundle current (if it exists)
 2. **vite dev** — Frontend dev server (if `package.json` exists)
 3. **sqld** — a [libSQL](/docs/database/libsql/) server, when `DB_DRIVER=libsql`, `DB_URL` points at your own machine and nothing is answering there yet
-4. **air** — Go hot reload on `:1490`
+4. **the Go application** — built and restarted on every save, on `:1490`
 5. **templ generate --watch** — Templ file watcher (if `.templ` files exist)
 
-Output is color-coded with `[ssr]`, `[ssr-build]`, `[vite]`, `[libsql]`, `[air]` and `[templ]` prefixes.
+Output is color-coded with `[ssr]`, `[ssr-build]`, `[vite]`, `[libsql]`, `[go]`, `[app]` and `[templ]` prefixes.
 
-The database starts before `air`, because your application migrates its queue
+`dev` builds the Go application itself, one build at a time. A save during a
+build cancels it — `go build` and the compiler processes it started — and one
+fresh build starts once the saves stop for 200 ms, so a burst of saves is one
+build. The running application is replaced only by a build that succeeded: a
+failed build prints its error and the previous binary keeps serving. `[go]`
+says what is happening — `Building…` or `Rebuilding… (change in <file>)`,
+`Built in <duration>`, then `Ready at <url>` once the application is
+listening. The `[build]` table of `.air.toml` configures it: `cmd`, `bin`,
+`args_bin`, `exclude_dir`, `include_ext` and `exclude_regex`. Air itself is
+not needed.
+
+The database starts before the Go application, because your application migrates its queue
 tables at startup and cannot boot without one. If a server is already answering
 on that address, `dev` checks that it can run a query and leaves it alone; if
 something is listening but cannot, `dev` tells you and stops rather than

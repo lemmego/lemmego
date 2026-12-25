@@ -332,6 +332,23 @@ an interceptor can present any certificate and read every message.
 
 ## Testing
 
+`mailtest.Fake(a)` makes an apptest App's mailer record every message, by the
+Mailable it was built from and the message it became, until the test ends —
+through `Mailer.Intercept`, so `mail.Send`, `mail.Queue` and a held
+`*mail.Mailer` all reach it:
+
+```go
+mails := mailtest.Fake(a)
+a.Post("/register").JSON(in).Send().AssertStatus(201)
+mails.AssertSent[*mailables.Welcome](func(m *mailables.Welcome) bool { return m.Name == "Ada" })
+mails.AssertQueued[*mailables.Receipt]()
+msg := mails.AssertSentTo("ada@example.com") // Subject, HTML, Text, Attachments
+mails.AssertNotSent[*mailables.PasswordReset]()
+mails.AssertCount(2)
+```
+
+For checks at the transport level, `Recorder` is a transport that records:
+
 ```go
 import "lemmego.org/mail/mailtest"
 

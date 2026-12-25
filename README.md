@@ -112,7 +112,9 @@ migration, apply it with `lemmego run migrate up`. See the
 
 Run the app's tests — each boots the whole application with
 `testapp.New(t)` on a scratch database, makes its data with the factories in
-`internal/factories`, and signs a user in with `a.ActingAs(user)` — then
+`internal/factories`, signs a user in with `a.ActingAs(user)`, freezes the
+clock with `a.FreezeTime()` and fakes the queue, mail and notifications with
+`queuetest.Fake(a)`, `mailtest.Fake(a)` and `notifytest.Fake(a)` — then
 build its frontend assets for deployment:
 
 ```sh

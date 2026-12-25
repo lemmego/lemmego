@@ -119,7 +119,7 @@ Run the dev server:
 npm run dev
 ```
 
-This starts Vite's dev server. The `lemmego dev` command automatically detects `package.json` and starts Vite alongside air, templ and — for an Inertia project with a built SSR bundle — the Inertia renderer.
+This starts Vite's dev server. The `lemmego dev` command automatically detects `package.json` and starts Vite alongside the Go application, templ and — for an Inertia project with a built SSR bundle — the Inertia renderer.
 
 ### Server-side rendering and the dev server
 

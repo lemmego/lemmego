@@ -100,7 +100,7 @@ my-project/
 │   ├── images/                  # Uploaded files
 │   └── session/                 # File-based sessions
 │
-├── .air.toml                    # Air hot-reload config
+├── .air.toml                    # What lemmego dev builds and watches
 ├── Makefile                     # Development workflow
 ├── package.json                 # Node.js dependencies
 ├── vite.config.js               # Vite configuration

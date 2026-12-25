@@ -38,7 +38,7 @@ type notifiedLog struct {
 // — until the test ends:
 //
 //	sent := notifytest.Fake(a)
-//	a.Post("/posts/1/comments").ActingAs(reader).JSON(in).Send().AssertCreated()
+//	a.Post("/posts/1/comments").ActingAs(reader).JSON(in).Send().AssertStatus(201)
 //	sent.AssertSentTo[*notifications.NewComment](author)
 //	sent.AssertSentOn[*notifications.NewComment](author, database.Name)
 //

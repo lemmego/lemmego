@@ -17,7 +17,9 @@ user := models.User{Name: f.Name(), Email: f.Unique().Email()}
 - `f.Unique()` never hands out a value of one kind twice per Faker, numbering
   it after a few repeats rather than failing. `f.Sequence(key)` counts from 1
   per key.
-- `Time(from, to)` depends only on the seed; `Past()` and `Future()` move
-  with the clock, so use `Time` for anything a golden file holds.
+- `Time(from, to)` depends only on the seed; `Past()` and `Future()` count
+  from the clock — the system's, or the one `f.SetClock(c)` gives it, which
+  apptest sets to the App's — so freeze it or use `Time` for anything a
+  golden file holds.
 - Changing the word lists changes every value drawn after them; a test pins
   one value so that is a decision rather than an accident.

@@ -99,8 +99,8 @@ are `factory.Set`, `Sequence`, `For` (existing parent), `ForNew` (parent made
 first), `Has` (children after), `After`; relations are always an explicit link
 function. Values come from `a.Faker()`, seeded from the test's name — the
 same data every run, so goldens stay stable; `apptest.WithSeed(n)` reproduces
-another seed. `Past()`/`Future()` move with the clock: use
-`f.Time(from, to)` for anything a golden holds. Use `f.Unique().Email()` for
+another seed. `Past()`/`Future()` count from the App's clock: freeze it or
+use `f.Time(from, to)` for anything a golden holds. Use `f.Unique().Email()` for
 a column with a unique index. Rows save through the connector's persister
 (ORM, GORM or Bun); with the ORM they join an `orm.Transaction` the test
 opened.
@@ -115,10 +115,44 @@ a guest. Assert what a request left behind with
 `AssertSoftDeleted` — `nil` matches NULL, `apptest.NotNull` any value. They
 see committed rows only.
 
+## Time: freeze the App's clock, never sleep
+
+`now := a.FreezeTime()` (or `a.FreezeTime(at)`) stops this App's clock;
+`a.Travel(25 * time.Hour)` and `a.TravelTo(at)` move it; all are put back at
+the test's end, and each App has its own clock, so parallel tests are safe.
+It reaches the ORM's and GORM's timestamps, signed links, rate-limit windows,
+memory/file session and cache expiry, the Faker and the queue fake. Your code
+reads it with `c.Now()` / `app.Now(ctx)` — a model or service calling
+`time.Now()` directly will not freeze, so a test asserting an exact stamp
+fails; fix the code, not the test. Redis/database expiry, real queue workers,
+JWT and OAuth2 tokens still read the system clock.
+
+## Fakes: assert what was queued, mailed and notified
+
+    q := queuetest.Fake(a)        // lemmego.org/tasker/queue/queuetest
+    mails := mailtest.Fake(a)     // lemmego.org/mail/mailtest
+    sent := notifytest.Fake(a)    // lemmego.org/notify/notifytest
+
+    q.AssertPushed[*jobs.X](func(j *jobs.X) bool { return j.ID == 1 })
+    mails.AssertSent[*mailables.Welcome]()
+    msg := mails.AssertSentTo("ada@example.com")
+    sent.AssertSentTo[notifications.Y](user)
+
+They swap in where the real thing plugs in (the queue driver, the mailer, the
+notifier) for one App and restore it at the end; nothing in the code under
+test changes. The type parameter is what is matched — name the exact type
+the code dispatches (`*jobs.X`, not `jobs.X`). Also: `AssertPushedOn`,
+`AssertPushedTimes`, `AssertNotPushed`, `AssertNothingPushed`,
+`q.RunPushed()` (run them now, as a worker would; jobs must be registered);
+`AssertQueued`, `AssertNotSent`, `AssertNothingSent`; `AssertSentOn(to,
+channel)`, `AssertNotSentTo`, `AssertSentTimes`; `AssertCount` on all three;
+`WithT(t)` to report to a subtest. The App needs the provider (queue, mail,
+notify) or the fake fails the test. Events and storage fakes come later.
+
 ## Parallel tests
 
 Route tests can call `t.Parallel()`: each App has its own configuration,
-scratch database, cache namespace, mailer and queue, finds project files
+scratch database, cache namespace, mailer, queue and clock, finds project files
 through `app.Config.Root` (`a.App().Config().Path("public/...")`), and
 migrates for its own dialect rather than `DB_DRIVER`. Pass `c`
 or `a.Ctx()` to the facades — `cache.Tags(ctx, …)`, `cache.NewLock(ctx, …)`,
@@ -127,6 +161,6 @@ or `a.Ctx()` to the facades — `cache.Tags(ctx, …)`, `cache.NewLock(ctx, …)
 A test stays sequential when it changes something process-wide: `t.Setenv`,
 `WithChdir`/`t.Chdir` or a relative path read from the working directory,
 `cache.SetGlobal`/`ratelimit.TrustProxies`/`slog.SetDefault`, the migration
-registry, a faked clock, or rows shared on one server (`WithScratchLibSQL`).
+registry, `time.Local`, or rows shared on one server (`WithScratchLibSQL`).
 `WithProjectRoot(dir)` points an App at a fixture project without changing
 directory.

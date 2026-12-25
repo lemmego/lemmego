@@ -166,6 +166,20 @@ func TestNotificationsSatisfyTheirChannels(t *testing.T) {
 value of every type. A notification missing from that list is not checked, so
 keep the list beside the types where a reviewer sees both.
 
+## Assert what was sent
+
+`notifytest.Fake(a)` records what an App sends instead of delivering it, on
+every channel, the database channel included:
+
+```go
+sent := notifytest.Fake(a)
+a.Post("/users/2/follow").ActingAs(ada).Send().AssertStatus(200)
+sent.AssertSentTo[*notifications.Followed](grace)
+sent.AssertSentOn[*notifications.Followed](grace, database.Name)
+```
+
+See [Testing](/docs/testing#notifications).
+
 ## The unread count
 
 Read it with a capped query rather than keeping a counter column:
