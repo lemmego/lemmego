@@ -19,9 +19,9 @@ before the connector.
 
 The module does not import a `database/sql` driver, so the application does:
 
-    import _ "github.com/lib/pq"              // postgres
-    import _ "github.com/glebarez/go-sqlite"  // sqlite
-    import _ "github.com/go-sql-driver/mysql" // mysql
+    import _ "github.com/jackc/pgx/v5/stdlib" // postgres
+    import _ "github.com/glebarez/go-sqlite"   // sqlite
+    import _ "github.com/go-sql-driver/mysql"  // mysql
 
 `lemmego new` writes the one the project chose. Adding a database to an
 existing project means adding this yourself. It fails at boot with

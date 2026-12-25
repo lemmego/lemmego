@@ -18,14 +18,14 @@ its connection through it:
     import (
         "database/sql"
 
+        "github.com/jackc/pgx/v5/stdlib"
         "lemmego.org/observe"
-        "github.com/lib/pq"
     )
 
     const ObservedDriver = "postgres-observed"
 
     func init() {
-        sql.Register(ObservedDriver, observe.Wrap(&pq.Driver{}))
+        sql.Register(ObservedDriver, observe.Wrap(stdlib.GetDefaultDriver()))
     }
 
 **An empty dashboard is almost always a missing or unused wrapper.** It reads
@@ -34,9 +34,10 @@ which is why it is worth checking first.
 
 Two details that bite:
 
-- The driver value's shape differs per driver. `&pq.Driver{}` and
-  `&mysql.MySQLDriver{}` are pointers; `libsql.Driver{}` is a **value**, because
-  upstream registers it as `sql.Register("libsql", Driver{})`.
+- The driver value's shape differs per driver. Postgres's comes from pgx's
+  `stdlib.GetDefaultDriver()`; `&mysql.MySQLDriver{}` is a pointer;
+  `libsql.Driver{}` is a **value**, because upstream registers it as
+  `sql.Register("libsql", Driver{})`.
 - `observe.Wrap` takes a `driver.Driver`. Calling it with no argument compiles
   nowhere, but a template or scaffold that forgets a branch produces exactly
   that — `not enough arguments in call to observe.Wrap`.

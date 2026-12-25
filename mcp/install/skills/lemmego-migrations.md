@@ -34,8 +34,8 @@ triggers are fine.
 
 `migrate` resolves `--dsn`, then `DATABASE_URL_UNPOOLED`, then `DATABASE_URL`, then the
 `DB_*` parts. Managed providers publish a pooled URL and point you at it; under
-transaction pooling lib/pq's unnamed prepared statements fail intermittently as
-`bind message supplies N parameters, but prepared statement "" requires M`.
+transaction pooling the statements pgx prepares on one backend are run on
+another, and fail intermittently as `prepared statement "…" does not exist`.
 
 ## Verify reversibility
 
