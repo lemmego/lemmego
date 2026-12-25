@@ -367,6 +367,8 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// test creates and signs in.
 	if td.EnableAuth && td.HasDatabase() {
 		stubs["internal/factories/user.go"] = "user_factory.go.tpl"
+		// Where remember-me tokens are kept, from auth's own DDL.
+		stubs["internal/migrations/20250903034030_create_remember_tokens_table.go"] = "remember_tokens_migration.go.tpl"
 	}
 	// The generated files are checked fresh by `go test ./...`, so a stale
 	// one fails the suite rather than only `lemmego generate --check` in CI.
@@ -376,8 +378,8 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// point a container platform's health check at.
 	stubs["internal/routes/health.go"] = "health.go.tpl"
 	// The sessions table, only when the sessions live in it. Its column types
-	// differ per dialect because scs ships a store per dialect, so the
-	// template branches on the driver.
+	// differ per dialect — each stores expiry its own way — so the template
+	// branches on the driver.
 	if td.SessionDriver == SessionDatabase {
 		stubs["internal/migrations/20250903034100_create_sessions_table.go"] = "sessions_migration.go.tpl"
 	}
@@ -460,6 +462,24 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 
 		if err := os.WriteFile(destPath, buf.Bytes(), 0644); err != nil {
 			return fmt.Errorf("writing %s: %w", destRelPath, err)
+		}
+	}
+
+	// The auth.Users a GORM or Bun project signs in through, the file
+	// `lemmego gen auth-adapter` writes. The Lemmego ORM needs none: the
+	// providers name ormauth.Users[models.User]().
+	if td.EnableAuth && td.HasDatabase() && td.ORM != OrmLemmego {
+		flavor := string(td.ORM)
+		if td.UseGPA() {
+			flavor = "gpa"
+		}
+		source, err := scaffoldAuthAdapter(flavor)
+		if err != nil {
+			return err
+		}
+		destPath := filepath.Join(destDir, "internal", "repos", authAdapterFile)
+		if err := os.WriteFile(destPath, source, 0644); err != nil {
+			return fmt.Errorf("writing internal/repos/%s: %w", authAdapterFile, err)
 		}
 	}
 

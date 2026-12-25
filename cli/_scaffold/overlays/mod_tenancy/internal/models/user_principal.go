@@ -1,5 +1,7 @@
 package models
 
+import "strconv"
+
 // PrincipalKind and PrincipalKey make *User a tenancy.Principal, so the
 // tenancy provider can ask whether the signed-in person belongs to the tenant
 // a request names.
@@ -13,6 +15,6 @@ package models
 // who can reach every tenant; do not overload this one.
 func (u *User) PrincipalKind() string { return "user" }
 
-// PrincipalKey identifies the user within that population. GetID rather than
-// the raw column, so the key is a string whatever the model's key type is.
-func (u *User) PrincipalKey() string { return u.GetID() }
+// PrincipalKey identifies the user within that population: the id as auth
+// carries it, a decimal string.
+func (u *User) PrincipalKey() string { return strconv.FormatUint(u.ID, 10) }

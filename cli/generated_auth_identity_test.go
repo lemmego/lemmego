@@ -225,42 +225,52 @@ func frontendCombinations() []ProjectConfig {
 	})
 }
 
-// The current user is resolved by re-reading the row each request, so every
-// generated project has to carry three things: a loader wired into the auth
-// provider, a repository method that takes the string id a credential carries,
-// and no gob registration — the session holds an id now, not the object, and
-// registering the type invited the old payload back.
+// The current user is resolved by re-reading the row each request, through the
+// auth.Users the providers name: ormauth over the Lemmego ORM, and the
+// scaffolded internal/repos/auth_users.go over GORM and Bun, which maps a
+// stale id onto auth.ErrUserNotFound. The model implements nothing for auth,
+// and nothing registers it with gob — the session holds an id, not the user.
 //
 // These are string checks on generated source rather than a build, so they run
-// offline on every `go test`. The build below is the one that would catch a
-// type error, and it needs the network.
+// offline on every `go test`. The build is the one that would catch a type
+// error, and it needs the network.
 func TestGeneratedAuthProjectsResolveTheUserFromStorage(t *testing.T) {
 	for _, cfg := range authCombinations() {
 		t.Run(cfg.Name, func(t *testing.T) {
 			root := scaffoldContractProject(t, cfg)
 
 			providers := readGenerated(t, root, "bootstrap/providers.go")
-			if !strings.Contains(providers, "UserLoader:") {
-				t.Error("the auth provider does not configure a UserLoader, so auth cannot resolve a user at all")
+			if strings.Contains(providers, "UserLoader") {
+				t.Error("the auth provider still configures a UserLoader")
 			}
-			if !strings.Contains(providers, ".FindByID(c, id)") {
-				t.Error("the loader does not call FindByID with the id auth hands it")
-			}
-
-			repo := readGenerated(t, root, "internal/repos/user_repo.go")
-			if !strings.Contains(repo, "func (r *UserRepository) FindByID(ctx context.Context, id string)") {
-				t.Errorf("the user repository has no FindByID taking a string id:\n%s", repo)
-			}
-			// A stale or fabricated id must read as "nobody", because the
-			// alternative is answering 503 and turning an upgrade into an
-			// apparent outage.
-			if !strings.Contains(repo, "auth.ErrUserNotFound") {
-				t.Error("FindByID does not map its misses onto auth.ErrUserNotFound")
+			if cfg.ORM == OrmLemmego {
+				if !strings.Contains(providers, "Users: ormauth.Users[models.User](),") {
+					t.Error("the auth provider does not take ormauth.Users[models.User]()")
+				}
+			} else {
+				if !strings.Contains(providers, "Users: repos.AuthUsers{},") {
+					t.Error("the auth provider does not take repos.AuthUsers{}")
+				}
+				adapter := readGenerated(t, root, "internal/repos/auth_users.go")
+				for _, want := range []string{
+					"func (AuthUsers) ByID(ctx context.Context, id string) (auth.Account, error)",
+					"func (AuthUsers) ByLogin(ctx context.Context, login string) (auth.Account, error)",
+					"auth.ErrUserNotFound",
+				} {
+					if !strings.Contains(adapter, want) {
+						t.Errorf("internal/repos/auth_users.go lacks %q:\n%s", want, adapter)
+					}
+				}
 			}
 
 			user := readGenerated(t, root, "internal/models/user.go")
 			if strings.Contains(user, "gob.Register") {
 				t.Error("the user model still registers itself with gob: the session stores an id, not the user")
+			}
+			for _, method := range []string{"GetID()", "GetUsername()", "GetPassword()"} {
+				if strings.Contains(user, method) {
+					t.Errorf("the user model still implements %s for auth", method)
+				}
 			}
 		})
 	}

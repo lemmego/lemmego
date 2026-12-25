@@ -1,0 +1,67 @@
+package {{.PackageName}}
+
+import (
+	"context"
+	"errors"
+	"fmt"
+{{- if ne .KeyKind "string"}}
+	"strconv"
+{{- end}}
+
+	"gorm.io/gorm"
+	"lemmego.org/app"
+	"lemmego.org/auth"
+
+	"{{.ModelImport}}"
+)
+
+// AuthUsers is how auth reaches the {{.Readable}} table over GORM: by the id a
+// credential carries, and by the {{.Login}} a person signs in with. Give it to
+// the auth provider:
+//
+//	&auth.Provider{Users: {{.PackageName}}.AuthUsers{}}
+//
+// Scaffolded once by `lemmego gen auth-adapter --orm gorm`; it is yours to
+// change. A missing row, and an id that is not one, are auth.ErrUserNotFound,
+// which signs the credential out; any other error is the database failing,
+// which answers 503 and keeps it.
+type AuthUsers struct{}
+
+// ByID finds the {{.Readable}} a session, a JWT or a remember-me token names.
+func (AuthUsers) ByID(ctx context.Context, id string) (auth.Account, error) {
+{{- if eq .KeyKind "uint"}}
+	key, err := strconv.ParseUint(id, 10, {{.KeyBits}})
+	if err != nil {
+		return auth.Account{}, fmt.Errorf("%w: %q is not a user id", auth.ErrUserNotFound, id)
+	}
+{{- else if eq .KeyKind "int"}}
+	key, err := strconv.ParseInt(id, 10, {{.KeyBits}})
+	if err != nil {
+		return auth.Account{}, fmt.Errorf("%w: %q is not a user id", auth.ErrUserNotFound, id)
+	}
+{{- else}}
+	key := id
+{{- end}}
+	return authAccount(ctx, "{{.KeyColumn}} = ?", key)
+}
+
+// ByLogin finds the {{.Readable}} signing in with login.
+func (AuthUsers) ByLogin(ctx context.Context, login string) (auth.Account, error) {
+	return authAccount(ctx, "{{.Login}} = ?", login)
+}
+
+func authAccount(ctx context.Context, where string, arg any) (auth.Account, error) {
+	a, ok := app.FromContext(ctx)
+	if !ok {
+		return auth.Account{}, errors.New("AuthUsers needs a context from the application")
+	}
+	var user {{.ModelPackage}}.{{.Model}}
+	err := app.Get[*gorm.DB](a).WithContext(ctx).Where(where, arg).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return auth.Account{}, fmt.Errorf("%w: %w", auth.ErrUserNotFound, err)
+	}
+	if err != nil {
+		return auth.Account{}, err
+	}
+	return auth.Account{ID: {{.FormatKey}}, PasswordHash: user.{{.PasswordField}}, User: &user}, nil
+}

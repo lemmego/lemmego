@@ -3,9 +3,7 @@ package routes
 import (
 	"lemmego.org/app"
 	{{- if .EnableAuth}}
-	"errors"
 	"fmt"
-	"net/http"
 
 	"lemmego.org/auth"
 	"lemmego.org/event"
@@ -15,12 +13,6 @@ import (
 	"github.com/lemmego/lemmego/internal/repos"
 	{{- end}}
 )
-{{- if .EnableAuth}}
-
-// errInvalidCredentials answers every failed login — no such account, or the
-// wrong password — so the response cannot tell anyone which it was.
-var errInvalidCredentials = errors.New("login failed: invalid credentials")
-{{- end}}
 
 func ApiRoutes(a app.App) {
 	r := a.Router()
@@ -38,7 +30,7 @@ func ApiRoutes(a app.App) {
 			return c.JSON(app.M{"message": "Logged out successfully"})
 		}).Name("logout")
 
-		// UserAs is the typed accessor: the loader configured in
+		// UserAs is the typed accessor: the Users configured in
 		// bootstrap/providers.go put a *models.User on the context, so this
 		// reads back the application's own type rather than whatever shape
 		// the credential happened to have. It is false for a token that
@@ -85,24 +77,17 @@ func ApiRoutes(a app.App) {
 				return err
 			}
 
-			// No account and a wrong password get one answer: ForLogin gives
-			// auth.Login nil for an email nobody has, and Login spends the
-			// same password comparison on it before failing.
-			{{- if .EnableGPA}}
-			account, err := repos.User().ForLogin(c, input.Email)
-			{{- else}}
-			account, err := repos.User(a).ForLogin(c, input.Email)
-			{{- end}}
-			if err != nil {
+			// One call: the lookup through the Users in bootstrap/providers.go,
+			// the password check, a fresh session id, the JWT and, when the
+			// box was ticked, a remember-me token. An email nobody has and a
+			// wrong password get the same 422 on "email", in the same time,
+			// so the answer does not say which emails have accounts.
+			if err := auth.Attempt(c, input.Email, input.Password, auth.Remember(input.Remember)); err != nil {
 				return err
 			}
 
-			result := auth.Login(c, account, input.Email, input.Password)
-			if result.Err != nil {
-				return c.Error(http.StatusUnprocessableEntity, errInvalidCredentials)
-			}
-
-			return app.M{"message": "login successful", "token": result.JwtToken, "user": account}
+			user, _ := auth.UserAs[*models.User](c)
+			return app.M{"message": "login successful", "token": auth.Token(c), "user": user}
 		}).Name("login")
 		{{- end}}
 	}

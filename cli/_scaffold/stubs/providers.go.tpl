@@ -32,11 +32,18 @@ import (
 	{{- end}}
 	{{- if .EnableAuth}}
 	"lemmego.org/auth"
+	{{- if .UseORMConnector}}
+	"lemmego.org/auth/ormauth"
+	{{- end}}
 	{{- if .HasQueue}}
 	"github.com/lemmego/lemmego/internal/configs"
+	{{- end}}
+	{{- if or .HasQueue .UseORMConnector}}
 	"github.com/lemmego/lemmego/internal/models"
 	{{- end}}
+	{{- if not .UseORMConnector}}
 	"github.com/lemmego/lemmego/internal/repos"
+	{{- end}}
 	{{- end}}
 	{{- if .HasCache}}
 	"lemmego.org/cache"
@@ -204,31 +211,28 @@ func LoadProviders() []app.Provider {
 				cfg.DisableSession = true
 			},
 			{{- end}}
-			Opts: &auth.Opts{
-				// A credential carries an id, never a copy of the user. This
-				// is the one place that turns that id back into a row, so
-				// every request resolves the same concrete type no matter
-				// which credential arrived — a session cookie, a bearer
-				// token, or an OAuth2 access token. Handlers read it with
-				// auth.UserAs[*models.User](c).
-				//
-				// It costs one indexed lookup per authenticated request, and
-				// buys the thing a token cannot give you: the row as it is
-				// now, not as it was when the token was minted. A user
-				// deactivated a minute ago is refused on the next request
-				// rather than at expiry.
-				//
-				// The loader takes app.Context because LoadProviders runs
-				// before the container exists — there is no app.App to close
-				// over here. c.App() resolves it per request.
-				UserLoader: func(c app.Context, id string) (any, error) {
-					{{- if .UseGPA}}
-					return repos.User().FindByID(c, id)
-					{{- else}}
-					return repos.User(c.App()).FindByID(c, id)
-					{{- end}}
-				},
-			},
+			// How auth reaches the users table: by the id a credential
+			// carries — a session, a bearer token, an OAuth2 access token —
+			// and by the email a person signs in with. Every request resolves
+			// the same concrete type whichever credential arrived, and
+			// handlers read it with auth.UserAs[*models.User](c).
+			//
+			// It costs one indexed lookup per authenticated request, and buys
+			// what a token cannot: the row as it is now. A user deactivated a
+			// minute ago is refused on the next request, not at expiry.
+			{{- if .UseORMConnector}}
+			//
+			// ormauth reads the key type from the model and signs in by the
+			// email column against password; ormauth.Login("username") and
+			// ormauth.Password("password_hash") name other columns. The model
+			// implements nothing.
+			Users: ormauth.Users[models.User](),
+			{{- else}}
+			//
+			// internal/repos/auth_users.go is yours: written once by
+			// `lemmego gen auth-adapter`, it is the two lookups over {{if eq (printf "%s" .ORM) "gorm"}}GORM{{else}}Bun{{end}}.
+			Users: repos.AuthUsers{},
+			{{- end}}
 		},
 		{{- end}}
 		{{- if .HasModule "i18n"}}{{if .InertiaProvider}}

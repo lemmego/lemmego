@@ -142,7 +142,7 @@ func login(a *apptest.App, email, pw string, remember bool) *apptest.Response {
 
 // restart drops what a browser forgets when it restarts: the session and JWT
 // cookies, which carry no expiry. A remember-me cookie stays.
-func restart(a *apptest.App) { a.ForgetCookies("lemmego_session", "jwt") }
+func restart(a *apptest.App) { a.RestartBrowser() }
 
 func cookie(t *testing.T, r *apptest.Response, name string) *http.Cookie {
 	t.Helper()

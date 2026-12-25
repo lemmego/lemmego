@@ -21,6 +21,7 @@ import (
 
 	"lemmego.org/apptest"
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"lemmego.org/auth"
 	"lemmego.org/db"
 	{{- end}}
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
@@ -206,6 +207,27 @@ func TestALoginDoesNotSayWhichEmailsHaveAccounts(t *testing.T) {
 	if got, want := noAccount.Header.Get("Content-Type"), wrongPassword.Header.Get("Content-Type"); got != want {
 		t.Errorf("an unknown email answered as %q, a wrong password as %q", got, want)
 	}
+}
+
+// "Remember me" keeps a browser signed in after it restarts: the login issues
+// a remember-me token, the restart drops the session and JWT cookies, and the
+// token signs the next request back in — replacing itself as it does. Logging
+// out deletes it.
+func TestRememberMeSurvivesABrowserRestart(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	user := a.Create(factories.User)
+	a.Post("/api/login").JSON(map[string]any{"email": user.Email, "password": "password", "remember": true}).
+		Send().AssertStatus(200).AssertCookie(auth.RememberCookie)
+
+	a.RestartBrowser()
+	a.Get(a.Route("api.me")).Send().AssertStatus(200).AssertJSONPath("user.email", user.Email)
+
+	a.Post(a.Route("api.logout")).Send().AssertStatus(200).AssertCookieExpired(auth.RememberCookie)
+	a.RestartBrowser()
+	a.Get(a.Route("api.me")).Header("Accept", "application/json").Send().AssertStatus(401)
 }
 
 // A registration is stamped with the moment it happened, in UTC, whatever the

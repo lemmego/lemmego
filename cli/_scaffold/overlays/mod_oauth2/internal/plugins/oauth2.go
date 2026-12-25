@@ -26,14 +26,14 @@ func OAuth2() app.Provider {
 		// to the login route instead, which is what should happen when an
 		// authorization request arrives from somebody not signed in.
 		//
-		// GetID rather than the raw column, so the subject is a string the
-		// store can hold whatever the model's key type is.
+		// The id auth verified, the string a session and a token carry, so
+		// the store holds it whatever the model's key type is. It is set only
+		// for a request auth resolved to a user.
 		ResourceOwner: func(c app.Context) (string, bool) {
-			user, ok := auth.UserAs[*models.User](c)
-			if !ok {
+			if _, ok := auth.UserAs[*models.User](c); !ok {
 				return "", false
 			}
-			return user.GetID(), true
+			return auth.UserID(c)
 		},
 	}
 }

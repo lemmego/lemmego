@@ -2,7 +2,6 @@ package models
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"lemmego.org/utils"
@@ -23,18 +22,6 @@ type User struct {
 	// as UTC, off by the zone of whichever machine wrote it.
 	CreatedAt time.Time `json:"created_at" db:"created_at" orm:"column:created_at"`
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at" orm:"column:updated_at"`
-}
-
-func (u *User) GetID() string {
-	return strconv.Itoa(int(u.ID))
-}
-
-func (u *User) GetUsername() string {
-	return u.Email
-}
-
-func (u *User) GetPassword() string {
-	return u.Password
 }
 
 func (u *User) BeforeCreate(ctx context.Context) error {

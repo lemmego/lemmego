@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"strconv"
+
 	"lemmego.org/app"
 	"lemmego.org/auth"
 	"lemmego.org/authz"
@@ -49,7 +51,7 @@ func rbacGrant(c app.Context) error {
 		if err := store.Grant(c, tx, role.ID, "note.publish"); err != nil {
 			return err
 		}
-		return store.Assign(c, tx, user.GetID(), role.ID)
+		return store.Assign(c, tx, strconv.FormatUint(user.ID, 10), role.ID)
 	})
 	if err != nil {
 		return err

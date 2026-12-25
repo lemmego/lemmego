@@ -6,7 +6,9 @@ import (
 	"reflect"
 	"strconv"
 
+	"lemmego.org/app"
 	"lemmego.org/auth"
+	"lemmego.org/session"
 )
 
 // ActingAs authenticates every request this App sends from now on as user,
@@ -100,4 +102,19 @@ func (a *App) ForgetCookies(names ...string) *App {
 	}
 	a.jar.SetCookies(a.baseURL, expired)
 	return a
+}
+
+// RestartBrowser drops the cookies a browser forgets when it restarts — the
+// session cookie and auth's JWT cookie, neither of which carries an expiry —
+// and keeps the rest, a remember-me cookie among them:
+//
+//	a.Post("/api/login").JSON(map[string]any{…, "remember": true}).Send()
+//	a.RestartBrowser()
+//	a.Get("/api/me").Send().AssertStatus(200) // signed back in by the token
+func (a *App) RestartBrowser() *App {
+	names := []string{"jwt"}
+	if cfg, ok := app.Lookup[*session.Config](a.engine); ok && cfg != nil {
+		names = append(names, cfg.Cookie.Name)
+	}
+	return a.ForgetCookies(names...)
 }
