@@ -54,6 +54,7 @@ require (
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
+	golang.org/x/tools v0.53.0
 	google.golang.org/api v0.317.0
 	google.golang.org/genai v1.81.0
 	gorm.io/driver/mysql v1.6.0
