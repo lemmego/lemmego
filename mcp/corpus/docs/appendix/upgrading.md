@@ -327,6 +327,53 @@ local zone and you move `"0 3 * * *"` to `DailyAt("03:00")`, add
 `.Timezone(...)` to keep the hour. Keep the old ID with `Name` so the queue
 dashboard and logs carry on under it.
 
+### Framework v0.8.0 — disks take a context, and uploads go through `c.Store`
+
+Every disk method takes a `context.Context` first, so a cancelled request or
+a deadline cancels the S3 or GCS call it started. The compiler finds every
+call to change:
+
+| Before | After |
+|---|---|
+| `disk.Read(path)` | `disk.Read(ctx, path)` |
+| `disk.Write(path, data)` | `disk.Put(ctx, path, data)` — `Write(ctx, path, r)` now takes an `io.Reader` and streams it |
+| `disk.Delete(path)`, `disk.Exists(path)` | `disk.Delete(ctx, path)`, `disk.Exists(ctx, path)` |
+| `app.FileSize(disk, path)`, `app.Sizer` | `disk.Size(ctx, path)` |
+| `disk.Rename(a, b)` | `disk.Move(ctx, a, b)` |
+| `disk.Copy(a, b)` | `disk.Copy(ctx, a, b)` |
+| `disk.CreateDirectory(path)` | nothing: a write creates what it needs |
+| `disk.GetUrl(path)` | `disk.URL(ctx, path)` for a public URL, `disk.TemporaryURL(ctx, path, ttl)` for a link that expires |
+| `disk.Open(path)` (an `*os.File`, downloaded to a temporary file on S3) | `disk.Read(ctx, path)` |
+| `c.Upload`, `c.UploadOn`, `c.StoreUpload`, `c.StoreUploadOn` (an `*os.File`) | `c.Store(field, disk, dir, rules...)` and `c.StoreFile(header, disk, dir, rules...)`, which return `app.Stored{Path, URL, …}` |
+| `a.FileSystem().Disk(name)` | still works; `c.Disk(name)` in a handler, `fs.Use(ctx, name)` elsewhere |
+| `media.Manager.Remove(paths...)` | `Remove(ctx, paths...)` |
+
+In a handler the context is `c`; in a job, its `ctx`.
+
+Three behaviours change with it:
+
+- **Deleting a file that is not there is not an error** on any driver, as it
+  never was on S3. Code that relied on the local driver's error to learn the
+  file was missing should ask `Exists`.
+- **`URL` answers a real URL or an error.** `GetUrl` on a local disk returned
+  a filesystem path and on S3 a fifteen-minute presigned link after a `HEAD`
+  request. `URL` on the served `public` disk is `APP_URL` + `/storage/` + the
+  path; on a bucket it is the bucket's public address (`AWS_URL`, `R2_URL`);
+  anywhere else it is an error, and `TemporaryURL` is the call you want.
+- **Paths are checked the same way on every disk**: a leading slash is
+  dropped, and `..`, `.` or an empty segment is refused.
+
+Disks are now built when first used rather than at boot; nothing to change.
+
+**A driver of your own** implements `fsys.Driver` — `Open`, `Write`, `Delete`
+and `Stat`, each taking a context — in place of the twelve-method `fsys.FS`,
+and its factory returns one: `func(fsys.Settings) (fsys.Driver, error)`. The
+rest is optional (`fsys.Copier`, `fsys.Mover`, `fsys.URLer`,
+`fsys.TemporaryURLer`), and `fsystest.Driver` checks it against the contract
+the built-in drivers pass. See [Writing a driver](/docs/filesystem/#writing-a-driver).
+A test double that implemented `app.Disk` implements its new method set, or is
+replaced by `storagetest.Fake(a, "disk")`.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1324,6 +1371,25 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — storage URLs, temporary links, `c.Store` and the disk fake
+
+- `disk.URL(ctx, path)` and `fs.URL(ctx, disk, path)`: a served local disk's
+  files under `APP_URL/storage/`, a bucket's under its `url` setting
+  (`AWS_URL`, `R2_URL`, `GCS_URL`).
+- `disk.TemporaryURL(ctx, path, ttl)` and `fs.TemporaryURL(...)`: presigned
+  on S3-compatible storage and GCS, and a link to the signed storage route
+  (`/storage/signed/<disk>/<path>`, signed with `APP_KEY`) on any other disk.
+- `c.Store(field, disk, dir, app.MaxSize(n), app.FileTypes("image/*"),
+  app.StoreAs(name))`, `c.StoreFile` and `c.Disk(name)`; the validator's
+  `FileTypes` accepts `"image/*"`.
+- `*fs.Disk` with `Get`, `Put`, `Write` (streamed), `Read`, `Stat`, `Size`,
+  `Copy`, `Move`; `fs.Use(ctx, name)`; disks built on first use.
+- `storagetest.Fake(a, "public")` with `AssertExists`, `AssertMissing`,
+  `AssertCount`, `AssertEmpty`, `Get`, `Put`, deterministic `URL` and
+  `TemporaryURL`, and `Expired` by the application's clock; `File` and
+  `Field` on an apptest request build a multipart body.
+- `fsystest.Driver` for a driver's own tests.
 
 ### Framework v0.8.0 — the fluent scheduler: commands, closures, overlap and one runner
 

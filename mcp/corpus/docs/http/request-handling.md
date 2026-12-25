@@ -282,22 +282,25 @@ if c.HasFormURLEncodedRequest() { /* URL-encoded form */ }
 
 ## File Uploads
 
-Handle file uploads with `c.Upload()`:
+Store an upload with `c.Store`, which validates it and streams it to a disk:
 
 ```go
-func Upload(c app.Context) error {
-    file, err := c.Upload("avatar", "avatars")
+func UpdateAvatar(c app.Context) error {
+    stored, err := c.Store("avatar", "public", "avatars",
+        app.MaxSize(2<<20), app.FileTypes("image/*"))
     if err != nil {
-        return c.BadRequest(err)
+        return err // a failed rule is a 422 with the field's message
     }
-    return c.JSON(app.M{"path": file.Name()})
+    return c.JSON(app.M{"path": stored.Path, "url": stored.URL})
 }
 ```
 
-Parameters: the form field name, target directory, and an optional server-selected
-filename. When omitted, the framework generates a random filename and uses the
-detected content type to choose its suffix. Never pass the client's multipart
-filename as the custom filename.
+Its arguments are the form field, the disk (`""` for the default) and the
+directory. The stored name is random, or the one `app.StoreAs` gives, with the
+extension of the type sniffed from the file's content — never the client's
+filename. `stored.Path` is what to keep in a row and `stored.URL` the file's
+public URL when the disk is served. See [File System](/docs/filesystem/#uploads)
+for the rules, the answer and temporary links.
 
 ## Next steps
 

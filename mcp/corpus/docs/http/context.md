@@ -405,18 +405,23 @@ if err := v.Validate(); err != nil {
 }
 ```
 
-## File Upload Helper
+## Storing Uploads
 
 ```go
-file, err := c.Upload("avatar", "avatars")
-// Saves the uploaded file to the configured storage disk
-// Returns the created file. The framework assigns a random name with a suffix
-// derived from the detected content type.
+stored, err := c.Store("avatar", "public", "avatars",
+    app.MaxSize(2<<20), app.FileTypes("image/png", "image/jpeg"))
+// stored.Path, stored.URL, stored.Size, stored.ContentType
+// A failed rule or a missing file is a validation error under "avatar".
 
-// With custom filename:
-// Use a server-selected name; do not copy the client's multipart filename.
-file, err := c.Upload("avatar", "avatars", "custom-name.jpg")
+stored, err = c.Store("avatar", "", "avatars", app.StoreAs("user-42"))
+// The default disk, stored as avatars/user-42.<sniffed extension>.
+
+stored, err = c.StoreFile(header, "public", "gallery") // a file in hand
+
+disk, err := c.Disk("s3") // a disk, for Put, Get, URL, TemporaryURL…
 ```
+
+See [File System](/docs/filesystem/).
 
 ## Referer
 
@@ -514,7 +519,7 @@ type HttpProvider interface {
     HttpResponder           // JSON, XML, Text, HTML, Templ, Redirect, Back, File,
                             // StorageFile, StreamFile, Download, Write, Render
     Downloader              // Download
-    Uploader                // Upload
+    Uploader                // Store, StoreFile, Disk
     ErrorProvider           // Error, InternalServerError, NotFound, BadRequest,
                             // Unauthorized, Forbidden, PageExpired, MethodNotAllowed,
                             // UnprocessableEntity, NoContent, ValidationError

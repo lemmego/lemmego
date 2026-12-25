@@ -201,7 +201,7 @@ var skillTemplates = map[string]skillTemplate{
 	"fsys": {
 		name:        "lemmego-fsys",
 		when:        "storing or serving a file",
-		description: "File storage over local disk, S3, GCS and memory — and the two things to get right before serving an upload.",
+		description: "File storage on named disks over local, S3-compatible, GCS and memory: every call takes a context, c.Store for uploads, URL versus TemporaryURL, the disk fake — and the two things to get right before serving an upload.",
 	},
 	"modules": {
 		name:        "lemmego-modules",

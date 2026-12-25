@@ -2,7 +2,7 @@
 
 When accepting an image upload, or generating the renditions a page serves.
 
-Put this in front of **every** image upload. `fsys` writes submitted bytes
+Put this in front of **every** image upload. `c.Store` writes submitted bytes
 verbatim, which publishes the photographer's GPS coordinates; see the
 `lemmego-fsys` skill.
 

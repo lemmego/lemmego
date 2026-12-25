@@ -172,7 +172,7 @@ var All = []Module{
 	{Name: "webhook", Category: Application,
 		Summary: "Outbound webhooks to URLs your users give: Standard Webhooks signing and verification, secrets, and a sender that refuses private addresses and says whether a failure is worth retrying."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,
-		Summary: "One file-storage interface over local disk, S3, Google Cloud Storage and memory."},
+		Summary: "File storage on named disks over local disk, any S3-compatible bucket, Google Cloud Storage and memory: a context on every call, public and temporary (presigned or signed) URLs, c.Store for validated streamed uploads, disks built on first use, and an in-memory fake for tests."},
 
 	// Frontend.
 	{Name: "inertia", Category: Frontend, Docs: "frontend/inertia", Provider: true,

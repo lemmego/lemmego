@@ -13,7 +13,8 @@ serves: a cleaned original, a set of sized variants, and their real dimensions
 reported back so markup can reserve the space before the bytes arrive.
 
 ```go
-manager, err := media.New(media.Options{Store: app.FileSystem().Disk("public")})
+disk, err := c.Disk("public")
+manager, err := media.New(media.Options{Store: disk})
 
 result, err := manager.Ingest(ctx, upload, media.Request{
     Dir:  "posts",
@@ -139,17 +140,17 @@ success.
 
 ```go
 type Store interface {
-    Write(path string, contents []byte) error
-    Read(path string) (io.ReadCloser, error)
-    Delete(path string) error
-    Exists(path string) (bool, error)
+    Put(ctx context.Context, path string, data []byte) error
+    Read(ctx context.Context, path string) (io.ReadCloser, error)
+    Delete(ctx context.Context, path string) error
+    Exists(ctx context.Context, path string) (bool, error)
 }
 ```
 
-[`lemmego/fsys.FS`](/docs/filesystem/) satisfies this **structurally**, so you
-pass the handle you already have and this package never imports `fsys`. That
-keeps the dependency out of your build: `fsys` serves S3 and GCS from one
-package, so importing it would pull in the AWS and Google Cloud SDKs.
+A [disk](/docs/filesystem/) — `c.Disk("public")`, `fs.Use(ctx, "s3")` —
+satisfies this **structurally**, so you pass the handle you already have and
+this package imports no storage code at all, and so no cloud SDK.
+`Manager.Remove(ctx, paths...)` takes the context too.
 
 The root package builds `golang.org/x/image` and nothing else.
 `media/provider`, which needs the container, reaches 147 modules.

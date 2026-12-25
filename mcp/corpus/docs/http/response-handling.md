@@ -137,11 +137,11 @@ func MyHandler(c app.Context) error {
 
 // Stream an opened file, including files from a named disk
 func MyHandler(c app.Context) error {
-    disk, err := c.App().FileSystem().Disk("private")
+    disk, err := c.Disk("private")
     if err != nil {
         return err
     }
-    file, err := disk.Read("reports/report.pdf")
+    file, err := disk.Read(c, "reports/report.pdf")
     if err != nil {
         return err
     }

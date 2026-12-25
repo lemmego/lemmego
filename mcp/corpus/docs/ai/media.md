@@ -30,11 +30,11 @@ if err != nil {
     return err
 }
 
-disk, err := c.App().FileSystem().Disk("public")
+disk, err := c.Disk("public")
 if err != nil {
     return err
 }
-err = disk.Write("generated/lighthouse.png", images.Images[0].Data)
+err = disk.Put(c, "generated/lighthouse.png", images.Images[0].Data)
 ```
 
 `Model` and `Prompt` are required. The `openai` adapter accepts the models

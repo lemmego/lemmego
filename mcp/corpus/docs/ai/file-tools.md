@@ -46,6 +46,8 @@ func workspaceTools(a app.App, workspaceID int64) ([]ai.Tool, error) {
 ```
 
 Pass `0` as the size to use the default of 1 MiB (`aifsys.DefaultMaxFileBytes`).
+`NewTools` takes any disk — `c.Disk`, `fs.Use`, `a.FileSystem().Disk` — and
+each tool reads and writes on the context of the call that runs it.
 
 Then attach the tools to a request or return them from an
 [agent's `Tools`](/docs/ai/agents#tools-for-the-current-user).

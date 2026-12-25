@@ -143,18 +143,20 @@ minute's tasks and returns when they have finished; a job's run is its
 dispatch, so pair it with the queue fake. Fluent tasks are in UTC unless
 they name a zone, so freeze the clock in UTC.
 
-## Fakes: assert what was queued, mailed, notified and dispatched
+## Fakes: assert what was queued, mailed, notified, dispatched and stored
 
     q := queuetest.Fake(a)        // lemmego.org/tasker/queue/queuetest
     mails := mailtest.Fake(a)     // lemmego.org/mail/mailtest
     sent := notifytest.Fake(a)    // lemmego.org/notify/notifytest
     ev := eventtest.Fake(a)       // lemmego.org/event/eventtest
+    disk := storagetest.Fake(a, "public") // lemmego.org/fs/storagetest
 
     q.AssertPushed[*jobs.X](func(j *jobs.X) bool { return j.ID == 1 })
     mails.AssertSent[*mailables.Welcome]()
     msg := mails.AssertSentTo("ada@example.com")
     sent.AssertSentTo[notifications.Y](user)
     ev.AssertDispatched[events.UserRegistered](func(e events.UserRegistered) bool { return e.Email == "ada@example.com" })
+    disk.AssertExists("avatars/42.png") // also AssertMissing, AssertCount(dir, n), AssertEmpty
 
 They swap in where the real thing plugs in (the queue driver, the mailer, the
 notifier) for one App and restore it at the end; nothing in the code under
@@ -169,7 +171,13 @@ notify) or the fake fails the test. The event fake keeps every listener from
 running (queued ones too) unless you pass `eventtest.Only[E]()` (fake only E)
 or `eventtest.Except[E]()` (let E run); it has `AssertDispatchedTimes`,
 `AssertNotDispatched`, `AssertNothingDispatched`, `Events[E]()`. It records
-typed events only, not the deprecated string ones. A storage fake comes later.
+typed events only, not the deprecated string ones. The storage fake is an
+in-memory disk behind the named one (c.Store, c.Disk, fs.Use, media all write
+to it); its URLs are deterministic (`https://storage.test/<disk>/<path>`,
+temporary ones with `?expires=` from the app clock, `disk.Expired(link)`).
+Send an upload with `a.Post(path).File("avatar", "me.png", data)` — and
+`Field(name, value)` for the other form values — rather than building a
+multipart body by hand.
 
 ## Parallel tests
 

@@ -261,7 +261,7 @@ lists every one your project uses. The ones nearly every project meets:
 |---|---|---|
 | Database | `DB_CONNECTION`, `DB_DRIVER`, `DB_URL`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_SSLMODE`, `DB_PARAMS`, `DB_MAX_OPEN_CONNS`, `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME`, `DB_CONN_MAX_IDLE_TIME`, `DB_STATEMENT_CACHE`, `DB_STATEMENT_CACHE_SIZE` | [Database](/docs/database/) |
 | Sessions | `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_COOKIE`, `SESSION_DOMAIN`, `SESSION_SECURE_COOKIE`, `SESSION_SAME_SITE` | [Sessions](/docs/session) |
-| Files | `FILESYSTEM_DISK`, `STORAGE_PATH`, `AWS_*` | [File storage](/docs/filesystem/) |
+| Files | `FILESYSTEM_DISK`, `STORAGE_PATH`, `AWS_*` (`AWS_URL` the bucket's public base) | [File storage](/docs/filesystem/) |
 | Cache | `CACHE_DRIVER`, `CACHE_PREFIX`, `CACHE_TTL`, `CACHE_REDIS_*` | [Caching](/docs/cache/) |
 | Queue | `TASKER_DRIVER`, `TASKER_DSN`, `TASKER_WORKERS`, `TASKER_*` | [Queue](/docs/queue) |
 | Logging | `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_FILE`, `LOG_*` | [Logging](/docs/logging) |
