@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,11 @@ const (
 	// the limit exists so the failure is a refusal rather than an OOM.
 	DefaultMaxConns = 10_000
 )
+
+// reservedEventPrefix starts the names of the events the hub publishes
+// itself — a presence channel's joins and leaves — which no application
+// event may take.
+const reservedEventPrefix = "lemmego:"
 
 // Config configures a Hub.
 type Config struct {
@@ -115,6 +121,8 @@ type Hub struct {
 	framesSent    atomic.Int64
 	framesDropped atomic.Int64
 	publishErrors atomic.Int64
+
+	intercept atomic.Pointer[publishInterceptor]
 }
 
 // New builds a hub.
@@ -137,11 +145,21 @@ var _ Broadcaster = (*Hub)(nil)
 // not need a shared bus should leave the default memory bus in place rather
 // than configure one it cannot rely on.
 func (h *Hub) Publish(ctx context.Context, channel Channel, event Event) error {
+	return h.publish(ctx, channel, event, nil)
+}
+
+func (h *Hub) publish(ctx context.Context, channel Channel, event Event, value any) error {
 	if err := channel.Validate(); err != nil {
 		return err
 	}
 	if err := event.Validate(); err != nil {
 		return err
+	}
+	if strings.HasPrefix(event.Name, reservedEventPrefix) {
+		return fmt.Errorf("%w: names starting %q are the framework's own (presence)", ErrBadEvent, reservedEventPrefix)
+	}
+	if hook := h.intercept.Load(); hook != nil && hook.fn(ctx, Published{Channel: channel, Event: event, Value: value}) {
+		return nil
 	}
 
 	h.mu.RLock()

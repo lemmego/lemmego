@@ -26,6 +26,7 @@ import (
 	"lemmego.org/db/dbdriver"
 	"lemmego.org/db/dbserver"
 	"lemmego.org/db/stmtcache"
+	"lemmego.org/event"
 	"lemmego.org/factory"
 	"lemmego.org/gpa"
 	gpaorm "lemmego.org/gpa/adapters/orm"
@@ -33,6 +34,19 @@ import (
 	"lemmego.org/observe"
 	"lemmego.org/orm"
 )
+
+// init tells events how to find a context's ambient transaction, so work
+// that must wait for a commit — an event broadcast to browsers — can, with
+// no import of the ORM in the event package.
+func init() {
+	event.SetTransactionResolver(func(ctx context.Context) (event.AfterCommitter, bool) {
+		tx, ok := orm.TxFrom(ctx)
+		if !ok {
+			return nil, false
+		}
+		return tx, true
+	})
+}
 
 // Provider connects the ORM during application bootstrap.
 type Provider struct {

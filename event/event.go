@@ -89,7 +89,19 @@ type Listeners struct {
 	table   atomic.Pointer[table]
 	hook    atomic.Pointer[interceptor]
 	enqueue atomic.Pointer[func(context.Context, tasker.Job) error]
+
+	// observers are asked once per event type for a listener to run after
+	// that type's own; tails caches their answers. See OnType.
+	observers atomic.Pointer[[]TypeObserver]
+	tails     atomic.Pointer[tailTable]
 }
+
+type tailTable map[reflect.Type][]func(context.Context, any) error
+
+// TypeObserver is asked, once per event type, whether it has a listener for
+// events of type t, and returns it, or nil for a type it has no interest in.
+// See Listeners.OnType.
+type TypeObserver func(t reflect.Type) func(ctx context.Context, e any) error
 
 type table map[reflect.Type][]*Listener
 
@@ -142,6 +154,70 @@ func (l *Listeners) add(t reflect.Type, ln *Listener) {
 	list := make([]*Listener, 0, len(cur[t])+1)
 	next[t] = append(append(list, cur[t]...), ln)
 	l.table.Store(&next)
+}
+
+// OnType registers an observer that is asked, the first time an event of a
+// given type is dispatched, for a listener to run after that type's own —
+// for a module that acts on every event with a capability, whatever its
+// type, as the broadcast provider publishes every event implementing
+// broadcast.Broadcastable. The answer is cached per type, so a type nobody
+// observes costs its dispatch one map lookup, and only when an observer is
+// registered at all. The listener runs after the registered listeners (not
+// when a StopOnError one among them failed), its error is joined with
+// theirs, and a muted context or an intercepting fake suppresses it like any
+// listener.
+func (l *Listeners) OnType(fn TypeObserver) {
+	if fn == nil {
+		panic("event: OnType with a nil function")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var next []TypeObserver
+	if cur := l.observers.Load(); cur != nil {
+		next = append(next, *cur...)
+	}
+	next = append(next, fn)
+	l.observers.Store(&next)
+	// Types already answered are asked again, of every observer.
+	l.tails.Store(&tailTable{})
+}
+
+// tailOf returns the observers' listeners for type t, asking them the first
+// time t is dispatched.
+func (l *Listeners) tailOf(t reflect.Type) []func(context.Context, any) error {
+	if cached := l.tails.Load(); cached != nil {
+		if fns, ok := (*cached)[t]; ok {
+			return fns
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cur := *l.tails.Load()
+	if fns, ok := cur[t]; ok {
+		return fns
+	}
+	var fns []func(context.Context, any) error
+	for _, observe := range *l.observers.Load() {
+		if fn := observe(t); fn != nil {
+			fns = append(fns, fn)
+		}
+	}
+	next := make(tailTable, len(cur)+1)
+	for k, v := range cur {
+		next[k] = v
+	}
+	next[t] = fns // nil too: the answer "nothing" is cached as well
+	l.tails.Store(&next)
+	return fns
+}
+
+// observed returns the observers' listeners for t, or nil when there are
+// no observers.
+func (l *Listeners) observed(t reflect.Type) []func(context.Context, any) error {
+	if l.observers.Load() == nil {
+		return nil
+	}
+	return l.tailOf(t)
 }
 
 // Listen registers fn for every event of type E, after the listeners of E
@@ -257,8 +333,10 @@ func dispatch[E any](l *Listeners, ctx context.Context, e E) error {
 	if h := l.hook.Load(); h != nil && h.fn(ctx, e) {
 		return nil
 	}
-	list := (*l.table.Load())[reflect.TypeFor[E]()]
-	if len(list) == 0 || isMuted(ctx) {
+	t := reflect.TypeFor[E]()
+	list := (*l.table.Load())[t]
+	tail := l.observed(t)
+	if (len(list) == 0 && len(tail) == 0) || isMuted(ctx) {
 		return nil
 	}
 	var errs []error
@@ -273,8 +351,21 @@ func dispatch[E any](l *Listeners, ctx context.Context, e E) error {
 		if err != nil {
 			errs = append(errs, err)
 			if ln.stop.Load() {
-				break
+				return joined(errs)
 			}
+		}
+	}
+	if len(tail) == 0 {
+		return joined(errs)
+	}
+	// Boxed only here, so a type nobody observes allocates nothing.
+	return runTail(tail, ctx, e, errs)
+}
+
+func runTail(tail []func(context.Context, any) error, ctx context.Context, e any, errs []error) error {
+	for _, fn := range tail {
+		if err := callUntyped(fn, ctx, e); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return joined(errs)
@@ -310,8 +401,10 @@ func dispatchValue(l *Listeners, ctx context.Context, e any) error {
 	if h := l.hook.Load(); h != nil && h.fn(ctx, e) {
 		return nil
 	}
-	list := (*l.table.Load())[reflect.TypeOf(e)]
-	if len(list) == 0 || isMuted(ctx) {
+	t := reflect.TypeOf(e)
+	list := (*l.table.Load())[t]
+	tail := l.observed(t)
+	if (len(list) == 0 && len(tail) == 0) || isMuted(ctx) {
 		return nil
 	}
 	var errs []error
@@ -319,11 +412,11 @@ func dispatchValue(l *Listeners, ctx context.Context, e any) error {
 		if err := callUntyped(ln.untyped, ctx, e); err != nil {
 			errs = append(errs, err)
 			if ln.stop.Load() {
-				break
+				return joined(errs)
 			}
 		}
 	}
-	return joined(errs)
+	return runTail(tail, ctx, e, errs)
 }
 
 func joined(errs []error) error {
@@ -394,6 +487,39 @@ func DispatchAfterCommit[E any](tx AfterCommitter, ctx context.Context, e E) err
 		}
 		return dispatch(l, commitCtx, e)
 	})
+}
+
+// transactionResolver finds the transaction a context's queries join; see
+// SetTransactionResolver.
+var transactionResolver atomic.Pointer[func(context.Context) (AfterCommitter, bool)]
+
+// SetTransactionResolver installs how TransactionFrom finds the transaction
+// a context's queries join. This package cannot import a database layer, so
+// the ORM connector installs it (from orm.TxFrom); one function serves the
+// whole process.
+func SetTransactionResolver(fn func(context.Context) (AfterCommitter, bool)) {
+	if fn == nil {
+		transactionResolver.Store(nil)
+		return
+	}
+	transactionResolver.Store(&fn)
+}
+
+// TransactionFrom returns the transaction ctx's queries join — an ambient
+// orm.Transaction — if there is one, for work that must wait for its commit:
+//
+//	if tx, ok := event.TransactionFrom(ctx); ok {
+//		return tx.AfterCommit(publish)
+//	}
+//	return publish(ctx)
+func TransactionFrom(ctx context.Context) (AfterCommitter, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	if fn := transactionResolver.Load(); fn != nil {
+		return (*fn)(ctx)
+	}
+	return nil, false
 }
 
 type mutedKey struct{}

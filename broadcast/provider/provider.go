@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -180,6 +181,19 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	if err := a.Register(p.hub); err != nil {
 		return err
 	}
+	// The process-wide fallback for broadcast.Publish with a context that
+	// belongs to no application; one sharing its process (apptest) only
+	// fills an empty slot.
+	if !app.SharesProcess(a) {
+		broadcast.SetGlobal(p.hub)
+	} else {
+		broadcast.SwapGlobal(nil, p.hub)
+	}
+
+	// Events that opt in with BroadcastOn are published when dispatched,
+	// after their listeners. Asked once per event type, so the events that
+	// do not opt in pay one cached lookup.
+	a.Events().OnType(p.observe)
 
 	if bus == nil {
 		slog.Info("broadcast: using the in-process bus — events reach only " +
@@ -199,6 +213,38 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	}
 
 	return nil
+}
+
+var broadcastableType = reflect.TypeFor[broadcast.Broadcastable]()
+
+// observe answers the event registry's question for one event type: a type
+// implementing broadcast.Broadcastable gets the listener that publishes it.
+func (p *Provider) observe(t reflect.Type) func(context.Context, any) error {
+	if !t.Implements(broadcastableType) {
+		return nil
+	}
+	return p.autoBroadcast
+}
+
+// autoBroadcast publishes a dispatched event to the channels it names —
+// once the ambient transaction commits, when it is dispatched inside one, so
+// a browser told to refetch finds the rows and a rollback tells nobody.
+func (p *Provider) autoBroadcast(ctx context.Context, e any) error {
+	channels := e.(broadcast.Broadcastable).BroadcastOn()
+	if len(channels) == 0 || p.hub == nil {
+		return nil
+	}
+	publish := func(ctx context.Context) error {
+		return p.hub.PublishValue(ctx, channels, e)
+	}
+	if tx, ok := event.TransactionFrom(ctx); ok {
+		// A finished transaction refuses the callback; the event then goes
+		// now, as it would outside one.
+		if err := tx.AfterCommit(publish); err == nil {
+			return nil
+		}
+	}
+	return publish(ctx)
 }
 
 // resolveBus builds the bus and proves it is reachable.
@@ -441,6 +487,7 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 	if p.hub == nil {
 		return nil
 	}
+	broadcast.SwapGlobal(p.hub, nil)
 	if err := p.hub.Drain(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
@@ -467,6 +514,28 @@ func (p *Provider) watchSignals() {
 		<-signals
 		p.drain()
 	}()
+}
+
+// init teaches broadcast.Publish how to find a context's application's hub,
+// which the root package cannot import the application to do itself.
+func init() {
+	broadcast.SetContextResolver(func(ctx context.Context) (broadcast.Broadcaster, bool) {
+		a, ok := app.FromContext(ctx)
+		if !ok {
+			return nil, false
+		}
+		hub, ok := app.Lookup[*broadcast.Hub](a)
+		if !ok {
+			return nil, true
+		}
+		return hub, true
+	})
+}
+
+// Provides declares the hub, so a provider that publishes through it — the
+// notify provider's broadcast channel — starts after this one.
+func (p *Provider) Provides() []app.Key {
+	return []app.Key{app.KeyOf[*broadcast.Hub]()}
 }
 
 // Get resolves the broadcaster from the container. This is what
