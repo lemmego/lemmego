@@ -111,7 +111,7 @@ func TestTheSameHandlerSeesTheSameTypeOnBothPaths(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			a, sessionCtx := newSessionAuth(t)
 			a.jwtSecret = []byte("secret")
-			a.userLoader, _ = loaderFor(ada)
+			a.users, _ = usersFrom(loaderFor(ada))
 
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			switch transport {
@@ -137,7 +137,7 @@ func TestTheSameHandlerSeesTheSameTypeOnBothPaths(t *testing.T) {
 func TestCheckHonoursAPreEstablishedUser(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	a.jwtSecret = []byte("secret")
-	a.userLoader, _ = loaderFor()
+	a.users, _ = usersFrom(loaderFor())
 
 	c := newCheckContext(ctx, nil)
 	c.Set(UserKey, &testUser{ID: "9", Email: "elsewhere@example.com"})
@@ -155,7 +155,7 @@ func TestCheckHonoursAPreEstablishedUser(t *testing.T) {
 // go through the same loader, so it produces the same type.
 func TestCheckLoadsASubjectEstablishedElsewhere(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor(&testUser{ID: "7", Email: "ada@example.com"})
+	a.users, _ = usersFrom(loaderFor(&testUser{ID: "7", Email: "ada@example.com"}))
 
 	c := newCheckContext(ctx, nil)
 	SetSubject(c, "7")
@@ -173,7 +173,7 @@ func TestCheckLoadsASubjectEstablishedElsewhere(t *testing.T) {
 // was the old behaviour and it was a lie.
 func TestAuthenticatedWithoutAUser(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor()
+	a.users, _ = usersFrom(loaderFor())
 
 	c := newCheckContext(ctx, nil)
 	SetAuthenticated(c)
@@ -212,7 +212,7 @@ func TestCheckParsesTheAuthorizationScheme(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Auth{jwtSecret: []byte("secret")}
-			a.userLoader, _ = loaderFor(&testUser{ID: "7", Email: "ada@example.com"})
+			a.users, _ = usersFrom(loaderFor(&testUser{ID: "7", Email: "ada@example.com"}))
 
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.header != "" {
@@ -229,3 +229,6 @@ func TestCheckParsesTheAuthorizationScheme(t *testing.T) {
 		})
 	}
 }
+
+// usersFrom adapts a test loader and its counter to Users.
+func usersFrom(loader UserLoader, calls *int) (Users, *int) { return LoaderUsers(loader), calls }

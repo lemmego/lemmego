@@ -11,6 +11,10 @@ import (
 // UserLoader turns the identifier a verified credential carries into the
 // application's own user.
 //
+// Deprecated: implement Users — ByID and ByLogin returning an Account — or
+// use ormauth.Users[T](); LoaderUsers adapts a UserLoader meanwhile.
+// UserLoader is removed in v0.9.0.
+//
 // This package never queries anything: UserProvider is three getters with no
 // lookup, and auth has no idea what a user is or where it lives. So every
 // authenticated request ends here, and whatever this returns is what UserAs
@@ -85,17 +89,33 @@ func unavailable(err error) *UserStoreUnavailableError {
 	}
 }
 
-// LoaderFrom returns the application's configured loader, or nil.
+// LoaderFrom returns a loader over the application's configured Users, or
+// nil.
 //
 // It does not panic when auth is unregistered: an application may run the
 // oauth2 bearer guard without this package's session and JWT handling, and
 // app.Get panics on a missing service.
+//
+// Deprecated: use UsersFrom. Removed in v0.9.0.
 func LoaderFrom(c app.Context) UserLoader {
+	users := UsersFrom(c)
+	if users == nil {
+		return nil
+	}
+	return func(c app.Context, id string) (any, error) {
+		account, err := users.ByID(c, id)
+		return account.User, err
+	}
+}
+
+// UsersFrom returns the application's configured Users, or nil when auth is
+// not registered or has none.
+func UsersFrom(c app.Context) Users {
 	a, ok := app.Lookup[*Auth](c.App())
 	if !ok || a == nil {
 		return nil
 	}
-	return a.userLoader
+	return a.users
 }
 
 // isNilUser reports whether a loader returned nothing usable.

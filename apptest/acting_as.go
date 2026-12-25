@@ -2,8 +2,11 @@ package apptest
 
 import (
 	"fmt"
+	"net/http"
 	"reflect"
 	"strconv"
+
+	"lemmego.org/auth"
 )
 
 // ActingAs authenticates every request this App sends from now on as user,
@@ -13,15 +16,17 @@ import (
 //	a.ActingAs(user)
 //	a.Get(a.Route("api.me")).Send().AssertStatus(200)
 //
-// user is a model — its id is what its GetID() string method returns, or
-// else its ID field — or the id itself, a string or an integer. The request
-// carries a verified subject and the application's own UserLoader resolves
-// it, as for a signed-in session or a token, so the handler receives the
-// concrete user type it would in production. Request.ActingAs does the same
-// for one request.
+// user is a model or the id itself, a string or an integer. A model's id is
+// what the application's auth.Users reports for it (ormauth's reads the
+// primary key; see auth.Identifier), an auth.Account's ID, or else what its
+// GetID() string method returns or its ID field holds. The request carries a
+// verified subject and the application's own Users resolves it with ByID, as
+// for a signed-in session or a token, so the handler receives the concrete
+// user type it would in production. Request.ActingAs does the same for one
+// request.
 func (a *App) ActingAs(user any) *App {
 	a.t.Helper()
-	id, err := subjectOf(user)
+	id, err := a.subjectOf(user)
 	if err != nil {
 		a.t.Fatalf("apptest: ActingAs: %v", err)
 	}
@@ -31,6 +36,15 @@ func (a *App) ActingAs(user any) *App {
 
 // identified is a model that names its own id, as auth's UserProvider does.
 type identified interface{ GetID() string }
+
+// subjectOf is the id ActingAs authenticates as, asking the application's
+// auth first.
+func (a *App) subjectOf(user any) (string, error) {
+	if id, ok := auth.IDOf(a.engine, user); ok {
+		return id, nil
+	}
+	return subjectOf(user)
+}
 
 // subjectOf is the id ActingAs authenticates as: "" for nil (a guest).
 func subjectOf(user any) (string, error) {
@@ -73,4 +87,17 @@ func subjectOf(user any) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("cannot tell the id of a %T: give the user (a model with a GetID() string method or an ID field) or its id", user)
+}
+
+// ForgetCookies removes the named cookies from the App's cookie jar, as a
+// browser drops its session cookies when it restarts:
+//
+//	a.ForgetCookies("lemmego_session", "jwt") // a remember-me cookie stays
+func (a *App) ForgetCookies(names ...string) *App {
+	expired := make([]*http.Cookie, len(names))
+	for i, name := range names {
+		expired[i] = &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1}
+	}
+	a.jar.SetCookies(a.baseURL, expired)
+	return a
 }

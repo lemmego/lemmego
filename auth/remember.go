@@ -1,0 +1,333 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"lemmego.org/app"
+	"lemmego.org/db"
+)
+
+// RememberCookie is the cookie a remember-me token travels in.
+const RememberCookie = "remember_token"
+
+// DefaultRememberLifetime is how long a remember-me token lasts from the
+// sign-in that issued it: AUTH_REMEMBER_LIFETIME, 30 days by default.
+const DefaultRememberLifetime = 30 * 24 * time.Hour
+
+// RememberToken is one remember-me token as it is stored: never the secret
+// itself, only its SHA-256, so a leaked table signs nobody in.
+//
+// The cookie holds "selector:validator". The selector finds the row; the
+// validator is compared, in constant time, against Hash. Each use replaces
+// the token with a new one (rotation), so a stolen cookie works at most until
+// its owner's next visit. Fingerprint ties the token to the password hash it
+// was issued under, so a password change revokes every token. ExpiresAt is
+// read by the application's clock.
+type RememberToken struct {
+	Selector    string
+	Hash        string // hex SHA-256 of the validator
+	UserID      string
+	Fingerprint string // hex SHA-256 of the account's password hash, first 32 characters
+	ExpiresAt   time.Time
+}
+
+// RememberStore keeps remember-me tokens. The default is a remember_tokens
+// table on the application's SQL connection (see RememberTokensTable); set
+// Provider.RememberTokens for another.
+type RememberStore interface {
+	// Save stores a new token.
+	Save(ctx context.Context, token RememberToken) error
+	// Find returns the token with selector, or ErrRememberTokenNotFound.
+	Find(ctx context.Context, selector string) (RememberToken, error)
+	// Delete removes the token with selector; a missing one is not an error.
+	Delete(ctx context.Context, selector string) error
+	// DeleteUser removes every token of one user.
+	DeleteUser(ctx context.Context, userID string) error
+}
+
+var (
+	// ErrRememberTokenNotFound is a RememberStore's answer for a selector
+	// it does not hold.
+	ErrRememberTokenNotFound = errors.New("auth: remember-me token not found")
+
+	// ErrRememberUnavailable reports Remember(true) in an application with
+	// nowhere to keep the token: no SQL connection and no
+	// Provider.RememberTokens. Attempt checks it before signing anybody in.
+	ErrRememberUnavailable = errors.New("auth: remember-me needs somewhere to keep its tokens: register a database connector (the remember_tokens table) or set auth.Provider{RememberTokens: …}")
+)
+
+// RememberTokensTable is the CREATE TABLE for the default store's table, in
+// dialect d. The scaffold's migration runs it; an existing project adds a
+// migration that does.
+func RememberTokensTable(d db.Dialect) []string {
+	switch d {
+	case db.Postgres:
+		return []string{
+			`CREATE TABLE remember_tokens (
+				selector    VARCHAR(32)  NOT NULL PRIMARY KEY,
+				token_hash  VARCHAR(64)  NOT NULL,
+				user_id     VARCHAR(191) NOT NULL,
+				fingerprint VARCHAR(32)  NOT NULL,
+				expires_at  BIGINT       NOT NULL
+			)`,
+			`CREATE INDEX remember_tokens_user_id_idx ON remember_tokens (user_id)`,
+		}
+	case db.MySQL:
+		return []string{
+			`CREATE TABLE remember_tokens (
+				selector    VARCHAR(32)  COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+				token_hash  VARCHAR(64)  NOT NULL,
+				user_id     VARCHAR(191) NOT NULL,
+				fingerprint VARCHAR(32)  NOT NULL,
+				expires_at  BIGINT       NOT NULL,
+				INDEX remember_tokens_user_id_idx (user_id)
+			)`,
+		}
+	}
+	return []string{
+		`CREATE TABLE remember_tokens (
+			selector    TEXT    NOT NULL PRIMARY KEY,
+			token_hash  TEXT    NOT NULL,
+			user_id     TEXT    NOT NULL,
+			fingerprint TEXT    NOT NULL,
+			expires_at  INTEGER NOT NULL
+		)`,
+		`CREATE INDEX remember_tokens_user_id_idx ON remember_tokens (user_id)`,
+	}
+}
+
+// sqlRememberStore is the default RememberStore, on the application's
+// connection. Expiry is stored as Unix seconds, which every database and
+// driver reads back the same way.
+type sqlRememberStore struct {
+	pool                           *sql.DB
+	save, find, remove, removeUser string
+}
+
+// NewSQLRememberStore returns the default store, on conn's pool and in its
+// dialect, keeping tokens in the remember_tokens table.
+func NewSQLRememberStore(conn db.Connection) RememberStore {
+	d := conn.Dialect()
+	p := func(n int) string { return db.Placeholder(d, n) }
+	return &sqlRememberStore{
+		pool: conn.SQLDB(),
+		save: "INSERT INTO remember_tokens (selector, token_hash, user_id, fingerprint, expires_at) VALUES (" +
+			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ", " + p(5) + ")",
+		find:       "SELECT token_hash, user_id, fingerprint, expires_at FROM remember_tokens WHERE selector = " + p(1),
+		remove:     "DELETE FROM remember_tokens WHERE selector = " + p(1),
+		removeUser: "DELETE FROM remember_tokens WHERE user_id = " + p(1),
+	}
+}
+
+func (s *sqlRememberStore) Save(ctx context.Context, t RememberToken) error {
+	_, err := s.pool.ExecContext(ctx, s.save, t.Selector, t.Hash, t.UserID, t.Fingerprint, t.ExpiresAt.Unix())
+	return err
+}
+
+func (s *sqlRememberStore) Find(ctx context.Context, selector string) (RememberToken, error) {
+	t := RememberToken{Selector: selector}
+	var expires int64
+	err := s.pool.QueryRowContext(ctx, s.find, selector).Scan(&t.Hash, &t.UserID, &t.Fingerprint, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RememberToken{}, ErrRememberTokenNotFound
+	}
+	if err != nil {
+		return RememberToken{}, err
+	}
+	t.ExpiresAt = time.Unix(expires, 0)
+	return t, nil
+}
+
+func (s *sqlRememberStore) Delete(ctx context.Context, selector string) error {
+	_, err := s.pool.ExecContext(ctx, s.remove, selector)
+	return err
+}
+
+func (s *sqlRememberStore) DeleteUser(ctx context.Context, userID string) error {
+	_, err := s.pool.ExecContext(ctx, s.removeUser, userID)
+	return err
+}
+
+// fingerprint is what ties a token to the password hash it was issued under.
+func fingerprint(passwordHash string) string {
+	sum := sha256.Sum256([]byte(passwordHash))
+	return hex.EncodeToString(sum[:])[:32]
+}
+
+func hashValidator(validator string) string {
+	sum := sha256.Sum256([]byte(validator))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+var cookiePart = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+
+func parseRememberCookie(value string) (selector, validator string, ok bool) {
+	selector, validator, ok = strings.Cut(value, ":")
+	if !ok || !cookiePart.MatchString(selector) || !cookiePart.MatchString(validator) {
+		return "", "", false
+	}
+	return selector, validator, true
+}
+
+// issueRemember stores a new token for account, expiring at expires, and sets
+// its cookie.
+func (a *Auth) issueRemember(c app.Context, account Account, expires time.Time) error {
+	selector, err := randomToken(18)
+	if err != nil {
+		return err
+	}
+	validator, err := randomToken(32)
+	if err != nil {
+		return err
+	}
+	token := RememberToken{
+		Selector:    selector,
+		Hash:        hashValidator(validator),
+		UserID:      account.ID,
+		Fingerprint: fingerprint(account.PasswordHash),
+		ExpiresAt:   expires,
+	}
+	if err := a.remember.Save(c, token); err != nil {
+		return fmt.Errorf("auth: saving the remember-me token: %w", err)
+	}
+	maxAge := int(expires.Sub(c.Now()) / time.Second)
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	c.SetCookie(a.cookie(RememberCookie, selector+":"+validator, maxAge))
+	return nil
+}
+
+// forgetRemember deletes the token the request's cookie names, if any, and
+// expires the cookie.
+func (a *Auth) forgetRemember(c app.Context) {
+	cookie, err := c.Request().Cookie(RememberCookie)
+	if err != nil || cookie.Value == "" {
+		return
+	}
+	if a.remember != nil {
+		if selector, _, ok := parseRememberCookie(cookie.Value); ok {
+			if err := a.remember.Delete(c, selector); err != nil {
+				slog.Error("auth: could not delete the remember-me token on logout", "error", err)
+			}
+		}
+	}
+	c.SetCookie(a.cookie(RememberCookie, "", -1))
+}
+
+// fromRemember signs the request in from its remember-me cookie, when it has
+// a valid one: the token is checked, replaced with a new one, and the user's
+// id is written into a renewed session, so the rest of the visit runs on the
+// session. It returns ErrUserNotFound-free "no" as ("", nil): a missing,
+// expired or revoked token is an anonymous request, not an error.
+func (a *Auth) fromRemember(c app.Context) (Account, bool, error) {
+	if a.remember == nil || a.users == nil {
+		return Account{}, false, nil
+	}
+	cookie, err := c.Request().Cookie(RememberCookie)
+	if err != nil || cookie.Value == "" {
+		return Account{}, false, nil
+	}
+	forget := func() { c.SetCookie(a.cookie(RememberCookie, "", -1)) }
+	selector, validator, ok := parseRememberCookie(cookie.Value)
+	if !ok {
+		forget()
+		return Account{}, false, nil
+	}
+	token, err := a.remember.Find(c, selector)
+	if errors.Is(err, ErrRememberTokenNotFound) {
+		forget()
+		return Account{}, false, nil
+	}
+	if err != nil {
+		return Account{}, false, unavailable(fmt.Errorf("finding the remember-me token: %w", err))
+	}
+	now := c.Now()
+	if !now.Before(token.ExpiresAt) {
+		_ = a.remember.Delete(c, selector)
+		forget()
+		return Account{}, false, nil
+	}
+	if subtle.ConstantTimeCompare([]byte(hashValidator(validator)), []byte(token.Hash)) != 1 {
+		// The selector is right and the secret is not: somebody holds a
+		// guessed or stolen half. Revoking the user's tokens costs its owner
+		// one sign-in and the holder everything.
+		slog.Warn("auth: a remember-me token was presented with the wrong secret; revoking the user's tokens", "user_id", token.UserID)
+		_ = a.remember.DeleteUser(c, token.UserID)
+		forget()
+		return Account{}, false, nil
+	}
+	account, err := a.users.ByID(c, token.UserID)
+	if errors.Is(err, ErrUserNotFound) || (err == nil && isNilUser(account.User)) {
+		_ = a.remember.DeleteUser(c, token.UserID)
+		forget()
+		return Account{}, false, nil
+	}
+	if err != nil {
+		return Account{}, false, unavailable(err)
+	}
+	if subtle.ConstantTimeCompare([]byte(fingerprint(account.PasswordHash)), []byte(token.Fingerprint)) != 1 {
+		// The password changed since the token was issued.
+		_ = a.remember.DeleteUser(c, token.UserID)
+		forget()
+		return Account{}, false, nil
+	}
+	if account.ID == "" {
+		account.ID = token.UserID
+	}
+	// Rotate: the token just used is spent, and its replacement keeps the
+	// original expiry, so remembering lasts the lifetime from the sign-in.
+	if err := a.remember.Delete(c, selector); err != nil {
+		return Account{}, false, unavailable(fmt.Errorf("rotating the remember-me token: %w", err))
+	}
+	if err := a.issueRemember(c, account, token.ExpiresAt); err != nil {
+		return Account{}, false, unavailable(err)
+	}
+	return account, true, nil
+}
+
+// Forget revokes every remember-me token of the user with id, signing them
+// out of every browser that was remembered. A password change does this by
+// itself; call it when signing a user out everywhere for another reason.
+func Forget(c app.Context, id string) error {
+	a := Get(c.App())
+	if a.remember == nil {
+		return nil
+	}
+	return a.remember.DeleteUser(c, id)
+}
+
+// cookie is one of auth's cookies, with the session cookie's settings.
+func (a *Auth) cookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     a.cookiePath,
+		Domain:   a.cookieDomain,
+		Secure:   a.cookieSecure,
+		HttpOnly: a.cookieHTTPOnly,
+		SameSite: a.cookieSameSite,
+		MaxAge:   maxAge,
+	}
+}

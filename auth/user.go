@@ -25,6 +25,9 @@ const (
 
 	// loadErrorKey memoises a failed load for the rest of the request.
 	loadErrorKey = "auth:load_error"
+
+	// tokenKey is the JWT minted by this request's sign-in, for Token.
+	tokenKey = "auth:token"
 )
 
 // UserAs returns the authenticated user as T.

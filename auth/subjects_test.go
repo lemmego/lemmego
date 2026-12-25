@@ -67,7 +67,7 @@ func loaders(t *testing.T) *Populations {
 func resolve(t *testing.T, populations *Populations, id string) (*person, error) {
 	t.Helper()
 	a, ctx := newSessionAuth(t)
-	a.userLoader = populations.UserLoader()
+	a.users = LoaderUsers(populations.UserLoader())
 
 	c := newCheckContext(ctx, nil)
 	SetSubject(c, id)

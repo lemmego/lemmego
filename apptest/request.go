@@ -174,17 +174,17 @@ func (r *Request) InertiaVersion(version string) *Request {
 	return r
 }
 
-// ActingAs authenticates this request as user: a model, or its id — the
-// one UserProvider.GetID returns, or an integer. ActingAs(nil) sends it as
-// a guest, whatever App.ActingAs set.
+// ActingAs authenticates this request as user: a model, or its id, as
+// App.ActingAs reads them. ActingAs(nil) sends it as a guest, whatever
+// App.ActingAs set.
 //
-// It establishes a verified subject and lets the application's own UserLoader
+// It establishes a verified subject and lets the application's own Users
 // resolve it, so the handler receives the concrete type it would in
 // production. That is the whole point: a stubbed user would make a test of
 // auth.UserAs[*models.User] prove nothing.
 func (r *Request) ActingAs(user any) *Request {
 	r.app.t.Helper()
-	id, err := subjectOf(user)
+	id, err := r.app.subjectOf(user)
 	if err != nil {
 		r.app.t.Fatalf("apptest: ActingAs: %v", err)
 	}

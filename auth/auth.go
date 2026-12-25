@@ -11,6 +11,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"lemmego.org/app"
+	"lemmego.org/db"
 	"lemmego.org/session"
 )
 
@@ -32,8 +33,11 @@ type Opts struct {
 	JwtClaims jwt.MapClaims
 
 	// UserLoader turns the id a verified credential carries into the
-	// application's own user. Without it nothing can authenticate: see
-	// UserLoader's own documentation for the contract it must honour.
+	// application's own user.
+	//
+	// Deprecated: set Provider.Users, such as ormauth.Users[models.User]();
+	// a UserLoader is used through LoaderUsers, which cannot sign anybody in
+	// with Attempt. Removed in v0.9.0.
 	UserLoader UserLoader
 
 	// SocialProviders are the identity providers to offer, such as
@@ -66,12 +70,26 @@ type Provider struct {
 	//	}}
 	Configure func(cfg *Config, c *app.ConfigContext)
 
+	// Users looks the application's users up, by the id a credential
+	// carries and by the login a person types:
+	//
+	//	&auth.Provider{Users: ormauth.Users[models.User]()}
+	//
+	// See Users for the contract. Without it (and without the deprecated
+	// Opts.UserLoader) nothing authenticates.
+	Users Users
+
+	// RememberTokens keeps remember-me tokens. Nil keeps them in the
+	// remember_tokens table on the application's SQL connection, when there
+	// is one (see RememberTokensTable); with neither, Remember(true) fails.
+	RememberTokens RememberStore
+
 	Opts *Opts
 }
 
 type Auth struct {
 	sess           *session.Session
-	userLoader     UserLoader
+	users          Users
 	jwtSecret      []byte
 	jwtClaims      jwt.MapClaims
 	homeRoute      string
@@ -82,6 +100,9 @@ type Auth struct {
 	cookieHTTPOnly bool
 	cookieSameSite http.SameSite
 	jwtExpiration  time.Duration
+
+	remember         RememberStore
+	rememberLifetime time.Duration
 
 	// Social sign-in. Empty unless Opts named a store and some providers,
 	// which is what keeps a project that does not want it from paying for
@@ -139,16 +160,20 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 			"set JWT_SECRET or APP_KEY, or leave sessions enabled")
 	}
 
-	// A credential now carries an id, so something has to turn that id back
-	// into a user. Without a loader nothing authenticates.
+	// A credential carries an id, so something has to turn that id back
+	// into a user. Without Users nothing authenticates.
 	//
 	// Warned rather than refused for the same circularity as above: a hard
-	// error here would break `lemmego run appkey` on a project whose loader
+	// error here would break `lemmego run appkey` on a project whose Users
 	// needs a database it has not configured yet. An application already in
 	// production, though, has a dead protected area, so say so louder there.
-	if ap.Opts.UserLoader == nil {
-		message := "auth: no UserLoader is configured, so no request can be authenticated; " +
-			"set Opts.UserLoader to a function that fetches your user by id"
+	users := ap.Users
+	if users == nil && ap.Opts.UserLoader != nil {
+		users = LoaderUsers(ap.Opts.UserLoader)
+	}
+	if users == nil {
+		message := "auth: no Users is configured, so no request can be authenticated; " +
+			"set auth.Provider{Users: …}, such as ormauth.Users[models.User]()"
 		if a.InProduction() {
 			slog.Error(message)
 		} else {
@@ -158,7 +183,7 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 
 	auth := &Auth{
 		sess:           sess,
-		userLoader:     ap.Opts.UserLoader,
+		users:          users,
 		jwtSecret:      []byte(jwtSecret),
 		homeRoute:      cfg.HomeRoute,
 		loginRoute:     cfg.LoginRoute,
@@ -172,6 +197,17 @@ func (ap *Provider) Provide(a *app.ProviderContext) error {
 	}
 	if auth.homeRoute == "" {
 		auth.homeRoute = "/home"
+	}
+
+	// Remember-me tokens live where the provider was told, or on the
+	// application's connection; with neither, Remember(true) fails and
+	// nothing else changes.
+	auth.rememberLifetime = cfg.RememberLifetime
+	auth.remember = ap.RememberTokens
+	if auth.remember == nil {
+		if conn, ok := db.Resolve(a); ok && conn != nil && conn.SQLDB() != nil {
+			auth.remember = NewSQLRememberStore(conn)
+		}
 	}
 
 	// The JWT cookie is issued beside the session cookie and takes its
@@ -264,6 +300,10 @@ func OptionalAuth(c app.Context) error {
 	return c.Next()
 }
 
+// Login verifies password against a user the caller fetched.
+//
+// Deprecated: use Attempt, which looks the user up through Provider.Users.
+// Removed in v0.9.0.
 func Login(c app.Context, provider UserProvider, username, password string) *LoginResult {
 	return Get(c.App()).Login(c, provider, username, password)
 }
@@ -271,8 +311,8 @@ func Login(c app.Context, provider UserProvider, username, password string) *Log
 // LoginAs establishes a session and token for a user whose identity was
 // verified some other way — a social callback, a magic link, an SSO
 // assertion, an impersonation. See Auth.LoginAs.
-func LoginAs(c app.Context, provider UserProvider) *LoginResult {
-	return Get(c.App()).LoginAs(c, provider)
+func LoginAs(c app.Context, user any, opts ...Option) *LoginResult {
+	return Get(c.App()).LoginAs(c, user, opts...)
 }
 
 func Check(c app.Context) error {
@@ -356,7 +396,23 @@ func (a *Auth) Check(c app.Context) error {
 	if !ok || id == "" {
 		resolved, err := a.subjectFromRequest(c)
 		if err != nil {
-			return err
+			// No session and no token: a remember-me cookie may still sign
+			// the request in, starting a session for the rest of the visit.
+			account, remembered, rememberErr := a.fromRemember(c)
+			if rememberErr != nil {
+				c.Set(loadErrorKey, rememberErr)
+				return rememberErr
+			}
+			if !remembered {
+				return err
+			}
+			if res := a.establish(c, account); res.Err != nil {
+				return res.Err
+			}
+			if err := dispatch(c, LoggedIn{ID: account.ID, User: account.User, Remembered: true}); err != nil {
+				return err
+			}
+			return nil
 		}
 		id = resolved
 		// Set before loading, so anything that only needs an id — a consent
@@ -408,13 +464,14 @@ func (a *Auth) subjectFromRequest(c app.Context) (string, error) {
 	return "", errors.Join(failures...)
 }
 
-// loadUser calls the application's loader and normalises what comes back.
+// loadUser asks the application's Users for id and normalises the answer.
 func (a *Auth) loadUser(c app.Context, id string) (any, error) {
-	if a.userLoader == nil {
+	if a.users == nil {
 		return nil, ErrNoUserLoader
 	}
 
-	user, err := a.userLoader(c, id)
+	account, err := a.users.ByID(c, id)
+	user := account.User
 
 	switch {
 	case errors.Is(err, ErrUserNotFound):
@@ -446,6 +503,7 @@ func (a *Auth) loadUser(c app.Context, id string) (any, error) {
 // on every request until the session or token expires.
 func (a *Auth) revoke(c app.Context, cause error) error {
 	a.clearSession(c.RequestContext())
+	a.forgetRemember(c)
 	c.SetCookie(&http.Cookie{
 		Name:     "jwt",
 		Value:    "",
@@ -513,17 +571,19 @@ func (a *Auth) jwtSubject(rawToken string) (string, error) {
 	return subject, nil
 }
 
-// Login verifies a password and establishes the session and token.
-//
-// The caller has already fetched the row, because checking the password needs
-// it. Login confirms the username matches, compares the hash, and hands off to
-// LoginAs.
+// Login verifies a password against a user the caller already fetched, and
+// establishes the session and token.
 //
 // userProvider may be nil — or a typed nil — when no account has the
-// username: pass it as such rather than answering differently, and Login
-// fails with ErrUsernameMismatch after spending the same bcrypt comparison a
-// real account costs, so neither the answer's timing nor, if the caller
-// answers every failure alike, its content says which usernames exist.
+// username: Login then fails with ErrUsernameMismatch after spending the same
+// bcrypt comparison a real account costs.
+//
+// Deprecated: Attempt looks the user up itself, through Provider.Users, and
+// answers every failure alike:
+//
+//	if err := auth.Attempt(c, in.Email, in.Password); err != nil { return err }
+//
+// Login is removed in v0.9.0, with UserProvider.
 func (a *Auth) Login(c app.Context, userProvider UserProvider, username, password string) *LoginResult {
 	if isNilProvider(userProvider) || userProvider.GetUsername() != username {
 		spendAComparison(password)
@@ -537,41 +597,91 @@ func (a *Auth) Login(c app.Context, userProvider UserProvider, username, passwor
 	return a.LoginAs(c, userProvider)
 }
 
-// LoginAs establishes the session and token for a user whose identity has
-// already been established some other way — without comparing a password.
+// LoginAs signs in a user whose identity was established some other way —
+// a social callback, a magic link, an SSO assertion, a registration that
+// just created the account, an administrator impersonating a user — without
+// comparing a password.
 //
-// This is what a credential that is not a password needs: an OAuth2 callback
-// from GitHub or Google, a magic link, an SSO assertion, an invitation
-// accepted by token, or an administrator impersonating a user to reproduce a
-// bug. None of those have a password to compare, and UserProvider requires
-// GetPassword, so before this existed such an account could not be logged in
-// through the supported path at all.
-//
-// It does everything Login does after the password check: rotates the session
-// id against fixation, writes the subject into the session, mints the JWT and
-// sets the cookie.
+// user is an Account, the application's own user value when Users can tell
+// its id (ormauth's can: see Identifier), or a legacy UserProvider. It does
+// everything Attempt does after the password check: renews the session id
+// against fixation, writes the id into the session, mints the JWT and sets
+// its cookie, issues a remember-me token with Remember(true), and dispatches
+// LoggedIn. The result carries the JWT and any error.
 //
 // The caller is responsible for having verified the identity. LoginAs will
 // authenticate whoever it is handed, which is exactly why it is named for what
 // it does.
-func (a *Auth) LoginAs(c app.Context, userProvider UserProvider) *LoginResult {
-	loginResult := &LoginResult{}
-	if userProvider == nil {
-		loginResult.Err = ErrUserNotFound
-		return loginResult
+func (a *Auth) LoginAs(c app.Context, user any, opts ...Option) *LoginResult {
+	account, err := a.accountOf(c, user)
+	if err != nil {
+		return &LoginResult{Err: err}
 	}
+	token, err := a.signIn(c, account, options(opts))
+	return &LoginResult{Err: err, JwtToken: token}
+}
 
-	// sub is the identity now, not decoration: it is the id the loader is
+// accountOf turns what LoginAs was handed into an Account.
+func (a *Auth) accountOf(c app.Context, user any) (Account, error) {
+	switch u := user.(type) {
+	case Account:
+		if isNilUser(u.User) {
+			return Account{}, ErrUserNotFound
+		}
+		if u.ID == "" {
+			return Account{}, ErrMissingUserID
+		}
+		return u, nil
+	case *Account:
+		if u == nil {
+			return Account{}, ErrUserNotFound
+		}
+		return a.accountOf(c, *u)
+	}
+	if isNilUser(user) {
+		return Account{}, ErrUserNotFound
+	}
+	if p, ok := user.(UserProvider); ok {
+		id := p.GetID()
+		if id == "" {
+			return Account{}, ErrMissingUserID
+		}
+		return Account{ID: id, PasswordHash: p.GetPassword(), User: user}, nil
+	}
+	if ider, ok := a.users.(Identifier); ok {
+		if id, ok := ider.IDOf(user); ok && id != "" {
+			// The hash, which a remember-me token is tied to, is the
+			// store's to report.
+			account, err := a.users.ByID(c, id)
+			if err != nil {
+				return Account{}, err
+			}
+			account.User = user
+			if account.ID == "" {
+				account.ID = id
+			}
+			return account, nil
+		}
+		return Account{}, ErrMissingUserID
+	}
+	return Account{}, fmt.Errorf("auth: LoginAs cannot tell the id of a %T: pass an auth.Account, or configure a Users that implements auth.Identifier (ormauth does)", user)
+}
+
+// establish writes a verified identity into the request: it renews the
+// session id against fixation, puts the id in the session, mints the JWT and
+// sets its cookie, and seeds the request with the user.
+func (a *Auth) establish(c app.Context, account Account) *LoginResult {
+	loginResult := &LoginResult{}
+
+	// sub is the identity now, not decoration: it is the id Users.ByID is
 	// handed on every subsequent request. An empty one would mint a
 	// credential whose very next request fails, so fail the login instead of
 	// succeeding into a broken session.
-	id := userProvider.GetID()
+	id := account.ID
 	if id == "" {
 		loginResult.Err = ErrMissingUserID
 		return loginResult
 	}
-
-	var token *jwt.Token
 
 	if string(a.jwtSecret) != "" {
 		claims := make(jwt.MapClaims, len(a.jwtClaims)+3)
@@ -579,20 +689,21 @@ func (a *Auth) LoginAs(c app.Context, userProvider UserProvider) *LoginResult {
 			claims[key] = value
 		}
 
-		// sub, iat and exp are applied last and unconditionally.
-		//
-		// The old loop applied them only when absent, so a configured
-		// Opts.JwtClaims{"sub": …} overrode the real subject. That was
-		// harmless while sub was decorative. It is privilege escalation now
-		// that sub is what the loader looks up, so the precedence inverts.
+		// sub, iat and exp are applied last and unconditionally, so a
+		// configured Opts.JwtClaims{"sub": …} cannot override the real
+		// subject — which would be privilege escalation now that sub is
+		// what Users.ByID looks up.
 		if _, taken := claims["sub"]; taken {
 			slog.Warn("auth: Opts.JwtClaims sets sub, which identifies the user; it is being ignored")
 		}
 		now := time.Now()
+		if c != nil {
+			now = c.Now()
+		}
 		claims["sub"] = id
 		claims["iat"] = now.Unix()
 		claims["exp"] = now.Add(a.jwtExpirationOrDefault()).Unix()
-		token = jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 
 		tokenString, err := token.SignedString(a.jwtSecret)
 		if err != nil {
@@ -618,10 +729,8 @@ func (a *Auth) LoginAs(c app.Context, userProvider UserProvider) *LoginResult {
 			loginResult.Err = err
 			return loginResult
 		}
-		// An identifier, not the object. Storing the object kept the type
-		// across a restart but also wrote every exported field into the
-		// session store — and gob ignores json:"-", so that included the
-		// bcrypt hash.
+		// An identifier, not the object: gob would write every exported
+		// field into the session store, the password hash included.
 		a.sess.Put(c.RequestContext(), UserIDKey, id)
 	}
 
@@ -629,19 +738,13 @@ func (a *Auth) LoginAs(c app.Context, userProvider UserProvider) *LoginResult {
 	// verified instead of reading the row straight back.
 	if c != nil {
 		c.Set(UserIDKey, id)
-		c.Set(UserKey, userProvider)
+		c.Set(UserKey, account.User)
+		c.Set(loadErrorKey, nil)
 	}
 
 	if loginResult.JwtToken != "" && c != nil {
-		c.SetCookie(&http.Cookie{
-			Name:     "jwt",
-			Value:    loginResult.JwtToken,
-			Path:     a.cookiePath,
-			Domain:   a.cookieDomain,
-			Secure:   a.cookieSecure,
-			HttpOnly: a.cookieHTTPOnly,
-			SameSite: a.cookieSameSite,
-		})
+		c.Set(tokenKey, loginResult.JwtToken)
+		c.SetCookie(a.cookie("jwt", loginResult.JwtToken, 0))
 	}
 
 	return loginResult
@@ -689,24 +792,28 @@ func (a *Auth) jwtExpirationOrDefault() time.Duration {
 	return 24 * time.Hour
 }
 
-// Logout clears the user's session and removes the JWT cookie.
+// Logout signs the request's user out: it destroys the session, removes the
+// JWT cookie, deletes the remember-me token the request carries and expires
+// its cookie, and dispatches LoggedOut.
 //
 // The whole session is destroyed rather than just the user key, so the id the
 // session was authenticated under stops being valid and no other data outlives
 // the logged-in user. Anything written afterwards — a flash message on the way
-// to the login page, say — lands in a fresh session.
+// to the login page, say — lands in a fresh session. Other browsers the user
+// was remembered in stay signed in; Forget signs them out too.
 func (a *Auth) Logout(c app.Context) {
+	id, _ := UserID(c)
+	if id == "" && a.sess != nil {
+		id, _ = a.sess.GetAs[string](c.RequestContext(), UserIDKey)
+	}
+	a.forgetRemember(c)
 	a.clearSession(c.RequestContext())
-	c.SetCookie(&http.Cookie{
-		Name:     "jwt",
-		Value:    "",
-		Path:     a.cookiePath,
-		Domain:   a.cookieDomain,
-		Secure:   a.cookieSecure,
-		HttpOnly: a.cookieHTTPOnly,
-		SameSite: a.cookieSameSite,
-		MaxAge:   -1,
-	})
+	c.SetCookie(a.cookie("jwt", "", -1))
+	c.Set(UserKey, nil)
+	c.Set(UserIDKey, "")
+	if err := dispatch(c, LoggedOut{ID: id}); err != nil {
+		slog.Error("auth: a LoggedOut listener failed", "error", err)
+	}
 }
 
 // Logout clears the user's session and removes the JWT cookie.
@@ -724,7 +831,9 @@ func (p *Provider) Provides() []app.Key {
 }
 
 // Needs orders auth after the session provider, whose store keeps the
-// signed-in user. Optional, because DisableSession needs none.
+// signed-in user, and after a database connector, whose connection keeps
+// remember-me tokens. Both optional: DisableSession needs no session, and
+// without a connection remember-me is off.
 func (p *Provider) Needs() []app.Key {
-	return []app.Key{app.KeyOf[*session.Session]().Optional()}
+	return []app.Key{app.KeyOf[*session.Session]().Optional(), app.KeyOf[db.Connection]().Optional()}
 }

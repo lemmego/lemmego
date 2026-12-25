@@ -20,7 +20,7 @@ import (
 func TestDeletedUserIsUnauthorizedAndTheCredentialIsDestroyed(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	a.jwtSecret = []byte("secret")
-	a.userLoader = func(app.Context, string) (any, error) { return nil, ErrUserNotFound }
+	a.users = LoaderUsers(func(app.Context, string) (any, error) { return nil, ErrUserNotFound })
 	a.sess.Put(ctx, UserIDKey, "7")
 
 	c := newCheckContext(ctx, nil)
@@ -48,9 +48,9 @@ func TestDeletedUserIsUnauthorizedAndTheCredentialIsDestroyed(t *testing.T) {
 func TestLoaderFailureIsNotALogout(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	a.jwtSecret = []byte("secret")
-	a.userLoader = func(app.Context, string) (any, error) {
+	a.users = LoaderUsers(func(app.Context, string) (any, error) {
 		return nil, errors.New("dial tcp 127.0.0.1:5432: connection refused")
-	}
+	})
 	a.sess.Put(ctx, UserIDKey, "7")
 
 	c := newCheckContext(ctx, nil)
@@ -80,7 +80,7 @@ func TestLoaderFailureIsNotALogout(t *testing.T) {
 // buries the real ones in the log.
 func TestCancelledRequestIsNotReportedAsAnOutage(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader = func(app.Context, string) (any, error) { return nil, context.Canceled }
+	a.users = LoaderUsers(func(app.Context, string) (any, error) { return nil, context.Canceled })
 	a.sess.Put(ctx, UserIDKey, "7")
 
 	err := a.Check(newCheckContext(ctx, nil))
@@ -105,7 +105,7 @@ func TestNilUserFromTheLoaderDoesNotAuthenticate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, ctx := newSessionAuth(t)
-			a.userLoader = func(app.Context, string) (any, error) { return returned, nil }
+			a.users = LoaderUsers(func(app.Context, string) (any, error) { return returned, nil })
 			a.sess.Put(ctx, UserIDKey, "7")
 
 			c := newCheckContext(ctx, nil)
@@ -128,10 +128,10 @@ func TestNilUserFromTheLoaderDoesNotAuthenticate(t *testing.T) {
 func TestLoadFailureIsMemoisedForTheRequest(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	calls := 0
-	a.userLoader = func(app.Context, string) (any, error) {
+	a.users = LoaderUsers(func(app.Context, string) (any, error) {
 		calls++
 		return nil, errors.New("store is down")
-	}
+	})
 	a.sess.Put(ctx, UserIDKey, "7")
 
 	c := newCheckContext(ctx, nil)
@@ -148,7 +148,7 @@ func TestLoadFailureIsMemoisedForTheRequest(t *testing.T) {
 func TestLoaderRunsOncePerRequest(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	loader, calls := loaderFor(&testUser{ID: "7", Email: "ada@example.com"})
-	a.userLoader = loader
+	a.users = LoaderUsers(loader)
 	a.sess.Put(ctx, UserIDKey, "7")
 
 	c := newCheckContext(ctx, nil)
@@ -265,13 +265,13 @@ func TestPreviousFormatTokensAreRejected(t *testing.T) {
 	// A loader shaped the way the scaffold's is: an id it cannot parse is a
 	// user that does not exist.
 	var handed string
-	a.userLoader = func(_ app.Context, id string) (any, error) {
+	a.users = LoaderUsers(func(_ app.Context, id string) (any, error) {
 		handed = id
 		if _, err := parseTestID(id); err != nil {
 			return nil, ErrUserNotFound
 		}
 		return &testUser{ID: id}, nil
-	}
+	})
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"user": `{"id":7,"email":"ada@example.com"}`,
@@ -327,7 +327,7 @@ func (u *idlessUser) GetPassword() string { return u.password }
 func TestTwoContextsOfOneRequestLoadTheUserOnce(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	loads := 0
-	a.userLoader = func(app.Context, string) (any, error) { loads++; return &struct{ ID string }{"7"}, nil }
+	a.users = LoaderUsers(func(app.Context, string) (any, error) { loads++; return &struct{ ID string }{"7"}, nil })
 	a.sess.Put(ctx, UserIDKey, "7")
 	ctx = app.WithMemo(ctx)
 

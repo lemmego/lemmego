@@ -46,16 +46,22 @@ type Config struct {
 	// jar to renew. A bearer token cannot be revoked before it expires.
 	// AUTH_DISABLE_SESSION.
 	DisableSession bool
+
+	// RememberLifetime is how long a remember-me token lasts from the
+	// sign-in that issued it, judged by the application's clock: each use
+	// replaces the token but keeps its expiry. AUTH_REMEMBER_LIFETIME, a
+	// duration such as "720h"; default 30 days.
+	RememberLifetime time.Duration
 }
 
 // DefaultConfig is the auth configuration with nothing set.
 func DefaultConfig() Config {
-	return Config{JwtExpiration: 24 * time.Hour, HomeRoute: "/home"}
+	return Config{JwtExpiration: 24 * time.Hour, HomeRoute: "/home", RememberLifetime: DefaultRememberLifetime}
 }
 
 // ConfigFromEnv reads the auth configuration from JWT_SECRET (falling back
-// to APP_KEY), JWT_EXPIRATION, AUTH_LOGIN_ROUTE, AUTH_HOME_ROUTE, APP_URL and
-// AUTH_DISABLE_SESSION, starting from DefaultConfig.
+// to APP_KEY), JWT_EXPIRATION, AUTH_LOGIN_ROUTE, AUTH_HOME_ROUTE, APP_URL,
+// AUTH_DISABLE_SESSION and AUTH_REMEMBER_LIFETIME, starting from DefaultConfig.
 //
 // The provider reads the same variables over the application's own
 // configuration, so its fallbacks are the resolved APP_KEY and APP_URL —
@@ -73,6 +79,7 @@ func readEnv(env *config.Env, cfg Config) Config {
 	cfg.LoginRoute = env.String("AUTH_LOGIN_ROUTE", cfg.LoginRoute)
 	cfg.HomeRoute = env.String("AUTH_HOME_ROUTE", cfg.HomeRoute)
 	cfg.DisableSession = env.Bool("AUTH_DISABLE_SESSION", cfg.DisableSession)
+	cfg.RememberLifetime = env.Duration("AUTH_REMEMBER_LIFETIME", cfg.RememberLifetime)
 	return cfg
 }
 
@@ -80,6 +87,9 @@ func readEnv(env *config.Env, cfg Config) Config {
 func (c *Config) Validate() error {
 	if c.JwtExpiration <= 0 {
 		return config.Problem{Key: "JWT_EXPIRATION", Value: c.JwtExpiration.String(), Reason: "must be longer than zero"}
+	}
+	if c.RememberLifetime <= 0 {
+		return config.Problem{Key: "AUTH_REMEMBER_LIFETIME", Value: c.RememberLifetime.String(), Reason: "must be longer than zero"}
 	}
 	return nil
 }

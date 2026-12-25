@@ -26,7 +26,7 @@ func TestLoginAsAdmitsAnAccountWithNoPassword(t *testing.T) {
 	a, ctx := newSessionAuth(t)
 	a.jwtSecret = []byte("secret")
 	user := &passwordlessUser{id: "7", email: "ada@example.com"}
-	a.userLoader, _ = loaderFor(&testUser{ID: "7", Email: "ada@example.com"})
+	a.users, _ = usersFrom(loaderFor(&testUser{ID: "7", Email: "ada@example.com"}))
 
 	c := newCheckContext(ctx, httptest.NewRequest(http.MethodPost, "/auth/github/callback", nil))
 
@@ -52,7 +52,7 @@ func TestLoginAsAdmitsAnAccountWithNoPassword(t *testing.T) {
 // login would get a weaker session than a password login.
 func TestLoginAsRotatesTheSessionAgainstFixation(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor(&testUser{ID: "7", Email: "ada@example.com"})
+	a.users, _ = usersFrom(loaderFor(&testUser{ID: "7", Email: "ada@example.com"}))
 
 	// Give the session an id before logging in, as an attacker who planted a
 	// cookie would have.
@@ -73,7 +73,7 @@ func TestLoginAsRotatesTheSessionAgainstFixation(t *testing.T) {
 // opened a hole in it.
 func TestLoginStillComparesThePassword(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor()
+	a.users, _ = usersFrom(loaderFor())
 	c := newCheckContext(ctx, nil)
 
 	user := &testUser{ID: "7", Email: "ada@example.com"}
@@ -93,7 +93,7 @@ func TestLoginStillComparesThePassword(t *testing.T) {
 // mints a credential whose very next request fails.
 func TestLoginAsRefusesAnEmptyID(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor()
+	a.users, _ = usersFrom(loaderFor())
 	c := newCheckContext(ctx, nil)
 
 	if err := a.LoginAs(c, &passwordlessUser{id: "", email: "ada@example.com"}).Err; err != ErrMissingUserID {
@@ -103,7 +103,7 @@ func TestLoginAsRefusesAnEmptyID(t *testing.T) {
 
 func TestLoginAsRefusesANilUser(t *testing.T) {
 	a, ctx := newSessionAuth(t)
-	a.userLoader, _ = loaderFor()
+	a.users, _ = usersFrom(loaderFor())
 	if err := a.LoginAs(newCheckContext(ctx, nil), nil).Err; err == nil {
 		t.Error("LoginAs admitted a nil user")
 	}

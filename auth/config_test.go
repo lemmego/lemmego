@@ -22,20 +22,22 @@ func TestConfigFromEnvDefaults(t *testing.T) {
 
 func TestConfigFromEnvReadsEveryVariable(t *testing.T) {
 	env := config.MapEnv(map[string]string{
-		"JWT_SECRET":           "jwt-secret",
-		"APP_KEY":              "app-key",
-		"JWT_EXPIRATION":       "2h",
-		"AUTH_LOGIN_ROUTE":     "/login",
-		"AUTH_HOME_ROUTE":      "/dashboard",
-		"APP_URL":              "https://productshore.test",
-		"AUTH_DISABLE_SESSION": "true",
+		"JWT_SECRET":             "jwt-secret",
+		"APP_KEY":                "app-key",
+		"JWT_EXPIRATION":         "2h",
+		"AUTH_LOGIN_ROUTE":       "/login",
+		"AUTH_HOME_ROUTE":        "/dashboard",
+		"APP_URL":                "https://productshore.test",
+		"AUTH_DISABLE_SESSION":   "true",
+		"AUTH_REMEMBER_LIFETIME": "336h",
 	})
 	cfg := ConfigFromEnv(env)
 	if err := env.Err(); err != nil {
 		t.Fatal(err)
 	}
 	want := Config{JwtSecret: "jwt-secret", JwtExpiration: 2 * time.Hour, LoginRoute: "/login",
-		HomeRoute: "/dashboard", AppURL: "https://productshore.test", DisableSession: true}
+		HomeRoute: "/dashboard", AppURL: "https://productshore.test", DisableSession: true,
+		RememberLifetime: 14 * 24 * time.Hour}
 	if cfg != want {
 		t.Errorf("config = %+v\nwant     %+v", cfg, want)
 	}
