@@ -253,6 +253,10 @@ type Ctx struct {
 
 	handlers []Handler
 	index    int
+
+	// slots hold the values set with SetValue, so Value answers them
+	// without walking the request context's chain.
+	slots [ctxSlots]ctxSlot
 }
 
 // NewContext wraps a raw request so code written against Context can run
@@ -1003,7 +1007,18 @@ func (c *Ctx) Download(path string, filename string) error {
 	return err
 }
 
+// SetRequest replaces the request the Ctx serves, as a middleware does to
+// put a value on its context.
+//
+// Derive the new request's context from c.RequestContext(), not from c
+// itself: a Ctx's context methods read the request's context, so a request
+// whose context is derived from the Ctx would look itself up for ever.
+// SetRequest panics on one rather than letting the first lookup overflow the
+// stack.
 func (c *Ctx) SetRequest(r *http.Request) {
+	if c.derivedFrom(r) {
+		panic("app: SetRequest with a request whose context is derived from the Ctx itself; derive it from c.RequestContext() instead")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.request = r
