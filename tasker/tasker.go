@@ -13,7 +13,7 @@ import (
 
 type Manager struct {
 	mu          sync.RWMutex
-	driver      Driver
+	driver      atomic.Pointer[driverSlot] // see SwapDriver
 	config      ManagerConfig
 	workers     map[QueueName]*Pool
 	done        chan struct{}
@@ -59,9 +59,13 @@ type ManagerOption func(*Manager)
 
 func WithDriver(d Driver) ManagerOption {
 	return func(m *Manager) {
-		m.driver = d
+		m.driver.Store(&driverSlot{d})
 	}
 }
+
+// driverSlot holds the manager's driver, so SwapDriver can replace it while
+// workers and dispatches read it.
+type driverSlot struct{ Driver }
 
 func WithDefaultQueue(name QueueName) ManagerOption {
 	return func(m *Manager) {
@@ -213,7 +217,23 @@ func SwapGlobal(old, m *Manager) bool {
 }
 
 func (m *Manager) Driver() Driver {
-	return m.driver
+	if slot := m.driver.Load(); slot != nil {
+		return slot.Driver
+	}
+	return nil
+}
+
+// SwapDriver makes d the manager's driver and returns the one it replaces.
+// Every dispatch and every worker poll after it reaches d. It is how a test
+// double takes over an application's queue — queuetest.Fake records jobs
+// instead of enqueuing them — and puts the real driver back afterwards; the
+// production path reads the slot with one atomic load.
+func (m *Manager) SwapDriver(d Driver) Driver {
+	previous := m.driver.Swap(&driverSlot{d})
+	if previous == nil {
+		return nil
+	}
+	return previous.Driver
 }
 
 func (m *Manager) Config() ManagerConfig {
@@ -229,7 +249,7 @@ func (m *Manager) Dispatch(ctx context.Context, job Job, opts ...DispatchOpt) (*
 	}
 	rows := []*JobRow{row}
 	if err := m.enqueue(ctx, rows, func(ctx context.Context) error {
-		return m.driver.Enqueue(ctx, row)
+		return m.Driver().Enqueue(ctx, row)
 	}); err != nil {
 		return nil, err
 	}
@@ -246,7 +266,7 @@ func (m *Manager) DispatchBatch(ctx context.Context, jobs []Job, opts ...Dispatc
 		rows = append(rows, row)
 	}
 	if err := m.enqueue(ctx, rows, func(ctx context.Context) error {
-		return m.driver.EnqueueBatch(ctx, rows)
+		return m.Driver().EnqueueBatch(ctx, rows)
 	}); err != nil {
 		return nil, err
 	}
@@ -297,7 +317,7 @@ func (m *Manager) Chain(ctx context.Context, jobs []Job, opts ...DispatchOpt) ([
 		rows = append(rows, row)
 	}
 	if err := m.enqueue(ctx, rows, func(ctx context.Context) error {
-		return m.driver.EnqueueBatch(ctx, rows)
+		return m.Driver().EnqueueBatch(ctx, rows)
 	}); err != nil {
 		return nil, err
 	}
@@ -305,39 +325,39 @@ func (m *Manager) Chain(ctx context.Context, jobs []Job, opts ...DispatchOpt) ([
 }
 
 func (m *Manager) Retry(ctx context.Context, id JobID) (*JobRow, error) {
-	return m.driver.Retry(ctx, id)
+	return m.Driver().Retry(ctx, id)
 }
 
 func (m *Manager) RetryBatch(ctx context.Context, ids []JobID) error {
-	return m.driver.RetryBatch(ctx, ids)
+	return m.Driver().RetryBatch(ctx, ids)
 }
 
 func (m *Manager) Cancel(ctx context.Context, id JobID) (*JobRow, error) {
-	return m.driver.Cancel(ctx, id)
+	return m.Driver().Cancel(ctx, id)
 }
 
 func (m *Manager) CancelBatch(ctx context.Context, ids []JobID) error {
-	return m.driver.CancelBatch(ctx, ids)
+	return m.Driver().CancelBatch(ctx, ids)
 }
 
 func (m *Manager) GetJob(ctx context.Context, id JobID) (*JobRow, error) {
-	return m.driver.GetByID(ctx, id)
+	return m.Driver().GetByID(ctx, id)
 }
 
 func (m *Manager) QueryJobs(ctx context.Context, filter JobFilter) ([]*JobRow, int64, error) {
-	return m.driver.QueryJobs(ctx, filter)
+	return m.Driver().QueryJobs(ctx, filter)
 }
 
 func (m *Manager) QueueStats(ctx context.Context, queue QueueName) (*QueueStats, error) {
-	return m.driver.QueueStats(ctx, queue)
+	return m.Driver().QueueStats(ctx, queue)
 }
 
 func (m *Manager) GlobalStats(ctx context.Context) (*GlobalStats, error) {
-	return m.driver.GlobalStats(ctx)
+	return m.Driver().GlobalStats(ctx)
 }
 
 func (m *Manager) JobStats(ctx context.Context, kind string) (*JobTypeStats, error) {
-	return m.driver.JobStats(ctx, kind)
+	return m.Driver().JobStats(ctx, kind)
 }
 
 func (m *Manager) Work(ctx context.Context, queue QueueName, concurrency int) error {
@@ -384,7 +404,9 @@ func buildJobRow(job Job, cfg ManagerConfig, opts ...DispatchOpt) (*JobRow, erro
 		maxAttempts = r.MaxAttempts()
 	}
 
-	scheduledAt := time.Now()
+	// One reading for both, so ScheduledAt-CreatedAt is exactly the delay.
+	now := time.Now()
+	scheduledAt := now
 	if dOpts.delay > 0 {
 		scheduledAt = scheduledAt.Add(dOpts.delay)
 	} else if d, ok := job.(ShouldDelay); ok {
@@ -399,7 +421,7 @@ func buildJobRow(job Job, cfg ManagerConfig, opts ...DispatchOpt) (*JobRow, erro
 	}
 
 	state := StateAvailable
-	if scheduledAt.After(time.Now()) {
+	if scheduledAt.After(now) {
 		state = StateScheduled
 	}
 
@@ -426,7 +448,7 @@ func buildJobRow(job Job, cfg ManagerConfig, opts ...DispatchOpt) (*JobRow, erro
 		MaxAttempts: maxAttempts,
 		Tags:        tags,
 		ScheduledAt: scheduledAt,
-		CreatedAt:   time.Now(),
+		CreatedAt:   now,
 		BatchID:     batchID,
 		Timeout:     timeout,
 		Metadata:    dOpts.metadata,

@@ -216,7 +216,7 @@ loop:
 		default:
 		}
 
-		jobs, err := w.manager.driver.Claim(ctx, w.queue, w.manager.config.NodeID, 1)
+		jobs, err := w.manager.Driver().Claim(ctx, w.queue, w.manager.config.NodeID, 1)
 		if err != nil {
 			slog.Error("worker claim failed", "id", w.id, "error", err)
 			time.Sleep(1 * time.Second)
@@ -268,7 +268,7 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 	if lease.NodeID == "" {
 		lease.NodeID = w.manager.config.NodeID
 	}
-	leaser, _ := w.manager.driver.(LeaseDriver)
+	leaser, _ := w.manager.Driver().(LeaseDriver)
 
 	// The run's own context, cancelled when the worker finds it no longer
 	// holds the job, so the job stops instead of finishing work another
@@ -319,7 +319,7 @@ func (w *worker) execute(ctx context.Context, job *JobRow) {
 func (w *worker) record(hookCtx context.Context, job *JobRow, lease Lease, leaser LeaseDriver, result execResult, logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(hookCtx, ackTimeout)
 	defer cancel()
-	driver := w.manager.driver
+	driver := w.manager.Driver()
 
 	notRecorded := func(err error) bool {
 		if errors.Is(err, ErrJobNotClaimed) {
@@ -425,7 +425,7 @@ func (w *worker) lockJob(ctx context.Context, key string, ttl time.Duration, lea
 	}
 	key = "job:" + key
 	owner := lease.Owner()
-	driver := w.manager.driver
+	driver := w.manager.Driver()
 
 	lockCtx, cancel := context.WithTimeout(ctx, ackTimeout)
 	held, err := driver.AcquireLock(lockCtx, key, owner, ttl)
@@ -480,51 +480,11 @@ func (w *worker) processJobLeased(ctx context.Context, job *JobRow, logger *slog
 		}
 	}
 
-	middlewares := w.collectMiddlewares(jobObj)
-
 	// Before the middleware chain is built, so a JobMiddleware and the job's
 	// own Handle can both reach the row. Metadata is the only thing that
 	// travels from the process that queued the job to this one.
 	ctx = ContextWithRow(ctx, job)
-
-	var execErr error
-
-	runFunc := func(ctx context.Context) error {
-		if h, ok := jobObj.(BeforeHandleHook); ok {
-			if err := h.BeforeHandle(ctx); err != nil {
-				return fmt.Errorf("before handle hook: %w", err)
-			}
-		}
-
-		if err := jobObj.Handle(ctx); err != nil {
-			return err
-		}
-
-		if h, ok := jobObj.(AfterHandleHook); ok {
-			if err := h.AfterHandle(ctx); err != nil {
-				return fmt.Errorf("after handle hook: %w", err)
-			}
-		}
-
-		return nil
-	}
-
-	for i := len(middlewares) - 1; i >= 0; i-- {
-		mw := middlewares[i]
-		next := runFunc
-		runFunc = func(ctx context.Context) error {
-			return mw(ctx, jobObj, job.Payload, next)
-		}
-	}
-
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				execErr = fmt.Errorf("panic: %v\n%s", r, string(debug.Stack()))
-			}
-		}()
-		execErr = runFunc(ctx)
-	}()
+	execErr := runJob(ctx, jobObj, job.Payload)
 
 	if execErr != nil {
 		nextState, backoff := ComputeNextState(job, execErr)
@@ -556,7 +516,67 @@ func (w *worker) processJobLeased(ctx context.Context, job *JobRow, logger *slog
 	}
 }
 
+// runJob runs a decoded job as a worker does: through the global middleware
+// and the job's own, around its BeforeHandle, Handle and AfterHandle hooks,
+// with a panic returned as an error.
+func runJob(ctx context.Context, jobObj Job, payload []byte) (execErr error) {
+	middlewares := collectMiddlewares(jobObj)
+
+	runFunc := func(ctx context.Context) error {
+		if h, ok := jobObj.(BeforeHandleHook); ok {
+			if err := h.BeforeHandle(ctx); err != nil {
+				return fmt.Errorf("before handle hook: %w", err)
+			}
+		}
+
+		if err := jobObj.Handle(ctx); err != nil {
+			return err
+		}
+
+		if h, ok := jobObj.(AfterHandleHook); ok {
+			if err := h.AfterHandle(ctx); err != nil {
+				return fmt.Errorf("after handle hook: %w", err)
+			}
+		}
+
+		return nil
+	}
+
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		mw := middlewares[i]
+		next := runFunc
+		runFunc = func(ctx context.Context) error {
+			return mw(ctx, jobObj, payload, next)
+		}
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			execErr = fmt.Errorf("panic: %v\n%s", r, string(debug.Stack()))
+		}
+	}()
+	return runFunc(ctx)
+}
+
+// Execute runs row on the calling goroutine as a worker would — decoded
+// through the job registry, with the manager's base context, the row on the
+// context, the middleware and the hooks — and returns the job's error. The
+// row's state is not recorded anywhere: Execute is for a caller that holds
+// the row itself, such as queuetest's RunPushed.
+func (m *Manager) Execute(ctx context.Context, row *JobRow) error {
+	job, err := decodeJob(row.Kind, row.Payload)
+	if err != nil {
+		return fmt.Errorf("tasker: decode %s: %w", row.Kind, err)
+	}
+	return runJob(ContextWithRow(m.jobContext(ctx), row), job, row.Payload)
+}
+
 func (w *worker) decodeJob(kind string, payload []byte) (Job, error) {
+	return decodeJob(kind, payload)
+}
+
+// decodeJob makes the job registered for kind and decodes payload into it.
+func decodeJob(kind string, payload []byte) (Job, error) {
 	factory, ok := GetRegisteredJob(kind)
 	if !ok {
 		return nil, fmt.Errorf("no job registered for kind: %s", kind)
@@ -570,7 +590,7 @@ func (w *worker) decodeJob(kind string, payload []byte) (Job, error) {
 	return job, nil
 }
 
-func (w *worker) collectMiddlewares(job Job) []JobMiddleware {
+func collectMiddlewares(job Job) []JobMiddleware {
 	var middlewares []JobMiddleware
 	middlewares = append(middlewares, GetGlobalMiddlewares()...)
 	if mw, ok := job.(ShouldMiddleware); ok {
