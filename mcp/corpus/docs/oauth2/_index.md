@@ -36,7 +36,7 @@ or GitHub, on your users' behalf — that is the client side, and
 `oauth2/client` package.
 
 ```go
-// bootstrap/providers.go — below the database connector
+// bootstrap/providers.go — it starts after the database connector
 &ormconnector.Provider{},
 &oauth2.Provider{},
 ```

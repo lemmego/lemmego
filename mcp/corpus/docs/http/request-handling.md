@@ -299,8 +299,10 @@ Its arguments are the form field, the disk (`""` for the default) and the
 directory. The stored name is random, or the one `app.StoreAs` gives, with the
 extension of the type sniffed from the file's content — never the client's
 filename. `stored.Path` is what to keep in a row and `stored.URL` the file's
-public URL when the disk is served. See [File System](/docs/filesystem/#uploads)
-for the rules, the answer and temporary links.
+public URL when the disk is served. A call with no rules accepts files up to
+10 MB of the common image types and PDF — `UPLOAD_MAX_SIZE` and
+`UPLOAD_ALLOWED_TYPES` change that. See [File System](/docs/filesystem/#uploads)
+for the rules, the defaults, the answer and temporary links.
 
 ## Next steps
 

@@ -414,7 +414,10 @@ stored, err := c.Store("avatar", "public", "avatars",
 // A failed rule or a missing file is a validation error under "avatar".
 
 stored, err = c.Store("avatar", "", "avatars", app.StoreAs("user-42"))
-// The default disk, stored as avatars/user-42.<sniffed extension>.
+// The default disk, stored as avatars/user-42.<sniffed extension>. With no
+// MaxSize or FileTypes, UPLOAD_MAX_SIZE (10MB) and UPLOAD_ALLOWED_TYPES apply.
+
+stored, err = c.Store("export", "", "imports", app.AnyType()) // any type
 
 stored, err = c.StoreFile(header, "public", "gallery") // a file in hand
 

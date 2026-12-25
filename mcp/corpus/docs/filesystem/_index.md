@@ -115,6 +115,36 @@ message, or, for an Inertia form, the error on the field. `FileTypes` sniffs
 the first 512 bytes rather than trusting the browser's `Content-Type` or the
 filename, and takes a whole family as `"image/*"`.
 
+**The defaults.** A call that sets no rules still has limits: files up to
+10 MB, of the types `image/jpeg`, `image/png`, `image/gif`, `image/webp` and
+`application/pdf`. Change them for the whole application with two variables:
+
+```bash
+UPLOAD_MAX_SIZE=25MB                           # or 512KB, 1.5GB, or bytes
+UPLOAD_ALLOWED_TYPES=image/*,application/pdf   # exact types or families
+```
+
+A rule on a call replaces the default it covers, higher or lower:
+`app.MaxSize` replaces the size and `app.FileTypes` the types, each leaving the
+other default in place. For a call that really does take any file — restoring
+a backup, say — use `app.AnyType()`:
+
+```go
+stored, err := c.Store("backup", "", "restores", app.AnyType(), app.MaxSize(2<<30))
+```
+
+The file is still named by its sniffed type, so an HTML file stored this way
+is stored as `.html`. Serve such files from another origin, or as downloads,
+never from your own.
+
+{{< callout type="warning" >}}
+SVG is not among the default types. Add it with care: an SVG is an XML
+document that can carry `<script>` and event handlers, and served from your
+application's own origin — the public disk, a `/storage/` URL — it runs as
+your application, with the visitor's cookies. Accept SVG only for files you
+serve from another origin, or sanitise first.
+{{< /callout >}}
+
 **The name.** The stored name is random — or the one you give with
 `app.StoreAs("user-42")` — with the extension of the sniffed type. The
 client's filename never decides a path, so nobody can upload `../../.env`,
@@ -186,9 +216,19 @@ starts. It holds the disks by name and which one is the default:
 | `FILESYSTEM_DISK` | `local` | the disk `c.Disk()` returns |
 | `STORAGE_PATH` | `./storage` | where the two local disks live: `local` at `<path>/app/private` and `public` at `<path>/app/public` |
 | `APP_URL`, `APP_KEY` | | what public URLs and temporary links are built and signed with |
+| `UPLOAD_MAX_SIZE` | `10MB` | the largest file `c.Store` accepts when a call sets no `MaxSize` |
+| `UPLOAD_ALLOWED_TYPES` | `image/jpeg,image/png,image/gif,image/webp,application/pdf` | the types it accepts when a call sets no `FileTypes` |
 
 Make `STORAGE_PATH` absolute in a deployment, so a binary started from another
 directory writes uploads to the same place.
+
+The two upload limits are part of the framework's own settings,
+`app.Config.Upload`, read once with the rest of the configuration before
+anything starts. A size is bytes or a number with a unit — `KB`, `MB` and
+`GB` (or `K`, `M`, `G`, `KiB`, `MiB`, `GiB`) count in 1024s. A size that
+cannot be read or is `0`, or a type that is not `type/subtype` or `type/*`
+(`image` or `*/*`, say), stops the boot with every other configuration
+problem, and `config:check` reports it.
 
 The scaffolded provider serves the `public` disk in full:
 

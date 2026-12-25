@@ -45,8 +45,7 @@ func MyHandler(c app.Context) error {
 
 A record the ORM could not find is a 404 too. `orm.ErrNotFound` — returned
 as it is or wrapped with `%w` — is answered exactly as `app.ErrNotFound` is,
-through your error map's 404 handler, so a handler can pass the error up
-without checking for it:
+so a handler can pass the error up without checking for it:
 
 ```go
 func Show(c app.Context) error {
@@ -83,36 +82,113 @@ func MyHandler(c app.Context) error {
 
 These methods automatically negotiate JSON vs HTML responses based on the request's `Accept` header.
 
-## Error Map
+## The built-in answers
 
-The `ErrMap` lets you map error types to custom handler functions:
+You don't need to write anything to answer an error. When a handler returns
+an error that carries a status — one of the errors above, a not-found error,
+an error type of your own (see [below](#custom-error-types)), or a request
+body that could not be parsed — the framework answers it according to who
+asked:
 
-```go
-// bootstrap/errmap.go
-func LoadErrMap() app.ErrMap {
-    return app.ErrMap{
-        app.ErrNotFound: func(c app.Context) error {
-            if c.WantsJSON() {
-                return c.JSON(app.M{"error": "not found"})
-            }
-            return c.Render(res.NewTemplate(c, "404.page.gohtml"))
-        },
-        app.ErrUnauthorized: func(c app.Context) error {
-            return c.Redirect("/login")
-        },
-        app.ErrInternalServerError: func(c app.Context) error {
-            return c.Render(res.NewTemplate(c, "500.page.gohtml"))
-        },
-    }
-}
-```
+| Who asked | The answer |
+|---|---|
+| An Inertia page (the `X-Inertia` header) | a `303` redirect back, with the message under `errors.message` for the page to show |
+| A browser (its `Accept` header asks for HTML) | `templates/<status>.page.gohtml`, when that template exists; plain text otherwise |
+| Anything else | `{"message": "Not Found"}` as JSON when the client wants JSON; plain text otherwise |
 
-The generated project includes default error pages for common status codes in `templates/`:
+HTML is checked before JSON, because a browser's `Accept` ends in `*/*`,
+which would also read as wanting JSON.
+
+The message is the one your error carries. The framework's standard texts —
+`Not Found`, `Forbidden` — are translated into the request's locale; a message
+you wrote yourself is sent as it is.
+
+A validation error keeps its own answer: a `422` with each field's message,
+or, for an Inertia form, back to the form with the errors on its fields. See
+[Input structs and validation](/docs/http/request-handling#input-structs-and-validation).
+
+### Unexpected errors
+
+Any other error — a failed query, a nil map, anything without a status — is a
+`500`, and it is logged. What the client sees depends on the environment:
+
+- **In production**, the message is `Internal Server Error`, and a browser
+  gets the 500 page. Nothing about the failure leaves the server.
+- **Outside production**, the message is the error's own text, so you see
+  what went wrong. An Inertia request gets it as plain text, which Inertia
+  shows in its error dialog.
+
+### Error pages
+
+Every new project ships pages for the statuses a browser meets most, in
+`templates/`:
+
 - `401.page.gohtml`
 - `403.page.gohtml`
 - `404.page.gohtml`
 - `419.page.gohtml`
 - `500.page.gohtml`
+
+Each is rendered with three values: `title` (the status as text, `"404"`),
+`message` and `status`. Edit them freely. To give another status a page, add
+a template named after it — `templates/429.page.gohtml` for too many
+requests:
+
+```html
+{{template "base" .}} {{ define "content" }}
+<main class="error">
+    <h1>{{ .title }}</h1>
+    <p>{{ .message }}</p>
+    <p>Slow down a little and try again in a minute.</p>
+</main>
+{{ end }}
+```
+
+A status with no template gets plain text.
+
+The pages are rendered by `lemmego.org/res`, which registers itself when it is
+imported; a new project's `cmd/app/main.go` imports it to load the templates.
+To render error pages some other way, register your own renderer with
+`app.RegisterErrorPages` in `main`, before `app.Run`. Report `false` for a
+status you have no page for, and that status gets plain text:
+
+```go
+app.RegisterErrorPages(func(c app.Context, status int, message string) (bool, error) {
+    page, ok := errorPages[status] // your own rendered HTML, by status
+    if !ok {
+        return false, nil
+    }
+    c.SetStatus(status)
+    return true, c.HTML(page)
+})
+```
+
+## Answering an error your own way
+
+Sometimes you want one error answered differently — an unauthenticated
+visitor sent to the sign-in page rather than shown a 401. Add an `ErrMap` to
+your bundle in `bootstrap/app.go`. An entry answers its error before the
+built-in answer is considered; every error without an entry keeps the
+built-in one:
+
+```go
+// bootstrap/app.go
+func App() app.Bundle {
+    return app.Bundle{
+        // ...
+        ErrMap: app.ErrMap{
+            app.ErrUnauthorized: func(c app.Context) error {
+                return c.Redirect("/login")
+            },
+        },
+    }
+}
+```
+
+Entries are matched by the error's type, so an `app.ErrNotFound` entry
+answers every 404, `orm.ErrNotFound` included. Return the error itself rather
+than wrapped for its entry to match; a wrapped error with a status still gets
+the built-in answer. The handler can read the error with `c.Get("error")`.
 
 ## Custom Error Types
 

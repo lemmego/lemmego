@@ -43,7 +43,9 @@ sql.Register(ObservedDriver, observe.Wrap(stdlib.GetDefaultDriver())) // was &pq
 
 Then `go get github.com/jackc/pgx/v5@v5.12.0` and `go mod tidy`, which drops
 `lib/pq`. Leaving the `lib/pq` import in place beside pgx is harmless — it is
-never opened — but it is dead weight.
+never opened — but it is dead weight. With the Lemmego ORM you can delete
+`observe_driver.go` instead of editing it, and give the connector
+`Observe: true` — see the `Observe: true` entry below.
 
 Nothing about configuration changes: `DB_*`, `DB_URL`, `DB_PARAMS` and
 `DB_SSLMODE` mean what they did, both DSN forms are read, and the `PG*`
@@ -373,6 +375,154 @@ rest is optional (`fsys.Copier`, `fsys.Mover`, `fsys.URLer`,
 the built-in drivers pass. See [Writing a driver](/docs/filesystem/#writing-a-driver).
 A test double that implemented `app.Disk` implements its new method set, or is
 replaced by `storagetest.Fake(a, "disk")`.
+
+### Framework v0.8.0 — providers start after what they declare they need
+
+**The framework's providers declare what they need from one another, and the
+configure phase starts each after what it needs, whatever order
+`LoadProviders` lists them in.** A list that already put every provider after
+what it needs — every generated project's — starts exactly as before; nothing
+to change.
+
+A list that did not now works. The list is walked in order, and when a
+provider needs something a provider listed below it provides, that supplier —
+and first whatever it needs, in list order — is pulled forward to start just
+before it. Nothing else moves, and providers that declare nothing keep their
+order relative to each other:
+
+- A database connector listed below the queue, the session provider,
+  observe, OAuth2, search or the MCP server is pulled forward to start just
+  before the first of them. The queue used to open a pool of its own there,
+  and the session provider with `SESSION_DRIVER=database` refused to boot.
+- `&inertia.Provider{}` listed below `&i18ninertia.Provider{}` is pulled
+  forward to start just before it.
+- In the same way the session provider is pulled ahead of auth and the MCP
+  server, the ORM connector ahead of tenancy, auth ahead of broadcast, and
+  `fs.Provider` ahead of media.
+
+A supplier that is pulled forward installs its middleware, routes and
+commands at its new position, so its middleware now runs ahead of the
+providers listed between it and the provider that needs it.
+`LEMMEGO_BOOT_TRACE=1` prints the order your providers start in, and
+`(listed N)` beside each one the sort moved; if one that installs middleware
+moved, list it where it starts and the order is what you wrote.
+
+**A provider of your own that resolves another's service in `Provide`
+without declaring it still depends on where it is listed**: nothing pulls its
+supplier forward. If yours reads the connection, say, declare it:
+
+```go
+func (p *ReportsProvider) Needs() []app.Key {
+    return []app.Key{app.KeyOf[db.Connection]()}
+}
+```
+
+Declare only what its `Provide` really depends on: a need, even an optional
+one, on a provider listed below pulls that provider — and its middleware —
+ahead of every provider listed between the two.
+
+Two new boot failures come with it. A required need nothing registered stops
+the boot before that provider's `Provide` runs, with `app.MissingNeedError`
+naming the provider to add. Providers whose needs form a cycle are a
+configuration problem, reported with the rest by the boot and by
+`config:check`. See
+[Declaring what a provider needs](/docs/core-concepts/provider-plugin-system#declaring-what-a-provider-needs).
+
+Each provider's `LoadConfig` also runs in the sorted order, so `app.ConfigOf`
+in one provider's `LoadConfig` sees the configuration of a provider it needs
+whichever was listed first.
+
+### Framework v0.8.0 — `c.Store` refuses files over 10 MB and types outside a safe list by default
+
+**A `c.Store` or `c.StoreFile` call that sets no rules now applies the
+application's upload limits:** files up to 10 MB, of the types `image/jpeg`,
+`image/png`, `image/gif`, `image/webp` and `application/pdf`. Before, such a
+call stored any file of any size. Anything else is refused with the
+validator's 422 under the field's name, as a broken rule always was.
+
+If a call should take more, say so on the call or for the whole application:
+
+```go
+// before: stored any file
+stored, err := c.Store("attachment", "public", "attachments")
+
+// after: the same call takes up to 10 MB of images and PDFs. To keep a wider
+// rule, write it on the call —
+stored, err := c.Store("attachment", "public", "attachments",
+    app.MaxSize(50<<20), app.FileTypes("image/*", "application/pdf", "text/plain"))
+// — or take any type on this call
+stored, err := c.Store("backup", "", "restores", app.AnyType())
+```
+
+```bash
+# or change the defaults for every call
+UPLOAD_MAX_SIZE=50MB
+UPLOAD_ALLOWED_TYPES=image/*,application/pdf,text/plain
+```
+
+`app.MaxSize` replaces the size limit and `app.FileTypes` the type list, each
+leaving the other default in place; a call that already set both is
+unchanged. A size that cannot be read or is `0`, and a type that is not
+`type/subtype` or `type/*`, stop the boot with the other configuration
+problems.
+
+SVG is left out of the default on purpose: an SVG can carry `<script>`, and
+served from your own origin — the public disk, `/storage/` — it runs as your
+application with the visitor's cookies. If you accept SVG, serve it from
+another origin or sanitise it first. Files taken with `AnyType` are still
+named by their sniffed type, so HTML is stored as `.html`; serve those from
+another origin or as downloads.
+
+See [File System → Uploads](/docs/filesystem/#uploads).
+
+### Framework v0.8.0 — errors with a status have built-in answers, and `bootstrap/errmap.go` can go
+
+**An error with a status that your error map has no entry for gets a
+built-in answer:** a `303` redirect back with the message under
+`errors.message` for an Inertia request, `templates/<status>.page.gohtml` for
+a browser (plain text when there is no such page), and `{"message": …}` JSON
+or plain text otherwise. An unexpected error is a 500 showing
+`Internal Server Error` in production and the error's text elsewhere. New
+projects have no `bootstrap/errmap.go` and no `ErrMap` in `bootstrap.App()`.
+
+Your existing `bootstrap/errmap.go` keeps working: an entry answers its error
+before the built-in answer is considered. To use the built-in answers instead,
+delete the file and its `ErrMap: LoadErrMap()` (or `WithErrMap(...)`) line.
+The pages are rendered when your `cmd/app/main.go` imports `lemmego.org/res`,
+which every generated project's does to load its templates.
+
+What a client sees changes in two ways if you delete it:
+
+- **The message** is the HTTP status text translated into the request's
+  locale (`Not Found`), or the message your own error type carries. The old
+  generated handler showed the error's own message only with `APP_DEBUG` on.
+- **The JSON body** is `{"message": "Not Found"}`. The old generated handler
+  sent `{"error": …, "status": …}`; a client that reads `error` needs to read
+  `message`.
+
+See [Error handling](/docs/http/error-handling#the-built-in-answers).
+
+### Framework v0.8.0 — `Observe: true` replaces `internal/plugins/observe_driver.go`
+
+**With the Lemmego ORM, observe records statements once the connector is
+given `Observe: true`**, and new projects with observe no longer have an
+`internal/plugins/observe_driver.go`. Your existing driver file keeps working,
+and you can replace it:
+
+```go
+// before: internal/plugins/observe_driver.go registered a wrapped driver
+// under ObservedDriver, and bootstrap/providers.go opened it
+&ormconnector.Provider{Driver: plugins.ObservedDriver},
+
+// after: delete observe_driver.go
+&ormconnector.Provider{Observe: true},
+```
+
+The connector wraps the driver `DB_DRIVER` names, registered once per process
+as `lemmego-observed-<driver>`, and the dialect still comes from `DB_DRIVER`.
+Keeping both is harmless: a driver that is already wrapped is not wrapped
+again, so each statement is recorded once. GORM and Bun still take a driver
+you wrap yourself. See [Record your queries](/docs/observe/#record-your-queries).
 
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
@@ -1371,6 +1521,30 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — provider dependencies, the boot trace, error pages and upload limits
+
+- `app.Needer` (`Needs() []app.Key`) and `app.Supplier`
+  (`Provides() []app.Key`) on a provider; `app.KeyOf[T]()` names the service
+  registered under `T`, and `Key.Optional()` orders without requiring.
+  `app.ProvidedBy[T](what)`, from a package's `init`, says what provides a
+  `T` for the error a missing one causes. `app.MissingNeedError` and
+  `app.ProviderCycleError` are the two failures. See
+  [Declaring what a provider needs](/docs/core-concepts/provider-plugin-system#declaring-what-a-provider-needs).
+- `LEMMEGO_BOOT_TRACE=1` (`app.BootTraceEnv`) prints each provider's
+  configuration and `Provide` time in start order, to stderr.
+- `&ormconnector.Provider{Observe: true}` opens the connection through
+  `observe.Wrap`.
+- `search/provider.Provider.DB` left nil searches the application's
+  connection when no `*sql.DB` or `search.Querier` is registered.
+- `app.RegisterErrorPages(page)` and `app.ErrorPage` for HTML error pages;
+  `res.ErrorPage` renders `templates/<status>.page.gohtml` and is registered
+  when `lemmego.org/res` is imported.
+- `app.Config.Upload` (`app.UploadConfig`), read from `UPLOAD_MAX_SIZE` and
+  `UPLOAD_ALLOWED_TYPES`, with `app.DefaultUploadMaxSize` and
+  `app.DefaultUploadTypes`; `app.AnyType()` for a `c.Store` call that takes
+  any type; `config.Bytes` reads sizes such as `"10MB"`, `"512KB"` and
+  `"1.5GB"`.
 
 ### Framework v0.8.0 — storage URLs, temporary links, `c.Store` and the disk fake
 

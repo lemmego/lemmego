@@ -55,18 +55,18 @@ HTTP Request
 
 ## Patterns you will meet
 
-### Builder Pattern (Bootstrap)
+### One description of the application (Bootstrap)
 
-The application is configured through a chain of `With*` methods:
+The application is described once, as an `app.Bundle` that
+`bootstrap/app.go` returns, and `cmd/app/main.go` runs it:
 
 ```go
-app.Configure(app.WithSettings(configs.New)).
-    WithRoutes(routes).
-    WithProviders(providers).
-    Run()
+app.Run(bootstrap.App()) // settings, providers, routes, middleware, commands
 ```
 
-This provides a clear, immutable configuration pipeline where each step adds a concern.
+Tests boot the same bundle, so what they test is what ships. A chain of
+`With*` methods on `app.Configure(...)` builds the same application one piece
+at a time.
 
 ### Provider/Plugin Pattern
 
@@ -77,6 +77,10 @@ type Provider interface {
     Provide(*ProviderContext) error
 }
 ```
+
+A provider can declare the services it needs from others (`Needs`) and the
+ones it registers (`Provides`), and the framework starts each after what it
+needs, wherever it is listed.
 
 This enables:
 - Loose coupling between components
@@ -119,15 +123,19 @@ The framework follows sensible defaults:
   application's own settings live in `internal/configs/configs.go`
 - Auto-detection of frontend tooling (Templ, Vite, etc.)
 
-### Error Handling via ErrMap
+### Errors answered in one place
 
-Errors are mapped to handlers through a central `ErrMap`:
+A handler returns an error, and the framework answers it: an error with a
+status gets a redirect back for an Inertia page, `templates/<status>.page.gohtml`
+for a browser when there is one, and JSON for anything else; any other error
+is a 500. An
+`ErrMap` answers particular errors your own way:
 
 ```go
 type ErrMap = map[error]Handler
 ```
 
-This provides centralized, consistent error responses across the application.
+See [Error handling](/docs/http/error-handling).
 
 ## Data Flow
 

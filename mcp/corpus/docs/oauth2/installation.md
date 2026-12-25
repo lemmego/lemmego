@@ -16,7 +16,7 @@ go get lemmego.org/oauth2
 
 ## Register the provider
 
-In `bootstrap/providers.go`, **below the database connector**:
+In `bootstrap/providers.go`, beside a database connector:
 
 ```go
 func LoadProviders() []app.Provider {
@@ -30,10 +30,10 @@ func LoadProviders() []app.Provider {
 }
 ```
 
-Order matters. Providers run one at a time in the order they are listed, and
-each can only resolve what the ones before it registered. The OAuth2 provider
-asks for the connection the database connector publishes, so listing it above
-the connector leaves it with no database.
+The OAuth2 provider keeps clients and tokens on the connection the database
+connector registers, and it declares that it needs it, so it starts after the
+connector wherever you list it. With no connector and no `Store` of your own,
+the boot stops and says so.
 
 ## Set it up
 

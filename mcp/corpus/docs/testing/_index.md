@@ -34,7 +34,7 @@ go get lemmego.org/apptest
 ## Boot the application in one line
 
 A project describes itself once, in `bootstrap/app.go`: an `app.Bundle` of
-its settings, providers, routes, middleware, commands and error map.
+its settings, providers, routes, middleware, commands and event listeners.
 `cmd/app` runs it, and every test boots the same value, so the application
 under test is the application that ships:
 
@@ -48,7 +48,7 @@ func App() app.Bundle {
         Middlewares:     LoadMiddlewares(),
         HTTPMiddlewares: LoadHTTPMiddlewares(),
         Commands:        LoadCommands(),
-        ErrMap:          LoadErrMap(),
+        Listeners:       listeners.Register,
     }
 }
 
@@ -79,9 +79,10 @@ no use for them.
 A project generated before v0.8.0 can keep passing each option to
 `apptest.New` (the table below), or add `bootstrap/app.go` and
 `internal/testapp` as above. Either way, pass everything `cmd/app` passes: the
-middleware lists and the error map are yours, not the framework's, so a test
+middleware lists and any error map are yours, not the framework's, so a test
 that leaves them out runs without your CSRF check, your shared Inertia props
-and your error pages — and passes against an application that does not ship.
+and your own error answers — and passes against an application that does not
+ship.
 
 `New` goes through `app.Configure()` and `engine.Handler()` — the same sequence
 `Run` performs before it starts listening — and fails the test if the
@@ -91,7 +92,7 @@ application cannot boot.
 
 | Option | Effect |
 |---|---|
-| `WithBundle(bootstrap.App())` | The whole application `cmd/app` runs: its options, providers, routes, middleware and error map |
+| `WithBundle(bootstrap.App())` | The whole application `cmd/app` runs: its options, providers, routes, middleware, listeners and any error map |
 | `WithSettings(configs.New)` | Your application's settings, as `main` registers them |
 | `WithEnv(map)` | Environment variables for this App only |
 | `Override(func(*T))` | Change a resolved configuration for this App |
@@ -99,7 +100,7 @@ application cannot boot.
 | `WithRoutes(...)` | `bootstrap.LoadRoutes()...` |
 | `WithMiddlewares(...)` | Application middleware |
 | `WithHTTPMiddlewares(...)` | `net/http`-level middleware |
-| `WithErrMap(...)` | So a test sees the statuses and pages the application really returns |
+| `WithErrMap(...)` | Your own error answers, if you have an error map, so a test sees what the application really returns |
 | `WithScratchDB()` | A scratch database on your Postgres or MySQL server, migrated, then dropped |
 | `WithScratchSQLite()` | A scratch SQLite file, migrated, then removed |
 | `WithScratchLibSQL()` | Your libSQL server, migrated and emptied |

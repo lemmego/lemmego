@@ -128,7 +128,7 @@ are two steps, and `mcp:install` tells you if either is missing.
 go get lemmego.org/mcp
 ```
 
-Then register it **last** in `bootstrap/providers.go`:
+Then register it in `bootstrap/providers.go`, usually last:
 
 ```go
 import lemmegomcp "lemmego.org/mcp"
@@ -149,9 +149,10 @@ func LoadProviders() []app.Provider {
 `APP_ENV`, so the condition is never read from a process environment the
 application does not use.
 
-Last, because it reports on everything the providers above it register — the
-routes, the connection, the session store, the health checks — and listed
-earlier it would resolve nothing.
+It reports on what the other providers register — the routes, the
+connection, the session store, the health checks. It starts after the
+database connector and the session provider wherever it is listed; listing it
+last means everything else is registered by the time it starts too.
 
 **Not in production**, because it serves your configuration and database to
 whatever starts it. It is stdio-only, so this is not a hole being closed; it is

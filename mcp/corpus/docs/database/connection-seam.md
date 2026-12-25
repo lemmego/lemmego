@@ -64,26 +64,48 @@ string or a comment alone, with the ORM's rules (see
 [Raw SQL](/docs/orm/raw-sql)). `db.Placeholder(dialect, n)` gives you the
 `n`th placeholder on its own when you build the text piece by piece.
 
-## Order matters
+## Starting after the connector
 
-Providers run one at a time in the order `LoadProviders` lists them, and each
-can only resolve what the ones before it registered. **The database connector
-must come before anything that stores something**:
+A provider can only resolve what the providers that started before it
+registered, so a package that borrows the connection has to start after the
+connector. Declare that with `Needs`, and it does, wherever either is listed:
+
+```go
+import (
+    "lemmego.org/app"
+    "lemmego.org/db"
+)
+
+func (p *Provider) Needs() []app.Key {
+    return []app.Key{app.KeyOf[db.Connection]()}
+}
+```
+
+Every connector declares that it provides `db.Connection`, and the session
+store, the queue, observe, OAuth2, search and the MCP server already need it,
+so in this list the connector starts before the session store and the queue
+even though it is listed below them:
 
 ```go
 return []app.Provider{
     &fs.Provider{},
     &session.Provider{},
-    &ormconnector.Provider{},   // first among the providers that own resources
-    &cache.Provider{},
     &queue.Provider{},
+    &ormconnector.Provider{},   // starts before the session store and the queue
+    &cache.Provider{},
     &oauth2.Provider{},
 }
 ```
 
-A scaffolded project gets this right. A hand-edited one might not, and the
-symptom is quiet: the subsystem falls back to opening its own connection, or
-refuses to start, rather than failing loudly at the point of the mistake.
+A required need with no connector listed stops the boot before your
+provider's `Provide` runs, and the error names the three connectors to choose
+from. If your package can work without a database, mark the key
+`.Optional()`: it still starts after a connector when one is listed, and
+`db.Resolve` reports `false` when none is.
+
+A provider that calls `db.Resolve` without declaring a need depends on where
+it is listed, and listed above the connector it finds nothing. See
+[Declaring what a provider needs](/docs/core-concepts/provider-plugin-system#declaring-what-a-provider-needs).
 
 ## Two connectors
 

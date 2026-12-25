@@ -329,11 +329,15 @@ empty.
 
 ## Reaching the browser
 
-With Inertia, add one more provider **after** your Inertia one:
+With Inertia, add one more provider:
 
 ```go
 &i18ninertia.Provider{}
 ```
+
+It registers into the Inertia renderer, and it declares that it needs it, so
+it starts after `&inertia.Provider{}` wherever you list it. Without an Inertia
+provider the boot stops and names the one to add.
 
 Your pages now receive an `i18n` prop holding the active language and its
 whole message set, and the root template a `htmlLang` datum. A new project's

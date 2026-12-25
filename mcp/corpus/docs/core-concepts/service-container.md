@@ -29,7 +29,9 @@ return boot.Register[Sender](smtpSender)
 
 Use `Require[T]` while building a provider that depends on a service.
 Return its error from `Provide` so startup reports which provider and type
-are missing. List the provider that supplies the dependency first.
+are missing. Declare the dependency with `Needs`, and your provider starts
+after the one that supplies it wherever the two are listed — see
+[Declaring what a provider needs](/docs/core-concepts/provider-plugin-system#declaring-what-a-provider-needs).
 
 ```go
 sender, err := boot.Services().Require[Sender]()

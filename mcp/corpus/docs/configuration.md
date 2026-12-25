@@ -95,7 +95,9 @@ go run ./cmd/app config:check
 
 `config:check` resolves every configuration — the framework's, your settings
 and each provider's — starts nothing, and exits 1 with the same report when
-anything needs fixing. On MySQL and MariaDB it asks the server which of the
+anything needs fixing. Providers whose declared needs
+[form a cycle](/docs/core-concepts/provider-plugin-system#when-needs-form-a-cycle)
+are in the report too. On MySQL and MariaDB it asks the server which of the
 two it is and reports a `DB_DRIVER` that does not match; a server it cannot
 reach is a warning, not a failure. Run it against each environment before you
 deploy:
@@ -226,7 +228,7 @@ carries no application, naming the type they were asked for. Use
 
 ## The framework's settings
 
-`app.Config` is the framework's own configuration, read from `APP_*`:
+`app.Config` is the framework's own configuration, read mostly from `APP_*`:
 
 | Field | Variable | Default |
 |---|---|---|
@@ -238,6 +240,8 @@ carries no application, naming the type they were asked for. Use
 | `Debug` | `APP_DEBUG` | `false` |
 | `Key` | `APP_KEY` | — set it with `make appkey` |
 | `Paths` | `CONFIG_PATH` … `AI_AGENT_PATH` | where the generators write code: `./internal/models` and so on |
+| `Upload.MaxSize` | `UPLOAD_MAX_SIZE` | `10MB` — the largest file `c.Store` accepts when a call sets no limit; bytes, or `512KB`, `10MB`, `1.5GB` |
+| `Upload.AllowedTypes` | `UPLOAD_ALLOWED_TYPES` | `image/jpeg,image/png,image/gif,image/webp,application/pdf` — exact types or families such as `image/*` |
 | `Root` | — | the working directory |
 
 `a.InProduction()` and `c.Config().InProduction()` read `Env`, so an
@@ -468,6 +472,11 @@ func (p *tenantProvider) Provide(a *app.ProviderContext) error {
 Forwarding `LoadConfig` to the wrapped provider works too. A wrapper that does
 neither hides the module from the configure phase, and the module's `Provide`
 fails with `ErrConfigNotResolved`.
+
+`Unwrap` also passes on what the module's provider needs and provides, so the
+wrapper starts after the providers the module needs, wherever it is listed. A
+wrapper that only forwards `LoadConfig` declares nothing; give it `Needs` of
+its own if the module has any.
 
 ## Next steps
 

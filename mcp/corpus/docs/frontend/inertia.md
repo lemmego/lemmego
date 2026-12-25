@@ -363,8 +363,8 @@ redirect lands on, which may be served by another instance and may follow a
 login that renewed the session id. So when the application registers a
 session, Inertia keeps them in it: the next page reads them once and they are
 gone. List the session provider before Inertia's in `LoadProviders`, so it is
-registered when Inertia sets up. Without a session, an in-memory store is used,
-which only works within one process.
+registered when Inertia sets up. Without a session, an in-memory store is
+used, which only works within one process.
 
 `inertia.NewSessionFlash(sess)` builds the session store directly, for
 `inertia.WithFlashProvider`.

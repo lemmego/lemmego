@@ -56,8 +56,8 @@ each column added since, and a republish only writes files that are missing.
 
 ## Turn it on
 
-Register the provider after the database connector whose connection it
-borrows, and before anything whose queries you want recorded:
+Register the provider. It keeps its entries on the database connection when
+there is one, and starts after the connector wherever you list it:
 
 ```go
 // bootstrap/providers.go
@@ -72,7 +72,7 @@ func LoadProviders() []app.Provider {
             // Your log lines land under the request that produced them.
             Extra: []slog.Handler{observeslog.Handler()},
         },
-        &ormconnector.Provider{},
+        &ormconnector.Provider{Observe: true}, // records every statement — see below
         &observeprovider.Provider{
             DashboardAuth: func(c app.Context) bool {
                 _ = auth.Check(c)
@@ -104,7 +104,28 @@ Queries are collected below your ORM, at the `database/sql` driver layer, so
 one wrapper covers `lemmego/orm`, GORM, Bun, `sqlx`, raw `database/sql`,
 migrations, `tasker` and your session store.
 
-Register a wrapped driver and point your configuration at it:
+With the Lemmego ORM, turn it on where the connection is opened:
+
+```go
+// bootstrap/providers.go
+&ormconnector.Provider{Observe: true},
+```
+
+The connector opens its connection through `observe.Wrap`: it registers the
+driver `DB_DRIVER` names, wrapped, as `lemmego-observed-<driver>` (once per
+process), and opens the pool with it. The dialect still comes from
+`DB_DRIVER`, so migrations and the SQL the ORM writes are unchanged. Everything
+that borrows the connection is recorded — the ORM's queries, raw SQL, the
+queue and the session store. A project made by `lemmego new` with the observe
+module has this line already.
+
+If you set the connector's `Driver` as well, `Observe` wraps that driver
+instead. A driver that is already wrapped is not wrapped again, so each
+statement is recorded once either way.
+
+### With GORM, Bun or a pool of your own
+
+Register a wrapped driver yourself and open your pool through it:
 
 ```go
 import (
@@ -115,17 +136,14 @@ import (
 )
 
 func init() {
-    sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
+    sql.Register("pgx-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 }
+
+// sqlDB, err := sql.Open("pgx-observed", dsn)
 ```
 
-```bash
-DB_DRIVER=postgres-observed
-```
-
-That's the whole wiring. Two cases need a different hook: hand a GORM
-dialector an already-instrumented `*sql.DB`, and wrap a `driver.Connector`
-with `observe.WrapConnector` when you use `sql.OpenDB`.
+Hand a GORM dialector or Bun that instrumented `*sql.DB`, and wrap a
+`driver.Connector` with `observe.WrapConnector` when you use `sql.OpenDB`.
 
 Not on `database/sql` at all? Record it yourself in one line, and the entry is
 treated identically everywhere else:

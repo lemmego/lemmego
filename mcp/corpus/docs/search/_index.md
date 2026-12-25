@@ -245,6 +245,18 @@ after the environment is read:
 The result is published as `*search.Config`; read it with
 `app.Lookup[*search.Config](a)`.
 
+The postgres engine searches your application's database connection, so
+there is nothing to wire: the provider starts after the database connector
+wherever you list it, and uses a `*sql.DB` or `search.Querier` you registered
+yourself if there is one, the connection's pool otherwise. To search a
+different pool, set `DB`:
+
+```go
+&searchprovider.Provider{
+    DB: func(a app.App) (search.Querier, error) { return reportsPool, nil },
+}
+```
+
 {{< callout type="warning" >}}
 **A provider that wraps the search provider** — one of your own that holds a
 `*searchprovider.Provider` and calls its `Provide` — must either forward
@@ -357,7 +369,7 @@ full import on a schedule. You list what can be imported on the provider, as
 `search.Importable` values that walk a table in batches:
 
 ```go
-// bootstrap/providers.go — after the database connector
+// bootstrap/providers.go
 &searchprovider.Provider{
     Importables: []search.Importable{repos.Posts(db), repos.People(db)},
 },

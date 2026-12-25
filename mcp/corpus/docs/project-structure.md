@@ -34,14 +34,14 @@ Three names worth knowing before the tree below:
 ```
 my-project/
 ├── bootstrap/                  # Application bootstrap layer
+│   ├── app.go                  # The app.Bundle that cmd/app runs and tests boot
 │   ├── providers.go            # Service provider registration
 │   ├── routes.go               # Route callback aggregation
 │   ├── middleware.go            # App-level middleware
 │   ├── http_middleware.go       # HTTP-level middleware
-│   ├── commands.go             # CLI command registration
-│   └── errmap.go               # Error-to-handler mapping
+│   └── commands.go             # CLI command registration
 │
-├── cmd/app/main.go             # Entry point (builder pattern)
+├── cmd/app/main.go             # Entry point: loads templates, runs bootstrap.App()
 │
 ├── internal/                    # Unexported application code
 │   ├── commands/                # CLI command implementations
@@ -98,6 +98,7 @@ my-project/
 │   └── views/root.html          # Inertia root layout
 │
 ├── templates/                   # Go & Templ templates
+│   ├── 404.page.gohtml          # Error pages: 401, 403, 404, 419, 500
 │   ├── *.page.gohtml            # Go template pages
 │   ├── *.layout.gohtml          # Go template layouts
 │   ├── *_templ.go               # Generated Templ code
@@ -120,21 +121,29 @@ my-project/
 
 ## Key Architecture Patterns
 
-### Builder Pattern (Entry Point)
+### One bundle (Entry Point)
 
 ```go
 // cmd/app/main.go
 func main() {
-    webApp := app.Configure(app.WithSettings(configs.New))
-    webApp.WithRoutes(bootstrap.LoadRoutes()).
-        WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).
-        WithMiddlewares(bootstrap.LoadMiddlewares()).
-        WithCommands(bootstrap.LoadCommands()).
-        WithProviders(bootstrap.LoadProviders()).
-        WithErrMap(bootstrap.LoadErrMap()).
-    Run()
+    if _, err := os.Stat("templates"); err == nil {
+        if err := res.LoadTemplates("templates"); err != nil {
+            log.Fatalf("loading templates: %v", err)
+        }
+    }
+    app.Run(bootstrap.App())
 }
 ```
+
+`bootstrap.App()` returns an `app.Bundle` — your settings, providers, routes,
+middleware, commands and listeners — and every test boots the same value with
+`apptest.WithBundle(bootstrap.App())`. Importing `lemmego.org/res` loads the
+templates, including the error pages in `templates/` that answer a 401, 403,
+404, 419 or 500; see [Error handling](/docs/http/error-handling).
+
+The providers in `bootstrap/providers.go` declare what they need from one
+another, so each starts after what it needs wherever it is listed. Set
+`LEMMEGO_BOOT_TRACE=1` to print the order they started in.
 
 ### Configuration from the environment
 

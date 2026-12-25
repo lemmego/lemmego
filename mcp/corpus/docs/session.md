@@ -23,13 +23,14 @@ completes. There is nothing to save by hand.
 func LoadProviders() []app.Provider {
     return []app.Provider{
         &ormconnector.Provider{},   // registers db.Connection
-        &session.Provider{},        // must come after it for the database driver
+        &session.Provider{},
     }
 }
 ```
 
-Order only matters for the `database` driver, which borrows the application's
-connection. The other three can go anywhere.
+The `database` driver borrows the application's connection. The session
+provider declares that it needs it, so it starts after the connector wherever
+you list it; the other three drivers need nothing.
 
 ## Configure it
 
@@ -171,11 +172,10 @@ A libSQL connection is SQLite to the session store, so it takes
 import already. Without it the provider refuses to boot and names the package
 to import.
 
-**2. Register `&session.Provider{}` after your database connector.** It
-resolves the connection through `db.Resolve`, and providers run in
-`LoadProviders` order, so a session provider listed first finds nothing. It
-refuses to boot in that case and names the fix, rather than falling back to
-another store and signing everybody out.
+**2. Register a database connector.** The session provider borrows its
+connection and starts after it wherever either is listed. With no connector it
+refuses to boot and names the fix, rather than falling back to another store
+and signing everybody out.
 
 **3. Create the table yourself.** Each dialect reads `expiry` differently, so
 there is no portable definition:
