@@ -414,11 +414,11 @@ func (w *worker) record(hookCtx context.Context, job *JobRow, lease Lease, lease
 // releaseRequestedLock releases the lock a job was queued holding
 // (ReleaseLockWhenDone), once it is finished for good.
 func releaseRequestedLock(ctx context.Context, driver Driver, job *JobRow, logger *slog.Logger) {
-	key := job.Metadata[MetaReleaseLock]
-	if key == "" {
+	key, owner, ok := LockToRelease(job)
+	if !ok {
 		return
 	}
-	if err := driver.ReleaseLock(ctx, key, NodeID(job.Metadata[MetaReleaseLockOwner])); err != nil {
+	if err := driver.ReleaseLock(ctx, key, owner); err != nil {
 		logger.Warn("failed to release the lock the job was queued with; it expires on its own", "lock", key, "error", err)
 	}
 }

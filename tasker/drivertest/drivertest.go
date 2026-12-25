@@ -196,9 +196,26 @@ func (s suite) aStaleRunCannotTouchTheNextAttempt(t *testing.T, d tasker.LeaseDr
 
 // A job whose worker died during its last attempt is failed, with the reason,
 // rather than put back where no worker would ever claim it again.
+//
+// The lock it was queued holding (ReleaseLockWhenDone, a WithoutOverlapping
+// task's) is released with it: no worker is left to release it, and the
+// task would otherwise wait out the lock's expiry.
 func (s suite) anExpiredLastAttemptFails(t *testing.T, d tasker.LeaseDriver) {
 	ctx := ctxFor(t)
-	row := enqueue(t, d, "last-attempt", 1)
+	const lock, owner = "schedule:overlap:reaped", "scheduler-a/abc"
+	if held, err := d.AcquireLock(ctx, lock, owner, time.Hour); err != nil || !held {
+		t.Fatalf("take the lock: held=%v err=%v", held, err)
+	}
+	now := time.Now()
+	row := &tasker.JobRow{
+		UUID: "last-attempt", Queue: "default", Kind: "drivertest.row", Payload: []byte(`{}`),
+		State: tasker.StateAvailable, MaxAttempts: 1,
+		ScheduledAt: now.Add(-time.Second), CreatedAt: now.Add(-time.Second),
+		Metadata: map[string]string{tasker.MetaReleaseLock: lock, tasker.MetaReleaseLockOwner: owner},
+	}
+	if err := d.Enqueue(ctx, row); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
 	claim(t, d, "dead")
 	time.Sleep(s.lease + s.lease/2)
 	if n, err := d.RequeueStale(ctx, s.lease); err != nil || n != 1 {
@@ -210,6 +227,9 @@ func (s suite) anExpiredLastAttemptFails(t *testing.T, d tasker.LeaseDriver) {
 	}
 	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0].Error, tasker.ErrLeaseExpired.Error()) || got.Errors[0].Attempt != 1 {
 		t.Fatalf("errors = %#v, want one lease-expired error for attempt 1", got.Errors)
+	}
+	if held, err := d.AcquireLock(ctx, lock, "scheduler-b/def", time.Hour); err != nil || !held {
+		t.Fatalf("the lock the failed job was queued with is still held: held=%v err=%v", held, err)
 	}
 }
 

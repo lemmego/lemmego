@@ -25,11 +25,18 @@ type OpenDriver func(t *testing.T) tasker.Driver
 //     scheduler skip the next firing;
 //   - WithoutOverlapping, queued: a real worker holds the lock from the
 //     dispatch until the job finishes, and the scheduler queues it again
-//     only then.
+//     only then;
+//   - WithoutOverlapping, cancelled: cancelling the queued job — through
+//     the manager, as the dashboard and queue.Cancel do, through the
+//     driver, or in a batch — releases the lock, so the next firing runs
+//     rather than waiting out the lock's expiry.
 func SchedulerLocks(t *testing.T, open OpenDriver) {
 	t.Run("OnOneRunner", func(t *testing.T) { oneRunner(t, open(t)) })
 	t.Run("WithoutOverlapping in process", func(t *testing.T) { overlapInProcess(t, open(t)) })
 	t.Run("WithoutOverlapping queued", func(t *testing.T) { overlapQueued(t, open(t)) })
+	for _, how := range []string{"manager", "driver", "batch"} {
+		t.Run("WithoutOverlapping cancelled by "+how, func(t *testing.T) { overlapCancelled(t, open(t), how) })
+	}
 }
 
 func twoSchedulers(t *testing.T, d tasker.Driver, at time.Time, declare func(*scheduler.Schedule)) (*scheduler.Scheduler, *scheduler.Scheduler, *clock.Clock) {
@@ -205,5 +212,40 @@ func overlapQueued(t *testing.T, d tasker.Driver) {
 			t.Fatal("the lock was never released after the worker finished the job")
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// overlapCancelled queues a WithoutOverlapping job that no worker runs,
+// cancels it, and expects the next firing to queue it again.
+func overlapCancelled(t *testing.T, d tasker.Driver, how string) {
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	a, b, _ := twoSchedulers(t, d, at, func(p *scheduler.Schedule) {
+		p.Job(&overlapJob{Run: 1}).EveryMinute().WithoutOverlapping(24 * time.Hour)
+	})
+	ctx := context.Background()
+	if r := a.Tick(ctx, at); len(r) != 1 || r[0].Err != nil {
+		t.Fatalf("first firing: %+v", r)
+	}
+	if r := b.Tick(ctx, at.Add(time.Minute)); len(r) != 0 {
+		t.Fatalf("queued again while the first was still queued: %+v", r)
+	}
+	rows, _, err := d.QueryJobs(ctx, tasker.JobFilter{Limit: 10})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("queued jobs: %d, err %v; want the one", len(rows), err)
+	}
+	id := rows[0].ID
+	switch how {
+	case "manager":
+		_, err = tasker.NewManager(tasker.WithDriver(d)).Cancel(ctx, id)
+	case "driver":
+		_, err = d.Cancel(ctx, id)
+	case "batch":
+		err = d.CancelBatch(ctx, []tasker.JobID{id})
+	}
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if r := b.Tick(ctx, at.Add(2*time.Minute)); len(r) != 1 || r[0].Err != nil {
+		t.Fatalf("the firing after the queued job was cancelled ran %+v; want it queued again — the cancelled job kept the lock", r)
 	}
 }

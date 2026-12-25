@@ -1345,7 +1345,10 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 - `scheduletest.RunDue(a)` and `AssertScheduled[J](a, "daily at 03:00")`
   for tests that travel the clock. See [Task Scheduling](/docs/scheduling/).
 - `tasker.ReleaseLockWhenDone(key, owner)` has the worker that finishes a job
-  release a lock taken when it was queued; `app.LookupCommand(a, name)` builds
+  release a lock taken when it was queued — and a cancel, or the reaper
+  failing a last attempt whose worker died, releases it too (a driver of
+  your own gets this from `Manager.Cancel`, and can read the lock with
+  `tasker.LockToRelease`); `app.LookupCommand(a, name)` builds
   a fresh copy of one of the application's commands.
 
 ### Framework v0.8.0 — the jobs generator, queued listeners and the event fake

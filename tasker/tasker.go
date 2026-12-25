@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -349,8 +350,19 @@ func (m *Manager) RetryBatch(ctx context.Context, ids []JobID) error {
 	return m.Driver().RetryBatch(ctx, ids)
 }
 
+// Cancel cancels a job that has not started, and releases the lock it was
+// queued holding (ReleaseLockWhenDone) — a WithoutOverlapping task's, which
+// would otherwise keep the task from running until the lock expired. The
+// first-party drivers release it themselves, in Cancel and CancelBatch; this
+// covers a driver that does not.
 func (m *Manager) Cancel(ctx context.Context, id JobID) (*JobRow, error) {
-	return m.Driver().Cancel(ctx, id)
+	driver := m.Driver()
+	row, err := driver.Cancel(ctx, id)
+	if err != nil {
+		return row, err
+	}
+	releaseRequestedLock(ctx, driver, row, slog.Default())
+	return row, nil
 }
 
 func (m *Manager) CancelBatch(ctx context.Context, ids []JobID) error {

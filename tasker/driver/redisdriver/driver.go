@@ -75,6 +75,17 @@ local function tasker_encode_job(job)
   job.attempted_by = tasker_list(job.attempted_by)
   return cjson.encode(job)
 end
+-- tasker_release_lock deletes the lock a job was queued holding
+-- (tasker.ReleaseLockWhenDone), if its owner still holds it, for a job
+-- finished without a worker: cancelled, or reaped at its last attempt.
+local function tasker_release_lock(job, prefix)
+  local meta = job.metadata
+  if type(meta) ~= 'table' then return end
+  local key = meta['tasker.release_lock']
+  local owner = meta['tasker.release_lock_owner']
+  if type(key) ~= 'string' or key == '' or type(owner) ~= 'string' then return end
+  if redis.call('GET', prefix .. key) == owner then redis.call('DEL', prefix .. key) end
+end
 local function tasker_encode_node(node)
   node.queues = tasker_list(node.queues)
   return cjson.encode(node)
@@ -485,10 +496,14 @@ for _, item in ipairs(jobs) do
   item.job.finalized_at = ARGV[1]
   redis.call('HSET', KEYS[1], item.id, tasker_encode_job(item.job))
   redis.call('ZREM', KEYS[2] .. item.job.queue, item.id)
+  tasker_release_lock(item.job, KEYS[3])
 end
 return #jobs
 `)
 
+// Cancel cancels a job that has not started, and in the same script deletes
+// the lock it was queued holding (tasker.ReleaseLockWhenDone — a
+// WithoutOverlapping task's), which no worker will now release.
 func (d *Driver) Cancel(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
 	if err := d.cancelBatch(ctx, []tasker.JobID{id}); err != nil {
 		return nil, err
@@ -508,7 +523,7 @@ func (d *Driver) cancelBatch(ctx context.Context, ids []tasker.JobID) error {
 	for _, id := range ids {
 		args = append(args, uint64(id))
 	}
-	err := cancelScript.Run(ctx, d.client, []string{d.key("jobs"), d.key("job:due:")}, args...).Err()
+	err := cancelScript.Run(ctx, d.client, []string{d.key("jobs"), d.key("job:due:"), d.key("lock:")}, args...).Err()
 	return transitionError(err)
 }
 
@@ -817,6 +832,7 @@ for _, id in ipairs(ids) do
         job.finalized_at = ARGV[2]
         redis.call('HSET', KEYS[1], id, tasker_encode_job(job))
         redis.call('ZREM', KEYS[3] .. job.queue, id)
+        tasker_release_lock(job, KEYS[4])
       else
         job.state = 'available'
         job.node_id = ''
@@ -844,7 +860,7 @@ func (d *Driver) RequeueStale(ctx context.Context, timeout time.Duration) (int64
 		return 0, err
 	}
 	return staleScript.Run(ctx, d.client,
-		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:")},
+		[]string{d.key("jobs"), d.key("job:running"), d.key("job:due:"), d.key("lock:")},
 		unixMicros(now.Add(-timeout)), formatTime(now), unixMicros(now), entry).Int64()
 }
 

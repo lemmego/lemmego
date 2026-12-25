@@ -27,8 +27,10 @@ func Register(s *scheduler.Schedule) {
   clock goes back and at the end of the gap when it goes forward.
 - **Locks** go through a `Locker` — the queue's driver by default:
   `WithoutOverlapping` (one per task; a queued job holds it until a worker
-  finishes it, via `tasker.ReleaseLockWhenDone`) and `OnOneRunner` (one per
-  firing, for several schedulers).
+  finishes it, via `tasker.ReleaseLockWhenDone`, or until it is cancelled or
+  reaped at its last attempt) and `OnOneRunner` (one per firing, for several
+  schedulers; the SQL drivers delete expired locks, so a scheduler that dies
+  leaves none behind).
 - **Hooks** `Before`, `After`, `OnSuccess`, `OnFailure`; `Observe` listeners;
   typed events `TaskFinished`, `TaskFailed`, `TaskSkipped`.
 - **The clock** is the application's (`WithClock`), read once a second: a

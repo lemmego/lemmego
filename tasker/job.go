@@ -168,6 +168,21 @@ const (
 	MetaReleaseLockOwner = "tasker.release_lock_owner"
 )
 
+// LockToRelease is the lock a job was queued holding (ReleaseLockWhenDone)
+// and its owner, or ok false for a job queued without one. A driver that
+// finishes a job no worker will — a cancel, a last attempt reaped after its
+// worker died — releases it, as the worker would have.
+func LockToRelease(job *JobRow) (key string, owner NodeID, ok bool) {
+	if job == nil {
+		return "", "", false
+	}
+	key = job.Metadata[MetaReleaseLock]
+	if key == "" {
+		return "", "", false
+	}
+	return key, NodeID(job.Metadata[MetaReleaseLockOwner]), true
+}
+
 // ReleaseLockWhenDone has the worker that finishes the job release the
 // driver lock key held by owner — once the job completes or fails for good,
 // not after an attempt that will be retried. The lock was taken by whoever

@@ -834,51 +834,92 @@ func (d *Driver) RetryBatch(ctx context.Context, ids []tasker.JobID) error {
 	return tx.Commit()
 }
 
+// Cancel cancels a job that has not started. The lock it was queued holding
+// (tasker.ReleaseLockWhenDone — a WithoutOverlapping task's) is released in
+// the same transaction: no worker will ever finish the job to release it, and
+// the task would otherwise skip every firing until the lock expired.
 func (d *Driver) Cancel(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
-	p := d.dialect.Placeholder
-	query := fmt.Sprintf(`
-		UPDATE %s
-		SET state = 'cancelled', finalized_at = %s, node_id = NULL
-		WHERE id = %s AND state IN ('available', 'pending', 'scheduled', 'retryable')
-		`, d.table("jobs"), p(1), p(2))
-
-	result, err := d.db.ExecContext(ctx, query, time.Now(), id)
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	cancelled, err := d.cancelTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !cancelled {
 		return nil, tasker.ErrJobNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return d.GetByID(ctx, id)
 }
 
+// CancelBatch cancels the jobs that have not started, releasing their locks
+// as Cancel does, in one transaction.
 func (d *Driver) CancelBatch(ctx context.Context, ids []tasker.JobID) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-
-	p := d.dialect.Placeholder
-	query := fmt.Sprintf(`
-		UPDATE %s
-		SET state = 'cancelled', finalized_at = %s, node_id = NULL
-		WHERE id = %s AND state IN ('available', 'pending', 'scheduled', 'retryable')`,
-		d.table("jobs"), p(1), p(2))
-
-	stmt, err := tx.PrepareContext(ctx, query)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
 	for _, id := range ids {
-		if _, err := stmt.ExecContext(ctx, time.Now(), id); err != nil {
+		if _, err := d.cancelTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}
-
 	return tx.Commit()
+}
+
+// cancelTx cancels one job in tx and releases its queued lock, reporting
+// whether the job was in a state that can be cancelled.
+func (d *Driver) cancelTx(ctx context.Context, tx *sql.Tx, id tasker.JobID) (bool, error) {
+	p := d.dialect.Placeholder
+	query := fmt.Sprintf(`SELECT metadata FROM %s
+		WHERE id = %s AND state IN ('available', 'pending', 'scheduled', 'retryable')`, d.table("jobs"), p(1))
+	if d.dialect.SupportsSkipLocked() {
+		query += " FOR UPDATE"
+	}
+	var metadata []byte
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&metadata); err != nil {
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		UPDATE %s
+		SET state = 'cancelled', finalized_at = %s, node_id = NULL
+		WHERE id = %s AND state IN ('available', 'pending', 'scheduled', 'retryable')`,
+		d.table("jobs"), p(1), p(2)), time.Now(), id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	return true, d.releaseQueuedLockTx(ctx, tx, metadata)
+}
+
+// releaseQueuedLockTx deletes the lock a job's metadata says it was queued
+// holding, if its owner still holds it.
+func (d *Driver) releaseQueuedLockTx(ctx context.Context, tx *sql.Tx, metadata []byte) error {
+	if len(metadata) == 0 {
+		return nil
+	}
+	job := &tasker.JobRow{}
+	if err := json.Unmarshal(metadata, &job.Metadata); err != nil {
+		return fmt.Errorf("decode job metadata: %w", err)
+	}
+	key, owner, ok := tasker.LockToRelease(job)
+	if !ok {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE lock_key = %s AND node_id = %s`,
+		d.table("locks"), d.dialect.Placeholder(1), d.dialect.Placeholder(2)), key, string(owner))
+	return err
 }
 
 func (d *Driver) GetByID(ctx context.Context, id tasker.JobID) (*tasker.JobRow, error) {
@@ -1485,13 +1526,13 @@ func (d *Driver) failExpiredJob(ctx context.Context, id tasker.JobID, attempt in
 	defer tx.Rollback()
 
 	p := d.dialect.Placeholder
-	query := fmt.Sprintf(`SELECT errors FROM %s WHERE id = %s AND state = 'running' AND attempt = %s
+	query := fmt.Sprintf(`SELECT errors, metadata FROM %s WHERE id = %s AND state = 'running' AND attempt = %s
 		AND COALESCE(attempted_at, started_at) < %s`, d.table("jobs"), p(1), p(2), p(3))
 	if d.dialect.SupportsSkipLocked() {
 		query += " FOR UPDATE"
 	}
-	var existing []byte
-	if err := tx.QueryRowContext(ctx, query, id, attempt, cutoff).Scan(&existing); err != nil {
+	var existing, metadata []byte
+	if err := tx.QueryRowContext(ctx, query, id, attempt, cutoff).Scan(&existing, &metadata); err != nil {
 		if err == sql.ErrNoRows {
 			return false, nil
 		}
@@ -1521,6 +1562,11 @@ func (d *Driver) failExpiredJob(ctx context.Context, id tasker.JobID, attempt in
 		return false, nil
 	}
 	if err := d.insertFailedJobTx(ctx, tx, id); err != nil {
+		return false, err
+	}
+	// Its worker is gone, so the lock it was queued holding is released
+	// here, as that worker would have released it on a failure.
+	if err := d.releaseQueuedLockTx(ctx, tx, metadata); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

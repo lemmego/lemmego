@@ -195,11 +195,13 @@ s.Command("imports:run").EveryFiveMinutes().WithoutOverlapping()
 s.Job[*jobs.Reindex]().Hourly().WithoutOverlapping(2 * time.Hour)
 ```
 
-A queued job holds the lock from the moment it is queued until a worker has
-finished it — completed, or failed for good — so a slow job is not queued
-again behind itself. The lock expires on its own after 24 hours, or the
-duration you give, which bounds how long a run that died holding it can
-block the task.
+A queued job holds the lock from the moment it is queued until it is
+finished — a worker completes it or it fails for good, it is cancelled (from
+the queue dashboard, with `queue.Cancel`, or through the driver), or the
+queue gives up on its last attempt after its worker died — so a slow job is
+not queued again behind itself, and a cancelled one does not hold the task
+back. The lock expires on its own after 24 hours, or the duration you give,
+which bounds how long anything else that dies holding it can block the task.
 
 **`OnOneRunner()`** (also `OnOneServer()`) is for running more than one
 scheduler — two replicas, so the schedule survives a machine going away. Each

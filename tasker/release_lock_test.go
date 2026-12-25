@@ -54,3 +54,25 @@ func TestAJobReleasesTheLockItWasQueuedWithWhenItIsDone(t *testing.T) {
 		t.Errorf("released %v for a job queued without a lock", driver.released)
 	}
 }
+
+type cancelDriver struct {
+	releaseDriver
+	row *JobRow
+}
+
+func (d *cancelDriver) Cancel(context.Context, JobID) (*JobRow, error) { return d.row, nil }
+
+// Manager.Cancel releases the lock a cancelled job was queued holding even
+// when its driver does not, so a WithoutOverlapping task on a driver written
+// elsewhere is not kept from running until the lock expires.
+func TestCancellingAJobReleasesTheLockItWasQueuedWith(t *testing.T) {
+	var opts dispatchOptions
+	ReleaseLockWhenDone("schedule:overlap:prune", "sched-1/abc")(&opts)
+	driver := &cancelDriver{row: &JobRow{ID: 1, State: StateCancelled, Metadata: opts.metadata}}
+	if _, err := NewManager(WithDriver(driver)).Cancel(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(driver.released) != 1 || driver.released[0] != "schedule:overlap:prune@sched-1/abc" {
+		t.Fatalf("released %v, want the job's lock", driver.released)
+	}
+}
