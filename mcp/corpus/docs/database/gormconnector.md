@@ -145,9 +145,9 @@ func User(instanceName ...string) *UserRepository {
 Usage in handlers:
 
 ```go
-user := repos.User().MustFindByID(c.RequestContext(), 1)
-users, _ := repos.User().FindAll(c.RequestContext())
-repos.User().Create(c.RequestContext(), &models.User{Name: "Jane"})
+user := repos.User().MustFindByID(c, 1)
+users, _ := repos.User().FindAll(c)
+repos.User().Create(c, &models.User{Name: "Jane"})
 ```
 
 ## Next steps

@@ -95,7 +95,7 @@ The framework dispatches events during bootstrapping:
 
 ```go
 // Dispatch a custom event, with the request's context where there is one
-a.DispatchContext(c.RequestContext(), "user.registered", user)
+a.DispatchContext(c, "user.registered", user)
 
 // Listen for custom events
 a.On("user.registered", func(ctx context.Context, payload any) error {

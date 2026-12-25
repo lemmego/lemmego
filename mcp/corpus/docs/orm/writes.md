@@ -290,7 +290,7 @@ func (u *User) BeforeCreate(ctx context.Context) error {
 [Hashing passwords](/docs/security/authentication#hashing-passwords).
 
 A hook receives the context the query was made with. Make the query with a
-request's context (`c.RequestContext()`), a job's or a command's, and the hook
+request's context (`c`), a job's or a command's, and the hook
 can read the application's configuration from it:
 
 ```go

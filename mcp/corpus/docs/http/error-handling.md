@@ -50,7 +50,7 @@ without checking for it:
 
 ```go
 func Show(c app.Context) error {
-    post, err := db.Model[Post]().Find(c.RequestContext(), c.Param("id"))
+    post, err := db.Model[Post]().Find(c, c.Param("id"))
     if err != nil {
         return fmt.Errorf("showing post: %w", err) // 404 when it does not exist
     }

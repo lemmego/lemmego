@@ -23,7 +23,7 @@ import "lemmego.org/app"
 func Show(c app.Context) error {
     id := c.Param("id")
 
-    post, err := repos.Post(c.App()).FindByID(c.RequestContext(), id)
+    post, err := repos.Post(c.App()).FindByID(c, id)
     if err != nil {
         return c.NotFound(err)
     }
@@ -84,8 +84,24 @@ A group is a path prefix and a list of middleware, stamped onto each route as
 you register it — so `UseBefore` on thirty admin routes is one line instead of
 thirty, and once your routes are registered there is no group left at all.
 
-`a.Router().Routes()` reports the whole table, which is what
-`lemmego/mcp`'s `list-routes` reads.
+Name a route to build its address instead of spelling it, and register a
+resource's seven routes, named, from one struct:
+
+```go
+r.Get("/posts/{id}", handlers.PostShow).Name("posts.show").Where("id", app.Digits)
+r.Resource("posts", handlers.PostResource()).Writes().UseBefore(auth.Protected)
+
+url, err := c.URL("posts.show", post.ID) // absolute, from APP_URL
+return c.RedirectRoute("posts.show", post.ID)
+```
+
+`a.Router()` is the concrete `*app.HTTPRouter`. Each route's middleware and
+handlers are joined into one chain before the application serves; two routes
+with one name stop the boot. `a.Router().Routes()` reports the whole table,
+names included, which is what `lemmego/mcp`'s `list-routes` reads.
+
+`c` is a `context.Context`, so a handler passes `c` to queries, the cache and
+the queue.
 
 ## Binding the HTTP server
 
@@ -120,7 +136,7 @@ are:
 
 | Where | The framework's | Your settings | A module's |
 | --- | --- | --- | --- |
-| a handler | `c.Config().URL` | `configs.From(c.RequestContext())` | `app.Lookup[*session.Config](c.App())` |
+| a handler | `c.Config().URL` | `configs.From(c)` | `app.Lookup[*session.Config](c.App())` |
 | a provider | `a.Config()` | `app.Lookup[*configs.Settings](a)` | `app.Lookup[*db.Config](a)` |
 | a job, hook or command | `app.ConfigFrom(ctx)` | `configs.From(ctx)` | `app.GetFrom[*cache.Config](ctx)` |
 

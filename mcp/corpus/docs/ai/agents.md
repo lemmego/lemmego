@@ -84,7 +84,7 @@ if err != nil {
     return err
 }
 
-response, err := runtime.Prompt(c.RequestContext(), "incident_triage", report, 0)
+response, err := runtime.Prompt(c, "incident_triage", report, 0)
 if err != nil {
     return err
 }
@@ -155,7 +155,7 @@ func (SupportAgent) Tools(ctx context.Context) ([]ai.Tool, error) {
 ```
 
 ```go
-ctx := context.WithValue(c.RequestContext(), userKey{}, user.ID)
+ctx := context.WithValue(c, userKey{}, user.ID)
 response, err := runtime.Prompt(ctx, "support", question, 0)
 ```
 

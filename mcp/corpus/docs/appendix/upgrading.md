@@ -85,6 +85,44 @@ variables fill what a DSN leaves out. What does change:
   server offers it) rather than `lib/pq`'s `require`; the DSN lemmego builds
   from `DB_*` still says `sslmode=disable` unless `DB_SSLMODE` says otherwise.
 
+### Framework v0.8.0 — the router is a concrete type, checked before it serves
+
+**`app.Router` is `*app.HTTPRouter`, a pointer to the router itself, instead of
+an interface.** Code that holds or passes an `app.Router` keeps compiling; only
+a type of your own that implemented the interface breaks, and the fix is to
+use the real router (in a test, boot an application with `apptest.New` and
+use `a.App().Router()`). `Group` returns an `*app.Group` and `Get` and the other
+methods an `*app.Route`, which were unexported types before; `Group.UseBefore`
+and `Group.UseAfter` now return the group.
+
+Two things the router did not check before now stop your application from
+starting, both reported together before it serves its first request:
+
+- **Two routes with the same [name](/docs/http/routing#naming-routes)**, and a
+  `Where` on a parameter the path does not have. Neither existed before
+  v0.8.0, so an application upgraded unchanged has neither.
+- **Registering after serving panics.** A route, a route middleware or a
+  `Router().Use` added after the application started serving was never run;
+  now it panics with a message saying so. Register everything in a route
+  callback or a provider's `Provide`.
+
+`Handler()` panics with the routing table's problems, as it does with a boot
+error, and `Run` prints them and exits with status 1.
+
+### Framework v0.8.0 — `c` is a `context.Context`
+
+**`*app.Ctx` now has `Deadline`, `Done`, `Err` and `Value`, so `c` can be
+passed wherever a context is wanted** — replace `c.RequestContext()` with `c`
+as you go; `c.RequestContext()` keeps working. Two things to check:
+
+- **A type switch with a `context.Context` case** now takes that case for a
+  `*app.Ctx`. Put an `app.Context` case first if the two should differ.
+- **`SetRequest` refuses a request whose context is derived from `c`**, such as
+  `c.SetRequest(c.Request().WithContext(context.WithValue(c, k, v)))`: `c`
+  reads the request's context, so every lookup would loop. Derive it from
+  `c.RequestContext()` instead. Code written before v0.8.0 cannot have done
+  this.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and

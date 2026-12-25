@@ -159,7 +159,7 @@ subdomain the request arrived on with `provider.NamedSurface`:
 
 ```go
 func Home(c app.Context) error {
-    label, ok := provider.NamedSurface(c.RequestContext())
+    label, ok := provider.NamedSurface(c)
     if !ok || label != "affiliates" {
         return c.NotFound()
     }

@@ -438,7 +438,7 @@ side by side do not see each other.
 The package-level functions — `cache.Put`, `cache.Tags(ctx, …)`,
 `cache.NewLock(ctx, …)`, `mail.Send`, `queue.Dispatch`, `notify.Send`,
 `i18n.FromContext`, `observe.RecorderFor` — use the application on the context
-you give them. Pass `c.RequestContext()` in a handler and `a.Ctx()` in a test.
+you give them. Pass `c` in a handler and `a.Ctx()` in a test.
 A goroutine that outlives the request keeps the application with
 `context.WithoutCancel(ctx)` rather than starting from
 `context.Background()`.

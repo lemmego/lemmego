@@ -113,7 +113,7 @@ func ConnectJira(c app.Context) error {
     if err != nil {
         return err
     }
-    return c.Redirect(Jira(c.RequestContext()).AuthorizeURL(state))
+    return c.Redirect(Jira(c).AuthorizeURL(state))
 }
 ```
 
@@ -141,13 +141,13 @@ func JiraCallback(c app.Context) error {
         return c.Redirect("/settings/integrations?jira=denied")
     }
 
-    token, err := Jira(c.RequestContext()).Exchange(c.RequestContext(), c.Query("code"))
+    token, err := Jira(c).Exchange(c, c.Query("code"))
     if err != nil {
         return c.BadRequest(err)
     }
 
     store := &IntegrationStore{WorkspaceID: state.WorkspaceID, Provider: "jira"}
-    if err := store.Save(c.RequestContext(), token); err != nil {
+    if err := store.Save(c, token); err != nil {
         return err
     }
     return c.Redirect("/settings/integrations?jira=connected")

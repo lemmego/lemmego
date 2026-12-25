@@ -198,7 +198,7 @@ application you are running in:
 
 | Where you are | The framework's (`app.Config`) | Your settings | A module's |
 |---|---|---|---|
-| a handler | `c.Config().URL` | `configs.From(c.RequestContext())` | `app.Lookup[*session.Config](c.App())` |
+| a handler | `c.Config().URL` | `configs.From(c)` | `app.Lookup[*session.Config](c.App())` |
 | a provider's `Provide` | `a.Config()` | `app.Lookup[*configs.Settings](a)` | `app.Lookup[*db.Config](a)` |
 | a job, command, model hook or repository | `app.ConfigFrom(ctx)` | `configs.From(ctx)` | `app.GetFrom[*cache.Config](ctx)` |
 
@@ -207,7 +207,7 @@ application you are running in:
 if c.Config().InProduction() {
     // ...
 }
-domain := configs.From(c.RequestContext()).AppDomain
+domain := configs.From(c).AppDomain
 
 // In a job
 func (j *SendTrialReminder) Handle(ctx context.Context) error {
@@ -217,7 +217,7 @@ func (j *SendTrialReminder) Handle(ctx context.Context) error {
 ```
 
 The application puts itself on every context it hands out — each request's
-(`c.RequestContext()`), each queued job's, each command's (`cmd.Context()`),
+(`c`), each queued job's, each command's (`cmd.Context()`),
 each dispatched event's, and the one [`apptest`](/docs/testing/) returns from
 `a.Ctx()`. Pass that context down rather than a fresh `context.Background()`:
 `configs.From`, `app.GetFrom` and `app.ConfigFrom` panic on a context that

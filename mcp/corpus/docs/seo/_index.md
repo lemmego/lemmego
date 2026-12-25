@@ -184,7 +184,7 @@ each request's sitemap is built against the base it returns, in place of
 ```go
 Sitemap: &seo.Sitemap{
     BaseURL: func(c app.Context) string {
-        tenant, ok := provider.Selected(c.RequestContext())
+        tenant, ok := provider.Selected(c)
         if !ok {
             return "" // the boot-time base
         }

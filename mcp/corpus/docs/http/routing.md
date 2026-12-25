@@ -198,6 +198,184 @@ v1 := api.Group("/v1")
 v1.Get("/products", handlers.ProductIndex)   // → /api/v1/products
 ```
 
+A group can also prefix the [names](#naming-routes) of its routes, so you
+write `admin.` once rather than on every route:
+
+```go
+admin := r.Group("/admin").Name("admin.")
+admin.Get("/dashboard", handlers.AdminDashboard).Name("dashboard") // admin.dashboard
+```
+
+## Naming routes
+
+Sooner or later you'll need a route's address somewhere else in your code: a
+redirect after a form is saved, a link in an email, a test. Spelling the path
+out each time — `"/posts/" + strconv.Itoa(id)` — works until the day you move
+the route, and then every copy is silently wrong.
+
+Give the route a **name** instead, and build its address from the name:
+
+```go
+r.Get("/posts/{id}", handlers.PostShow).Name("posts.show")
+```
+
+```go
+// in any handler
+url, err := c.URL("posts.show", post.ID)   // https://example.com/posts/42
+path, err := c.RoutePath("posts.show", 42) // /posts/42
+return c.RedirectRoute("posts.show", post.ID)
+```
+
+- `c.URL` builds the **absolute** URL, starting with your `APP_URL` — what you
+  want in an email or anything leaving your site.
+- `c.RoutePath` builds just the path — what you want in a link on your own
+  pages.
+- `c.RedirectRoute` redirects to the path, with `302` unless you set another
+  status first.
+
+The values you pass fill the route's parameters **in order**. Each can be a
+string, any integer, or any value with a `String()` method; strings are
+escaped for you, so `"a b"` becomes `a%20b`. If you'd rather a model decide
+how it appears in a URL — by its slug, say — give it a `RouteKey` method:
+
+```go
+func (p *Post) RouteKey() string { return p.Slug }
+
+c.URL("posts.show", post) // https://example.com/posts/hello-world
+```
+
+Add a query string with `app.Query` as the last value. Its keys are written
+sorted, so the same values always build the same URL:
+
+```go
+c.RoutePath("posts.index", app.Query{"page": 2, "tag": []string{"go", "web"}})
+// /posts?page=2&tag=go&tag=web
+```
+
+Outside a request — in a job, a command or an event listener — use
+`app.URL` with the context you were given. Any context the application hands
+you knows which application it belongs to:
+
+```go
+link, err := app.URL(ctx, "posts.show", postID)
+```
+
+And for a link that must prove it came from you, such as an unsubscribe link,
+`signedurl.Route` signs it with your `APP_KEY`. Protect the route with
+`signedurl.Middleware`:
+
+```go
+link, err := signedurl.Route(ctx, "newsletter.unsubscribe", 7*24*time.Hour, sub.ID)
+```
+
+### When a name or a value is wrong
+
+You'll get an error rather than a broken link:
+
+- a name nothing registered wraps `app.ErrUnknownRoute`;
+- too few or too many values, an empty string, a value of a type with no URL
+  form, or one a [constraint](#constraining-parameters) refuses, wraps
+  `app.ErrRouteParams`.
+
+Returned from a handler, either answers 500 like any other error, so a typo
+cannot quietly send your visitor somewhere wrong.
+
+Two routes with the same name are caught before your application serves its
+first request: it refuses to start and tells you which two routes clash.
+
+## Constraining parameters
+
+A parameter matches anything without a slash, so `/posts/{id}` matches
+`/posts/banana` too. When only some values make sense, say so with `Where`:
+
+```go
+r.Get("/posts/{id}", handlers.PostShow).Where("id", app.Digits)
+```
+
+Now `/posts/banana` answers `404` before your handler runs, and
+`c.URL("posts.show", "banana")` is an error. These are ready to use:
+
+| Constraint | Accepts |
+|---|---|
+| `app.Digits` | one or more digits: `42` |
+| `app.Alpha` | letters: `abc` |
+| `app.AlphaNumeric` | letters and digits: `a1` |
+| `app.Slug` | lower-case words joined by hyphens: `hello-world-2` |
+| `app.UUID` | a UUID: `123e4567-e89b-12d3-a456-426614174000` |
+| `app.OneOf("draft", "published")` | exactly one of the values given |
+
+A constraint is just `func(string) bool`, so you can write your own. It runs
+on every request to the route, so keep it to a quick look at the string.
+
+## Resource routes
+
+Most of what an application stores — posts, projects, invoices — gets the same
+handful of pages: a list, a form to create one, the store, one item, a form to
+edit it, the update, and the delete. A **resource** registers all of them, with
+names, from one struct:
+
+```go
+r.Resource("posts", app.Resource{
+    Index:   handlers.PostIndex,
+    Create:  handlers.PostCreate,
+    Store:   handlers.PostStore,
+    Show:    handlers.PostShow,
+    Edit:    handlers.PostEdit,
+    Update:  handlers.PostUpdate,
+    Destroy: handlers.PostDestroy,
+})
+```
+
+| Field | Method and path | Name |
+|---|---|---|
+| `Index` | `GET /posts` | `posts.index` |
+| `Create` | `GET /posts/create` | `posts.create` |
+| `Store` | `POST /posts` | `posts.store` |
+| `Show` | `GET /posts/{id}` | `posts.show` |
+| `Edit` | `GET /posts/{id}/edit` | `posts.edit` |
+| `Update` | `PUT /posts/{id}` (and `PATCH`) | `posts.update` |
+| `Destroy` | `DELETE /posts/{id}` | `posts.destroy` |
+
+Leave a field out and its route isn't registered. For a JSON API, use
+`r.APIResource`, which leaves out `Create` and `Edit` — the two routes that only
+serve an HTML form.
+
+`lemmego gen handler post` writes the seven handlers and a `PostResource()`
+function returning this struct, so registering them is one line:
+`r.Resource("posts", handlers.PostResource())`.
+
+`Resource` returns the set of routes it registered, so you can configure them
+together:
+
+```go
+r.Resource("posts", handlers.PostResource()).
+    Param("post").          // /posts/{post}, read with c.Param("post")
+    Where(app.Digits).      // constrain that parameter on every route
+    Writes().               // just store, update and destroy…
+    UseBefore(auth.Protected) // …need a signed-in user
+```
+
+`Reads()` selects the other four. On a group, a resource takes the group's path
+and name prefixes: `r.Group("/admin").Name("admin.").Resource("posts", …)`
+serves `/admin/posts`, named `admin.posts.index` and so on.
+
+## When the routing table is checked
+
+Your routes are registered while your application boots — by your route files
+and by modules — and checked once, just before it serves its first request.
+At that point each route's middleware and handlers are joined into one list,
+so a request doesn't rebuild it. Every problem found is reported together and
+your application doesn't start:
+
+```text
+the routing table has 2 problems:
+  - route name "posts.show" is given to both GET /posts/{id} and GET /p/{id}
+  - GET /posts/{id}: Where("slug") names a placeholder the path does not have
+```
+
+Registering a route or middleware after that point panics, because nothing
+would ever run it. Register everything in a route file or a provider.
+
 ## Middleware on a route
 
 **Middleware** is a function that runs *before* your handler and gets to
@@ -252,27 +430,28 @@ Don't worry about creating this file: `lemmego new` writes it for you, with
 
 ## Router reference
 
+`a.Router()` returns an `app.Router`, which is a pointer to the router itself,
+`*app.HTTPRouter`:
+
 ```go
-type Router interface {
-    Group(prefix string) *routeGroup
-    UseBefore(handlers ...Handler)
-    UseAfter(handlers ...Handler)
-    Get(pattern string, handlers ...Handler) *route
-    Post(pattern string, handlers ...Handler) *route
-    Put(pattern string, handlers ...Handler) *route
-    Patch(pattern string, handlers ...Handler) *route
-    Delete(pattern string, handlers ...Handler) *route
-    Head(pattern string, handlers ...Handler) *route
-    Options(pattern string, handlers ...Handler) *route
-    Connect(pattern string, handlers ...Handler) *route
-    Trace(pattern string, handlers ...Handler) *route
-    Use(middlewares ...HTTPMiddleware)
-    HasRoute(method string, pattern string) bool
-    Routes() []RouteInfo
-    Handle(pattern string, handler http.Handler)
-    HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
-}
+func (r *HTTPRouter) Group(prefix string) *Group
+func (r *HTTPRouter) UseBefore(handlers ...Handler)
+func (r *HTTPRouter) UseAfter(handlers ...Handler)
+func (r *HTTPRouter) Get(pattern string, handlers ...Handler) *Route
+// … Post, Put, Patch, Delete, Head, Options, Connect, Trace
+func (r *HTTPRouter) Resource(name string, res Resource) *ResourceRoutes
+func (r *HTTPRouter) APIResource(name string, res Resource) *ResourceRoutes
+func (r *HTTPRouter) Path(name string, params ...any) (string, error)
+func (r *HTTPRouter) Use(middlewares ...HTTPMiddleware)
+func (r *HTTPRouter) HasRoute(method string, pattern string) bool
+func (r *HTTPRouter) Routes() []RouteInfo
+func (r *HTTPRouter) Handle(pattern string, handler http.Handler)
+func (r *HTTPRouter) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
 ```
+
+A `*Route` has `Name`, `Where`, `UseBefore` and `UseAfter`, each returning the
+route so they chain. A `*Group` has the same registration methods as the
+router, plus `Group`, `Name`, `UseBefore` and `UseAfter`.
 
 `Handle` and `HandleFunc` mount a plain `net/http` handler, for reusing code
 written against the standard library.
@@ -303,6 +482,8 @@ Each `RouteInfo` carries:
 | `Handlers` | How many handlers the route runs |
 | `Middlewares` | How many before- and after-middleware the route runs |
 | `Handler` | The last handler's package-qualified function name, such as `example.com/app/internal/handlers/post.PostStoreHandler`. A closure reads as its enclosing function with a `.funcN` suffix |
+| `Name` | The route's name, such as `posts.show`, or empty |
+| `Params` | The path's parameters in order, such as `["id"]` |
 
 Routes you mounted with `Handle` or `HandleFunc` go straight to the standard
 library's mux, so they are not in this list.

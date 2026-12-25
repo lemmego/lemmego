@@ -45,7 +45,7 @@ handler.
 until the caller may retry:
 
 ```go
-ok, retryAfter, err := ratelimit.Allow(c.RequestContext(), "vote:"+userID, 30, time.Minute)
+ok, retryAfter, err := ratelimit.Allow(c, "vote:"+userID, 30, time.Minute)
 if err != nil {
     // The cache could not be reached. See Behaviour when the cache is down.
 }
@@ -166,7 +166,7 @@ sign-in, registration and every limited action with it.
 accept failing open can check it and refuse:
 
 ```go
-ok, _, err := ratelimit.Allow(c.RequestContext(), key, 10, time.Minute)
+ok, _, err := ratelimit.Allow(c, key, 10, time.Minute)
 if err != nil {
     // Fail closed instead: refuse rather than admit an uncounted request.
     return c.Error(http.StatusServiceUnavailable, err)

@@ -36,6 +36,42 @@ method call, and a test that needs one builds a real one with
 type Context = *Ctx
 ```
 
+### `c` is a `context.Context`
+
+Most of what you call from a handler — a query, the cache, the queue, mail,
+notifications — takes a `context.Context` first. Pass `c`:
+
+```go
+posts, err := cache.Remember(c, "posts:front", time.Hour, loadFrontPage)
+err = notify.Send(c, user, PostPublished{Title: post.Title})
+```
+
+`c` answers `Deadline`, `Done`, `Err` and `Value` from the request's own
+context, read at the moment you call them, so a value a middleware put on the
+request is seen and `c` is cancelled when the visitor goes away.
+`c.RequestContext()` still returns the request's context, if you'd rather pass
+that.
+
+{{< callout type="warning" >}}
+**Don't keep `c` in a goroutine that outlives the request.** Like the request's
+context, it is cancelled when the response is sent. Give background work
+`context.WithoutCancel(c)` or a context of its own.
+{{< /callout >}}
+
+If you write a middleware that replaces the request to add a value, derive the
+new context from `c.RequestContext()`, not from `c` itself — `SetRequest`
+panics on a request whose context was derived from `c`, since every lookup
+would go round in a circle:
+
+```go
+c.SetRequest(c.Request().WithContext(context.WithValue(c.RequestContext(), key, v)))
+```
+
+A module that reads one value on every query, such as a database connection,
+can declare an `app.CtxKey` and set it with `c.SetValue(key, v)`: `c` keeps it
+in a field of its own, so looking it up costs the same however many values the
+request carries, and it is put on the request's context too.
+
 ## Request Data
 
 ### URL Parameters and Query Strings
@@ -286,8 +322,18 @@ return c.Text([]byte("Hello, World!"))
 
 ```go
 return c.Redirect("/dashboard")
+return c.RedirectRoute("posts.show", post.ID) // by route name
 return c.Back() // redirect to referrer
 ```
+
+### URLs of named routes
+
+```go
+url, err := c.URL("posts.show", post.ID)        // absolute, from APP_URL
+path, err := c.RoutePath("posts.edit", post.ID) // /posts/42/edit
+```
+
+See [Naming routes](/docs/http/routing#naming-routes).
 
 ### File Responses
 

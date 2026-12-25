@@ -208,7 +208,7 @@ func APIKeyStore(c app.Context) error {
     if err != nil {
         return err
     }
-    if err := store.Create(c.RequestContext(), &key); err != nil {
+    if err := store.Create(c, &key); err != nil {
         return err
     }
     return c.SetStatus(http.StatusCreated).JSON(app.M{
@@ -238,7 +238,7 @@ settings page can show what each key was, when it was last used, and that it
 no longer works:
 
 ```go
-keys, err := store.List(c.RequestContext(), userID)
+keys, err := store.List(c, userID)
 if err != nil {
     return err
 }
@@ -337,7 +337,7 @@ import (
 var apiKey = apikey.Middleware(apikey.MiddlewareOptions{
     StoreFor: apikeys.Store,
     Scope: func(c app.Context) (string, bool) {
-        tenant, ok := provider.Selected(c.RequestContext())
+        tenant, ok := provider.Selected(c)
         return tenant.ID, ok
     },
 })
@@ -363,7 +363,7 @@ func ProjectIndex(c app.Context) error {
         return c.Unauthorized()
     }
     // key.Scope is whose data this request may read.
-    projects, err := listProjects(c.RequestContext(), key.Scope) // yours
+    projects, err := listProjects(c, key.Scope) // yours
     if err != nil {
         return err
     }
@@ -459,7 +459,7 @@ func APIKeyDestroy(c app.Context) error {
     if err != nil {
         return err
     }
-    err = store.Revoke(c.RequestContext(), userID, id, time.Now())
+    err = store.Revoke(c, userID, id, time.Now())
     if errors.Is(err, apikey.ErrNotFound) {
         return c.NotFound() // no such key, or another user's
     }

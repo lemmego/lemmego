@@ -94,7 +94,7 @@ func init() {
 Then dispatch it from a handler:
 
 ```go
-_, err := queue.Dispatch(c.RequestContext(), &jobs.SummarizeThread{ThreadID: thread.ID})
+_, err := queue.Dispatch(c, &jobs.SummarizeThread{ThreadID: thread.ID})
 ```
 
 A job returns only an error, so save the result yourself — to the record it

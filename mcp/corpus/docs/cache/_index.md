@@ -38,7 +38,7 @@ import (
     _ "lemmego.org/cache/drivers"
 )
 
-users, err := cache.Remember(c.RequestContext(), "users:active", 5*time.Minute,
+users, err := cache.Remember(c, "users:active", 5*time.Minute,
     func(ctx context.Context) ([]models.User, error) {
         return repos.User(c.App()).Active(ctx)
     })
@@ -185,7 +185,7 @@ the store's lock — see [Locks](/docs/cache/locks).
 
 The same operations exist as package functions. Each takes a context first and
 works on the cache of the application that context belongs to — a request's
-`c.RequestContext()`, a job's or a command's context, or `a.Ctx()` in a test —
+`c`, a job's or a command's context, or `a.Ctx()` in a test —
 so two applications in one process, such as two tests running in parallel,
 never share one:
 

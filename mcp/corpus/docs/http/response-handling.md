@@ -39,7 +39,7 @@ model goes straight out without being copied into a map first:
 
 ```go
 func Show(c app.Context) error {
-    post, err := repos.Post(c.App()).FindByID(c.RequestContext(), c.Param("id"))
+    post, err := repos.Post(c.App()).FindByID(c, c.Param("id"))
     if err != nil {
         return err // orm.ErrNotFound answers 404
     }

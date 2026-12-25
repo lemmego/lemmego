@@ -79,7 +79,7 @@ App, so `configs.From(ctx)` and `app.ConfigFrom(ctx)` work.
 Route tests can call `t.Parallel()`: each App has its own configuration,
 scratch database, cache namespace, mailer and queue, finds project files
 through `app.Config.Root` (`a.App().Config().Path("public/...")`), and
-migrates for its own dialect rather than `DB_DRIVER`. Pass `c.RequestContext()`
+migrates for its own dialect rather than `DB_DRIVER`. Pass `c`
 or `a.Ctx()` to the facades — `cache.Tags(ctx, …)`, `cache.NewLock(ctx, …)`,
 `mail.Send`, `queue.Dispatch` — never `context.Background()`.
 

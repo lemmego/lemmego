@@ -97,7 +97,7 @@ func Summarize(c app.Context) error {
         return err
     }
 
-    response, err := client.Generate(c.RequestContext(), ai.Request{
+    response, err := client.Generate(c, ai.Request{
         Model:        "gpt-4o-mini",
         Instructions: "Summarise the customer's feedback in one sentence.",
         Messages: []ai.Message{

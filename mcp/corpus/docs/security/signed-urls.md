@@ -26,7 +26,7 @@ Signing needs a secret. Your project's `APP_KEY` is a good one — it is random,
 already in `.env`, and never sent to a browser. Read it from the application
 your code is running in: `c.Config().Key` in a handler, `a.Config().Key` where
 you hold the `app.App`, and from any context that carries the application — a
-request's `c.RequestContext()`, a job's or a command's:
+request's `c`, a job's or a command's:
 
 ```go
 import (

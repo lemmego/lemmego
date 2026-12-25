@@ -37,7 +37,7 @@ func LoadProviders() []app.Provider {
         &auth.Provider{
             Opts: &auth.Opts{
                 UserLoader: func(c app.Context, id string) (any, error) {
-                    return repos.User(c.App()).FindByID(c.RequestContext(), id)
+                    return repos.User(c.App()).FindByID(c, id)
                 },
             },
         },
@@ -179,7 +179,7 @@ var errInvalidCredentials = errors.New("those credentials do not match")
 
 func login(c app.Context) error {
     // nil for an email nobody has; any other failure is returned.
-    account, err := repos.User(c.App()).ForLogin(c.RequestContext(), input.Email)
+    account, err := repos.User(c.App()).ForLogin(c, input.Email)
     if err != nil {
         return err
     }

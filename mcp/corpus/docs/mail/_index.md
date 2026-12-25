@@ -38,7 +38,7 @@ func (w Welcome) Build(ctx mail.Context, r mail.Renderer) (*mail.Message, error)
 }
 
 // in a handler
-return mail.Queue(c.RequestContext(), Welcome{User: user})
+return mail.Queue(c, Welcome{User: user})
 ```
 
 ## Register the provider
@@ -124,7 +124,7 @@ mail.Queue(ctx, mailable)   // hands it to tasker
 ```
 
 Both send through the mailer of the application `ctx` belongs to — a
-request's `c.RequestContext()`, a job's or a command's context, `a.Ctx()` in a
+request's `c`, a job's or a command's context, `a.Ctx()` in a
 test — so pass the context you were given rather than `context.Background()`.
 `mail.From(ctx)` returns that `*mail.Mailer` itself, or nil when there is
 none.

@@ -28,8 +28,8 @@ from customers.
 ## The scope comes off the handle, never from an argument
 
     func (h *Handler) Grant(c app.Context) error {
-        return h.db.TenantTx(c.RequestContext(), workspaceID, func(tx *orm.Tx) error {
-            return h.roles.Grant(c.RequestContext(), tx, roleID, "post.publish")
+        return h.db.TenantTx(c, workspaceID, func(tx *orm.Tx) error {
+            return h.roles.Grant(c, tx, roleID, "post.publish")
         })
     }
 

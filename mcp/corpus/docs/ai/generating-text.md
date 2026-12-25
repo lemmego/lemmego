@@ -21,7 +21,7 @@ if err != nil {
     return err
 }
 
-response, err := client.Generate(c.RequestContext(), ai.Request{
+response, err := client.Generate(c, ai.Request{
     Model:        "gpt-4o-mini",
     Instructions: "You answer questions about our billing plans. Be brief.",
     Messages: []ai.Message{
@@ -110,7 +110,7 @@ func Ask(c app.Context) error {
     w.Header().Set("Content-Type", "text/plain; charset=utf-8")
     flusher, _ := w.(http.Flusher)
 
-    _, err = client.Stream(c.RequestContext(), ai.Request{
+    _, err = client.Stream(c, ai.Request{
         Model:    "gpt-4o-mini",
         Messages: []ai.Message{{Role: ai.RoleUser, Content: c.Request().FormValue("q")}},
     }, 0, func(delta string) error {

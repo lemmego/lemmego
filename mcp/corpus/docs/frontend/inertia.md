@@ -154,13 +154,13 @@ type ShowPage struct {
 }
 
 func (h *ArticleHandler) Show(c app.Context) error {
-    article, err := h.articles.Find(c.RequestContext(), c.Param("id"))
+    article, err := h.articles.Find(c, c.Param("id"))
     if err != nil {
         return err
     }
     return inertia.Respond(c, "Articles/Show", ShowPage{
         Article:  articles.ArticleFrom(article),
-        Related:  articles.ArticlesFrom(h.articles.Related(c.RequestContext(), article)),
+        Related:  articles.ArticlesFrom(h.articles.Related(c, article)),
         Comments: inertia.Defer(func() any { return h.comments.For(article) }),
         Stats:    inertia.Optional(func() any { return h.stats.For(article) }),
     })

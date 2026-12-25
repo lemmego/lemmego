@@ -30,7 +30,7 @@ r.Post("/webhooks/stripe", pay.WebhookHandler())
 `c.Env().Require` records a variable that is not set as a problem, so the
 application refuses to start with the whole list rather than taking payments
 with an empty key. From code holding a context — a handler's
-`c.RequestContext()`, a job's — `pay.From(ctx)` returns the application's
+`c`, a job's — `pay.From(ctx)` returns the application's
 `*pay.Billing`.
 
 ## Install

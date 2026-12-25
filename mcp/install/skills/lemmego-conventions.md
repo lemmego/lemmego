@@ -117,6 +117,13 @@ copied between goroutines, or built in a test.
 Note `app.Context` **by value**, not `*app.Context`. The pointer form appears
 in some older prose and does not compile.
 
+The same file has `PostResource()`, returning those seven as an
+`app.Resource`, so the route file registers them in one line (below).
+
+`c` is a `context.Context`: pass `c` to a repository, the cache, the queue or
+mail, not `c.RequestContext()`. Never keep `c` in a goroutine that outlives
+the request — it is cancelled when the response is sent.
+
 **An action that is not one of those seven is a sign you want another
 resource.** `PostPublishHandler` wants to be `PublicationStoreHandler`;
 `UserResetPasswordHandler` wants to be a `PasswordReset` resource with `Create`
@@ -225,12 +232,9 @@ twice as long to read.
     // internal/routes/posts.go
     func PostRoutes(a app.App) {
         r := a.Router()
-        posts := r.Group("/posts")
-        {
-            posts.Get("/", handlers.PostIndexHandler)
-            posts.Get("/{id}", handlers.PostShowHandler)
-            posts.Post("/", auth.Protected, handlers.PostStoreHandler)
-        }
+        r.Resource("posts", handlers.PostResource()).   // posts.index … posts.destroy
+            Where(app.Digits).                            // {id} is digits, or 404
+            Writes().UseBefore(auth.Protected)            // POST, PUT, PATCH, DELETE
     }
 
     // bootstrap/routes.go
@@ -246,6 +250,18 @@ A route file declares **paths, middleware and the handler to call**. An inline
 closure with a body is acceptable for a one-line health check or a ping; it is
 not acceptable for anything with a branch in it. If a route's closure has grown
 an `if`, it has become a handler and belongs in `internal/handlers`.
+
+**Name every route a redirect, a link, an email or a test points at**, and build
+its address from the name — `c.RedirectRoute("posts.show", post.ID)`,
+`c.URL("posts.show", post.ID)` (absolute, from APP_URL), `c.RoutePath(...)`,
+`app.URL(ctx, ...)` in a job, `signedurl.Route(ctx, name, ttl, ...)` for a
+signed link, `a.Route(name, ...)` in an apptest test. Never concatenate a path
+by hand. A resource names its routes; `r.Get(...).Name("posts.feed")` names
+one, and a group's `.Name("admin.")` prefixes its routes' names. Two routes
+with one name stop the boot, and a route registered after the application
+started serving panics — register in route callbacks and providers only.
+Fields of `app.Resource` left nil register no route; `r.APIResource` drops
+Create and Edit; `.Param("post")` renames `{id}`.
 
 Add a new concern as a new file plus one line in `LoadRoutes()`, rather than
 growing `ApiRoutes` — a route file that needs scrolling is one nobody reads
@@ -270,7 +286,7 @@ Read it from the application you are in:
 
 | Where | The framework's | The app's settings | A module's |
 | --- | --- | --- | --- |
-| handler | `c.Config().URL` | `configs.From(c.RequestContext())` | `app.Lookup[*session.Config](c.App())` |
+| handler | `c.Config().URL` | `configs.From(c)` | `app.Lookup[*session.Config](c.App())` |
 | provider | `a.Config()` | `app.Lookup[*configs.Settings](a)` | `app.Lookup[*db.Config](a)` |
 | job, hook, command, repository | `app.ConfigFrom(ctx)` | `configs.From(ctx)` | `app.GetFrom[*cache.Config](ctx)` |
 

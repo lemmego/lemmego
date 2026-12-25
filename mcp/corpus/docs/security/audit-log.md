@@ -158,7 +158,7 @@ var AuditTrail = audit.Middleware(audit.MiddlewareOptions{
     Paths:    []string{"/admin/", "/api/v1/admin/"},
     Skip:     regexp.MustCompile(`mark-read|typing|preview|search`),
     Scope: func(c app.Context) (string, bool) {
-        tenant, ok := provider.Selected(c.RequestContext())
+        tenant, ok := provider.Selected(c)
         return tenant.ID, ok
     },
     Actor: func(c app.Context) audit.Actor {
@@ -346,7 +346,7 @@ import (
 const pageSize = 50
 
 func AuditLogIndex(c app.Context) error {
-    tenant, ok := provider.Current(c.RequestContext())
+    tenant, ok := provider.Current(c)
     if !ok {
         return c.NotFound()
     }
@@ -363,7 +363,7 @@ func AuditLogIndex(c app.Context) error {
     if err != nil {
         return err
     }
-    entries, err := store.List(c.RequestContext(), query)
+    entries, err := store.List(c, query)
     if err != nil {
         return err
     }

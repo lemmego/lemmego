@@ -65,7 +65,7 @@ notify.Send(ctx, user, Followed{ActorID: actor.ID, ActorHandle: actor.Handle})
 ```
 
 `Send` delivers through the notifier of the application `ctx` belongs to — a
-request's `c.RequestContext()`, a job's or a command's context, `a.Ctx()` in a
+request's `c`, a job's or a command's context, `a.Ctx()` in a
 test — so pass the context you were given rather than `context.Background()`.
 `notify.SendTo(ctx, recipients, n)` sends one notification to several people,
 and `notify.From(ctx)` returns the `*notify.Notifier` itself. With no notifier
