@@ -7,18 +7,41 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/media"
+	mediaprovider "lemmego.org/media/provider"
 )
 
-// MediaRoutes is the worked example: one upload that is decoded, resized and
-// stripped of its metadata before it is stored.
+// MediaRoutes is the worked example: an image that is decoded, resized and
+// stripped of its metadata before it is stored, and a document stored as it
+// was sent.
 func MediaRoutes(a app.App) {
 	a.Router().Post("/media/upload", uploadImage)
+	a.Router().Post("/media/attachments", uploadAttachment)
+}
+
+// uploadAttachment stores a PDF or an image as it was sent, with c.Store:
+// the rules are checked against the file's content rather than its name, the
+// stored name is random with the extension of what the bytes are, and the
+// file is streamed to the disk rather than read into memory. A failed rule
+// comes back as a 422 with the field's message.
+//
+// Use it for documents. An image a page will show goes through uploadImage,
+// because c.Store keeps the bytes — and a photograph's GPS coordinates —
+// exactly as they arrived.
+func uploadAttachment(c app.Context) error {
+	stored, err := c.Store("file", "public", "attachments",
+		app.MaxSize(10<<20), app.FileTypes("application/pdf", "image/*"))
+	if err != nil {
+		return err
+	}
+	// Keep stored.Path in a row; stored.URL is where the public disk serves
+	// it, built from APP_URL whenever it is needed.
+	return c.JSON(app.M{"path": stored.Path, "url": stored.URL, "size": stored.Size})
 }
 
 // uploadImage ingests one image and answers with the paths it wrote.
 //
 // **The submitted bytes are never stored.** That is the whole reason to go
-// through the pipeline rather than StoreUploadOn: every rendition is
+// through the pipeline rather than c.Store: every rendition is
 // decoded and re-encoded, which discards the metadata it arrived with — so a
 // photograph does not publish the coordinates it was taken at, and a
 // 4096-pixel upload does not get served into a 48-pixel slot on every page.
@@ -72,15 +95,25 @@ func uploadImage(c app.Context) error {
 		return c.SetStatus(422).JSON(app.M{"error": err.Error()})
 	}
 
-	// Width and height are returned so a template can set them on the <img>.
-	// Without them the page reflows as each image lands, which is the layout
-	// shift a Lighthouse score complains about and a reader experiences as
-	// the text jumping while they read it.
+	// Each rendition's URL comes from the disk it was written to: APP_URL
+	// and /storage/ for the public disk, the bucket's public address for a
+	// cloud one. Width and height are returned so a template can set them on
+	// the <img>; without them the page reflows as each image lands, which is
+	// the layout shift a Lighthouse score complains about.
+	disk, err := c.Disk(mediaDisk(c))
+	if err != nil {
+		return err
+	}
 	variants := make([]app.M, 0, len(result.Variants))
 	for _, v := range result.Variants {
+		url, err := disk.URL(c, v.Path)
+		if err != nil {
+			return err
+		}
 		variants = append(variants, app.M{
 			"name":   v.Name,
 			"path":   v.Path,
+			"url":    url,
 			"width":  v.Width,
 			"height": v.Height,
 		})
@@ -90,4 +123,13 @@ func uploadImage(c app.Context) error {
 		"uploaded": header.Filename,
 		"variants": variants,
 	})
+}
+
+// mediaDisk is the disk the pipeline writes to: MEDIA_DISK, "public" unless
+// the environment says otherwise (see internal/plugins/media.go).
+func mediaDisk(c app.Context) string {
+	if cfg, ok := app.Lookup[*mediaprovider.Config](c.App()); ok && cfg.Disk != "" {
+		return cfg.Disk
+	}
+	return "public"
 }

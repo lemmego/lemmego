@@ -172,6 +172,9 @@ AWS_DEFAULT_REGION=us-east-1
 AWS_BUCKET=
 # For an S3-compatible service other than AWS, such as R2 or MinIO.
 AWS_ENDPOINT=
+# The bucket's public or CDN address, if it has one: disk.URL builds on it.
+# Without it a file's link is a presigned disk.TemporaryURL.
+AWS_URL=
 {{- end}}
 
 # Sessions: memory, file, redis or database.

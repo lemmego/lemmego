@@ -1,9 +1,17 @@
 package routes_test
 
 import (
-	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	{{- if or (and .EnableAuth (ne (printf "%s" .SQLDriver) "none")) (.HasModule "media")}}
 	"bytes"
+	{{- end}}
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"encoding/json"
+	{{- end}}
+	{{- if .HasModule "media"}}
+	"image"
+	"image/color"
+	"image/png"
+	"strings"
 	{{- end}}
 	"os"
 	"testing"
@@ -17,6 +25,9 @@ import (
 	{{- end}}
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"lemmego.org/event/eventtest"
+	{{- end}}
+	{{- if .HasModule "media"}}
+	"lemmego.org/fs/storagetest"
 	{{- end}}
 	{{- if .HasModule "mail"}}
 	"lemmego.org/mail/mailtest"
@@ -415,5 +426,66 @@ func TestTheExampleJobIsScheduledDaily(t *testing.T) {
 	a.Travel(time.Minute)
 	scheduletest.AssertRan(t, scheduletest.RunDue(a), "jobs.Hello")
 	q.AssertPushed[*jobs.Hello](func(j *jobs.Hello) bool { return j.Name == "the scheduler" })
+}
+{{- end}}
+
+{{- if .HasModule "media"}}
+
+// An uploaded image is stored as the renditions the pipeline made, each with
+// its public URL. storagetest.Fake puts an in-memory disk behind "public" for
+// this test, so nothing reaches storage/ and the URLs are the fake's
+// deterministic ones.
+func TestAnUploadedImageIsStoredAsRenditions(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	disk := storagetest.Fake(a, "public")
+
+	resp := a.Post("/media/upload").File("image", "photo.png", testPNG(t, 640, 480)).Send().AssertStatus(200)
+
+	disk.AssertCount("uploads", 3) // the cleaned original, lg and sm
+	path, _ := resp.JSONValue("variants.0.path").(string)
+	disk.AssertExists(path)
+	resp.AssertJSONPath("variants.0.url", disk.URL(path))
+}
+
+// A document is stored as it was sent, under a name from its content; one
+// that is not a PDF or an image is refused with a 422 and nothing is stored.
+func TestAnAttachmentIsStoredAndAnythingElseRefused(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	disk := storagetest.Fake(a, "public")
+
+	pdf := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n")
+	resp := a.Post("/media/attachments").File("file", "invoice.pdf", pdf).Send().AssertStatus(200)
+	path, _ := resp.JSONValue("path").(string)
+	if !strings.HasPrefix(path, "attachments/") || !strings.HasSuffix(path, ".pdf") {
+		t.Fatalf("stored at %q, want attachments/<random>.pdf", path)
+	}
+	if !bytes.Equal(disk.Get(path), pdf) {
+		t.Fatal("the stored file is not what was sent")
+	}
+
+	a.Post("/media/attachments").File("file", "invoice.pdf", []byte("<html><script>alert(1)</script>")).
+		Send().AssertStatus(422)
+	disk.AssertCount("attachments", 1)
+}
+
+func testPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			img.Set(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
 }
 {{- end}}

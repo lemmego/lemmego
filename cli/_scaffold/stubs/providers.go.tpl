@@ -110,14 +110,17 @@ func LoadProviders() []app.Provider {
 		// disk is not served at all — see fs.DefaultConfig for the layout
 		// under STORAGE_PATH and why the split rather than an allowlist.
 		//
-		// Uploads reach it with c.UploadOn("public", field, dir, name). The
-		// default disk is for anything that should not be readable by
-		// anybody with the URL.
+		// Uploads reach it with c.Store("avatar", "public", "avatars"), and
+		// its files' URLs are APP_URL/storage/<path>. The default disk is for
+		// anything that should not be readable by anybody with the URL; link
+		// to one of its files with disk.TemporaryURL. No disk is built until
+		// it is first used.
 		&fs.Provider{
 			PublicDisk: "public", PublicEntireDisk: true,
 			{{- if eq .FilesystemDisk "s3"}}
 			// The s3 disk, from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
-			// AWS_DEFAULT_REGION, AWS_BUCKET and AWS_ENDPOINT.
+			// AWS_DEFAULT_REGION, AWS_BUCKET, AWS_ENDPOINT and AWS_URL (a
+			// public or CDN base; without it, link with TemporaryURL).
 			Configure: func(cfg *fs.Config, c *app.ConfigContext) {
 				cfg.Disks["s3"] = s3.DiskFromEnv(c.Env(), "AWS")
 			},
