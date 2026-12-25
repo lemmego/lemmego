@@ -17,12 +17,10 @@ import (
 	{{- end}}
 
 	"{{.ModuleName}}/bootstrap"
-	"{{.ModuleName}}/internal/configs"
-	{{- if ne (printf "%s" .SQLDriver) "none"}}
-	// The migrations register themselves when imported, as cmd/app imports
-	// them; without this a scratch database would have nothing to migrate.
-	_ "{{.ModuleName}}/internal/migrations"
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"{{.ModuleName}}/internal/factories"
 	{{- end}}
+	"{{.ModuleName}}/internal/testapp"
 )
 
 // The application under test is the application that ships.
@@ -103,31 +101,13 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
 	t.Parallel()
 	{{- end}}
-	a := apptest.New(t,
-		// This application's settings, read the way cmd/app reads them.
-		// Every App reads its own configuration, so tests can run in
-		// parallel.
-		apptest.WithSettings(configs.New),
-		// A variable for this App alone, as if it were exported before the
-		// test started — the process environment is neither read for it nor
-		// written. A typed configuration can be patched the same way with
-		// apptest.Override(func(cfg *session.Config) { ... }).
-		apptest.WithEnv(map[string]string{"APP_NAME": "routes-test"}),
-		apptest.WithProviders(bootstrap.LoadProviders()...),
-		apptest.WithRoutes(bootstrap.LoadRoutes()...),
-		// What cmd/app wires besides: without these CSRF, the request
-		// logger and the error pages are not the ones that ship.
-		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
-		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
-		apptest.WithErrMap(bootstrap.LoadErrMap()),
-		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
-		apptest.WithScratchSQLite(),
-		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
-		apptest.WithScratchLibSQL(),
-		{{- else if ne (printf "%s" .SQLDriver) "none"}}
-		apptest.WithScratchDB(),
-		{{- end}}
-	)
+	// testapp.New boots bootstrap.App() — the value cmd/app runs — on a
+	// scratch database. An option after it applies to this App alone: here
+	// a variable, as if it were exported before the test started (the
+	// process environment is neither read for it nor written). A typed
+	// configuration is patched the same way with
+	// apptest.Override(func(cfg *session.Config) { ... }).
+	a := testapp.New(t, apptest.WithEnv(map[string]string{"APP_NAME": "routes-test"}))
 
 	// Through the real middleware chain this time — the session wrapper, the
 	// request logger, CSRF — rather than the bare router above.
@@ -144,6 +124,32 @@ func TestTheApplicationBootsWithEveryProvider(t *testing.T) {
 }
 {{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 
+// A factory makes a user and saves it in the test's scratch database, the
+// database assertions read the table back, and ActingAs signs the user in for
+// every request that follows — through the application's own user loader, so
+// the handler receives the *models.User it would in production.
+//
+// The values come from a Faker seeded with the test's name: the same user on
+// every run and every machine. internal/factories holds the definitions;
+// `lemmego gen factory <Model>` scaffolds one for another model.
+func TestTheSignedInUserIsServed(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	user := a.Create(factories.User)
+	a.AssertDatabaseHas("users", map[string]any{"email": user.Email, "name": user.Name})
+	a.AssertDatabaseCount("users", 1, nil)
+
+	// A guest asking for JSON is refused rather than sent to a login page.
+	a.Get(a.Route("api.me")).Header("Accept", "application/json").Send().AssertStatus(401)
+
+	a.ActingAs(user)
+	a.Get(a.Route("api.me")).Send().
+		AssertStatus(200).
+		AssertJSONPath("user.email", user.Email)
+}
+
 // A login answers an email nobody has exactly as it answers a wrong
 // password — same status, same body — so it cannot be used to find out which
 // emails have accounts.
@@ -151,21 +157,7 @@ func TestALoginDoesNotSayWhichEmailsHaveAccounts(t *testing.T) {
 	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
 	t.Parallel()
 	{{- end}}
-	a := apptest.New(t,
-		apptest.WithSettings(configs.New),
-		apptest.WithProviders(bootstrap.LoadProviders()...),
-		apptest.WithRoutes(bootstrap.LoadRoutes()...),
-		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
-		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
-		apptest.WithErrMap(bootstrap.LoadErrMap()),
-		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
-		apptest.WithScratchSQLite(),
-		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
-		apptest.WithScratchLibSQL(),
-		{{- else}}
-		apptest.WithScratchDB(),
-		{{- end}}
-	)
+	a := testapp.New(t)
 	a.Post("/api/register").JSON(map[string]any{
 		"name": "Ada", "email": "ada@example.com",
 		"password": "correct horse", "password_confirmation": "correct horse",
@@ -198,21 +190,7 @@ func TestARegistrationIsStampedInUTC(t *testing.T) {
 	time.Local = time.FixedZone("UTC+6", 6*60*60)
 	t.Cleanup(func() { time.Local = local })
 
-	a := apptest.New(t,
-		apptest.WithSettings(configs.New),
-		apptest.WithProviders(bootstrap.LoadProviders()...),
-		apptest.WithRoutes(bootstrap.LoadRoutes()...),
-		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
-		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
-		apptest.WithErrMap(bootstrap.LoadErrMap()),
-		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
-		apptest.WithScratchSQLite(),
-		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
-		apptest.WithScratchLibSQL(),
-		{{- else}}
-		apptest.WithScratchDB(),
-		{{- end}}
-	)
+	a := testapp.New(t)
 
 	before := time.Now().UTC()
 	registered := a.Post("/api/register").JSON(map[string]any{
@@ -261,21 +239,7 @@ func TestARegistrationAnswersTheStoredID(t *testing.T) {
 	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
 	t.Parallel()
 	{{- end}}
-	a := apptest.New(t,
-		apptest.WithSettings(configs.New),
-		apptest.WithProviders(bootstrap.LoadProviders()...),
-		apptest.WithRoutes(bootstrap.LoadRoutes()...),
-		apptest.WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()...),
-		apptest.WithMiddlewares(bootstrap.LoadMiddlewares()...),
-		apptest.WithErrMap(bootstrap.LoadErrMap()),
-		{{- if eq (printf "%s" .SQLDriver) "sqlite"}}
-		apptest.WithScratchSQLite(),
-		{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
-		apptest.WithScratchLibSQL(),
-		{{- else}}
-		apptest.WithScratchDB(),
-		{{- end}}
-	)
+	a := testapp.New(t)
 	registered := a.Post("/api/register").JSON(map[string]any{
 		"name": "Ida", "email": "ida@example.com",
 		"password": "correct horse", "password_confirmation": "correct horse",

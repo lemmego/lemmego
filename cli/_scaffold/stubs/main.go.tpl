@@ -7,7 +7,6 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/res"
 	"github.com/lemmego/lemmego/bootstrap"
-	"github.com/lemmego/lemmego/internal/configs"
 	_ "github.com/lemmego/lemmego/internal/migrations"
 )
 
@@ -26,20 +25,8 @@ func main() {
 		}
 	}
 
-	// Every module reads its own configuration from the environment, and
-	// this application's own settings are configs.Settings. All of it is read
-	// once, before any provider starts, and a setting that is missing or
-	// cannot be read stops the boot with the whole list — see
-	// `go run ./cmd/app config:check`. Nothing is set globally, so a test
-	// builds its own with apptest.WithSettings(configs.New).
-	webApp := app.Configure(app.WithSettings(configs.New))
-
-	webApp.WithRoutes(bootstrap.LoadRoutes()).
-		WithHTTPMiddlewares(bootstrap.LoadHTTPMiddlewares()).
-		WithMiddlewares(bootstrap.LoadMiddlewares()).
-		WithCommands(bootstrap.LoadCommands()).
-		WithProviders(bootstrap.LoadProviders()).
-		WithErrMap(bootstrap.LoadErrMap())
-
-	webApp.Run()
+	// bootstrap.App() is the whole application — its settings, providers,
+	// routes, middleware, commands and error pages — and the tests boot the
+	// same value, so what they test is what this runs.
+	app.Run(bootstrap.App())
 }

@@ -354,6 +354,14 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	// One example test, so a generated project has a model for testing a
 	// handler and a visible signal that apptest exists.
 	stubs["internal/routes/routes_test.go"] = "routes_test.go.tpl"
+	// One place a test boots the whole application from: bootstrap.App() on
+	// a scratch database, so each test is testapp.New(t).
+	stubs["internal/testapp/testapp.go"] = "testapp.go.tpl"
+	// A factory for the user the auth overlay scaffolds, which the example
+	// test creates and signs in.
+	if td.EnableAuth && td.HasDatabase() {
+		stubs["internal/factories/user.go"] = "user_factory.go.tpl"
+	}
 	// The generated files are checked fresh by `go test ./...`, so a stale
 	// one fails the suite rather than only `lemmego generate --check` in CI.
 	stubs["bootstrap/generated_test.go"] = "generated_test.go.tpl"

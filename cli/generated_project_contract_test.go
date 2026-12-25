@@ -274,12 +274,12 @@ func assertGeneratedModule(t *testing.T, root, moduleName string) {
 	if !strings.Contains(string(data), "module "+moduleName) {
 		t.Fatalf("go.mod does not declare module %s", moduleName)
 	}
-	mainData, err := os.ReadFile(filepath.Join(root, "cmd", "app", "main.go"))
+	bundleData, err := os.ReadFile(filepath.Join(root, "bootstrap", "app.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(mainData, []byte("app.WithSettings(configs.New)")) {
-		t.Fatal("generated app must register its own settings, configs.New, with app.Configure")
+	if !bytes.Contains(bundleData, []byte("app.WithSettings(configs.New)")) {
+		t.Fatal("generated app must register its own settings, configs.New, in bootstrap.App")
 	}
 	if err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {

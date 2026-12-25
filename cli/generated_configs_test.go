@@ -86,11 +86,14 @@ func TestGeneratedConfigsAreOneTypedSettings(t *testing.T) {
 				}
 			}
 
-			if main := readGenerated(t, root, "cmd/app/main.go"); !strings.Contains(main, "app.WithSettings(configs.New)") {
-				t.Error("main does not register the settings with app.WithSettings(configs.New)")
+			if bundle := readGenerated(t, root, "bootstrap/app.go"); !strings.Contains(bundle, "app.WithSettings(configs.New)") {
+				t.Error("bootstrap.App does not register the settings with app.WithSettings(configs.New)")
 			}
-			if test := readGenerated(t, root, "internal/routes/routes_test.go"); !strings.Contains(test, "apptest.WithSettings(configs.New)") {
-				t.Error("the example test does not read the settings with apptest.WithSettings(configs.New)")
+			if main := readGenerated(t, root, "cmd/app/main.go"); !strings.Contains(main, "app.Run(bootstrap.App())") {
+				t.Error("main does not run bootstrap.App()")
+			}
+			if boot := readGenerated(t, root, "internal/testapp/testapp.go"); !strings.Contains(boot, "apptest.WithBundle(bootstrap.App())") {
+				t.Error("testapp.New does not boot bootstrap.App(), so the tests would not read the settings main does")
 			}
 		})
 	}
