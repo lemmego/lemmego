@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"lemmego.org/app/ctxkey"
 )
 
 // A *Ctx is a context.Context, so a handler passes c wherever a context is
@@ -91,13 +93,17 @@ func (c *Ctx) requestContext() context.Context {
 //
 // and set it from a middleware with c.SetValue(connKey, conn). Keys compare
 // by pointer, so two packages cannot collide however they name theirs.
-type CtxKey struct{ name string }
+//
+// A value every context of the application should carry from boot — the
+// default database connection — is set once by a provider with
+// ProviderContext.SetContextValue instead.
+//
+// The type is declared in the leaf package lemmego.org/app/ctxkey, so a
+// package that cannot import app can declare a key too.
+type CtxKey = ctxkey.Key
 
 // NewCtxKey returns a new key; the name is for printing only.
-func NewCtxKey(name string) *CtxKey { return &CtxKey{name: name} }
-
-// String returns the key's name.
-func (k *CtxKey) String() string { return "app.CtxKey(" + k.name + ")" }
+func NewCtxKey(name string) *CtxKey { return ctxkey.New(name) }
 
 // ctxSlots is how many CtxKey values a Ctx keeps in fields. A key set beyond
 // them still works, answered from the request context instead.

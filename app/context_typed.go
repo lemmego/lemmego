@@ -184,6 +184,28 @@ func (c *Ctx) QueryOr[T ParamValue](key string, fallback T) (T, error) {
 	return parseParam[T]("query", key, raw)
 }
 
+// Page is the ?page query parameter as a 1-based page number, for
+// orm.Query's Paginate and SimplePaginate:
+//
+//	posts, err := orm.Model[models.Post]().Latest().Paginate(c, c.Page(), 15)
+//
+// An absent, malformed, zero or negative page is page 1 rather than an
+// error — a pager link someone edited by hand is not worth a 400 — and one
+// past math.MaxInt32 is math.MaxInt32, so the offset a page becomes cannot
+// overflow. Use QueryOr for a parameter of another name, or to answer 400 to
+// a malformed one.
+func (c *Ctx) Page() int {
+	page, err := strconv.Atoi(c.Query("page"))
+	switch {
+	case errors.Is(err, strconv.ErrRange) && page > 0, page > math.MaxInt32:
+		// Atoi reports a number too large for an int as the largest one.
+		return math.MaxInt32
+	case err != nil || page < 1:
+		return 1
+	}
+	return page
+}
+
 // ParamText reads the path parameter key into a T through its
 // UnmarshalText, as flag.TextVar reads a flag: a UUID, a time.Time, a
 // netip.Addr. Its errors are ParamAs's.

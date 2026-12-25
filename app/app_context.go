@@ -23,7 +23,9 @@ type appContextKey struct{}
 //   - the context apptest.App.Ctx returns.
 //
 // Read it back with FromContext, the application's configuration with
-// ConfigFrom, and a module's or the project's with GetFrom. Call it yourself
+// ConfigFrom, and a module's or the project's with GetFrom. The context also
+// answers every value a provider set with ProviderContext.SetContextValue —
+// the default database connection, for one. Call it yourself
 // only where you build a context outside the application, such as a
 // goroutine started from Background.
 func ContextWithApp(ctx context.Context, a App) context.Context {
@@ -33,7 +35,7 @@ func ContextWithApp(ctx context.Context, a App) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, appContextKey{}, a)
+	return &appCtx{Context: ctx, app: a, values: contextValuesOf(a)}
 }
 
 // FromContext returns the application ctx belongs to, and whether there is

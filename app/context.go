@@ -278,7 +278,11 @@ type Ctx struct {
 // The request it holds carries a on its context (see ContextWithApp), as a
 // request routed by the application does.
 func NewContext(a App, w http.ResponseWriter, r *http.Request) Context {
-	return &Ctx{app: a, request: requestWithApp(a, r), writer: w, index: -1}
+	c := &Ctx{app: a, request: requestWithApp(a, r), writer: w, index: -1}
+	if built, ok := a.(*application); ok {
+		c.slots = built.ctxSeed()
+	}
+	return c
 }
 
 func (c *Ctx) Write(p []byte) (n int, err error) {

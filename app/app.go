@@ -189,6 +189,10 @@ type application struct {
 	// that answers 503. Atomic, because every request reads it.
 	shuttingDown atomic.Bool
 
+	// contextValues are what providers set with SetContextValue, answered
+	// by every context the application hands out. See context_values.go.
+	contextValues atomic.Pointer[contextValues]
+
 	// errByType is errMap keyed by each error's dynamic type, built when the
 	// application starts serving, so a request's error is matched with one
 	// map lookup.
@@ -565,7 +569,7 @@ func (a *application) registerRoutes() error {
 
 	// Catch-all 404 — unmatched routes render the error page
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		ctx := &Ctx{app: a, request: r, writer: w, handlers: notFoundChain, index: -1}
+		ctx := &Ctx{app: a, request: r, writer: w, handlers: notFoundChain, index: -1, slots: a.ctxSeed()}
 		if err := ctx.Next(); err != nil {
 			err = notFoundAsHTTP(err)
 			if h, ok := a.errByType[reflect.TypeOf(err)]; ok {
@@ -605,7 +609,7 @@ func (a *application) routeHandler(route *Route) http.HandlerFunc {
 			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		ctx := &Ctx{app: a, request: r, writer: w, handlers: chain, index: -1}
+		ctx := &Ctx{app: a, request: r, writer: w, handlers: chain, index: -1, slots: a.ctxSeed()}
 		defer ctx.cleanupMultipartForm()
 		if err := ctx.Next(); err != nil {
 			a.handleError(ctx, err)
