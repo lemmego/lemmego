@@ -66,5 +66,18 @@ func Broadcast() app.Provider {
 		return nil
 	})
 
+	// A presence channel also says who is on it: the rule returns the
+	// member every subscriber sees, the signed-in user when the ID is left
+	// empty, and the client's usePresence lists them as they come and go
+	// (two tabs are one member):
+	//
+	//	p.Presence("presence-room.{id}", func(c app.Context, params broadcastprovider.Params) (broadcast.Member, error) {
+	//	    user, ok := auth.UserAs[*models.User](c)
+	//	    if !ok {
+	//	        return broadcast.Member{}, broadcast.ErrUnauthenticated
+	//	    }
+	//	    return broadcast.Member{Info: app.M{"name": user.Name}}, nil
+	//	})
+
 	return p
 }

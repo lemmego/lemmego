@@ -64,6 +64,9 @@ import (
 	{{- if .HasModule "oauth2"}}
 	_ "lemmego.org/oauth2"
 	{{- end}}
+	{{- if .HasModule "notify"}}
+	notifyprovider "lemmego.org/notify/provider"
+	{{- end}}
 	{{- if .UseMCP}}
 	lemmegomcp "lemmego.org/mcp"
 	{{- end}}
@@ -296,9 +299,12 @@ func LoadProviders() []app.Provider {
 		plugins.Broadcast(),
 		{{- end}}
 		{{- if .HasModule "notify"}}
-		// The in-app channel writes to the database connection, which
-		// NotificationsProvider declares it needs.
-		&plugins.NotificationsProvider{},
+		// Notifications. With no Channels it builds them from what is
+		// registered: the database channel and its inbox on the database
+		// connection, mail when the mail provider is present (queued when
+		// the queue is), broadcast when broadcasting is. It starts after
+		// those wherever it is listed. Channels: […] replaces the defaults.
+		&notifyprovider.Provider{},
 		{{- end}}
 		{{- if .UseMCP}}
 		// The MCP server, only outside production. It reports on what the

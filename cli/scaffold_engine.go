@@ -389,6 +389,12 @@ func generateDynamicFiles(td templateData, destDir string, src scaffoldSource) e
 	if td.HasModule("notify") {
 		stubs["internal/migrations/20261110000000_create_notifications_table.go"] = "notifications_migration.go.tpl"
 	}
+	// With auth, the user model is a notification recipient as it is: a
+	// file of its own beside the model the auth overlay writes, as tenancy's
+	// principal is, so regenerating the model keeps it.
+	if td.HasModule("notify") && td.EnableAuth && td.HasDatabase() {
+		stubs["internal/models/user_notifiable.go"] = "user_notifiable.go.tpl"
+	}
 	// One authz provider however many sources of rules there are. A stub
 	// rather than an overlay file because typed policies and database-backed
 	// permissions register into the same registry, and which of them are

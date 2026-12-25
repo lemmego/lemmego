@@ -1,11 +1,9 @@
 package routes
 
 import (
-	"fmt"
-
+	"github.com/lemmego/lemmego/internal/events"
 	"lemmego.org/app"
-	"lemmego.org/broadcast"
-	broadcastprovider "lemmego.org/broadcast/provider"
+	"lemmego.org/event"
 )
 
 // BroadcastRoutes is the worked example: one endpoint that publishes.
@@ -26,33 +24,21 @@ func BroadcastRoutes(a app.App) {
 }
 
 func publishDemo(c app.Context) error {
-	caster, ok := broadcastprovider.Get(c.App())
-	if !ok {
-		return fmt.Errorf("no broadcaster: add plugins.Broadcast() to LoadProviders")
-	}
-
-	event, err := broadcast.NewEvent("demo.message", app.M{
-		"text": "hello from the server",
-	})
-	if err != nil {
-		return err
-	}
-
-	// **Publish after the transaction commits, never inside it.** Inside,
-	// the event reaches a browser before the row is visible, so the client
-	// refetches and finds nothing — and if the transaction then rolls back,
-	// somebody has been told about a thing that does not exist.
+	// The event broadcasts itself (see internal/events/demo_message.go).
+	// For a one-off without a type of its own:
+	//
+	//	broadcast.PublishAs(c, "demo", "demo.message", app.M{"text": "…"})
+	//
+	// **Publish after the transaction commits, never inside it.** An event
+	// dispatched inside orm.Transaction waits for the commit by itself;
+	// broadcast.Publish sends when it is called.
 	//
 	// A nil error means "accepted for delivery" and never "delivered". A
 	// client too slow to keep up is disconnected rather than waited for,
 	// which is the right trade for a bounded buffer: an unbounded one is a
 	// memory leak one slow client wide, and a client that silently misses an
 	// event is worse than one that reconnects.
-	if err := caster.Publish(c, "demo", event); err != nil {
-		// Worth distinguishing in a real handler: an error wrapping
-		// ErrPartialPublish means local subscribers were served and remote
-		// ones were not. It is not retried for you — a queued job can retry,
-		// an HTTP handler mostly cannot.
+	if err := event.Dispatch(c, events.DemoMessage{Text: "hello from the server"}); err != nil {
 		return c.SetStatus(502).JSON(app.M{"error": err.Error()})
 	}
 

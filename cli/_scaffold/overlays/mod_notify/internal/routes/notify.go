@@ -4,18 +4,19 @@ import (
 	"fmt"
 
 	"github.com/lemmego/lemmego/internal/notifications"
-	"github.com/lemmego/lemmego/internal/plugins"
 	"lemmego.org/app"
 	"lemmego.org/notify"
 	dbchan "lemmego.org/notify/channel/database"
+	notifyprovider "lemmego.org/notify/provider"
 )
 
 // NotifyRoutes is the worked example: notify somebody, then read their inbox.
 //
 // The recipient is taken from the path so the example runs without
 // authentication. A real application takes it from the signed-in user, and
-// models.User would implement Notifiable itself rather than needing the
-// adapter below.
+// models.User implements Notifiable itself — NotifiableKey() returning
+// ("user", its id) — rather than needing the adapter below; its Email field
+// is where the mail channel sends, with no method for that.
 func NotifyRoutes(a app.App) {
 	r := a.Router()
 	r.Post("/notify/{id}", sendNotification)
@@ -51,9 +52,11 @@ func sendNotification(c app.Context) error {
 }
 
 func listNotifications(c app.Context) error {
-	inbox, ok := plugins.Inbox(c.App())
+	// Registered by the notify provider beside the database channel it
+	// built, over the same store.
+	inbox, ok := notifyprovider.Inbox(c.App())
 	if !ok {
-		return fmt.Errorf("no inbox: add &plugins.NotificationsProvider{} to LoadProviders")
+		return fmt.Errorf("no inbox: add &notifyprovider.Provider{} to LoadProviders, after a database connector")
 	}
 
 	to := recipient{id: c.Param("id")}
