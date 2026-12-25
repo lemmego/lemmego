@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,15 @@ type Request struct {
 	body    io.Reader
 	inertia bool
 	host    string
+	parts   []formPart
+}
+
+// formPart is one field or file of a multipart body built with File and
+// Field.
+type formPart struct {
+	name, filename string
+	contents       []byte
+	file           bool
 }
 
 func (a *App) request(method, path string) *Request {
@@ -80,6 +90,53 @@ func (r *Request) Form(values map[string]string) *Request {
 func (r *Request) Raw(body []byte) *Request {
 	r.body = bytes.NewReader(body)
 	return r
+}
+
+// File adds an uploaded file to a multipart/form-data body, under the form
+// field name with the client's filename — what c.Store("avatar", ...) reads:
+//
+//	a.Post("/avatar").File("avatar", "me.png", png).Send().AssertOK()
+//
+// Field adds the body's other values. The body and its Content-Type, with the
+// boundary, are built when the request is sent.
+func (r *Request) File(field, filename string, contents []byte) *Request {
+	r.parts = append(r.parts, formPart{name: field, filename: filename, contents: contents, file: true})
+	return r
+}
+
+// Field adds a plain value to a multipart/form-data body built with File.
+func (r *Request) Field(name, value string) *Request {
+	r.parts = append(r.parts, formPart{name: name, contents: []byte(value)})
+	return r
+}
+
+// multipartBody encodes the parts File and Field added.
+func (r *Request) multipartBody() {
+	r.app.t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for _, part := range r.parts {
+		var (
+			w   io.Writer
+			err error
+		)
+		if part.file {
+			w, err = writer.CreateFormFile(part.name, part.filename)
+		} else {
+			w, err = writer.CreateFormField(part.name)
+		}
+		if err == nil {
+			_, err = w.Write(part.contents)
+		}
+		if err != nil {
+			r.app.t.Fatalf("apptest: building the multipart body: %v", err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		r.app.t.Fatalf("apptest: building the multipart body: %v", err)
+	}
+	r.body = &body
+	r.header.Set("Content-Type", writer.FormDataContentType())
 }
 
 // Header sets one request header.
@@ -160,6 +217,9 @@ func (r *Request) Send() *Response {
 		})
 	}
 
+	if len(r.parts) > 0 {
+		r.multipartBody()
+	}
 	r.attachCSRF(target)
 
 	if r.inertia && r.header.Get("X-Inertia-Version") == "" {
