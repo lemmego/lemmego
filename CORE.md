@@ -261,7 +261,7 @@ that case.
 | `encryption` | symmetric encryption over your `APP_KEY` |
 | `logger` | the provider that owns `slog.SetDefault`, over [`lemmego/log`](https://lemmego.org/log) |
 | `fs`, `providers/fs` | storage disks over [`lemmego/fsys`](https://lemmego.org/fsys) |
-| `event` | the untyped in-process event emitter |
+| `event` | typed in-process events: `event.Listen`, `event.Dispatch` (errors joined), `event.ListenQueued`; `event/eventtest` fakes them |
 | `utils` | small helpers, including `Bcrypt` (cost from `BCRYPT_ROUNDS`, default 10; apptest sets 4) |
 
 ### Two notes on `config`

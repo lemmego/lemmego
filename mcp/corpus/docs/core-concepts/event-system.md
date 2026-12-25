@@ -19,138 +19,202 @@ user registered" — and anything interested listens. The announcer does not
 know who is listening, and you add a new consequence without touching the
 handler.
 
+In Lemmego an **event** is a plain Go struct, and a **listener** is a function
+that takes one. The struct's type is the subscription: a listener of
+`UserRegistered` hears every `UserRegistered` you dispatch, and the compiler
+checks both ends.
+
 ```go
-a.Dispatch("user.registered", user)   // the handler says what happened
-a.On("user.registered", sendWelcome)  // something else cares
+type UserRegistered struct{ Name, Email string }           // the event
+
+event.Listen(l, func(ctx context.Context, e events.UserRegistered) error {
+    return newsletter.Subscribe(ctx, e.Email)               // a listener
+})
+
+err := event.Dispatch(c, events.UserRegistered{Name: u.Name, Email: u.Email})
 ```
 
-{{< callout type="warning" >}}
-Listeners run **on the same goroutine as the dispatcher**, one after another,
-so the request waits for all of them. Keep them short — if the work is slow,
-have the listener put a job on the [queue](/docs/queue) instead of doing it
-there.
-{{< /callout >}}
+## Where events and listeners live
 
-## Using the EventEmitter
+A new project has two packages for them:
 
-The `App` instance implements the `EventEmitter` interface:
+- `internal/events` holds the event structs, one per thing that happened.
+- `internal/listeners` has a `Register` function that adds every listener.
+  The bundle in `bootstrap/app.go` calls it before any provider runs:
 
 ```go
-type EventEmitter interface {
-    On(event string, listener EventListener)
-    Dispatch(event string, payload ...any)
-    DispatchContext(ctx context.Context, event string, payload ...any)
+// bootstrap/app.go
+return app.Bundle{
+    // …
+    Listeners: listeners.Register,
 }
-
-type EventListener func(ctx context.Context, payload any) error
 ```
 
-A listener receives the context the event was dispatched with — the request's,
-from `DispatchContext`, so it can tell which request caused the event, or
-`context.Background()` from `Dispatch` at boot and shutdown. One payload
-reaches it as itself; several reach it as `[]any`.
-
-{{< callout type="warning" >}}
-**`Dispatch` returns nothing.** A listener's error is logged and the remaining
-listeners still run, so there is no value for the caller to act on — writing
-`if err := a.Dispatch(…)` does not compile.
-
-Dispatch is also **synchronous, on the caller's goroutine**. It is right for
-an observability hook and wrong for slow work: a listener that blocks blocks
-the request. For anything that takes time, have the listener enqueue a
-`tasker` job.
-{{< /callout >}}
-
-## Listening to Events
-
-Register listeners in your provider or bootstrap code:
-
 ```go
-func (p *MyProvider) Provide(a *app.ProviderContext) error {
-    a.On(app.ServerStarted, func(ctx context.Context, payload any) error {
-        slog.Info("Server is now listening!")
-        return nil
+// internal/listeners/listeners.go
+package listeners
+
+import (
+    "context"
+
+    "example.com/app/internal/events"
+    "lemmego.org/event"
+)
+
+func Register(l *event.Listeners) {
+    event.Listen(l, func(ctx context.Context, e events.UserRegistered) error {
+        return audit.Record(ctx, "user.registered", e.Email)
     })
-    return nil
 }
 ```
 
-## Built-in Lifecycle Events
+A provider can add listeners too, from `Provide`: `event.Listen(a, …)` takes
+the provider's context, the application, or the `*event.Listeners` itself.
 
-The framework dispatches events during bootstrapping:
+## Dispatching an event
 
-| Event Constant | When It Fires |
-|---------------|---------------|
-| `app.MiddlewareRegistering` | Before middleware is registered |
-| `app.MiddlewareRegistered` | After middleware is registered |
-| `app.RoutesRegistering` | Before routes are registered |
-| `app.RoutesRegistered` | After routes are registered |
-| `app.CommandsRegistering` | Before CLI commands are registered |
-| `app.CommandsRegistered` | After CLI commands are registered |
-| `app.ServicesRegistering` | Before providers run |
-| `app.ServicesRegistered` | After all providers have run |
-| `app.ServerStarted` | After the HTTP server starts listening |
-
-## Dispatching Custom Events
+Call `event.Dispatch` with the context you were given — a handler's `c`, a
+job's `ctx`, a command's — and the event:
 
 ```go
-// Dispatch a custom event, with the request's context where there is one
-a.DispatchContext(c, "user.registered", user)
+func register(c app.Context) error {
+    // … create the user …
+    if err := event.Dispatch(c, events.UserRegistered{Name: user.Name, Email: user.Email}); err != nil {
+        return err
+    }
+    return c.JSON(user)
+}
+```
 
-// Listen for custom events
-a.On("user.registered", func(ctx context.Context, payload any) error {
-    user := payload.(*User)
-    return sendWelcomeEmail(user.Email)
+The context tells `Dispatch` which application's listeners to run, so two
+applications in one process — two tests running side by side — never hear each
+other's events. A context that carries no application, such as a
+`context.Background()` a goroutine started with, gets `event.ErrNoListeners`;
+derive one with `app.ContextWithApp(ctx, a)`.
+
+## Listener order and errors
+
+Listeners of an event run **one after another, on the dispatching
+goroutine**, in the order you registered them, and **every one of them runs**.
+`Dispatch` returns their errors joined with `errors.Join`, so you can test for
+any of them with `errors.Is`; with one failure you get that error itself, and
+with none, `nil`.
+
+A listener that panics doesn't take the request down: the panic is recovered
+and returned among the errors as an `*event.PanicError`, which carries the
+value and the stack, and the listeners after it still run.
+
+If a listener's failure should stop the ones registered after it, mark it:
+
+```go
+event.Listen(l, checkQuota).StopOnError()
+```
+
+{{< callout type="warning" >}}
+The request waits for every listener. Keep listeners short — if the work is
+slow, or should be retried when it fails, queue it.
+{{< /callout >}}
+
+## Queued listeners
+
+`event.ListenQueued` turns the event into a [job](/docs/queue) and puts it on
+the queue, so the work runs on a worker and is retried there:
+
+```go
+event.ListenQueued(l, func(e events.UserRegistered) *jobs.SendWelcomeEmail {
+    return &jobs.SendWelcomeEmail{Email: e.Email}
 })
 ```
 
-## Multiple Listeners
+The job type is registered when the listener is. The listener's error is the
+queue's — a job that could not be queued — and returning `nil` queues
+nothing. The job runs on a worker with the application's context (its
+configuration, its default database connection), not the request's, so put
+everything the job needs in its fields. An application without the queue
+provider gets `event.ErrNoQueue` from a queued listener.
 
-Multiple listeners can register for the same event. They all receive the payload when the event is dispatched:
+## After a transaction commits
+
+An event announced inside a transaction should not fire if the transaction
+rolls back. `event.DispatchAfterCommit` holds it until the commit:
 
 ```go
-a.On("user.registered", sendWelcomeEmail)
-a.On("user.registered", logRegistration)
-a.On("user.registered", notifyAdmins)
+err := orm.Transaction(c, func(ctx context.Context) error {
+    // … write the order …
+    tx, _ := orm.TxFrom(ctx)
+    return event.DispatchAfterCommit(tx, ctx, events.OrderPlaced{OrderID: order.ID})
+})
 ```
 
-## Shutdown Behavior
+The listeners' errors are the transaction's after-commit errors: by then the
+data is committed.
 
-When the application shuts down gracefully:
-- New event registrations are blocked
-- Pending event dispatches complete
-- All `ShutdownProvider` instances are notified
+## Silencing events
+
+A seeder or an import that writes many records may not want their events to
+fire. Dispatch with a muted context:
 
 ```go
-a.On(app.ServerStarted, func(ctx context.Context, payload any) error {
-    // This won't run if shutdown has begun
+ctx = event.Muted(ctx)
+```
+
+## Lifecycle events
+
+The framework dispatches these structs from package `app`:
+
+| Event | When it fires |
+|---|---|
+| `app.ServerStartedEvent` | After the HTTP server starts listening |
+| `app.ServerStoppingEvent` | When a shutdown signal arrives, before the server stops accepting requests |
+
+`ServerStoppingEvent` is the moment to let go of long-lived connections, such
+as server-sent event streams, which would otherwise hold the shutdown open.
+Its listeners run on the signal-handling goroutine, so release connections
+there; don't drain queues.
+
+```go
+event.Listen(a, func(ctx context.Context, _ app.ServerStoppingEvent) error {
+    hub.CloseAll()
     return nil
 })
 ```
 
-## Error Handling
+## Events from other modules
 
-If a listener returns an error, the dispatch continues to other listeners. The error is not propagated:
+Some modules dispatch events of their own. With `notify.Provider{Events: true}`,
+`notify.Sending`, `notify.Sent` and `notify.Failed` reach your listeners;
+[cache events](/docs/cache/events) work the same way. To see events in the
+[observe](/docs/observe/) dashboard, watch them by type:
+`observeevents.WatchEvent[events.UserRegistered](a, recorder)`.
+
+## Testing
+
+`eventtest.Fake(a)` records the events a test dispatches instead of running
+their listeners:
 
 ```go
-a.On("user.registered", func(ctx context.Context, payload any) error {
-    // Even if this fails, other listeners still run
-    return someOperation()
+ev := eventtest.Fake(a)
+a.Post("/api/register").JSON(in).Send().AssertStatus(200)
+ev.AssertDispatched[events.UserRegistered](func(e events.UserRegistered) bool {
+    return e.Email == "ada@example.com"
 })
 ```
 
-## Use Cases
+See [Testing](/docs/testing) for the other assertions, and for faking only
+some event types.
 
-- **Plugin hooks** — let plugins react to application events
-- **Cache invalidation** — clear caches when data changes
-- **Metrics** — record metrics at lifecycle points
-- **Logging** — audit log important events
-- **Notifications** — send emails, push notifications
+## String events
+
+Earlier releases named events with strings — `a.On("user.registered", fn)`
+and `a.DispatchContext(ctx, "user.registered", payload)`, with an `any`
+payload and errors that were logged rather than returned. They still work and
+are deprecated; the next release removes them. The
+[upgrade notes](/docs/appendix/upgrading#framework-v080--events-are-typed-and-string-events-are-deprecated)
+show how to move a listener across.
 
 ## Next steps
 
+- [Queue](/docs/queue) — for work that must not run on the caller's goroutine.
+- [Testing](/docs/testing) — fakes for events, jobs, mail and notifications.
 - [The HTTP layer](/docs/http/) — the pipeline a request travels once boot is
   done.
-- [Queue](/docs/queue) — for work that must not run on the caller's goroutine.
-- [Cache events](/docs/cache/events) — the same pattern applied to cache hits
-  and misses.

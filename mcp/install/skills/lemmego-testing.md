@@ -127,16 +127,18 @@ reads it with `c.Now()` / `app.Now(ctx)` — a model or service calling
 fails; fix the code, not the test. Redis/database expiry, real queue workers,
 JWT and OAuth2 tokens still read the system clock.
 
-## Fakes: assert what was queued, mailed and notified
+## Fakes: assert what was queued, mailed, notified and dispatched
 
     q := queuetest.Fake(a)        // lemmego.org/tasker/queue/queuetest
     mails := mailtest.Fake(a)     // lemmego.org/mail/mailtest
     sent := notifytest.Fake(a)    // lemmego.org/notify/notifytest
+    ev := eventtest.Fake(a)       // lemmego.org/event/eventtest
 
     q.AssertPushed[*jobs.X](func(j *jobs.X) bool { return j.ID == 1 })
     mails.AssertSent[*mailables.Welcome]()
     msg := mails.AssertSentTo("ada@example.com")
     sent.AssertSentTo[notifications.Y](user)
+    ev.AssertDispatched[events.UserRegistered](func(e events.UserRegistered) bool { return e.Email == "ada@example.com" })
 
 They swap in where the real thing plugs in (the queue driver, the mailer, the
 notifier) for one App and restore it at the end; nothing in the code under
@@ -147,7 +149,11 @@ the code dispatches (`*jobs.X`, not `jobs.X`). Also: `AssertPushedOn`,
 `AssertQueued`, `AssertNotSent`, `AssertNothingSent`; `AssertSentOn(to,
 channel)`, `AssertNotSentTo`, `AssertSentTimes`; `AssertCount` on all three;
 `WithT(t)` to report to a subtest. The App needs the provider (queue, mail,
-notify) or the fake fails the test. Events and storage fakes come later.
+notify) or the fake fails the test. The event fake keeps every listener from
+running (queued ones too) unless you pass `eventtest.Only[E]()` (fake only E)
+or `eventtest.Except[E]()` (let E run); it has `AssertDispatchedTimes`,
+`AssertNotDispatched`, `AssertNothingDispatched`, `Events[E]()`. It records
+typed events only, not the deprecated string ones. A storage fake comes later.
 
 ## Parallel tests
 

@@ -399,8 +399,24 @@ You don't have to remember either. A new project has
 `bootstrap/generated_test.go`, which does what `--check` does, so `go test
 ./...` fails when a generated file is out of date.
 
-This release ships the machinery and no generators yet; the generators that
-arrive in later releases are checked from their first file.
+The generators:
+
+| Generator | Writes |
+|---|---|
+| `jobs` | `jobs_gen.go` in each package under `internal/jobs` that has jobs, registering every type whose pointer has `Handle(context.Context) error` — see [Registering jobs](/docs/queue#registering-jobs) |
+
+Run one generator by name with `lemmego generate jobs`.
+
+### `lemmego gen jobs`
+
+The same as `lemmego generate jobs`: writes the `jobs_gen.go` files that
+register your queued jobs. Run it after you add, rename or remove a job in
+`internal/jobs`; `--check` writes nothing and fails if a file is out of date.
+
+```shell
+lemmego gen jobs
+# wrote internal/jobs/jobs_gen.go (jobs)
+```
 
 ## Maintenance
 

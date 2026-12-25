@@ -502,9 +502,9 @@ and OAuth2 token expiry read the system clock too.
 ## Fakes
 
 A fake swaps in where the real thing plugs in — the queue's driver, the
-mailer, the notifier — for one App, and puts the real one back when the test
+mailer, the notifier, the event listeners — for one App, and puts the real one back when the test
 ends. Nothing in your code changes: `queue.Dispatch`, `mail.Send` and
-`notify.Send` reach the fake through the context as they reach the real
+`notify.Send` and `event.Dispatch` reach the fake through the context as they reach the real
 thing. Assertions are generic methods: the type you name is what is matched.
 
 ### Queue
@@ -569,10 +569,36 @@ one entry per recipient with the channels its `Via` named. A recipient is
 matched by its `NotifiableKey`. A channel `Via` names that is not wired still
 fails the send, as it would in production.
 
-A failed assertion lists what was pushed or sent. `WithT(t)` on any fake
-reports to another test — a subtest's, when several share one App. Events and
-storage get fakes of their own with typed events and the storage rework later
-in v0.8.0.
+### Events
+
+```go
+ev := eventtest.Fake(a) // lemmego.org/event/eventtest
+
+a.Post("/api/register").JSON(in).Send().AssertStatus(200)
+
+e := ev.AssertDispatched[events.UserRegistered](func(e events.UserRegistered) bool { return e.Email == "ada@example.com" })
+ev.AssertDispatchedTimes[events.UserRegistered](1)
+ev.AssertNotDispatched[events.OrderPlaced]()
+ev.AssertNothingDispatched() // before anything is dispatched
+```
+
+Events are recorded and no listener runs — a queued listener queues nothing
+either. To keep some listeners running, fake only the types you name, or all
+but them:
+
+```go
+ev := eventtest.Fake(a, eventtest.Only[events.UserRegistered]())   // the rest run
+ev := eventtest.Fake(a, eventtest.Except[events.AuditLogged]())    // only these run
+```
+
+Every dispatched event is recorded either way. `ev.Events[E]()` returns the
+events of one type and `ev.Dispatched()` all of them, each marked with whether
+it reached its listeners. String events (`a.DispatchContext`) are not
+recorded.
+
+A failed assertion lists what was pushed, sent or dispatched. `WithT(t)` on
+any fake reports to another test — a subtest's, when several share one App.
+Storage gets a fake of its own with the storage rework later in v0.8.0.
 
 ## A database per test, on Postgres or MySQL
 

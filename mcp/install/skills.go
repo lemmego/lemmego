@@ -83,6 +83,13 @@ var skillTemplates = map[string]skillTemplate{
 		description: "Where code goes in a Lemmego project, and how thin each layer stays: resourceful handlers, one model per file, lean route files, database work in repositories.",
 	},
 
+	"*events": {
+		name:        "lemmego-events",
+		when:        "announcing that something happened, or listening for it",
+		always:      true,
+		description: "Typed events: the struct is the subscription, every listener runs and errors come back joined, queued listeners, and the deprecated string events.",
+	},
+
 	// --- Persistence. -------------------------------------------------------
 	"orm": {
 		name:        "lemmego-orm",

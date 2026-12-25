@@ -19,6 +19,7 @@ of what this skill is about:
     lemmego gen form post             # frontend form
     lemmego gen repo Post             # internal/repos/post_repo.go, once
     lemmego gen factory Post          # internal/factories/post.go, once (test data)
+    lemmego generate                  # *_gen.go files, e.g. internal/jobs/jobs_gen.go — rerun after adding a job
 
 `gen` is aliased to `g`, and each subcommand to its first letter, so
 `lemmego g h post` is the same command. Run with no name to be prompted.
@@ -40,6 +41,9 @@ to the conventional layout below. Read them rather than hardcoding
       models/             one model per file
       repos/              database access
       dto/                response structs, a package per resource
+      events/             event structs (UserRegistered) — the type is the subscription
+      listeners/          Register(l *event.Listeners), wired as Bundle.Listeners
+      jobs/               queued jobs; jobs_gen.go registers them (lemmego generate)
       routes/             one file per concern
       middleware/         application middleware
       migrations/         schema

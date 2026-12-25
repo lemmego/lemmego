@@ -419,8 +419,7 @@ import (
 },
 ```
 
-You don't need to register the job with `queue.RegisterJob`: a scheduled job
-is registered for you, and the worker receives a copy of the value in this
+You don't need to register the job: a scheduled job is registered for you, and the worker receives a copy of the value in this
 list, `App` and `StoreFor` included. A `PruneJob` with no `StoreFor` or no
 `Retention` fails rather than deleting anything. Each run that removes
 entries logs how many.

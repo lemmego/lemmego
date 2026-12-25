@@ -59,8 +59,6 @@ import (
     "errors"
 
     aitasker "lemmego.org/ai/tasker"
-    "lemmego.org/tasker"
-    "lemmego.org/tasker/queue"
 )
 
 type SummarizeThread struct {
@@ -83,13 +81,10 @@ func (j *SummarizeThread) Handle(ctx context.Context) error {
     }
     return saveSummary(ctx, j.ThreadID, response.Content)
 }
-
-func init() {
-    queue.RegisterJob("*jobs.SummarizeThread", func() tasker.Job {
-        return &SummarizeThread{}
-    })
-}
 ```
+
+`lemmego generate` registers it, as it does every job in `internal/jobs`
+([Registering jobs](/docs/queue#registering-jobs)).
 
 Then dispatch it from a handler:
 

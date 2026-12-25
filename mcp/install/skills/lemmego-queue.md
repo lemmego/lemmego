@@ -50,20 +50,44 @@ worker is needed, the job's own error is what you see, and nothing is recorded
 as a scheduled firing. It runs the job for real, so a pruning job deletes real
 rows; it is the operator's handle, not a dry run.
 
-## A job has to be registered to run
+## Jobs live in internal/jobs and are registered by `lemmego generate`
 
-A worker rebuilds each job from its kind (`%T`, such as `*jobs.SendWelcome`)
-through a factory, and a kind with no factory **fails permanently on its first
-attempt** with `no job registered for kind`. Register every job you dispatch,
-on every process — a worker boots the same provider list as the web server:
+A job is a struct in `internal/jobs` whose pointer has
+`Handle(context.Context) error`; its exported fields are the payload. After
+adding, renaming or removing one, run:
 
-    queue.RegisterJob(fmt.Sprintf("%T", (*SendWelcome)(nil)),
-        func() tasker.Job { return &SendWelcome{app: a} })
+    lemmego generate          # or: lemmego gen jobs
 
-Jobs in `queue.Provider.Schedule` are registered for you. A scheduled job must
-be a non-nil pointer to a struct, and its kind is registered with a copy of the
-scheduled value, so unexported dependencies it was built with survive. A kind
-you register yourself keeps your factory.
+It writes `internal/jobs/**/jobs_gen.go`, whose `init` calls
+`queue.Register[*T]()` for every job type there — commit it, never edit it.
+`lemmego generate --check` and the project's `TestGeneratedFilesFresh` fail
+when it is stale. **Everything in internal/jobs with that method is
+registered**, so keep non-jobs out of it.
+
+**An unregistered type cannot be dispatched**: `queue.Dispatch` returns
+`tasker.ErrUnregisteredJob` naming `queue.Register[*T]()`, and nothing is
+queued. A test that dispatches its own job type registers it
+(`func init() { queue.Register[*myJob]() }`).
+
+A job reads services from its `ctx` (`app.FromContext(ctx)`,
+`orm.Model[T](ctx)`), not from an injected `app` field. Outside
+`internal/jobs`, register by hand: `queue.Register[*billing.Charge]()`,
+`queue.WithFactory(func() *T {...})` for fields the payload lacks, or the
+escape hatch `queue.RegisterJob(name, factory)` — a type registered that way
+is dispatched with *that name*.
+
+**Kinds.** A job's kind is its import path and type name
+(`example.com/app/internal/jobs.SendWelcome`). Renaming or moving a job while
+some are queued strands them: keep the old kind with
+`queue.Register[*T](queue.Kind("old"))` or a `JobKind() string` method.
+Through v0.8.x a worker also answers to the v0.7 kind (`*jobs.SendWelcome`),
+so pre-upgrade jobs drain; v0.9 drops that. In a rolling deploy from v0.7,
+upgrade workers first or set `TASKER_LEGACY_KINDS=true` until no v0.7 worker
+remains.
+
+Jobs in `queue.Provider.Schedule` whose type is not registered are registered
+for you, with a copy of the scheduled value as the factory, so unexported
+dependencies survive. A scheduled job must be a non-nil pointer to a struct.
 
 ## A long job runs once; a dead worker's job runs again
 
@@ -100,7 +124,10 @@ dispatch time — three dispatches still run three times, one after another.
 
 The Redis driver's keys start with `TASKER_REDIS_PREFIX`, `tasker:` by default.
 Two applications on the same Redis database and prefix take each other's jobs,
-and each fails the other's as an unregistered kind. Give every project its own
+and each fails the other's as an unregistered kind.
+
+A queued event listener (`event.ListenQueued`) dispatches its job onto this
+queue; see the events skill. Give every project its own
 prefix, and its own `CACHE_PREFIX` for the same reason.
 
 A dashboard is mounted automatically at `/tasker/` with a JSON API beneath it;
@@ -127,7 +154,7 @@ something in code with `Configure: func(cfg *queue.Config, c
 enqueueing them: `q.AssertPushed[*jobs.X](pred)`, `AssertPushedOn`,
 `AssertPushedTimes`, `AssertNotPushed`, `AssertNothingPushed`. Each decodes
 the payload, so a job that does not survive JSON fails there. `q.RunPushed()`
-runs them as a worker would (registered jobs only). Do not read queue stats
+runs them as a worker would, decoding each by its registered kind. Do not read queue stats
 or run a worker in a test to see whether something was queued.
 
 ## Check first

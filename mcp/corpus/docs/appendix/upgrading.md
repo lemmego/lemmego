@@ -198,6 +198,88 @@ needs nothing; check for these:
 Also new: `orm.InList(values)` spreads a slice into `IN (?)`, and `db.Rebind`
 applies the same rules to SQL you run on the pool yourself.
 
+### Framework v0.8.0 — job kinds carry the import path, and jobs are registered by type
+
+**A job is registered by its type, and its kind is its import path and type
+name.** `queue.Register[*jobs.SendDigest]()` registers a job, and it is written
+to the queue as `example.com/app/internal/jobs.SendDigest` rather than
+`*jobs.SendDigest`. `lemmego generate` writes those calls for every job in
+`internal/jobs` (see [Registering jobs](/docs/queue#registering-jobs)).
+
+What to do:
+
+1. Move your job types into `internal/jobs` (or keep them where they are and
+   register each with `queue.Register[*T]()` from code that runs in every
+   process), delete the `queue.RegisterJob(fmt.Sprintf("%T", …), …)` lines
+   for them, and run `lemmego generate`. Commit `jobs_gen.go`. A job that
+   needs a dependency the payload does not carry reads it from `ctx` in
+   `Handle` (`app.FromContext(ctx)`), or keeps a factory with
+   `queue.WithFactory`.
+2. Or change nothing: `queue.RegisterJob(name, factory)` keeps working, and a
+   type registered that way is still dispatched with the name you gave it, so
+   its jobs keep their old kind.
+3. **Dispatching a job whose type is not registered is now an error** at the
+   dispatch (`tasker.ErrUnregisteredJob`), where it used to queue a job that
+   failed on the worker. Run your tests; a test that dispatches a job type of
+   its own registers it with `queue.Register`.
+
+**Jobs already queued keep running.** Through v0.8.x a worker also answers to
+each registered type's old `*pkg.Type` kind, so the jobs queued before the
+deploy drain. v0.9.0 removes those aliases: let the queue empty of old-kind
+jobs before you upgrade to it. If two of your registered types had the same
+old kind (`*jobs.Ping` in two packages named `jobs`), an old job of that kind
+fails with an error naming both; drain the queue before deploying.
+
+**Rolling deploys.** Workers still on v0.7 only understand the old kinds.
+Upgrade and restart the workers first and then the web processes, or deploy
+everything with `TASKER_LEGACY_KINDS=true` — new processes then write the old
+kind, which both versions read — and remove it once no v0.7 worker is left.
+Types registered with `queue.RegisterJob` write their old kind either way.
+
+### Framework v0.8.0 — events are typed, and string events are deprecated
+
+**Events are plain structs, and the listener's parameter type is the
+subscription.** `event.Listen(a, func(ctx context.Context, e events.UserRegistered) error)`
+replaces `a.On("user.registered", …)`, and `event.Dispatch(ctx, e)` replaces
+`a.DispatchContext(ctx, "user.registered", payload)`. Dispatch returns the
+listeners' errors, joined — every listener runs — where the string emitter
+only logged them. See [Event System](/docs/core-concepts/event-system).
+
+`On`, `Dispatch`, `DispatchContext`, `app.EventListener`, `app.EventEmitter`
+and the lifecycle names (`app.ServerStarted`, `app.ServerStopping`, …) keep
+working through v0.8.x and are marked `Deprecated`; v0.9.0 removes them. To
+move a listener:
+
+```go
+// before
+a.On("post.published", func(ctx context.Context, payload any) error {
+    post := payload.(*models.Post)
+    return reindex(ctx, post.ID)
+})
+a.DispatchContext(c, "post.published", post)
+
+// after
+type PostPublished struct{ PostID uint64 } // internal/events
+
+event.Listen(l, func(ctx context.Context, e events.PostPublished) error {
+    return reindex(ctx, e.PostID)
+})
+if err := event.Dispatch(c, events.PostPublished{PostID: post.ID}); err != nil {
+    return err
+}
+```
+
+A listener for `app.ServerStopping` becomes one for `app.ServerStoppingEvent`
+(and `app.ServerStarted`, `app.ServerStartedEvent`); both are dispatched while
+the string names exist. With `notify.Provider{Events: true}`, `notify.Sending`,
+`notify.Sent` and `notify.Failed` reach typed listeners as well as the string
+names. The application interface gains `Events() *event.Listeners`; this
+affects only code that implements `app.App` itself.
+
+`lemmego.org/event` used to hold an unused Observer example
+(`ConcreteSubject`, `ConcreteObserver`); it is replaced by the typed events
+package.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1195,6 +1277,27 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — the jobs generator, queued listeners and the event fake
+
+- `lemmego generate` runs its first generator, `jobs`: a `jobs_gen.go` in each
+  package under `internal/jobs` that has jobs, registering them from `init`.
+  `lemmego gen jobs` runs it alone. New projects with a queue get an example
+  job, `internal/jobs/hello.go`.
+- `event.ListenQueued(l, func(e E) *jobs.J { … })` turns an event into a job
+  on the queue; the job type is registered with the listener.
+- `event.DispatchAfterCommit(tx, ctx, e)` dispatches once a transaction
+  commits, and never if it rolls back. `event.Muted(ctx)` silences events in
+  a seeder. `Listener.StopOnError()` skips later listeners when one fails.
+- `eventtest.Fake(a)` records the events a test dispatches, with
+  `AssertDispatched[E]`, `AssertDispatchedTimes`, `AssertNotDispatched` and
+  `AssertNothingDispatched`; `eventtest.Only[E]()` and `Except[E]()` fake
+  some types and let others run. See [Testing](/docs/testing).
+- `app.Bundle` has `Listeners`, and new projects register theirs from
+  `internal/listeners` (`Register`), with an example event in
+  `internal/events`. `apptest.WithListeners` adds listeners in a test.
+- `observeevents.WatchEvent[E](a, recorder)` records a typed event in the
+  observe dashboard.
 
 ### Framework v0.8.0 — one-line test boot, factories, database assertions and `ActingAs(user)`
 

@@ -76,11 +76,13 @@ func main() {
     })
     tasker.SetGlobal(mgr)
 
-    tasker.RegisterJob("*main.SendEmail", func() tasker.Job {
-        return &SendEmail{}
-    })
+    // A worker reads a job back by its kind — here "main.SendEmail", the
+    // import path and type name. A type that is not registered cannot be
+    // dispatched. tasker.Kind, a JobKind() method, tasker.WithFactory and
+    // tasker.RegisterJob(name, factory) cover the other cases.
+    tasker.Register[*SendEmail]()
 
-    tasker.Dispatch(context.Background(), &SendEmail{
+    mgr.Dispatch(context.Background(), &SendEmail{
         Email:  "user@test.com",
         UserID: 1,
     })
@@ -97,7 +99,7 @@ tasker/
 ├── driver.go           # Driver interface — implemented by sqldriver/redisdriver
 ├── state_machine.go    # State transitions + backoff computation
 ├── pool.go             # Pool + Worker — job claiming and execution
-├── registry.go         # Job type registry + global middlewares
+├── registry.go         # Job registry (Register[J], kinds, v0.7 aliases) + global middlewares
 ├── middleware.go       # Built-in middleware (logging, recovery)
 ├── provider.go         # Config struct + NewConfiguredManager
 ├── errors.go           # Sentinel errors

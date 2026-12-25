@@ -52,11 +52,19 @@ my-project/
 │   │
 │   ├── dto/                     # Response structs, a package per resource
 │   │
+│   ├── events/                  # Event structs: UserRegistered, …
+│   │
 │   ├── handlers/                # HTTP controllers
 │   │   └── task_handler.go      # Example CRUD handler
 │   │
 │   ├── inputs/                  # Input validation structs
 │   │   └── task_input.go        # Example with Validate(app.Context)
+│   │
+│   ├── jobs/                    # Queued jobs (with a queue)
+│   │   ├── hello.go             # Example job
+│   │   └── jobs_gen.go          # Registers them; written by lemmego generate
+│   │
+│   ├── listeners/               # Register(l): the application's event listeners
 │   │
 │   ├── middleware/              # App-specific middleware
 │   │

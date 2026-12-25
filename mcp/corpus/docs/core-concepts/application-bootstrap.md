@@ -89,19 +89,17 @@ If CLI arguments are provided, `Run()` executes the matching command instead of 
 
 ## Lifecycle Events
 
-The framework fires events at each stage of bootstrapping:
+The framework dispatches typed events as the server starts and stops — listen
+for them with `event.Listen`:
 
 ```go
-app.ServerStarted            // Fired when the HTTP server starts
-app.MiddlewareRegistering    // Before middleware is registered
-app.MiddlewareRegistered     // After middleware is registered
-app.RoutesRegistering        // Before routes are registered
-app.RoutesRegistered         // After routes are registered
-app.CommandsRegistering      // Before commands are registered
-app.CommandsRegistered       // After commands are registered
-app.ServicesRegistering      // Before services are registered
-app.ServicesRegistered       // After services are registered
+event.Listen(a, func(ctx context.Context, _ app.ServerStartedEvent) error { … })  // the server is listening
+event.Listen(a, func(ctx context.Context, _ app.ServerStoppingEvent) error { … }) // a shutdown signal arrived
 ```
+
+See [Event System](/docs/core-concepts/event-system#lifecycle-events). The
+string names of earlier releases (`app.ServerStarted`, `app.RoutesRegistered`
+and the rest) still fire and are deprecated.
 
 Listen to these events to hook into the application lifecycle (see [Event System](/docs/core-concepts/event-system/)).
 

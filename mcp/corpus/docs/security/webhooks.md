@@ -192,7 +192,6 @@ import (
     "time"
 
     "lemmego.org/tasker"
-    "lemmego.org/tasker/queue"
     "lemmego.org/webhook"
 )
 
@@ -238,11 +237,10 @@ func (j *DeliverWebhook) Handle(ctx context.Context) error {
 func (j *DeliverWebhook) Failed(ctx context.Context, payload []byte, err error) error {
     return markDeliveryFailed(ctx, j.DeliveryID) // yours, too
 }
-
-func init() {
-    queue.RegisterJob("*jobs.DeliverWebhook", func() tasker.Job { return &DeliverWebhook{} })
-}
 ```
+
+Keep it in `internal/jobs` and run `lemmego generate`, which registers it
+([Registering jobs](/docs/queue#registering-jobs)).
 
 Dispatch it once the delivery row is saved, and after any transaction it was
 saved in has committed, so the worker can find the row:
