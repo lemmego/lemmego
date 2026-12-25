@@ -45,6 +45,15 @@ func OnConflictUpdate(columns []string, update ...string) InsertConflict {
 // same handle or transaction. A tenant-scoped target takes its rows from a
 // source bound to the same tenant, and must name its tenant column.
 func InsertSelect[T, S any](ctx context.Context, target *Query[T], columns []string, source *Query[S], conflict ...InsertConflict) (sql.Result, error) {
+	if target != nil && source != nil {
+		var err error
+		if target, err = target.bind(ctx, false); err != nil {
+			return nil, err
+		}
+		if source, err = source.bind(ctx, false); err != nil {
+			return nil, err
+		}
+	}
 	query, args, err := InsertSelectSQL(target, columns, source, conflict...)
 	if err != nil {
 		return nil, err
@@ -63,6 +72,10 @@ func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query
 		return "", nil, errors.New("orm: InsertSelect needs a target and a source query")
 	case target.err != nil:
 		return "", nil, target.err
+	case target.unbound() != nil:
+		return "", nil, target.unbound()
+	case source.unbound() != nil:
+		return "", nil, source.unbound()
 	case len(columns) == 0:
 		return "", nil, errors.New("orm: InsertSelect needs the columns to fill")
 	case len(conflict) > 1:

@@ -209,6 +209,10 @@ type Tx struct {
 	// TenantTx; see tenant.go.
 	tenant *TenantBinding
 
+	// savepoints numbers the savepoints a nested orm.Transaction takes, so
+	// each has a name of its own. See ambient.go.
+	savepoints int
+
 	// changes are held until the commit succeeds, and discarded by a
 	// rollback. Unguarded, like closed and afterCommit beside it: a *Tx is a
 	// unit of work owned by one goroutine, and the statements it issues are

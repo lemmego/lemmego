@@ -120,6 +120,11 @@ func insertedRef(dialect Dialect, column string) string {
 // Hooks and timestamps run as for CreateBatch; generated keys are not
 // written back, since a row may have been updated rather than inserted.
 func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []string, assignments map[string]SQLExpr) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	assignments = bindAssignments(assignments, q.handle())
 	if len(entities) == 0 {
 		return nil, nil
 	}

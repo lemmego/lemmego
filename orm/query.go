@@ -87,42 +87,31 @@ type Query[T any] struct {
 	// reach the owning transaction through. See DB.Observe.
 	changeSink changeSink
 
+	// lazy says a subquery built from orm.Model[T]() sits in the query's
+	// predicates, expressions or derived table, waiting for the connection
+	// the query runs on to render it. Set by the builder method that added
+	// it, cleared by attach. See ambient.go.
+	lazy bool
+
 	// err defers a construction failure (an unmappable model, say) to the
 	// point of execution, so the builder chain stays free of error returns.
 	err error
 }
 
 func newQuery[T any](db *DB, exec executor) *Query[T] {
-	query := &Query[T]{db: db, executor: exec, dialect: db.dialect}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
-	if errors.Is(err, errNoMappableFields) {
-		// A table-only query: Model[struct{}]().Table("sessions") deletes,
-		// updates, counts and checks rows without a struct to hold them.
-		// What reads a row into T, or writes one from it, still needs the
-		// fields and says so then. A struct with no fields has no tenant
-		// key or soft-delete column either, so neither filter applies.
-		query.table = resolveTableName(reflect.TypeFor[T]())
+	query := newUnboundQuery[T]()
+	if db == nil {
+		// orm.Relation's handle, bound to nothing yet: the query binds
+		// when it runs.
 		return query
 	}
-	if err != nil {
-		query.err = err
-		return query
-	}
-	query.table = info.Table
-	if info.SoftDelete != nil {
-		query.softDeleteColumn = info.SoftDelete.Column
-	}
-	if info.TenantKey != nil {
-		binding := tenantOf(exec)
-		if binding == nil {
-			// Fail closed, and fail at construction so that every terminal
-			// method — All, First, Count, Create, Paginate — reports it
-			// rather than one of them quietly returning everything.
-			query.err = fmt.Errorf("%w: %s (use DB.TenantTx)", ErrNoTenant, info.Table)
-			return query
-		}
-		query.tenantColumn = info.TenantKey.Column
-		query.tenantValue = binding.Value
+	if query.err == nil {
+		// Fail closed at construction, so that every terminal method — All,
+		// First, Count, Create, Paginate — reports a missing tenant rather
+		// than one of them quietly returning everything.
+		query.attach(handle{db: db, exec: exec}, false)
+	} else {
+		query.db, query.executor, query.dialect = db, exec, db.dialect
 	}
 	return query
 }
@@ -171,6 +160,7 @@ func (q *Query[T]) Where(predicates ...Predicate) *Query[T] {
 			next.preds = append(next.preds, predicate)
 		}
 	}
+	next.addLazy(predicatesNeedBinding(predicates))
 	return next
 }
 
@@ -186,6 +176,7 @@ func (q *Query[T]) Select(columns ...string) *Query[T] {
 func (q *Query[T]) SelectExpr(expressions ...SQLExpr) *Query[T] {
 	next := q.clone()
 	next.selectExprs = append(next.selectExprs, expressions...)
+	next.addLazy(exprsNeedBinding(expressions))
 	return next
 }
 
@@ -212,6 +203,7 @@ func (q *Query[T]) GroupBy(columns ...string) *Query[T] {
 func (q *Query[T]) GroupByExpr(expressions ...SQLExpr) *Query[T] {
 	next := q.clone()
 	next.groupExprs = append(next.groupExprs, expressions...)
+	next.addLazy(exprsNeedBinding(expressions))
 	return next
 }
 
@@ -222,6 +214,7 @@ func (q *Query[T]) Having(predicates ...Predicate) *Query[T] {
 			next.having = append(next.having, predicate)
 		}
 	}
+	next.addLazy(predicatesNeedBinding(predicates))
 	return next
 }
 
@@ -280,12 +273,14 @@ func (q *Query[T]) LeftJoinWithTrashed[U any](on Predicate) *Query[T] {
 func (q *Query[T]) JoinTable(table string, on Predicate) *Query[T] {
 	next := q.clone()
 	next.joins = append(next.joins, joinClause{kind: "INNER", table: table, on: on})
+	next.addLazy(predicatesNeedBinding([]Predicate{on}))
 	return next
 }
 
 func (q *Query[T]) LeftJoinTable(table string, on Predicate) *Query[T] {
 	next := q.clone()
 	next.joins = append(next.joins, joinClause{kind: "LEFT", table: table, on: on})
+	next.addLazy(predicatesNeedBinding([]Predicate{on}))
 	return next
 }
 
@@ -326,6 +321,7 @@ func (q *Query[T]) withJoin(kind, table, alias string, on Predicate) *Query[T] {
 		}
 	}
 	next.joins = append(next.joins, joinClause{kind: kind, table: table, alias: alias, on: on})
+	next.addLazy(predicatesNeedBinding([]Predicate{on}))
 	return next
 }
 
@@ -417,6 +413,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		withTrashed:      q.withTrashed,
 		onlyTrashed:      q.onlyTrashed,
 		changeSink:       q.changeSink,
+		lazy:             q.lazy,
 		err:              q.err,
 	}
 }
@@ -495,7 +492,9 @@ func (q *Query[T]) scopedPredicates() []Predicate {
 	return append(append([]Predicate(nil), q.preds...), implicit...)
 }
 
-// SQL renders the SELECT statement and its arguments.
+// SQL renders the SELECT statement and its arguments. A query built with
+// orm.Model renders nothing until it is bound: its dialect decides the SQL.
+// Bind it with .On(conn) to see it.
 func (q *Query[T]) SQL() (string, []any) {
 	query, args, err := q.buildSelect("")
 	if err != nil {
@@ -515,6 +514,9 @@ func (q *Query[T]) buildSelect(projection string) (string, []any, error) {
 func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, error) {
 	if q.err != nil {
 		return "", nil, q.err
+	}
+	if err := q.unbound(); err != nil {
+		return "", nil, err
 	}
 	if q.table == "" {
 		return "", nil, fmt.Errorf("orm: no table for %s", reflect.TypeFor[T]())
@@ -712,6 +714,10 @@ func compileConjunction(predicates []Predicate, dialect Dialect, next *int) (str
 
 // All executes the query and eager-loads any requested relations.
 func (q *Query[T]) All(ctx context.Context) ([]T, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	if err := q.lockedRead(); err != nil {
 		return nil, err
 	}
@@ -749,6 +755,10 @@ func (p *Page[T]) HasPrev() bool { return p.Page > 1 }
 // Paginate returns one page of results together with the total row count.
 // Pages are 1-based.
 func (q *Query[T]) Paginate(ctx context.Context, page, perPage int) (*Page[T], error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -790,6 +800,10 @@ func (p *SimplePage[T]) HasPrev() bool { return p.Page > 1 }
 // perPage. On a large table a COUNT can cost more than the page itself, and a
 // "next" link needs only to know there is one. Pages are 1-based.
 func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*SimplePage[T], error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -809,7 +823,12 @@ func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*Simp
 
 // First returns the first matching row, or ErrNotFound.
 func (q *Query[T]) First(ctx context.Context) (*T, error) {
-	values, err := q.Limit(1).All(ctx)
+	limited := q.Limit(1)
+	// Bound in place: the clone is this call's alone.
+	if err := limited.bindOwned(ctx, true); err != nil {
+		return nil, err
+	}
+	values, err := limited.All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -843,6 +862,10 @@ func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
 
 // Pluck reads a single column across all matching rows.
 func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	if err := q.lockedRead(); err != nil {
 		return nil, err
 	}
@@ -874,6 +897,11 @@ func (q *Query[T]) Max[V any](ctx context.Context, column string) (V, error) {
 }
 
 func aggregate[T, V any](ctx context.Context, q *Query[T], function, column string) (V, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		var zero V
+		return zero, err
+	}
 	var zero V
 	if err := q.lockedRead(); err != nil {
 		return zero, err
@@ -964,6 +992,10 @@ func (q *Query[T]) unordered() *Query[T] {
 // GroupBy("user_id").Count is the number of users, and Distinct().Count the
 // number of distinct rows, which is what Paginate's Total needs too.
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return 0, err
+	}
 	switch {
 	case q.distinct:
 		return countDerived(ctx, q, "")
@@ -995,6 +1027,10 @@ func countDerived[T any](ctx context.Context, q *Query[T], projection string) (i
 }
 
 func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return false, err
+	}
 	if err := q.lockedRead(); err != nil {
 		return false, err
 	}
@@ -1012,6 +1048,10 @@ func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
 
 // Create inserts one entity and writes any generated key back onto it.
 func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
@@ -1164,6 +1204,9 @@ func (q *Query[T]) stampTenant(info *ModelInfo, value reflect.Value) error {
 }
 
 func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
+	if err := q.unbound(); err != nil {
+		return "", nil, err
+	}
 	table, err := q.writeTable("an insert")
 	if err != nil {
 		return "", nil, err
@@ -1217,6 +1260,15 @@ func (q *Query[T]) insertParts(entity *T) (*ModelInfo, []string, []string, []any
 // queries must use the same transaction. This keeps authorization predicates
 // and the insert atomic without embedding the statement in a raw SQL string.
 func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard *Query[G]) (sql.Result, error) {
+	if target != nil && guard != nil {
+		var err error
+		if target, err = target.bind(ctx, false); err != nil {
+			return nil, err
+		}
+		if guard, err = guard.bind(ctx, false); err != nil {
+			return nil, err
+		}
+	}
 	if target == nil || guard == nil {
 		return nil, fmt.Errorf("orm: CreateIf needs both target and guard queries")
 	}
@@ -1290,6 +1342,10 @@ func executorIdentity(exec executor) uintptr {
 // A generated key is not written back: the statement may update an existing
 // row rather than insert, so there is no new key to report.
 func (q *Query[T]) Upsert(ctx context.Context, entity *T, conflict []string, update ...string) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: Upsert needs at least one conflict column")
 	}
@@ -1317,6 +1373,12 @@ func (q *Query[T]) UpsertExpr(ctx context.Context, entity *T, conflict []string,
 // predicate is evaluated by the database against the conflicting row and the
 // proposed excluded row, preserving monotonic/idempotent writes under races.
 func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []string, assignments map[string]SQLExpr, where Predicate) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	assignments = bindAssignments(assignments, q.handle())
+	where = bindPredicate(where, q.handle())
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: UpsertExprWhere needs at least one conflict column")
 	}
@@ -1387,6 +1449,10 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 
 // InsertIgnore inserts the entity, doing nothing if it already exists.
 func (q *Query[T]) InsertIgnore(ctx context.Context, entity *T, conflict ...string) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: InsertIgnore needs at least one conflict column")
 	}
@@ -1401,6 +1467,10 @@ func (q *Query[T]) InsertIgnore(ctx context.Context, entity *T, conflict ...stri
 // existed. It uses RETURNING rather than RowsAffected because callers such as
 // one-time token redemption need an explicit inserted/no-row answer.
 func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflict ...string) (bool, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return false, err
+	}
 	if len(conflict) == 0 {
 		return false, fmt.Errorf("orm: InsertIgnoreReturning needs at least one conflict column")
 	}
@@ -1501,6 +1571,10 @@ func updatableColumns(info *ModelInfo, conflict []string) []string {
 
 // CreateBatch inserts many entities in a single multi-row statement.
 func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if len(entities) == 0 {
 		return nil, nil
 	}
@@ -1586,6 +1660,10 @@ func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []a
 }
 
 func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if err := runBeforeUpdate(ctx, entity); err != nil {
 		return nil, err
 	}
@@ -1613,6 +1691,9 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 
 // UpdateSQL writes every non-key column, or only the named ones.
 func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error) {
+	if err := q.unbound(); err != nil {
+		return "", nil, err
+	}
 	table, err := q.writeTable("an update")
 	if err != nil {
 		return "", nil, err
@@ -1663,6 +1744,10 @@ func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error
 // Delete removes the entity. When the model declares a soft-delete column the
 // row is marked rather than removed; ForceDelete always removes it.
 func (q *Query[T]) Delete(ctx context.Context, entity *T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	info, err := modelInfoFor(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
@@ -1675,6 +1760,10 @@ func (q *Query[T]) Delete(ctx context.Context, entity *T) (sql.Result, error) {
 
 // ForceDelete issues a real DELETE even for a soft-deletable model.
 func (q *Query[T]) ForceDelete(ctx context.Context, entity *T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	return q.forceDelete(ctx, entity)
 }
 
@@ -1729,6 +1818,10 @@ func (q *Query[T]) softDelete(ctx context.Context, info *ModelInfo, entity *T) (
 
 // Restore clears the soft-delete marker on an entity.
 func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	info, err := modelInfoFor(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
@@ -1759,6 +1852,9 @@ func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
 }
 
 func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
+	if err := q.unbound(); err != nil {
+		return "", nil, err
+	}
 	table, err := q.writeTable("a delete")
 	if err != nil {
 		return "", nil, err
@@ -1918,6 +2014,11 @@ func rowAddress(dialect Dialect) ([]string, bool) {
 //
 //	q.UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
 func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	values = bindValues(values, q.handle())
 	query, args, err := q.UpdateAllSQL(values)
 	if err != nil {
 		return nil, err
@@ -1999,6 +2100,10 @@ func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (st
 // many in the query's order. Like UpdateAll it refuses to run without a
 // predicate.
 func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if q.err != nil {
 		return nil, q.err
 	}
@@ -2014,6 +2119,10 @@ func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
 // ForceDeleteAll removes matching rows outright, even for a soft-deletable
 // model. It carries the same predicate requirement as DeleteAll.
 func (q *Query[T]) ForceDeleteAll(ctx context.Context) (sql.Result, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return nil, err
+	}
 	if q.err != nil {
 		return nil, q.err
 	}
@@ -2073,6 +2182,9 @@ func (q *Query[T]) targetErr() error {
 	if q.err != nil {
 		return q.err
 	}
+	if err := q.unbound(); err != nil {
+		return err
+	}
 	if q.table == "" {
 		return fmt.Errorf("orm: no table for %s; name it with Table", reflect.TypeFor[T]())
 	}
@@ -2090,6 +2202,10 @@ func (q *Query[T]) targetErr() error {
 // marks leave the query, so the loop ends. A Limit already on the query is
 // replaced by size.
 func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error) {
+	q, err := q.bind(ctx, false)
+	if err != nil {
+		return 0, err
+	}
 	if size < 1 {
 		return 0, fmt.Errorf("orm: DeleteInBatches needs a batch size of at least 1, got %d", size)
 	}
@@ -2226,6 +2342,7 @@ func (q *Query[T]) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args *
 
 // RawQuery is a typed handle over hand-written SQL.
 type RawQuery[T any] struct {
+	err          error
 	executor     executor
 	dialect      Dialect
 	query        string
@@ -2239,7 +2356,32 @@ func (q *RawQuery[T]) SQL() (string, []any) { return q.query, q.args }
 // discarded rather than treated as an error, since raw SQL routinely returns
 // more than the struct models.
 func (q *RawQuery[T]) All(ctx context.Context) ([]T, error) {
-	return readAll[T](ctx, budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}, q.query, q.args, false)
+	if q.err != nil {
+		return nil, q.err
+	}
+	exec, dialect := q.executor, q.dialect
+	if exec == nil {
+		// orm.Raw: the context's transaction or connection. Never its
+		// replica — a hand-written statement may write.
+		h, err := resolve(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		exec, dialect = h.exec, h.db.dialect
+	}
+	return readAll[T](ctx, budget{exec: exec, dialect: dialect, limit: q.maxExecution}, q.query, q.args, false)
+}
+
+// On runs the raw query on conn rather than the context's connection — a
+// replica, for a hand-written read that may lag.
+func (q *RawQuery[T]) On(conn *DB) *RawQuery[T] {
+	next := *q
+	if conn == nil {
+		next.err = errors.New("orm: On needs a connection")
+		return &next
+	}
+	next.executor, next.dialect = conn.executor(), conn.dialect
+	return &next
 }
 
 func (q *RawQuery[T]) First(ctx context.Context) (*T, error) {

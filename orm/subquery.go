@@ -18,6 +18,12 @@ type subquery struct {
 	tables  []string
 	limited bool
 	err     error
+
+	// bind renders a subquery built from orm.Model[T](), which knows its
+	// dialect and its tenant only once the statement it is part of is
+	// bound to a connection; nil for one already rendered. Until then err
+	// says so, should it ever reach the database unbound.
+	bind func(handle) *subquery
 }
 
 // questionMarks renders a query with ? placeholders and is otherwise its
@@ -37,11 +43,29 @@ func newSubquery[T any](q *Query[T], projection string) *subquery {
 	if q == nil {
 		return &subquery{err: errors.New("orm: a subquery needs a query")}
 	}
+	if q.db == nil && q.err == nil {
+		// From orm.Model[T](): rendered when the statement it is part of
+		// is bound, with that statement's connection — so it is in the
+		// same transaction, and filtered by the same tenant.
+		pending := &subquery{tables: subqueryTables(q), limited: q.limit > 0,
+			err: fmt.Errorf("%w (a subquery built with orm.Model is rendered when the query it is part of runs)", ErrNoConnection)}
+		pending.bind = func(h handle) *subquery {
+			bound := q.clone()
+			bound.attach(h, true)
+			return newSubquery(bound, projection)
+		}
+		return pending
+	}
 	inner := q.clone()
 	if _, already := inner.dialect.(questionMarks); !already {
 		inner.dialect = questionMarks{q.dialect}
 	}
 	sql, args, err := inner.buildSelect(projection)
+	return &subquery{sql: sql, args: args, tables: subqueryTables(q), limited: q.limit > 0, err: err}
+}
+
+// subqueryTables lists the tables q reads, its nested subqueries' included.
+func subqueryTables[T any](q *Query[T]) []string {
 	tables := []string{q.table}
 	for _, join := range q.joins {
 		tables = append(tables, join.table)
@@ -49,8 +73,7 @@ func newSubquery[T any](q *Query[T], projection string) *subquery {
 	if q.from != nil {
 		tables = append(tables, q.from.tables...)
 	}
-	tables = append(tables, predicateTables(q.preds)...)
-	return &subquery{sql: sql, args: args, tables: tables, limited: q.limit > 0, err: err}
+	return append(tables, predicateTables(q.preds)...)
 }
 
 // singleColumn reports whether a query selects exactly one value, as IN and
@@ -142,8 +165,8 @@ func NotExistsQuery[T any](q *Query[T]) Predicate {
 
 func subqueryPredicate[T any](column, op string, q *Query[T]) Predicate {
 	sub := newSubquery(q, "")
-	if err := singleColumn(q, op+" with a subquery"); err != nil && sub.err == nil {
-		sub.err = err
+	if err := singleColumn(q, op+" with a subquery"); err != nil && (sub.err == nil || sub.bind != nil) {
+		sub.err, sub.bind = err, nil
 	}
 	return Predicate{kind: predicateSubquery, col: column, op: op, sub: sub}
 }
@@ -156,8 +179,8 @@ func subqueryPredicate[T any](column, op string, q *Query[T]) Predicate {
 //	).As("orders"))
 func Sub[T any](q *Query[T]) SQLExpr {
 	sub := newSubquery(q, "")
-	if err := singleColumn(q, "Sub"); err != nil && sub.err == nil {
-		sub.err = err
+	if err := singleColumn(q, "Sub"); err != nil && (sub.err == nil || sub.bind != nil) {
+		sub.err, sub.bind = err, nil
 	}
 	return SQLExpr{SQL: "(" + sub.sql + ")", Args: sub.args, sub: sub}
 }
@@ -408,6 +431,7 @@ func (q *Query[T]) FromSub[S any](alias string, sub *Query[S]) *Query[T] {
 		return next
 	}
 	next.from = newSubquery(sub, "")
+	next.addLazy(next.from.bind != nil)
 	next.table = alias
 	next.softDeleteColumn, next.withTrashed, next.onlyTrashed = "", false, false
 	return next

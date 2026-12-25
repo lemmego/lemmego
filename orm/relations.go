@@ -343,13 +343,40 @@ func (db *DB) Relation[Parent, Child any](parent *Parent, name string) *Relation
 	return newRelationHandle[Parent, Child](db, db.executor(), parent, name).observedBy(db)
 }
 
+// Relation opens a handle onto the named association of parent, bound to no
+// connection: each method that takes a context runs on the connection or
+// transaction it carries, as orm.Model[T]() queries do.
+//
+//	err := orm.Relation[models.Post, models.Tag](&post, "Tags").Attach(c, &tag)
+func Relation[Parent, Child any](parent *Parent, name string) *RelationHandle[Parent, Child] {
+	return newRelationHandle[Parent, Child](nil, nil, parent, name)
+}
+
+// bound returns the handle bound to what ctx carries, when it was opened with
+// orm.Relation; a handle from DB.Relation or Tx.Relation comes back as it is.
+func (h *RelationHandle[Parent, Child]) bound(ctx context.Context, read bool) (*RelationHandle[Parent, Child], error) {
+	if h.db != nil || h.err != nil {
+		return h, nil
+	}
+	resolved, err := resolve(ctx, read)
+	if err != nil {
+		return nil, err
+	}
+	next := *h
+	next.db, next.executor, next.dialect, next.sink = resolved.db, resolved.exec, resolved.db.dialect, resolved.sink
+	return &next, nil
+}
+
 // Relation mirrors DB.Relation inside a transaction.
 func (tx *Tx) Relation[Parent, Child any](parent *Parent, name string) *RelationHandle[Parent, Child] {
 	return newRelationHandle[Parent, Child](tx.db, tx.executor(), parent, name).observedBy(tx)
 }
 
 func newRelationHandle[Parent, Child any](db *DB, exec executor, parent *Parent, name string) *RelationHandle[Parent, Child] {
-	handle := &RelationHandle[Parent, Child]{db: db, executor: exec, dialect: db.dialect, parent: parent}
+	handle := &RelationHandle[Parent, Child]{db: db, executor: exec, parent: parent}
+	if db != nil {
+		handle.dialect = db.dialect
+	}
 	if parent == nil {
 		handle.err = fmt.Errorf("orm: relation %q needs a parent", name)
 		return handle
@@ -404,6 +431,10 @@ func (h *RelationHandle[Parent, Child]) Query() *Query[Child] {
 
 // Load fetches the association and assigns it onto the parent.
 func (h *RelationHandle[Parent, Child]) Load(ctx context.Context) error {
+	h, err := h.bound(ctx, true)
+	if err != nil {
+		return err
+	}
 	if h.err != nil {
 		return h.err
 	}
@@ -418,6 +449,10 @@ func (h *RelationHandle[Parent, Child]) Load(ctx context.Context) error {
 }
 
 func (h *RelationHandle[Parent, Child]) Count(ctx context.Context) (int64, error) {
+	h, err := h.bound(ctx, true)
+	if err != nil {
+		return 0, err
+	}
 	if h.err != nil {
 		return 0, h.err
 	}
@@ -427,6 +462,10 @@ func (h *RelationHandle[Parent, Child]) Count(ctx context.Context) (int64, error
 // Add associates children with the parent, inserting them when they are new
 // and updating the foreign key when they already exist.
 func (h *RelationHandle[Parent, Child]) Add(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	if h.err != nil {
 		return h.err
 	}
@@ -458,6 +497,10 @@ func (h *RelationHandle[Parent, Child]) Add(ctx context.Context, children ...*Ch
 // Remove dissociates children by clearing the foreign key. It never deletes
 // rows: dropping a record is a separate, explicit decision.
 func (h *RelationHandle[Parent, Child]) Remove(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	if h.err != nil {
 		return h.err
 	}
@@ -792,6 +835,12 @@ func (h *RelationHandle[Parent, Child]) manyToManyQuery(query *Query[Child]) *Qu
 		return query
 	}
 	query.table = h.child.Table
+	if h.db == nil {
+		// From orm.Relation: no dialect yet to write the condition in, so
+		// it is a subquery the query renders once it is bound.
+		pivot := newUnboundQuery[struct{}]().Table(plan.table).Select(plan.targetKey).Where(Eq(plan.parentKey, key))
+		return query.Where(InQuery(plan.childField.Column, pivot))
+	}
 	condition := h.dialect.Quote(plan.childField.Column) +
 		" IN (SELECT " + h.dialect.Quote(plan.targetKey) +
 		" FROM " + h.dialect.Quote(plan.table) +
@@ -825,6 +874,10 @@ func (h *RelationHandle[Parent, Child]) pivot() (pivotPlan, any, error) {
 // Attach links children to the parent. It is idempotent: keys already present
 // in the pivot are skipped rather than duplicated.
 func (h *RelationHandle[Parent, Child]) Attach(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	keys, err := h.childKeys(children)
 	if err != nil {
 		return err
@@ -834,6 +887,10 @@ func (h *RelationHandle[Parent, Child]) Attach(ctx context.Context, children ...
 
 // Detach unlinks children. Calling it with none detaches everything.
 func (h *RelationHandle[Parent, Child]) Detach(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	keys, err := h.childKeys(children)
 	if err != nil {
 		return err
@@ -844,6 +901,10 @@ func (h *RelationHandle[Parent, Child]) Detach(ctx context.Context, children ...
 // Sync makes the association exactly the given set, attaching what is missing
 // and detaching what is no longer wanted.
 func (h *RelationHandle[Parent, Child]) Sync(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	keys, err := h.childKeys(children)
 	if err != nil {
 		return err
@@ -853,6 +914,10 @@ func (h *RelationHandle[Parent, Child]) Sync(ctx context.Context, children ...*C
 
 // Toggle attaches keys that are absent and detaches those already present.
 func (h *RelationHandle[Parent, Child]) Toggle(ctx context.Context, children ...*Child) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	keys, err := h.childKeys(children)
 	if err != nil {
 		return err
@@ -863,6 +928,10 @@ func (h *RelationHandle[Parent, Child]) Toggle(ctx context.Context, children ...
 // AttachKeys, DetachKeys, SyncKeys and ToggleKeys are the key-based forms, for
 // when the related rows are known by identifier rather than loaded.
 func (h *RelationHandle[Parent, Child]) AttachKeys(ctx context.Context, keys ...any) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	plan, parentKey, err := h.pivot()
 	if err != nil {
 		return err
@@ -909,6 +978,10 @@ func (h *RelationHandle[Parent, Child]) AttachKeys(ctx context.Context, keys ...
 }
 
 func (h *RelationHandle[Parent, Child]) DetachKeys(ctx context.Context, keys ...any) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	plan, parentKey, err := h.pivot()
 	if err != nil {
 		return err
@@ -938,6 +1011,10 @@ func (h *RelationHandle[Parent, Child]) DetachKeys(ctx context.Context, keys ...
 }
 
 func (h *RelationHandle[Parent, Child]) SyncKeys(ctx context.Context, keys ...any) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	plan, parentKey, err := h.pivot()
 	if err != nil {
 		return err
@@ -969,6 +1046,10 @@ func (h *RelationHandle[Parent, Child]) SyncKeys(ctx context.Context, keys ...an
 }
 
 func (h *RelationHandle[Parent, Child]) ToggleKeys(ctx context.Context, keys ...any) error {
+	h, err := h.bound(ctx, false)
+	if err != nil {
+		return err
+	}
 	plan, parentKey, err := h.pivot()
 	if err != nil {
 		return err
