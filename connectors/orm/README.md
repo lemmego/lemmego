@@ -48,7 +48,12 @@ written against `gpa.Repository[T]` keeps working while it migrates:
 | `Connection` | pick a named connection from `db.Config.Connections` instead of the default (`DB_CONNECTION`) |
 | `Configure` | `func(cfg *db.Config, c *app.ConfigContext)`: change the resolved database configuration in code, after `DB_*` is read |
 | `Driver` | the registered `database/sql` driver name to open, such as an observed wrapper; the dialect still comes from the configured driver |
+| `Observe` | open the connection through `observe.Wrap`, so lemmego/observe records every statement on it — no driver of your own to register |
 | `Options` | passed to `orm.Open` |
+
+The connector provides `db.Connection` and `*orm.DB` (`Provides()`), so the
+session store, the queue, observe, search and any provider declaring
+`Needs()` for them start after it wherever it is listed.
 
 ## Driver and DSN parity with migrations
 

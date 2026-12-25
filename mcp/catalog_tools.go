@@ -140,10 +140,10 @@ func renderModules(rows []moduleRow, query string) string {
 		}
 		b.WriteString("```\n\n")
 		b.WriteString("Then, for each module marked as contributing a provider, add it to " +
-			"`LoadProviders` in `bootstrap/providers.go`. **The order matters**: a provider " +
-			"that resolves something another registers has to come after it, and a module " +
-			"that is installed but not listed there compiles and does nothing — which is " +
-			"the most common way this goes wrong.\n\n")
+			"`LoadProviders` in `bootstrap/providers.go`. Where in the list does not matter " +
+			"for first-party providers, which declare what they need and start after it; " +
+			"but a module that is installed and not listed there compiles and does " +
+			"nothing — which is the most common way this goes wrong.\n\n")
 		var scaffoldable []string
 		for _, row := range absent {
 			if row.Scaffold {

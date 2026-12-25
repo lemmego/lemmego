@@ -137,10 +137,13 @@ how to do something; use ` + "`module-api`" + ` for exact signatures.
 
 ### Framework facts worth knowing upfront
 
-- **Providers run in ` + "`LoadProviders`" + ` order, and the order is load-bearing.** A
-  provider that resolves something another registers must come after it. The
-  database connector publishes ` + "`db.Connection`" + `, so anything borrowing the pool —
-  the queue, database-backed sessions — is listed after it.
+- **Providers declare what they need, and start after it wherever they are
+  listed.** The database connector provides ` + "`db.Connection`" + `; the queue,
+  database-backed sessions, observe and search need it, so they start after
+  it. A provider of your own that resolves another's service in ` + "`Provide`" + `
+  declares ` + "`Needs() []app.Key`" + ` (` + "`app.KeyOf[db.Connection]()`" + `), or it still
+  depends on where it is listed. A need nothing provides stops the boot naming
+  the missing provider; ` + "`LEMMEGO_BOOT_TRACE=1`" + ` prints the order they started in.
 - **A clean build and a 200 response prove very little here.** Inertia falls
   back to client rendering when server-side rendering fails, so a broken page
   answers 200 and looks correct to a human while being empty to a crawler.

@@ -34,7 +34,7 @@ to the conventional layout below. Read them rather than hardcoding
     cmd/app/              entry point and CLI commands
     bootstrap/
       app.go              App() app.Bundle — the whole application, run by main, booted by tests
-      providers.go        LoadProviders() — order is load-bearing
+      providers.go        LoadProviders() — each provider starts after what it declares it needs
       routes.go           LoadRoutes() — a list of route callbacks, nothing more
     internal/
       handlers/           HTTP handlers, resourceful only

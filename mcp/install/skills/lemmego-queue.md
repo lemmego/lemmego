@@ -5,15 +5,19 @@ Lemmego provider; `tasker` is the engine underneath it. **Use `queue` in an
 application** — reach for `tasker` directly only if you are writing something
 that is not a Lemmego app.
 
-## Provider order is load-bearing
+## It borrows the connection, and says so
 
 `queue` borrows the application's database connection rather than opening its
-own, so `&queue.Provider{}` must be listed in `LoadProviders` **after the
-database connector**. Listed before it, the queue has nothing to resolve.
+own. It declares that it needs `db.Connection`, so it starts after the
+database connector wherever either is listed in `LoadProviders` — as do the
+database-backed session store, observe and search. The need is optional,
+because the redis driver uses none.
 
-This is the most common way a correct queue setup does nothing, and it is
-silent — the same class of mistake as a database-backed session driver listed
-before the connector.
+What still depends on the list is a provider of **your own** that resolves the
+queue, or the connection, in its `Provide` without declaring it: give it
+`Needs() []app.Key { return []app.Key{app.KeyOf[db.Connection]()} }`, or it
+must be listed after what it uses. `LEMMEGO_BOOT_TRACE=1` prints the order the
+providers started in.
 
 ## Register the SQL driver yourself
 

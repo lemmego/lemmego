@@ -47,8 +47,19 @@ the `lemmego-media` skill.
 **`stored.ClientName` is attacker-controlled.** Show it; never build a path,
 a header or a command from it. `c.Store` already keeps it out of the path.
 
-Always give an image or document upload `FileTypes` and `MaxSize`: without
-them anything up to the request body limit is accepted.
+**A call with no rules gets the application's limits**: `UPLOAD_MAX_SIZE`
+(default `10MB`) and `UPLOAD_ALLOWED_TYPES` (default JPEG, PNG, GIF, WebP and
+PDF), read once at boot — an unreadable value fails `config:check`.
+`app.MaxSize` and `app.FileTypes` on a call replace them, higher or lower, and
+`app.AnyType()` lifts the type rule for a call that really accepts anything.
+Give each upload the narrowest rules it needs anyway: an avatar is an image of
+a few megabytes, not "whatever the default allows".
+
+**SVG is not in the default, on purpose.** An SVG can carry `<script>`, and
+served from the application's own origin — the public disk, `/storage/` — it
+runs as the application with the visitor's cookies. Do not add
+`image/svg+xml` to `UPLOAD_ALLOWED_TYPES` to make an icon upload work; accept
+it only for files served from another origin, or sanitised first.
 
 ## URLs
 

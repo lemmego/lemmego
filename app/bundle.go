@@ -15,7 +15,6 @@ import "lemmego.org/event"
 //	        Middlewares:     LoadMiddlewares(),
 //	        HTTPMiddlewares: LoadHTTPMiddlewares(),
 //	        Commands:        LoadCommands(),
-//	        ErrMap:          LoadErrMap(),
 //	        Listeners:       listeners.Register,
 //	    }
 //	}
@@ -35,7 +34,11 @@ type Bundle struct {
 	Middlewares     []Handler
 	HTTPMiddlewares []HTTPMiddleware
 	Commands        []Command
-	ErrMap          ErrMap
+	// ErrMap answers particular errors its own way. Without an entry, an
+	// error with a status gets the built-in answer: a redirect back for an
+	// Inertia request, templates/<status>.page.gohtml for a browser when
+	// lemmego.org/res is imported, and JSON otherwise.
+	ErrMap ErrMap
 	// Listeners registers the application's event listeners, before any
 	// provider runs: internal/listeners.Register in a scaffolded project.
 	Listeners func(*event.Listeners)

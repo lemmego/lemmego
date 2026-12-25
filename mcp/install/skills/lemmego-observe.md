@@ -7,47 +7,30 @@ requests with nothing underneath them.
 
 `observe` collects queries at the **`database/sql` driver layer**, not through
 an ORM hook. One wrapper therefore covers the ORM, raw `database/sql`, the
-migrator, the queue's job store and the session store; an ORM-level hook would
-cover one of those.
+queue's job store and the session store — everything that borrows the
+connection; an ORM-level hook would cover one of those.
 
-The consequence is that the application must register a wrapped driver and open
-its connection through it:
+With the Lemmego ORM the connector applies the wrapper itself:
 
-    package plugins
+    &ormconnector.Provider{Observe: true}
 
-    import (
-        "database/sql"
+That is what a generated project with observe has. The connector registers the
+driver `DB_DRIVER` names, wrapped with `observe.Wrap`, once per process, and
+opens the pool through it; `DB_DRIVER` still supplies the dialect, so the
+migrator and the ORM generate the same SQL. `observe.Wrap` returns a driver it
+already wrapped unchanged, so a project that also names an observed `Driver:`
+of its own does not record each statement twice.
 
-        "github.com/jackc/pgx/v5/stdlib"
-        "lemmego.org/observe"
-    )
+**An empty dashboard is almost always a missing wrapper.** It reads as "this
+application makes no queries" rather than as "nothing is instrumented", which
+is why it is worth checking first: is `Observe: true` on the connector?
 
-    const ObservedDriver = "postgres-observed"
+GORM and Bun build their pools themselves, so for them wrap the driver by hand
+and open the pool on it:
 
-    func init() {
-        sql.Register(ObservedDriver, observe.Wrap(stdlib.GetDefaultDriver()))
-    }
+    sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 
-**An empty dashboard is almost always a missing or unused wrapper.** It reads
-as "this application makes no queries" rather than as "nothing is instrumented",
-which is why it is worth checking first.
-
-Two details that bite:
-
-- The driver value's shape differs per driver. Postgres's comes from pgx's
-  `stdlib.GetDefaultDriver()`; `&mysql.MySQLDriver{}` is a pointer;
-  `libsql.Driver{}` is a **value**, because upstream registers it as
-  `sql.Register("libsql", Driver{})`.
-- `observe.Wrap` takes a `driver.Driver`. Calling it with no argument compiles
-  nowhere, but a template or scaffold that forgets a branch produces exactly
-  that — `not enough arguments in call to observe.Wrap`.
-
-## The dialect still comes from DB_DRIVER
-
-Registering `postgres-observed` changes **who opens the connection, not what is
-sent over it**. `DB_DRIVER` still supplies the dialect, so the migrator and the
-ORM generate the same SQL as before. Do not set `DB_DRIVER=postgres-observed` —
-the connector takes the registered driver name separately.
+Do not set `DB_DRIVER=postgres-observed`; the dialect comes from `DB_DRIVER`.
 
 ## Reading a recording
 
@@ -80,5 +63,5 @@ plain `database/sql` program can use it. `observe.New(store, opts...)` with
 ## Check first
 
 `search-docs` section `observe`, `module-api` on `observe` for signatures. In a
-generated project the wrapper lives in `internal/plugins/observe_driver.go` —
-read it before writing a second one.
+generated project the wrapper is `Observe: true` on the connector in
+`bootstrap/providers.go` — check it before registering a driver of your own.

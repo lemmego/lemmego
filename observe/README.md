@@ -64,10 +64,12 @@ func LoadProviders() []app.Provider {
             // Log lines land under the request that produced them.
             Extra: []slog.Handler{observeslog.Handler()},
         },
-        &ormconnector.Provider{},
+        // Observe: true opens the connection through observe.Wrap, so every
+        // statement on it is recorded — see "Record your queries".
+        &ormconnector.Provider{Observe: true},
 
-        // After the connector, whose connection it borrows, and before
-        // anything whose queries you want recorded.
+        // Starts after the connector, whose connection keeps its entries,
+        // wherever it is listed.
         &observeprovider.Provider{
             DashboardAuth: func(c app.Context) bool {
                 // auth.Check first, and this is not optional. The dashboard
@@ -317,6 +319,20 @@ One wrapper covers `lemmego/orm`, GORM, Bun, `sqlx`, raw `database/sql`,
 `lemmego/migration`, `tasker` and your session store — so this works whatever
 you chose, including nothing.
 
+With the Lemmego ORM's connector it is one field:
+
+```go
+&ormconnector.Provider{Observe: true}
+```
+
+The connector registers the driver `DB_DRIVER` names (or its `Driver`)
+wrapped, once per process, and opens the pool through it; the queue, the
+session store and anything else borrowing the connection are recorded with it.
+`observe.Wrap` leaves a driver it already wrapped as it is, so nothing is
+recorded twice.
+
+Anywhere else, register a wrapped driver yourself:
+
 ```go
 import (
     "database/sql"
@@ -329,12 +345,8 @@ func init() {
 }
 ```
 
-```bash
-DB_DRIVER=postgres-observed
-```
-
-That is the whole wiring, and it needs no change to the framework: the three
-places that open a pool all take the driver name from your configuration.
+and open your pool on `"postgres-observed"` — the ORM connector's `Driver`
+field takes the name, and the dialect still comes from `DB_DRIVER`.
 
 Two paths are not covered this way. A GORM dialector builds its own pool, so
 hand it an instrumented `*sql.DB` instead; and `sql.OpenDB(connector)`

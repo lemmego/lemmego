@@ -43,7 +43,7 @@ for the missing registration before looking at the role.
         r.Register(policies.ProfileUpdate, policies.CanUpdateProfile)
     }}
 
-The provider goes in `LoadProviders`, after authentication — a policy compares
+The provider goes in `LoadProviders`, with authentication — a policy compares
 a record's owner against the signed-in user, and without one every policy would
 be asked about nobody and would have to answer no, which is a working module
 that refuses everything.

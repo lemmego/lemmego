@@ -35,7 +35,11 @@ func Show(c app.Context) error {
 A handler is `func(c app.Context) error`. One value carries everything about
 the request and every way of replying, and returning an error is how you hand
 a failure to the framework's error mapping rather than writing a response for
-it.
+it. An error with a status — `app.ErrNotFound`, `orm.ErrNotFound`, a
+validation failure — is answered for you: a redirect back for an Inertia
+request, `templates/<status>.page.gohtml` for a browser (with
+`lemmego.org/res` imported, as `cmd/app/main.go` does), JSON otherwise. An
+`ErrMap` entry answers one error differently.
 
 You answer **once**. Pick the reply that fits and return it.
 
@@ -200,12 +204,20 @@ providers that have started are shut down in reverse order, including the
 provider that returned the error. Call `Shutdown(ctx)` to stop the application
 explicitly; `Run()` drains active HTTP requests before shutdown.
 
-The order is load-bearing.** A provider that borrows the application's
-database connection has to come after the connector that registered it, and a
-provider that finds nothing registered does not usually fail loudly — it
-derives its own, and then you have two connections and one of them ignoring
-your configuration. The session provider's `database` driver takes its dialect
-from your registered connection, so it has to come after the connector too.
+Providers declare their dependencies, so the order they are listed in is a
+hint.** A provider implementing `Needs() []app.Key` starts after every
+provider whose `Provides() []app.Key` lists one of its keys — `app.KeyOf[T]()`
+names the service registered under `T` — whatever the list says; among
+providers that need nothing of each other the listed order is kept, so a list
+that already works starts unchanged. The connectors provide `db.Connection`,
+and the session store, queue, observe, OAuth2, search and the MCP server need
+it (optionally: `Key.Optional()` orders without requiring). A cycle is a
+configuration problem `config:check` reports; a required need nothing
+registered stops the boot before that provider starts, naming what would
+provide it. A provider of your own that resolves another's service without
+declaring it still depends on where it is listed. `LEMMEGO_BOOT_TRACE=1`
+prints each provider's configuration and `Provide` time in the order they
+started.
 
 Implement more interfaces to contribute more:
 

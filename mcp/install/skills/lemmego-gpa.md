@@ -81,7 +81,10 @@ database session driver and `observe` borrow. GPA is the query abstraction
 above that; the connector is the lifecycle below it, and a project needs the
 connector whether or not it uses GPA.
 
-**Provider order:** the connector first, then anything that borrows the pool.
+**Provider order:** the connector declares that it provides `db.Connection`,
+and the first-party providers that borrow the pool declare that they need it,
+so they start after it wherever listed. A provider of your own that borrows it
+in `Provide` declares `Needs()` too, or is listed after the connector.
 
 ## Entity hooks run in a fixed order
 

@@ -138,7 +138,7 @@ var skillTemplates = map[string]skillTemplate{
 	"queue": {
 		name:        "lemmego-queue",
 		when:        "dispatching background work or adding a scheduled job",
-		description: "Background jobs with queue over tasker, including the provider ordering that makes the difference between working and silently not.",
+		description: "Background jobs with queue over tasker, including the connection it borrows and the recurring tasks it runs.",
 	},
 	"cache": {
 		name:        "lemmego-cache",
@@ -225,7 +225,7 @@ var skillTemplates = map[string]skillTemplate{
 	"observe": {
 		name:        "lemmego-observe",
 		when:        "debugging what one request did, or finding an empty observe dashboard",
-		description: "Request-scoped debugging with observe, including the driver wrapper without which the dashboard shows requests with nothing underneath them.",
+		description: "Request-scoped debugging with observe, including the connector's Observe switch without which the dashboard shows requests with nothing underneath them.",
 	},
 	"apptest": {
 		name:        "lemmego-testing",
