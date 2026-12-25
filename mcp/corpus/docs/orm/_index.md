@@ -97,7 +97,8 @@ needs nothing from you.
 On PostgreSQL the driver does it. pgx prepares and caches every statement with
 arguments on each connection — up to 512 per connection — so the ORM keeps no
 cache of its own there, and `DB_STATEMENT_CACHE` and `DB_STATEMENT_CACHE_SIZE`
-do not apply. A table altered under a cached statement by another process
+do not apply — set on a Postgres connection, either fails `config:check` and
+the boot. A table altered under a cached statement by another process
 makes PostgreSQL answer "cached plan must not change result type" before
 anything has run; outside a transaction the ORM runs the statement again, on a
 connection whose copy is then gone, and inside one the transaction fails once

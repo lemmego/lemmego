@@ -279,8 +279,10 @@ implies no driver. The pool settings are applied to the connection the
 connector opens. On MySQL, MariaDB, SQLite and libSQL the ORM keeps prepared
 statements on that pool, at most `DB_STATEMENT_CACHE_SIZE` (64);
 `DB_STATEMENT_CACHE=false` turns that off behind a connection pooler that
-cannot keep them. On Postgres the driver, pgx, keeps them itself and those two
-variables do not apply — see [Prepared statements](/docs/orm/#prepared-statements).
+cannot keep them. On Postgres the driver, pgx, keeps them itself, so those two
+variables do not apply there, and setting either on a Postgres connection fails
+`config:check` and the boot rather than being ignored — see
+[Prepared statements](/docs/orm/#prepared-statements).
 
 Postgres is opened through [pgx](https://github.com/jackc/pgx)'s `database/sql`
 adapter. Its DSN is libpq's, in either form — `postgres://user:pass@host/db?…`

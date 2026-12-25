@@ -52,10 +52,11 @@ variables fill what a DSN leaves out. What does change:
 - **Prepared statements are pgx's.** pgx prepares and caches every statement
   with arguments on each connection, so the ORM keeps no statement cache of
   its own on Postgres, and `DB_STATEMENT_CACHE` and `DB_STATEMENT_CACHE_SIZE`
-  no longer apply there. Behind PgBouncer in transaction mode before 1.21, or
-  with `max_prepared_statements = 0`, add `default_query_exec_mode=exec` to
-  `DB_PARAMS` — `DB_STATEMENT_CACHE=false` used to be the answer and now does
-  nothing on Postgres.
+  no longer apply there: set on a Postgres connection, either one fails
+  `config:check` and the boot, so remove them from a Postgres `.env`. Behind
+  PgBouncer in transaction mode before 1.21, or with
+  `max_prepared_statements = 0`, add `default_query_exec_mode=exec` to
+  `DB_PARAMS` — `DB_STATEMENT_CACHE=false` used to be the answer.
 - **Arguments are bound by the parameter's type.** A Go `int`, `float64` or
   `bool` passed for a `text` parameter — `WHERE name = $1` with a number, or
   an untyped `SELECT $1` — is refused (`unable to encode 5 into text format`),

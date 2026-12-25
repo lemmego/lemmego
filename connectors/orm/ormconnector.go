@@ -267,7 +267,8 @@ func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Optio
 // spelled differently.
 //
 // On Postgres it is always off, and DB_STATEMENT_CACHE and
-// DB_STATEMENT_CACHE_SIZE do not apply. pgx prepares and caches every
+// DB_STATEMENT_CACHE_SIZE do not apply — set on a Postgres connection, either
+// fails config:check and boot rather than being ignored. pgx prepares and caches every
 // parameterised statement on each connection by itself, so a second cache in
 // front of it prepared each statement twice for no measurable gain — a
 // one-row read took the same time either way, and the HTTP benchmark served

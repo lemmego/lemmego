@@ -72,6 +72,11 @@ type Connection struct {
 	// keeps on this connection: DB_STATEMENT_CACHE=false. Turn it off behind
 	// a connection pooler that cannot keep prepared statements — PgBouncer
 	// in transaction mode before 1.21, or with max_prepared_statements = 0.
+	//
+	// Not on Postgres, where the ORM keeps no statement cache and pgx
+	// prepares on each connection itself: DB_STATEMENT_CACHE or
+	// DB_STATEMENT_CACHE_SIZE set on a Postgres connection is a
+	// configuration problem.
 	DisableStatementCache bool
 	// StatementCacheSize is how many prepared statements the cache keeps:
 	// DB_STATEMENT_CACHE_SIZE. Zero is the default, 64. Each is prepared on
@@ -200,6 +205,17 @@ func connectionFromEnv(env *config.Env, prefix, fallbackDriver string) Connectio
 	if value, ok := env.Lookup(key("STATEMENT_CACHE_SIZE")); ok {
 		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && n == 0 {
 			env.Problem(key("STATEMENT_CACHE_SIZE"), "0 is not a size; to turn the cache off, set "+key("STATEMENT_CACHE")+"=false")
+		}
+	}
+	// On Postgres the ORM keeps no statement cache: pgx prepares and caches
+	// every statement with arguments on each connection itself. A setting
+	// that does nothing is refused rather than ignored, so nobody believes
+	// it turned something off behind a pooler.
+	if canonical(driver) == migration.DriverPostgres {
+		for _, name := range []string{key("STATEMENT_CACHE"), key("STATEMENT_CACHE_SIZE")} {
+			if env.Has(name) {
+				env.Problem(name, "does nothing on Postgres, where pgx prepares and caches statements on each connection itself; remove it (behind a pooler that cannot keep prepared statements, set default_query_exec_mode=exec in "+key("PARAMS")+")")
+			}
 		}
 	}
 	return conn

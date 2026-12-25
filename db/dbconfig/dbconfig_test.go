@@ -252,3 +252,46 @@ func TestConfigFromEnvReadsTheStatementCache(t *testing.T) {
 		}
 	})
 }
+
+// pgx prepares and caches statements on each Postgres connection itself and
+// the ORM keeps no cache of its own there, so a statement-cache setting on a
+// Postgres connection would do nothing. Set, it is refused rather than
+// ignored; unset, or present and empty, is fine.
+func TestStatementCacheSettingsAreRefusedOnPostgres(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		problem string
+	}{
+		{name: "unset", env: map[string]string{"DB_CONNECTION": "pgsql"}},
+		{name: "present but empty", env: map[string]string{"DB_CONNECTION": "pgsql", "DB_STATEMENT_CACHE": " ", "DB_STATEMENT_CACHE_SIZE": ""}},
+		{name: "cache off", env: map[string]string{"DB_CONNECTION": "pgsql", "DB_STATEMENT_CACHE": "false"}, problem: "DB_STATEMENT_CACHE"},
+		{name: "cache on", env: map[string]string{"DB_DRIVER": "postgres", "DB_STATEMENT_CACHE": "true"}, problem: "DB_STATEMENT_CACHE"},
+		{name: "size", env: map[string]string{"DB_CONNECTION": "pgsql", "DB_STATEMENT_CACHE_SIZE": "200"}, problem: "DB_STATEMENT_CACHE_SIZE"},
+		{name: "mysql keeps its cache", env: map[string]string{"DB_CONNECTION": "mysql", "DB_STATEMENT_CACHE_SIZE": "200"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := config.MapEnv(tc.env)
+			dbconfig.ConfigFromEnv(env)
+			ps := problems(t, env)
+			if tc.problem == "" {
+				if ps != nil {
+					t.Fatalf("problems: %v", ps)
+				}
+				return
+			}
+			if len(ps) != 1 || ps[0].Key != tc.problem || !strings.Contains(ps[0].Reason, "pgx") {
+				t.Fatalf("problems %v, want exactly one about %s that names pgx", ps, tc.problem)
+			}
+		})
+	}
+
+	t.Run("a prefixed connection too", func(t *testing.T) {
+		env := config.MapEnv(map[string]string{"ANALYTICS_DB_DRIVER": "pgsql", "ANALYTICS_DB_STATEMENT_CACHE_SIZE": "10"})
+		dbconfig.ConnectionFromEnv(env, "ANALYTICS_DB")
+		ps := problems(t, env)
+		if len(ps) != 1 || ps[0].Key != "ANALYTICS_DB_STATEMENT_CACHE_SIZE" {
+			t.Fatalf("problems %v, want one about ANALYTICS_DB_STATEMENT_CACHE_SIZE", ps)
+		}
+	})
+}

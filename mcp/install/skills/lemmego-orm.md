@@ -223,12 +223,15 @@ return it as it is or wrapped with `%w`: the framework answers it as
 ## Prepared statements are kept per pool
 
 A query with arguments runs on a statement prepared once per connection and
-kept, at most `DB_STATEMENT_CACHE_SIZE` (64) per pool. Behind a pooler in
-transaction mode that does not keep prepared statements (PgBouncer before
-1.21, or `max_prepared_statements = 0`) set `DB_STATEMENT_CACHE=false`. A
-migration in the same process clears the cache; one run by another process can
-fail a transaction once on Postgres ("cached plan must not change result
-type") — outside a transaction the query is retried.
+kept. On MySQL, MariaDB, SQLite and libSQL the ORM keeps them, at most
+`DB_STATEMENT_CACHE_SIZE` (64) per pool; behind a pooler that does not keep
+prepared statements set `DB_STATEMENT_CACHE=false`. On Postgres pgx keeps them
+itself and those two variables are refused — set on a Postgres connection,
+`config:check` and the boot fail; behind PgBouncer in transaction mode before
+1.21, or with `max_prepared_statements = 0`, add `default_query_exec_mode=exec`
+to `DB_PARAMS` instead. A table altered by another process can fail a
+transaction once on Postgres ("cached plan must not change result type") —
+outside a transaction the query is run again.
 
 ## Check first
 
