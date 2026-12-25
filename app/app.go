@@ -183,8 +183,15 @@ type application struct {
 	runningInConsole  bool             // True if running as CLI command
 	routeCallbacksRun int
 
-	publishables    []*Publishable   // Assets and files that can be published
-	providers       []Provider       // Service providers for dependency injection
+	publishables []*Publishable // Assets and files that can be published
+	providers    []Provider     // Service providers for dependency injection
+	// providerSlots is providers in the order they start — sorted by their
+	// declared needs in the configure phase — with where each was listed.
+	providerSlots []providerSlot
+	// trace times the boot when LEMMEGO_BOOT_TRACE is set; nil otherwise,
+	// and then nothing is timed. traceOut is where it is printed (stderr).
+	trace           *bootTrace
+	traceOut        io.Writer
 	serviceRegistry *ServiceRegistry // Container for registered services
 	eventRegistry   *eventRegistry   // the deprecated string events
 	events          *event.Listeners // typed events; see Events
@@ -498,10 +505,32 @@ func (a *application) registerCommands() error {
 }
 
 func (a *application) registerProviders() error {
-	for i, provider := range a.providers {
-		label := fmt.Sprintf("provider %d (%T)", i+1, provider)
-		a.startedProviders = append(a.startedProviders, provider)
-		if err := a.registerProvider(provider, label); err != nil {
+	slots := a.providerSlots
+	if slots == nil {
+		// Not sorted by a configure phase: the order listed.
+		slots = make([]providerSlot, len(a.providers))
+		for i, p := range a.providers {
+			slots[i] = providerSlot{provider: p, listed: i + 1}
+		}
+	}
+	for _, slot := range slots {
+		label := slot.label()
+		// A required need is checked before the provider starts, so the
+		// error names what is missing rather than whatever the provider
+		// does without it.
+		if err := a.checkNeeds(slot, slots); err != nil {
+			return err
+		}
+		a.startedProviders = append(a.startedProviders, slot.provider)
+		var started time.Time
+		if a.trace != nil {
+			started = time.Now()
+		}
+		err := a.registerProvider(slot.provider, label)
+		if a.trace != nil {
+			a.trace.provided(slot, time.Since(started), err)
+		}
+		if err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
 	}

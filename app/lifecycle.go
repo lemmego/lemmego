@@ -27,6 +27,13 @@ func (a *application) bootLocked() error {
 		return nil
 	}
 	a.bootAttempted = true
+	// Printed however the boot ends, failure included: the trace is set by
+	// the configure phase below, so it is read when the boot returns.
+	defer func() {
+		if a.trace != nil {
+			a.trace.print(a.traceOut)
+		}
+	}()
 	// The configure phase first: every configuration resolved and checked,
 	// and the whole list of problems returned, before any provider opens or
 	// dials anything.

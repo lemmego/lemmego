@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"reflect"
+	"time"
 
 	"lemmego.org/config"
 )
@@ -41,6 +42,11 @@ func (a *application) runConfigure() error {
 		env = env.With(opts.env)
 	}
 
+	// LEMMEGO_BOOT_TRACE=1 times the boot. Off, trace is nil and nothing
+	// below reads the clock for it.
+	trace := newBootTrace(env)
+	a.trace = trace
+
 	a.configs.register = a.registerConfig
 	c := &ConfigContext{env: env, console: a.runningInConsole, store: a.configs, opts: opts}
 
@@ -70,16 +76,52 @@ func (a *application) runConfigure() error {
 	for _, build := range opts.settings {
 		a.safely(c, "settings", func() { build(c) })
 	}
+	if trace != nil {
+		trace.appConfigured()
+	}
 
 	// 4. Lazy and When, expanded where the environment can be read.
 	a.providers = a.expandProviders(c, a.providers)
 
-	// 5. Each provider resolves its configuration, in order — through the
-	// provider it wraps, when it implements Wrapper rather than LoadConfig.
-	for i, provider := range a.providers {
-		if loader := configLoaderOf(provider); loader != nil {
-			label := fmt.Sprintf("provider %d (%T)", i+1, provider)
-			a.safely(c, label, func() { loader.LoadConfig(c) })
+	// 4b. Sorted by what each provider declares it needs, the order listed
+	// breaking ties — so a list that already satisfies them is unchanged.
+	// A cycle is a problem, and the providers keep the order listed so the
+	// rest of the report is complete.
+	var sortStarted time.Time
+	if trace != nil {
+		sortStarted = time.Now()
+	}
+	slots, err := orderProviders(a.providers)
+	if err != nil {
+		c.Problem("providers", err)
+		slots = make([]providerSlot, len(a.providers))
+		for i, p := range a.providers {
+			slots[i] = providerSlot{provider: p, listed: i + 1}
+		}
+	}
+	a.providerSlots = slots
+	a.providers = make([]Provider, len(slots))
+	for i, slot := range slots {
+		a.providers[i] = slot.provider
+	}
+	if trace != nil {
+		trace.sorted(time.Since(sortStarted), slots)
+	}
+
+	// 5. Each provider resolves its configuration, in that order — through
+	// the provider it wraps, when it implements Wrapper rather than
+	// LoadConfig — so a provider reading another's configuration with
+	// ConfigOf sees it whichever was listed first.
+	for i, slot := range slots {
+		if loader := configLoaderOf(slot.provider); loader != nil {
+			var started time.Time
+			if trace != nil {
+				started = time.Now()
+			}
+			a.safely(c, slot.label(), func() { loader.LoadConfig(c) })
+			if trace != nil {
+				trace.configured(i, time.Since(started))
+			}
 		}
 	}
 
