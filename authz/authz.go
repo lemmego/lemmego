@@ -86,8 +86,22 @@ func NewRegistry() *Registry {
 // panic is a clear error message rather than an outage, and the alternative —
 // silently taking one of the two — is a rule that is enforced on some days
 // and not others depending on file order.
+//
+// An ability held as a value rather than a name — authz.Define — needs no
+// registration at all.
 func Register[U, R any](r *Registry, ability string, check func(c app.Context, user U, res R) Decision) {
-	r.set(ability, rule{
+	r.set(ability, resourceRule(ability, check))
+}
+
+// Gate binds an ability that has no resource: "launch.create",
+// "admin.access", "dashboard.view".
+func Gate[U any](r *Registry, ability string, check func(c app.Context, user U) Decision) {
+	r.set(ability, gateRule(check))
+}
+
+// resourceRule erases a typed check on a resource, once.
+func resourceRule[U, R any](ability string, check func(c app.Context, user U, res R) Decision) rule {
+	return rule{
 		needsResource: true,
 		check: func(c app.Context, subject, resource any) Decision {
 			user, ok := subject.(U)
@@ -100,13 +114,12 @@ func Register[U, R any](r *Registry, ability string, check func(c app.Context, u
 			}
 			return check(c, user, res)
 		},
-	})
+	}
 }
 
-// Gate binds an ability that has no resource: "launch.create",
-// "admin.access", "dashboard.view".
-func Gate[U any](r *Registry, ability string, check func(c app.Context, user U) Decision) {
-	r.set(ability, rule{
+// gateRule erases a typed resourceless check, once.
+func gateRule[U any](check func(c app.Context, user U) Decision) rule {
+	return rule{
 		needsResource: false,
 		check: func(c app.Context, subject, _ any) Decision {
 			user, ok := subject.(U)
@@ -115,7 +128,7 @@ func Gate[U any](r *Registry, ability string, check func(c app.Context, user U) 
 			}
 			return check(c, user)
 		},
-	})
+	}
 }
 
 // Before runs ahead of every check. Returning handled=true short-circuits
@@ -141,6 +154,9 @@ func (r *Registry) set(ability string, rl rule) {
 	if ability == "" {
 		panic("authz: an ability needs a name")
 	}
+	if _, taken := definedRule(ability); taken {
+		panic("authz: ability " + ability + " is already defined with authz.Define")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, taken := r.rules[ability]; taken {
@@ -149,15 +165,28 @@ func (r *Registry) set(ability string, rl rule) {
 	r.rules[ability] = rl
 }
 
-// Abilities lists the registered ability names, for a diagnostic command.
+// lookup finds the rule for a name: the registry's own, then one defined
+// with Define.
+func (r *Registry) lookup(ability string) (rule, bool) {
+	r.mu.RLock()
+	rl, ok := r.rules[ability]
+	r.mu.RUnlock()
+	if ok {
+		return rl, true
+	}
+	return definedRule(ability)
+}
+
+// Abilities lists the ability names this registry answers — its own and
+// those defined with Define — for a diagnostic command.
 func (r *Registry) Abilities() []string {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.rules))
 	for name := range r.rules {
 		names = append(names, name)
 	}
-	return names
+	r.mu.RUnlock()
+	return append(names, definedNames()...)
 }
 
 // Observation is one authorization decision, as an observer sees it.
@@ -218,8 +247,15 @@ func (r *Registry) Observe(o Observer) {
 // the ones somebody remembered: evaluate has six returns, and a notify call
 // per return is a notify call missing from the seventh.
 func (r *Registry) decide(c app.Context, ability string, resource any, hasResource bool) Decision {
+	rl, registered := r.lookup(ability)
+	return r.decideRule(c, ability, rl, registered, resource, hasResource)
+}
+
+// decideRule is decide with the rule already in hand — found by name, or
+// held by an Ability.
+func (r *Registry) decideRule(c app.Context, ability string, rl rule, registered bool, resource any, hasResource bool) Decision {
 	subject := subjectOf(c)
-	decision := r.evaluate(c, subject, ability, resource, hasResource)
+	decision := r.evaluate(c, subject, ability, rl, registered, resource, hasResource)
 	r.notify(c, Observation{
 		Ability:     ability,
 		Subject:     subject,
@@ -267,10 +303,9 @@ func deliver(ctx context.Context, observe Observer, o Observation) {
 	observe(ctx, o)
 }
 
-func (r *Registry) evaluate(c app.Context, subject any, ability string, resource any, hasResource bool) Decision {
+func (r *Registry) evaluate(c app.Context, subject any, ability string, rl rule, registered bool, resource any, hasResource bool) Decision {
 	r.mu.RLock()
-	rl, registered := r.rules[ability]
-	before := append([]func(app.Context, any) (Decision, bool){}, r.before...)
+	before := r.before
 	r.mu.RUnlock()
 
 	// An unregistered ability is a Deny, never an Allow.

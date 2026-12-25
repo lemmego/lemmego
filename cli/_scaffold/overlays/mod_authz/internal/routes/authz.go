@@ -5,7 +5,6 @@ import (
 	"github.com/lemmego/lemmego/internal/policies"
 	"lemmego.org/app"
 	"lemmego.org/auth"
-	"lemmego.org/authz"
 )
 
 // AuthzRoutes is the worked example: one route that asks a policy.
@@ -34,14 +33,14 @@ func authzDemo(c app.Context) error {
 	// Authorize returns an error carrying the policy's reason, which is what
 	// a handler wants: returning it gives the reader the sentence the policy
 	// wrote, rather than a bare 403 they cannot act on.
-	denied := authz.Authorize(c, policies.ProfileUpdate, somebodyElse)
+	denied := policies.ProfileUpdate.Authorize(c, somebodyElse)
 
 	return c.JSON(app.M{
 		// Can is the boolean form, for deciding whether to render a button.
 		// Use it in a view; use Authorize in a handler, where the reason
 		// matters.
-		"can_edit_self":  authz.Can(c, policies.ProfileUpdate, user),
-		"can_edit_other": authz.Can(c, policies.ProfileUpdate, somebodyElse),
+		"can_edit_self":  policies.ProfileUpdate.Can(c, user),
+		"can_edit_other": policies.ProfileUpdate.Can(c, somebodyElse),
 		"refusal":        errorText(denied),
 	})
 }
