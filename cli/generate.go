@@ -35,9 +35,32 @@ NOT EDIT." and are committed, so a clean checkout builds without running this.`,
 	},
 }
 
+// genJobsCmd is `lemmego gen jobs`, the same as `lemmego generate jobs`:
+// it writes the jobs_gen.go files that register internal/jobs' job types.
+var genJobsCmd = &cobra.Command{
+	Use:   "jobs",
+	Short: "Register internal/jobs' job types: lemmego generate jobs",
+	Long: `Write internal/jobs/**/jobs_gen.go, which registers every type in
+internal/jobs whose pointer has Handle(context.Context) error with
+queue.Register at init. The same as ` + "`lemmego generate jobs`" + `; with --check,
+write nothing and fail if a file is out of date.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return runGenerate(cmd, dir, genJobsCheck, []string{"jobs"})
+	},
+}
+
+var genJobsCheck bool
+
 func init() {
 	generateCmd.Flags().BoolVar(&generateCheck, "check", false,
 		"Write nothing; fail if any generated file is out of date")
+	genJobsCmd.Flags().BoolVar(&genJobsCheck, "check", false,
+		"Write nothing; fail if a jobs_gen.go is out of date")
 }
 
 func runGenerate(cmd *cobra.Command, dir string, check bool, names []string) error {

@@ -77,6 +77,7 @@ func registerCommands() {
 	genCmd.AddCommand(dtoCmd)
 	genCmd.AddCommand(repoCmd)
 	genCmd.AddCommand(factoryCmd)
+	genCmd.AddCommand(genJobsCmd)
 
 	AddCmd(newCmd)
 	AddCmd(runCmd)

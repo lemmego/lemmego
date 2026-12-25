@@ -35,3 +35,25 @@ func TestGenerateCommand(t *testing.T) {
 		t.Errorf("outside a module: %v", err)
 	}
 }
+
+// `lemmego gen jobs` runs the jobs generator alone; in a project without
+// internal/jobs it has nothing to write.
+func TestGenJobsCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/gen\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	if err := runGenerate(cmd, dir, true, []string{"jobs"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "up to date (1 generators") {
+		t.Errorf("printed %q", out.String())
+	}
+	registerOnce.Do(registerCommands)
+	if genJobsCmd.Parent() != genCmd {
+		t.Error("gen jobs is not registered under gen")
+	}
+}

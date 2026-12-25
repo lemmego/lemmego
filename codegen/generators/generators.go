@@ -17,13 +17,11 @@ package generators
 
 import "lemmego.org/codegen"
 
-// All returns every generator, sorted by name.
+// All returns every generator, sorted by name:
 //
-// This release ships none yet: the runner, `lemmego generate --check` and
-// the freshness test are in place so that each generator that lands later is
-// checked from its first file.
+//   - jobs: internal/jobs/**/jobs_gen.go, registering each job type (see Jobs).
 func All() []codegen.Generator {
-	return nil
+	return []codegen.Generator{Jobs()}
 }
 
 // Named returns the generators with the given names, in the order given, or
