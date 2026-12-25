@@ -193,31 +193,64 @@ func (q *queryState) addLazy(added bool) {
 // soft-delete column and its tenant column. What it runs on is attached by
 // newQuery, On, or a terminal method's bind.
 func newUnboundQuery[T any]() *Query[T] {
-	query := &Query[T]{queryState: queryState{model: reflect.TypeFor[T]()}}
-	info, err := modelInfoFor(query.model)
+	query := &Query[T]{}
+	query.initUnbound(reflect.TypeFor[T]())
+	return query
+}
+
+// initUnbound is newUnboundQuery's body, which needs only the model's type:
+// compiled once rather than once per model, and filled in place.
+func (q *queryState) initUnbound(model reflect.Type) {
+	q.model = model
+	info, err := modelInfoFor(q.model)
 	if errors.Is(err, errNoMappableFields) {
 		// A table-only query: Model[struct{}]().Table("sessions") deletes,
 		// updates, counts and checks rows without a struct to hold them.
 		// What reads a row into T, or writes one from it, still needs the
 		// fields and says so then. A struct with no fields has no tenant
 		// key or soft-delete column either, so neither filter applies.
-		query.table = resolveTableName(reflect.TypeFor[T]())
-		return query
+		q.table = resolveTableName(model)
+		return
 	}
 	if err != nil {
-		query.err = err
-		return query
+		q.err = err
+		return
 	}
-	query.table = info.Table
+	q.table = info.Table
 	if info.SoftDelete != nil {
-		query.softDeleteColumn = info.SoftDelete.Column
+		q.softDeleteColumn = info.SoftDelete.Column
 	}
 	if info.TenantKey != nil {
 		// Its value comes from the handle the query is bound to, and a
 		// handle with no tenant fails the query closed: see attach.
-		query.tenantColumn = info.TenantKey.Column
+		q.tenantColumn = info.TenantKey.Column
 	}
-	return query
+}
+
+// Create inserts entity — a pointer to any model — on the transaction or
+// connection ctx carries, as orm.Model[T]().Create(ctx, entity) does for a T
+// known where it is written: the hooks run, the timestamps and the tenant
+// are stamped, and a generated key is written back.
+//
+//	err := orm.Create(ctx, row) // row is a *models.Post held as any
+//
+// It is for code that handles models of many types without naming them —
+// test factories, seeders, importers — and costs one model lookup by type,
+// cached after the first.
+func Create(ctx context.Context, entity any) (sql.Result, error) {
+	typ := reflect.TypeOf(entity)
+	if typ == nil || typ.Kind() != reflect.Pointer || typ.Elem().Kind() != reflect.Struct {
+		return nil, fmt.Errorf("orm: Create needs a pointer to a model struct, not %T", entity)
+	}
+	if reflect.ValueOf(entity).IsNil() {
+		return nil, fmt.Errorf("orm: cannot insert a nil %s", typ)
+	}
+	var query queryState
+	query.initUnbound(typ.Elem())
+	if err := query.bindOwned(ctx, false); err != nil {
+		return nil, err
+	}
+	return query.create(ctx, entity)
 }
 
 // unbound is the error a method that renders SQL without a context returns

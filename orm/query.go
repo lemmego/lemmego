@@ -1068,6 +1068,12 @@ func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return q.create(ctx, entity)
+}
+
+// create inserts entity, a pointer to the query's model, on the handle the
+// query is bound to: Create's body, and orm.Create's, which names no T.
+func (q *queryState) create(ctx context.Context, entity any) (sql.Result, error) {
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
@@ -1080,7 +1086,7 @@ func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
 	if err := applyCreateTimestamps(info, entity); err != nil {
 		return nil, err
 	}
-	query, args, err := q.InsertSQL(entity)
+	query, args, err := q.insertSQL(entity)
 	if err != nil {
 		return nil, err
 	}
@@ -1098,7 +1104,7 @@ func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
 
 // insert runs the statement and populates a generated primary key, using
 // RETURNING where the dialect has it and LastInsertId where it does not.
-func (q *Query[T]) insert(ctx context.Context, query string, args []any, info *ModelInfo, entity *T) (sql.Result, error) {
+func (q *queryState) insert(ctx context.Context, query string, args []any, info *ModelInfo, entity any) (sql.Result, error) {
 	key := generatedKey(info, entity)
 
 	if key.IsValid() && q.dialect.SupportsReturning() {
@@ -1140,7 +1146,7 @@ func (q *Query[T]) insert(ctx context.Context, query string, args []any, info *M
 
 // generatedKey returns the settable primary-key field when it is an
 // auto-increment column still holding its zero value.
-func generatedKey[T any](info *ModelInfo, entity *T) reflect.Value {
+func generatedKey(info *ModelInfo, entity any) reflect.Value {
 	if info.PrimaryKey == nil || (!info.PrimaryKey.AutoIncrement && !info.PrimaryKey.Default) {
 		return reflect.Value{}
 	}
@@ -1184,7 +1190,7 @@ func (returningResult) RowsAffected() (int64, error) { return 1, nil }
 //
 // Types must match exactly. A silent conversion between int and uint64 is how
 // a zero ends up in a tenant column.
-func (q *Query[T]) stampTenant(info *ModelInfo, value reflect.Value) error {
+func (q *queryState) stampTenant(info *ModelInfo, value reflect.Value) error {
 	if info.TenantKey == nil {
 		return nil
 	}
@@ -1220,6 +1226,10 @@ func (q *Query[T]) stampTenant(info *ModelInfo, value reflect.Value) error {
 }
 
 func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
+	return q.insertSQL(entity)
+}
+
+func (q *queryState) insertSQL(entity any) (string, []any, error) {
 	if err := q.unbound(); err != nil {
 		return "", nil, err
 	}
@@ -1236,7 +1246,7 @@ func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
 	return query, args, nil
 }
 
-func (q *Query[T]) insertParts(entity *T) (*ModelInfo, []string, []string, []any, error) {
+func (q *queryState) insertParts(entity any) (*ModelInfo, []string, []string, []any, error) {
 	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -2253,7 +2263,7 @@ func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error)
 // keeps no offset, so writing local time and reading it back yields a value
 // shifted by the machine's zone offset. Normalising to UTC makes the round
 // trip exact whether or not the column is timezone-aware.
-func applyCreateTimestamps[T any](info *ModelInfo, entity *T) error {
+func applyCreateTimestamps(info *ModelInfo, entity any) error {
 	if info.CreatedAt == nil && info.UpdatedAt == nil {
 		return nil
 	}

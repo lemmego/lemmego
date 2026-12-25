@@ -617,3 +617,68 @@ func TestBudgetInsideAmbientTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// hookedAmbientNote counts its create hooks, to show orm.Create runs them.
+type hookedAmbientNote struct {
+	ID        int64 `orm:"primaryKey;autoIncrement"`
+	Body      string
+	AuthorID  int64
+	CreatedAt time.Time
+	hooks     []string `orm:"-"`
+}
+
+func (hookedAmbientNote) TableName() string { return "hooked_notes" }
+
+func (n *hookedAmbientNote) BeforeCreate(context.Context) error {
+	n.hooks = append(n.hooks, "before")
+	return nil
+}
+
+func (n *hookedAmbientNote) AfterCreate(context.Context) error {
+	n.hooks = append(n.hooks, "after")
+	return nil
+}
+
+// orm.Create inserts a model it is given as any, on the context's connection
+// or transaction, exactly as orm.Model[T]().Create does: hooks, timestamps
+// and the generated key included.
+func TestCreateInsertsAModelHeldAsAny(t *testing.T) {
+	db := openAmbientDB(t, "create-any")
+	if _, err := db.Exec(context.Background(), `CREATE TABLE hooked_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT, author_id INTEGER, created_at DATETIME)`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := orm.WithConnection(context.Background(), db)
+
+	var row any = &hookedAmbientNote{Body: "held as any", AuthorID: 7}
+	if _, err := orm.Create(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	note := row.(*hookedAmbientNote)
+	if note.ID == 0 || note.CreatedAt.IsZero() || strings.Join(note.hooks, ",") != "before,after" {
+		t.Fatalf("after orm.Create: id %d, created_at %v, hooks %v", note.ID, note.CreatedAt, note.hooks)
+	}
+	stored, err := orm.Model[hookedAmbientNote]().Find(ctx, note.ID)
+	if err != nil || stored.Body != "held as any" || stored.AuthorID != 7 {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+
+	// In a transaction it joins it, and goes when it rolls back.
+	_ = orm.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := orm.Create(ctx, &hookedAmbientNote{Body: "rolled back"}); err != nil {
+			t.Error(err)
+		}
+		return errors.New("roll back")
+	})
+	if n, err := orm.Model[hookedAmbientNote]().Count(ctx); err != nil || n != 1 {
+		t.Fatalf("Count = %d, %v; the row created in the rolled-back transaction stayed", n, err)
+	}
+
+	for _, bad := range []any{nil, hookedAmbientNote{}, (*hookedAmbientNote)(nil), new(int)} {
+		if _, err := orm.Create(ctx, bad); err == nil {
+			t.Errorf("orm.Create(%T) = nil, want an error", bad)
+		}
+	}
+	if _, err := orm.Create(context.Background(), &hookedAmbientNote{}); !errors.Is(err, orm.ErrNoConnection) {
+		t.Fatalf("orm.Create with no connection = %v, want ErrNoConnection", err)
+	}
+}
