@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -73,4 +74,39 @@ func ParseQuery(s string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// Bytes reads a size: a whole number of bytes ("1048576"), or a number with
+// a unit — "512KB", "10MB", "1.5GB", case-insensitive, KB, MB and GB being
+// 1024, 1024² and 1024³ bytes (K, M, G and KiB, MiB, GiB say the same). It
+// is for a variable such as UPLOAD_MAX_SIZE; a size of 0 or less is refused.
+func Bytes(s string) (int64, error) {
+	const reason = `not a size; use bytes or a unit, for example "10MB" or "512KB"`
+	t := strings.ToUpper(strings.TrimSpace(s))
+	multiplier := int64(1)
+	for _, unit := range []struct {
+		suffixes []string
+		size     int64
+	}{
+		{[]string{"GIB", "GB", "G"}, 1 << 30},
+		{[]string{"MIB", "MB", "M"}, 1 << 20},
+		{[]string{"KIB", "KB", "K"}, 1 << 10},
+		{[]string{"B"}, 1},
+	} {
+		matched := false
+		for _, suffix := range unit.suffixes {
+			if strings.HasSuffix(t, suffix) {
+				t, multiplier, matched = strings.TrimSpace(strings.TrimSuffix(t, suffix)), unit.size, true
+				break
+			}
+		}
+		if matched {
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(t, 64)
+	if err != nil || n <= 0 || n*float64(multiplier) > float64(1<<62) {
+		return 0, errors.New(reason)
+	}
+	return int64(n * float64(multiplier)), nil
 }

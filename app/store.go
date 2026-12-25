@@ -38,22 +38,36 @@ type Stored struct {
 type StoreOption func(*storeOptions)
 
 type storeOptions struct {
-	maxSize int64
-	types   []string
-	name    string
+	maxSize  int64
+	types    []string
+	typesSet bool
+	anyType  bool
+	name     string
 }
 
 // MaxSize refuses a file larger than bytes, with the validator's "max.file"
-// message under the field's name.
+// message under the field's name. It replaces UPLOAD_MAX_SIZE (10 MB unless
+// configured) for this call, higher or lower; 0 or less leaves it.
 func MaxSize(bytes int64) StoreOption {
 	return func(o *storeOptions) { o.maxSize = bytes }
 }
 
 // FileTypes refuses a file whose content — sniffed from its first 512 bytes,
 // never the client's Content-Type or filename — is not one of types: exact
-// ("image/png") or a whole family ("image/*").
+// ("image/png") or a whole family ("image/*"). It replaces
+// UPLOAD_ALLOWED_TYPES (app.DefaultUploadTypes unless configured) for this
+// call.
 func FileTypes(types ...string) StoreOption {
-	return func(o *storeOptions) { o.types = append(o.types, types...) }
+	return func(o *storeOptions) { o.types, o.typesSet = append(o.types, types...), true }
+}
+
+// AnyType accepts a file of any type on this call, in place of
+// UPLOAD_ALLOWED_TYPES — for a call that really does, such as a backup
+// restore. The file is still named by its sniffed type, so HTML stored
+// this way is stored as .html; serve such files from another origin, or as
+// downloads.
+func AnyType() StoreOption {
+	return func(o *storeOptions) { o.anyType = true }
 }
 
 // StoreAs names the stored file, which is otherwise random. The name is the
@@ -72,6 +86,11 @@ func StoreAs(name string) StoreOption {
 //	    return err // a rule that failed is a 422 with the field's message
 //	}
 //	user.AvatarPath = stored.Path // stored.URL is its public URL
+//
+// With no MaxSize or FileTypes, the application's upload limits apply:
+// UPLOAD_MAX_SIZE (10 MB) and UPLOAD_ALLOWED_TYPES (JPEG, PNG, GIF, WebP and
+// PDF — see app.DefaultUploadTypes for why not SVG). AnyType lifts the type
+// rule for one call.
 //
 // A missing file and a failed rule are shared.ValidationErrors under the
 // field's name, which a handler returns as they are: a 422 with the messages,
@@ -110,13 +129,25 @@ func (c *Ctx) storeFile(field string, header *multipart.FileHeader, diskName, di
 	for _, opt := range opts {
 		opt(&o)
 	}
+	// The application's limits, unless this call set its own.
+	limits := c.App().Config().Upload
+	maxSize, types := limits.MaxSize, limits.AllowedTypes
+	if o.maxSize > 0 {
+		maxSize = o.maxSize
+	}
+	if o.typesSet {
+		types = o.types
+	}
+	if o.anyType {
+		types = nil
+	}
 	v := c.Validator()
 	rules := v.Field(field, header).Required()
-	if o.maxSize > 0 {
-		rules.MaxSize(o.maxSize)
+	if maxSize > 0 {
+		rules.MaxSize(maxSize)
 	}
-	if len(o.types) > 0 {
-		rules.FileTypes(o.types...)
+	if len(types) > 0 {
+		rules.FileTypes(types...)
 	}
 	if err := v.Validate(); err != nil {
 		return Stored{}, err

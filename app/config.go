@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 
 	"lemmego.org/config"
@@ -27,6 +28,10 @@ type Config struct {
 	Key   string `secret:"true"` // APP_KEY
 
 	Paths ProjectPaths // CONFIG_PATH … AI_AGENT_PATH, where generated code goes
+
+	// Upload holds the limits c.Store applies when a call sets none of its
+	// own: UPLOAD_MAX_SIZE and UPLOAD_ALLOWED_TYPES.
+	Upload UploadConfig
 
 	// Root is the directory the application's project-relative paths are
 	// resolved against: public/, resources/, storage/ and the defaults every
@@ -58,8 +63,39 @@ func DefaultConfig() Config {
 		Port:  1490,
 		Env:   "development",
 		Paths: defaultPaths(),
+		Upload: UploadConfig{
+			MaxSize:      DefaultUploadMaxSize,
+			AllowedTypes: append([]string(nil), DefaultUploadTypes...),
+		},
 	}
 }
+
+// UploadConfig is what c.Store refuses when a call does not say otherwise.
+// app.MaxSize and app.FileTypes on a call replace these, raising or
+// lowering them, and app.AnyType accepts any type.
+type UploadConfig struct {
+	// MaxSize is the largest file accepted, in bytes: UPLOAD_MAX_SIZE,
+	// written "10MB", "512KB" or a number of bytes. Default 10 MB.
+	MaxSize int64
+	// AllowedTypes are the media types accepted, sniffed from the file's
+	// first bytes, exact ("image/png") or a family ("image/*"):
+	// UPLOAD_ALLOWED_TYPES, comma-separated. Default DefaultUploadTypes.
+	AllowedTypes []string
+}
+
+// DefaultUploadMaxSize is UPLOAD_MAX_SIZE unset: 10 MB.
+const DefaultUploadMaxSize int64 = 10 << 20
+
+// DefaultUploadTypes is UPLOAD_ALLOWED_TYPES unset: the common photo formats
+// and PDF.
+//
+// SVG is deliberately not among them. An SVG is an XML document that can
+// carry <script> and event handlers, and served from the application's own
+// origin — a public disk, a /storage/ URL — it runs as the application, with
+// the visitor's cookies: an upload form accepting SVG is a stored
+// cross-site-scripting hole. Accept it only for files served from another
+// origin or sanitised first, with app.FileTypes on that call.
+var DefaultUploadTypes = []string{"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}
 
 func defaultPaths() ProjectPaths {
 	return ProjectPaths{
@@ -101,6 +137,11 @@ func ConfigFromEnv(env *config.Env) Config {
 	p.ModelPath = env.String("MODEL_PATH", p.ModelPath)
 	p.RoutePath = env.String("ROUTE_PATH", p.RoutePath)
 	p.AIAgentPath = env.String("AI_AGENT_PATH", p.AIAgentPath)
+	cfg.Upload.MaxSize = env.Value("UPLOAD_MAX_SIZE", cfg.Upload.MaxSize, config.Bytes)
+	cfg.Upload.AllowedTypes = env.List("UPLOAD_ALLOWED_TYPES", cfg.Upload.AllowedTypes)
+	for i, t := range cfg.Upload.AllowedTypes {
+		cfg.Upload.AllowedTypes[i] = strings.ToLower(strings.TrimSpace(t))
+	}
 	return cfg
 }
 
@@ -115,10 +156,26 @@ func (c *Config) Validate() error {
 			problems = append(problems, config.Problem{Key: "APP_URL", Value: c.URL, Reason: `not an absolute http(s) URL; use, for example, "https://example.com"`})
 		}
 	}
+	for _, t := range c.Upload.AllowedTypes {
+		if !validMediaPattern(t) {
+			problems = append(problems, config.Problem{Key: "UPLOAD_ALLOWED_TYPES", Value: strings.Join(c.Upload.AllowedTypes, ","),
+				Reason: fmt.Sprintf(`%q is not a media type; use types such as "image/png" or families such as "image/*", comma-separated`, t)})
+			break
+		}
+	}
 	if len(problems) == 0 {
 		return nil
 	}
 	return problems
+}
+
+// validMediaPattern reports whether t is "type/subtype" or "type/*".
+func validMediaPattern(t string) bool {
+	kind, sub, ok := strings.Cut(t, "/")
+	if !ok || kind == "" || sub == "" || kind == "*" || strings.ContainsAny(t, " ;,") || strings.Contains(sub, "/") {
+		return false
+	}
+	return sub == "*" || !strings.Contains(sub, "*")
 }
 
 // InProduction reports whether Env is "production".
