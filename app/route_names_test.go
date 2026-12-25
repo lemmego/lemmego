@@ -47,14 +47,16 @@ func TestNamedRoutesBuildPathsAndURLs(t *testing.T) {
 		r.Get("/probe", func(c app.Context) error {
 			got = map[string]string{}
 			for key, call := range map[string]func() (string, error){
-				"url":       func() (string, error) { return c.URL("posts.show", 42) },
-				"path":      func() (string, error) { return c.RoutePath("posts.show", uint64(7)) },
-				"escaped":   func() (string, error) { return c.RoutePath("posts.show", "a b/c?") },
-				"rest":      func() (string, error) { return c.RoutePath("files", "docs/a b.txt") },
-				"home":      func() (string, error) { return c.RoutePath("home") },
-				"prefixed":  func() (string, error) { return c.RoutePath("admin.dashboard") },
-				"nested":    func() (string, error) { return c.RoutePath("admin.users.post", 3, slugged{"hello-world"}) },
-				"query":     func() (string, error) { return c.RoutePath("admin.dashboard", app.Query{"tag": []string{"go", "a&b"}, "page": 2}) },
+				"url":      func() (string, error) { return c.URL("posts.show", 42) },
+				"path":     func() (string, error) { return c.RoutePath("posts.show", uint64(7)) },
+				"escaped":  func() (string, error) { return c.RoutePath("posts.show", "a b/c?") },
+				"rest":     func() (string, error) { return c.RoutePath("files", "docs/a b.txt") },
+				"home":     func() (string, error) { return c.RoutePath("home") },
+				"prefixed": func() (string, error) { return c.RoutePath("admin.dashboard") },
+				"nested":   func() (string, error) { return c.RoutePath("admin.users.post", 3, slugged{"hello-world"}) },
+				"query": func() (string, error) {
+					return c.RoutePath("admin.dashboard", app.Query{"tag": []string{"go", "a&b"}, "page": 2})
+				},
 				"urlvalues": func() (string, error) { return c.RoutePath("posts.show", 1, url.Values{"q": {"x"}}) },
 				"package":   func() (string, error) { return app.URL(c.RequestContext(), "posts.show", 5) },
 			} {
