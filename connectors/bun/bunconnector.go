@@ -144,14 +144,26 @@ func (b *Provider) Provide(a *app.ProviderContext) error {
 }
 
 // FactoryPersister saves the values lemmego.org/factory makes with Bun's
-// insert, which writes a generated key back. The provider registers one for
-// its connection, so apptest's a.Create works with no setup.
+// insert, which writes a generated key back, running the model's
+// BeforeCreate(ctx) and AfterCreate(ctx) hooks around it as a repository
+// does (gpa.BeforeCreateHook, gpa.AfterCreateHook). The provider registers
+// one for its connection, so apptest's a.Create works with no setup.
 type FactoryPersister struct{ DB *bun.DB }
 
 // Persist inserts value, a pointer to a model.
 func (p FactoryPersister) Persist(ctx context.Context, value any) error {
-	_, err := p.DB.NewInsert().Model(value).Exec(ctx)
-	return err
+	if hook, ok := value.(gpa.BeforeCreateHook); ok {
+		if err := hook.BeforeCreate(ctx); err != nil {
+			return err
+		}
+	}
+	if _, err := p.DB.NewInsert().Model(value).Exec(ctx); err != nil {
+		return err
+	}
+	if hook, ok := value.(gpa.AfterCreateHook); ok {
+		return hook.AfterCreate(ctx)
+	}
+	return nil
 }
 
 func (b *Provider) Shutdown(ctx context.Context) error {

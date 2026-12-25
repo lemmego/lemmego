@@ -152,14 +152,27 @@ func (g *Provider) Provide(a *app.ProviderContext) error {
 }
 
 // FactoryPersister saves the values lemmego.org/factory makes with GORM's
-// Create, which runs its hooks and writes a generated key back. The provider
-// registers one for its connection, so apptest's a.Create works with no
-// setup.
+// Create, which runs GORM's own hooks and writes a generated key back, and
+// runs the model's BeforeCreate(ctx) and AfterCreate(ctx) hooks around it as
+// a repository does (gpa.BeforeCreateHook, gpa.AfterCreateHook). The
+// provider registers one for its connection, so apptest's a.Create works
+// with no setup.
 type FactoryPersister struct{ DB *gorm.DB }
 
 // Persist inserts value, a pointer to a model.
 func (p FactoryPersister) Persist(ctx context.Context, value any) error {
-	return p.DB.WithContext(ctx).Create(value).Error
+	if hook, ok := value.(gpa.BeforeCreateHook); ok {
+		if err := hook.BeforeCreate(ctx); err != nil {
+			return err
+		}
+	}
+	if err := p.DB.WithContext(ctx).Create(value).Error; err != nil {
+		return err
+	}
+	if hook, ok := value.(gpa.AfterCreateHook); ok {
+		return hook.AfterCreate(ctx)
+	}
+	return nil
 }
 
 func (g *Provider) Shutdown(ctx context.Context) error {

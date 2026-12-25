@@ -3,6 +3,7 @@ package bunconnector
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"lemmego.org/app"
@@ -17,6 +18,12 @@ type factoryWidget struct {
 }
 
 func (factoryWidget) TableName() string { return "factory_widgets" }
+
+// BeforeCreate is the framework's own hook, which a repository calls.
+func (w *factoryWidget) BeforeCreate(context.Context) error {
+	w.Name = "hooked-" + w.Name
+	return nil
+}
 
 var widgetFactory = factory.New(func(f *fake.Faker) factoryWidget { return factoryWidget{Name: f.Word()} })
 
@@ -49,6 +56,9 @@ func TestProvideRegistersAFactoryPersister(t *testing.T) {
 			widgets, err := factory.CreateMany(ctx, fake.New(1), 2, widgetFactory)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !strings.HasPrefix(widgets[0].Name, "hooked-") {
+				t.Fatalf("the model's BeforeCreate(ctx) hook did not run: %+v", widgets[0])
 			}
 			if widgets[0].ID == 0 || widgets[1].ID == widgets[0].ID {
 				t.Fatalf("the generated keys were not written back: %+v", widgets)
