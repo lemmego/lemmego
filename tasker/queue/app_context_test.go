@@ -22,7 +22,13 @@ type probeReport struct {
 	want, seen string
 	hasConfig  bool
 	app        app.App
+	// value is what the job's context answers for probeKey, which each
+	// application's provider set with SetContextValue — as the ORM
+	// connector sets the default connection.
+	value any
 }
+
+var probeKey = app.NewCtxKey("probe")
 
 var probeReports = make(chan probeReport, 16)
 
@@ -33,7 +39,7 @@ func (j *configProbeJob) Handle(ctx context.Context) error {
 		seen = cfg.Name
 	}
 	owner, _ := app.FromContext(ctx)
-	probeReports <- probeReport{want: j.Want, seen: seen, hasConfig: ok, app: owner}
+	probeReports <- probeReport{want: j.Want, seen: seen, hasConfig: ok, app: owner, value: ctx.Value(probeKey)}
 	return nil
 }
 
@@ -52,7 +58,9 @@ func bootQueueApp(t *testing.T, name string) app.AppEngine {
 	}}
 	engine := app.Configure(
 		app.WithEnv(map[string]string{"APP_NAME": name}),
-		app.WithProviders([]app.Provider{provider}),
+		app.WithProviders([]app.Provider{provider, app.ProviderFunc(func(p *app.ProviderContext) error {
+			return p.SetContextValue(probeKey, "value of "+name)
+		})}),
 	)
 	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
@@ -100,6 +108,9 @@ func TestEachApplicationsJobsReadThatApplicationsConfiguration(t *testing.T) {
 			}
 			if report.app != apps[report.want] {
 				t.Errorf("the %s job's context carried a different application", report.want)
+			}
+			if report.value != "value of "+report.want {
+				t.Errorf("the %s job's context answered %v for its application's context value", report.want, report.value)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("a dispatched job never ran")

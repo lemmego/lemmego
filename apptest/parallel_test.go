@@ -16,6 +16,7 @@ import (
 	"lemmego.org/mail"
 	"lemmego.org/mail/mailtest"
 	"lemmego.org/migration"
+	"lemmego.org/orm"
 	"lemmego.org/tasker"
 	"lemmego.org/tasker/queue"
 )
@@ -65,6 +66,15 @@ func TestParallelAppsDoNotSeeEachOther(t *testing.T) {
 	}
 }
 
+// parallelNote is a row of parallel_notes written through orm.Model, whose
+// connection comes from the context: each App's scratch database.
+type parallelNote struct {
+	ID    int64 `orm:"primaryKey;autoIncrement"`
+	Owner string
+}
+
+func (parallelNote) TableName() string { return "parallel_notes" }
+
 // proofJob is queued on a queue no worker serves, so it stays where it was
 // put for the test to find.
 type proofJob struct{ Owner string }
@@ -111,6 +121,11 @@ func proveIsolation(t *testing.T, owner string, opts ...Option) {
 				if _, err := conn.SQLDB().ExecContext(ctx, `INSERT INTO parallel_notes (owner) VALUES ('`+owner+`')`); err != nil {
 					return err
 				}
+				// The request's own connection, from c: this App's scratch
+				// database, whichever App is serving alongside.
+				if _, err := orm.Model[parallelNote]().Create(c, &parallelNote{Owner: owner + "/request"}); err != nil {
+					return err
+				}
 				if err := cache.Put(ctx, "parallel:owner", owner, time.Minute); err != nil {
 					return err
 				}
@@ -138,6 +153,9 @@ func proveIsolation(t *testing.T, owner string, opts ...Option) {
 	if _, err := queue.Dispatch(ctx, proofJob{Owner: owner}, tasker.OnQueue(proofQueue)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := orm.Model[parallelNote]().Create(ctx, &parallelNote{Owner: owner + "/test"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Let the others write too before looking, so cross-talk has every
 	// chance to show.
@@ -162,9 +180,12 @@ func proveIsolation(t *testing.T, owner string, opts ...Option) {
 	if !ok {
 		t.Fatal("no database connection")
 	}
-	owners := column(t, conn.SQLDB(), `SELECT owner FROM parallel_notes`)
-	if len(owners) != 1 || owners[0] != owner {
-		t.Errorf("parallel_notes holds %q, want only this App's %q", owners, owner)
+	owners := column(t, conn.SQLDB(), `SELECT owner FROM parallel_notes ORDER BY id`)
+	if len(owners) != 3 || owners[0] != owner || owners[1] != owner+"/request" || owners[2] != owner+"/test" {
+		t.Errorf("parallel_notes holds %q, want only this App's %q, %q and %q", owners, owner, owner+"/request", owner+"/test")
+	}
+	if n, err := orm.Model[parallelNote]().Count(ctx); err != nil || n != 3 {
+		t.Errorf("orm.Model with the test's context counts %d rows (%v), want this App's 3", n, err)
 	}
 	payloads := column(t, conn.SQLDB(), `SELECT payload FROM tasker_jobs WHERE queue = '`+string(proofQueue)+`'`)
 	if len(payloads) != 2 {
