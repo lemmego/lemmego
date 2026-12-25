@@ -8,6 +8,8 @@ import (
 	"net/http"
 
 	"lemmego.org/auth"
+	"lemmego.org/event"
+	"github.com/lemmego/lemmego/internal/events"
 	"github.com/lemmego/lemmego/internal/inputs"
 	"github.com/lemmego/lemmego/internal/models"
 	"github.com/lemmego/lemmego/internal/repos"
@@ -66,6 +68,11 @@ func ApiRoutes(a app.App) {
 			{{- else}}
 			if err := repos.User(a).Create(c, user); err != nil {
 			{{- end}}
+				return err
+			}
+
+			// internal/listeners hears it; their errors come back here.
+			if err := event.Dispatch(c, events.UserRegistered{Name: user.Name, Email: user.Email}); err != nil {
 				return err
 			}
 

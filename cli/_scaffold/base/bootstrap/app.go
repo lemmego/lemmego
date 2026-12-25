@@ -4,6 +4,7 @@ import (
 	"lemmego.org/app"
 
 	"github.com/lemmego/lemmego/internal/configs"
+	"github.com/lemmego/lemmego/internal/listeners"
 )
 
 // App is the one description of this application: cmd/app runs it with
@@ -26,5 +27,6 @@ func App() app.Bundle {
 		HTTPMiddlewares: LoadHTTPMiddlewares(),
 		Commands:        LoadCommands(),
 		ErrMap:          LoadErrMap(),
+		Listeners:       listeners.Register,
 	}
 }

@@ -15,13 +15,24 @@ import (
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
 	"lemmego.org/db"
 	{{- end}}
+	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"lemmego.org/event/eventtest"
+	{{- end}}
 	{{- if .HasModule "mail"}}
 	"lemmego.org/mail/mailtest"
+	{{- end}}
+	{{- if .HasQueue}}
+	"lemmego.org/tasker/queue"
+	"lemmego.org/tasker/queue/queuetest"
 	{{- end}}
 
 	"{{.ModuleName}}/bootstrap"
 	{{- if and .EnableAuth (ne (printf "%s" .SQLDriver) "none")}}
+	"{{.ModuleName}}/internal/events"
 	"{{.ModuleName}}/internal/factories"
+	{{- end}}
+	{{- if .HasQueue}}
+	"{{.ModuleName}}/internal/jobs"
 	{{- end}}
 	{{- if .HasModule "mail"}}
 	"{{.ModuleName}}/internal/mailables"
@@ -324,6 +335,22 @@ func storedTime(t *testing.T, value any) time.Time {
 	t.Fatalf("created_at was stored as %q, which is not a timestamp", text)
 	return time.Time{}
 }
+
+// A registration is announced: the handler dispatches events.UserRegistered
+// to internal/listeners. eventtest.Fake records it instead of running the
+// listeners, and the assertion reads it back.
+func TestARegistrationIsAnnounced(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	ev := eventtest.Fake(a)
+	a.Post("/api/register").JSON(map[string]any{
+		"name": "Ada", "email": "ada@example.com",
+		"password": "correct horse", "password_confirmation": "correct horse",
+	}).Send().AssertStatus(200)
+	ev.AssertDispatched[events.UserRegistered](func(e events.UserRegistered) bool { return e.Email == "ada@example.com" })
+}
 {{- end}}
 {{- if .HasModule "mail"}}
 
@@ -346,5 +373,26 @@ func TestTheWelcomeEmailIsSent(t *testing.T) {
 		t.Errorf("the welcome email's subject is %q", msg.Subject)
 	}
 	mails.AssertCount(1)
+}
+{{- end}}
+{{- if .HasQueue}}
+
+// The example job is registered by internal/jobs/jobs_gen.go, which
+// `lemmego generate` writes: queuetest.Fake records the dispatch instead of
+// queueing it, and RunPushed runs it as a worker would — decoded by the kind
+// its registration gives it.
+func TestTheExampleJobRuns(t *testing.T) {
+	{{- if and (ne (printf "%s" .SQLDriver) "libsql") (not .EnableGPA)}}
+	t.Parallel()
+	{{- end}}
+	a := testapp.New(t)
+	q := queuetest.Fake(a)
+	if _, err := queue.Dispatch(a.Ctx(), &jobs.Hello{Name: "Ada"}); err != nil {
+		t.Fatal(err)
+	}
+	q.AssertPushed[*jobs.Hello](func(j *jobs.Hello) bool { return j.Name == "Ada" })
+	if err := q.RunPushed(); err != nil {
+		t.Fatal(err)
+	}
 }
 {{- end}}

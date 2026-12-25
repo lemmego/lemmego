@@ -232,6 +232,12 @@ func resolveOverlays(cfg ProjectConfig) []string {
 		overlays = append(overlays, "overlays/rest_api")
 	}
 
+	// An example job and the jobs_gen.go `lemmego generate` keeps in step
+	// with internal/jobs, for a project that has a queue.
+	if cfg.HasQueue() {
+		overlays = append(overlays, "overlays/queue")
+	}
+
 	// The auth overlay scaffolds a model, repositories and a users-table
 	// migration that all resolve a database connection, so it follows the
 	// database rather than the auth flag alone. validate rejects that
