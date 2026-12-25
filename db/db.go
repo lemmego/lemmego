@@ -29,6 +29,7 @@ import (
 	"lemmego.org/app"
 	"lemmego.org/config"
 	"lemmego.org/db/dbconfig"
+	"lemmego.org/db/sqlbind"
 )
 
 // Dialect names a SQL flavour, normalised away from the many spellings that
@@ -130,6 +131,32 @@ func Placeholder(d Dialect, n int) string {
 	}
 	return "?"
 }
+
+// Rebind rewrites hand-written SQL written with ? placeholders for d, the
+// way the ORM's Raw and Exec do: $1, $2, … on PostgreSQL and ? elsewhere,
+// nothing inside a string, a quoted name or a comment touched, ?? written as
+// a literal ? (PostgreSQL's jsonb operators), and an InList argument spread
+// into one placeholder per value. It returns the arguments to bind with the
+// statement — the same slice unless a list was spread — and refuses a
+// statement whose placeholders and arguments differ in number. See
+// lemmego.org/db/sqlbind for the rules.
+//
+//	query, args, err := db.Rebind(conn.Dialect(), "DELETE FROM jobs WHERE id IN (?)", db.InList(ids))
+//	_, err = conn.SQLDB().ExecContext(ctx, query, args...)
+func Rebind(d Dialect, query string, args ...any) (string, []any, error) {
+	flavor := sqlbind.SQLite
+	switch d {
+	case Postgres:
+		flavor = sqlbind.Postgres
+	case MySQL:
+		flavor = sqlbind.MySQL
+	}
+	return sqlbind.Rebind(flavor, query, args)
+}
+
+// InList is an argument standing for a list of values, for an IN list in
+// SQL passed to Rebind.
+func InList[T any](values []T) sqlbind.List { return sqlbind.ListOf(values) }
 
 // Config is the application's SQL connections, resolved in the configure
 // phase from DB_* by whichever connector is registered and published as

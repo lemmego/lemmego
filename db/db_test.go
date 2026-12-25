@@ -101,3 +101,17 @@ func TestPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+func TestRebind(t *testing.T) {
+	query, args, err := Rebind(Postgres, "DELETE FROM jobs WHERE note <> 'x?' AND id IN (?)", InList([]int{1, 2}))
+	if err != nil || query != "DELETE FROM jobs WHERE note <> 'x?' AND id IN ($1, $2)" || len(args) != 2 {
+		t.Fatalf("%q %v %v", query, args, err)
+	}
+	query, _, err = Rebind(MySQL, `SELECT 'it\'s ?', ?`, 1)
+	if err != nil || query != `SELECT 'it\'s ?', ?` {
+		t.Fatalf("%q %v", query, err)
+	}
+	if _, _, err := Rebind(SQLite, "SELECT ?"); err == nil {
+		t.Fatal("a missing argument was not refused")
+	}
+}
