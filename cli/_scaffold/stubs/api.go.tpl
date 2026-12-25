@@ -21,7 +21,7 @@ func ApiRoutes(a app.App) {
 	apiGroup := r.Group("/api").Name("api.")
 	{
 		apiGroup.Get("/ping", func(c app.Context) error {
-			return app.M{"message": "pong"}
+			return c.JSON(app.M{"message": "pong"})
 		}).Name("ping")
 		{{- if .EnableAuth}}
 
@@ -40,7 +40,7 @@ func ApiRoutes(a app.App) {
 			if !ok {
 				return c.Error(403, fmt.Errorf("this endpoint needs a user, not a client credential"))
 			}
-			return app.M{"user": user}
+			return c.JSON(app.M{"user": user})
 		}).Name("me")
 
 		apiGroup.Post("/register", func(c app.Context) error {
@@ -68,7 +68,7 @@ func ApiRoutes(a app.App) {
 				return err
 			}
 
-			return app.M{"user": user, "message": "registration successful"}
+			return c.JSON(app.M{"user": user, "message": "registration successful"})
 		}).Name("register")
 
 		apiGroup.Post("/login", func(c app.Context) error {
@@ -87,7 +87,7 @@ func ApiRoutes(a app.App) {
 			}
 
 			user, _ := auth.UserAs[*models.User](c)
-			return app.M{"message": "login successful", "token": auth.Token(c), "user": user}
+			return c.JSON(app.M{"message": "login successful", "token": auth.Token(c), "user": user})
 		}).Name("login")
 		{{- end}}
 	}

@@ -37,16 +37,24 @@ import (
 	"lemmego.org/migration/cmd"
 )
 
-// M is a convenience type for map[string]any, commonly used for JSON responses
-// and error payloads. It implements the error interface for use in error handling.
+// M is a convenience type for map[string]any: a JSON body, Inertia props, a
+// replacement set.
 //
-// A handler that returns an M as its error answers with the M's JSON and
-// status 200, whether it returns the M itself or wraps it (fmt.Errorf's %w,
-// errors.Join); the wrapping's own message is not rendered.
+//	return c.JSON(app.M{"message": "pong"})
+//
+// It also implements error, for one deprecated reason: a handler that
+// returns an M as its error answers with the M's JSON and status 200,
+// whether it returns the M itself or wraps it (fmt.Errorf's %w,
+// errors.Join), and the first such answer in a process logs a warning naming
+// the route. Write c.JSON(m) instead. In v0.9.0 M stops implementing error,
+// and the compiler will point at every handler still returning one.
 type M map[string]any
 
-// Error returns a string representation of the JSON-encoded map.
-// This allows M to be used as an error type that can be serialized to JSON.
+// Error returns the map encoded as JSON.
+//
+// Deprecated: M will stop implementing error in v0.9.0. A handler answers
+// with return c.JSON(m), and an M that should be an error is an error
+// value of its own, such as c.BadRequest(err).
 func (m M) Error() string {
 	jsonEncoded, err := json.Marshal(m)
 	if err != nil {
@@ -214,6 +222,10 @@ type application struct {
 	// shuttingDown is set when Shutdown starts; a request arriving after
 	// that answers 503. Atomic, because every request reads it.
 	shuttingDown atomic.Bool
+
+	// mAsErrorWarned records that the deprecation of returning an M as an
+	// error has been logged, so it is logged once per process.
+	mAsErrorWarned atomic.Bool
 
 	// contextValues are what providers set with SetContextValue, answered
 	// by every context the application hands out. See context_values.go.
@@ -732,9 +744,16 @@ func (a *application) handleError(ctx *Ctx, err error) {
 	// An M is an answer, not a failure: it renders as its JSON with 200,
 	// wrapped (fmt.Errorf's %w, errors.Join) or not. The value errors.As
 	// found is the one rendered — err itself is the wrapper when there is
-	// one, and asserting it to M panicked.
+	// one, and asserting it to M panicked. Deprecated, and said so once per
+	// process: v0.9.0 removes M's Error method and this branch with it.
 	var m M
 	if errors.As(err, &m) {
+		if a.mAsErrorWarned.CompareAndSwap(false, true) {
+			r := ctx.Request()
+			slog.Warn("a handler returned app.M as its error, which is deprecated: "+
+				"return c.JSON(m) instead; app.M stops implementing error in v0.9.0",
+				"method", r.Method, "path", r.URL.Path)
+		}
 		ctx.JSON(m)
 		return
 	}
