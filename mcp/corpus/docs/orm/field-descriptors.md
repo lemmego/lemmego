@@ -3,7 +3,7 @@ title: Field Descriptors
 type: docs
 prev: docs/orm/relationships
 next: docs/orm/gpa-adapter
-weight: 54
+weight: 55
 sidebar:
   open: true
 ---

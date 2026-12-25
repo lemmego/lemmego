@@ -4,6 +4,63 @@ When writing a query, a relationship or an association write with the Lemmego
 ORM. The ORM is standalone and built directly on `database/sql`; `gpaorm` is
 the adapter that exposes it through GPA.
 
+## The connection comes from the context
+
+In application code, start queries with `orm.Model[T]()` and pass the request's
+`c` (or a job's or command's `ctx`) to the terminal. The query runs on the
+connection, replica or transaction that context carries; the ORM connector puts
+the default connection into every request, job, command, scheduled job and
+apptest context at boot, at no per-request cost:
+
+    posts, err := orm.Model[models.Post]().Where(orm.Eq("published", true)).Latest().Paginate(c, c.Page(), 15)
+    post, err  := orm.FromRoute[models.Post](c, "id")   // malformed or missing key -> ErrNotFound -> 404
+
+It is the same `*orm.Query[T]` as `db.Model[T]()`; only where it runs
+differs. `db.Model[T]()` keeps its own connection and ignores the context.
+`orm.Raw[T](sql, args...)`, `orm.Exec(ctx, sql, args...)` and
+`orm.Relation[P, C](&parent, "Name")` resolve the same way.
+
+- **No connection in the context** (`context.Background()`, a goroutine of your
+  own) fails with `orm.ErrNoConnection`. Never pass `context.Background()` to a
+  query; pass `c`, or `orm.WithConnection(ctx, db)`.
+- **Switching:** `orm.UseConnection(c, conn)` for the rest of the request (a
+  middleware), `orm.WithConnection(ctx, conn)` for a block, `.On(conn)` for one
+  query. Switching drops the old connection's replica and transaction.
+- **Replica:** `orm.UseReplica(c, r)` / `orm.WithReplica(ctx, r)`. Reads that
+  take no lock go there; writes, `ForUpdate`/`ForShare`, `Raw` and `Exec` go
+  to the primary; inside a transaction everything runs in it.
+- **`SQL()` of an unbound query is empty** and the `…SQL` methods return
+  `ErrNoConnection`: the dialect decides the SQL. Use `.On(db).SQL()`.
+- Subqueries built with `orm.Model` inside another query are rendered with
+  that query's connection, transaction and tenant when it runs.
+
+Repositories still hold the queries worth a name, and take the context too,
+so they need no handle: `lemmego gen repo Post` scaffolds one once
+(`repos.Post().Find(c, id)`); it is never overwritten.
+
+## Transactions need no tx parameter
+
+    err := orm.Transaction(c, func(ctx context.Context) error {
+        if _, err := orm.Model[models.Order]().Create(ctx, &order); err != nil {
+            return err
+        }
+        return repos.Stock().Decrement(ctx, order.SKU)   // joins the transaction
+    })
+
+Every query made with **the `ctx` the function receives** joins it; a query
+made with the outer `c` inside the function does not. It commits on nil and
+rolls back on an error or a panic. A nested `orm.Transaction` is a
+**savepoint**: an inner error undoes only the inner work, the outer
+transaction still commits, and observers and `AfterCommit` callbacks from the
+rolled-back savepoint are dropped. `orm.TxFrom(ctx)` returns the `*orm.Tx`
+(for `AfterCommit`). A transaction ctx belongs to one goroutine.
+
+`db.Transaction(ctx, func(tx *orm.Tx) error)` still works; code inside it that
+takes only a context needs `orm.WithTx(ctx, tx)` to join it (`orm.UseTx(c, tx)`
+for the rest of a request, returning a restore func). Tenancy's `Scoped` does
+this, so `orm.Model[T]()` with `c` inside a tenant request runs in the tenant
+transaction, tenant-scoped models filtered and stamped.
+
 ## Query entry points are generic methods on the handle
 
 Go allows methods to declare their own type parameters, so the entry points are
@@ -16,7 +73,9 @@ receiver-oriented:
         Limit(20).
         All(ctx)
 
-`db.Model[T]()`, `tx.Model[T]()`, `db.Raw[T]()`, `tx.Raw[T]()`.
+`db.Model[T]()`, `tx.Model[T]()`, `db.Raw[T]()`, `tx.Raw[T]()` — and, with
+no handle, `orm.Model[T]()` and `orm.Raw[T]()`. `Latest()` / `Oldest()` order
+by `created_at` (or a named column).
 
 Generic methods carry the cases where the *result* type changes:
 
@@ -175,7 +234,7 @@ comes back short.
 
 `ForUpdate`, `ForShare`, `ForUpdateOf(tables...)`, with `SkipLocked` or
 `NoWait`, on every reading terminal including the aggregates. On the
-connection rather than a `*orm.Tx` it returns `ErrLockOutsideTransaction`,
+connection rather than a `*orm.Tx` (or an `orm.Transaction` ctx) it returns `ErrLockOutsideTransaction`,
 because the lock would end with the statement. SQLite and libSQL return
 `ErrUnsupported`; a PostgreSQL `LeftJoin` must name its tables with
 `ForUpdateOf`; MariaDB needs `DB_DRIVER=mariadb`.

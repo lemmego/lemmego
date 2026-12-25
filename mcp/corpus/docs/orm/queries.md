@@ -18,6 +18,11 @@ ask for it:
 users, err := db.Model[User]().Where(orm.Eq("active", true)).All(ctx)
 ```
 
+In a handler, a job or a command you can leave `db` out: `orm.Model[User]()`
+builds the same query, and runs it on the connection the context you pass
+carries — `c` in a handler. See
+[Connections and transactions](/docs/orm/connections).
+
 Nothing touches the database until that last call. `Model` and `Where` only
 build up a description; `All` is what sends the SQL and waits for rows. That
 matters because it is what lets you assemble a query in pieces, across
@@ -288,6 +293,13 @@ page.Total       // rows in the whole result set
 page.TotalPages
 page.HasNext()
 page.HasPrev()
+```
+
+In a handler, `c.Page()` reads `?page` (1 when it is missing or malformed) and
+`Latest()` is `OrderBy(orm.Desc("created_at"))`:
+
+```go
+page, err := orm.Model[Post]().Where(orm.Eq("published", true)).Latest().Paginate(c, c.Page(), 20)
 ```
 
 `Total` counts the whole result set, ignoring any limit or offset already on the query. Aggregates drop `ORDER BY`, which is meaningless for a count and which PostgreSQL rejects outright.

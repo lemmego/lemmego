@@ -28,7 +28,7 @@ does not exist and your build fails rather than your page.
 The **Lemmego ORM** is the one `lemmego new` sets up by default, built
 directly on Go's own `database/sql`.
 
-It stands alone. Its only dependencies are `database/sql` and two small naming libraries, shared with the CLI and migration modules so that table names agree. It imports no other Lemmego package, and nothing about it requires the framework:
+It stands alone. Its only dependencies are `database/sql`, two small naming libraries shared with the CLI and migration modules so that table names agree, and `lemmego.org/app/ctxkey`, a leaf package that declares one type. Nothing about it requires the framework:
 
 ```go
 sqlDB, _ := sql.Open("pgx", dsn)
@@ -36,6 +36,18 @@ db := orm.Open(sqlDB, orm.Postgres())
 ```
 
 That is the whole setup.
+
+In an application you rarely hold `db` at all. The connector puts the
+connection into every request's, job's and command's context, and
+`orm.Model[T]()` runs on whatever the context it is given carries:
+
+```go
+users, err := orm.Model[User]().Where(orm.Eq("active", true)).All(c)
+```
+
+[Connections and transactions](/docs/orm/connections) covers the default
+connection, switching databases, read replicas and transactions that need no
+`tx` parameter.
 
 ### Supported databases
 

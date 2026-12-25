@@ -1121,6 +1121,34 @@ your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in
 
 ## Additive changes
 
+### Framework v0.8.0 — the connection and transaction travel in the context
+
+**`orm.Model[T]()` builds a query with no handle; it runs on the connection,
+replica or transaction the context you pass carries.** The ORM connector puts
+the default connection into every request's, job's, command's and apptest's
+context, so `orm.Model[Post]().All(c)` works with nothing else to set up.
+`db.Model[T]()` is unchanged and still ignores the context. See
+[Connections and transactions](/docs/orm/connections). Nothing you have
+written changes behaviour; three things are worth knowing:
+
+- **`orm.Transaction(ctx, func(ctx context.Context) error)` nests as a
+  savepoint.** An inner failure rolls back only the inner work and leaves the
+  outer transaction to commit; inner work is committed with the outer
+  transaction, never before. `db.Transaction` keeps working as it did — code
+  inside it that takes only a context joins it once you pass
+  `orm.WithTx(ctx, tx)`.
+- **Tenancy's `Scoped` makes the tenant transaction ambient**, so
+  `orm.Model[T]()` queries made with `c` inside it run in that transaction.
+  `provider.Tx(ctx)` is unchanged.
+- **The scaffolded ORM `UserRepository` keeps no handle.** Its methods query
+  through `orm.Model` with the context they are given. Yours keeps working
+  as it is; `lemmego gen repo <Model>` scaffolds new ones in the new shape.
+
+Also new: `Latest()` and `Oldest()`, `c.Page()`, `orm.FromRoute[T](c, "id")`,
+`orm.Raw` and `orm.Exec` without a handle, `orm.Relation`, and
+`ProviderContext.SetContextValue` for a value every context of the
+application should carry.
+
 ### Framework v0.7.0 — `INERTIA_SSR_PORT` moves the application's renderer too
 
 **The application renders against `127.0.0.1:$INERTIA_SSR_PORT`.** A new

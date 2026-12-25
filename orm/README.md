@@ -2,10 +2,11 @@
 
 An independent SQL persistence module built directly on `database/sql`.
 
-**It stands alone.** Its only dependencies are `database/sql` and two small
+**It stands alone.** Its only dependencies are `database/sql`, two small
 naming libraries (`go-pluralize`, `strcase`) — shared with the CLI and
-migration modules so that table names agree. It imports no other Lemmego
-package, and nothing here needs GPA, a connector, or the framework:
+migration modules so that table names agree — and `lemmego.org/app/ctxkey`, a
+leaf package declaring the one context key type a request answers in constant
+time. Nothing here needs GPA, a connector, or the framework:
 
 ```go
 db := orm.Open(sqlDB, orm.Postgres())
@@ -37,6 +38,41 @@ users, err := db.Model[User]().
     All(ctx)
 ```
 
+## The connection in the context
+
+`orm.Model[T]()` is the same `*Query[T]` bound to no connection: each terminal
+method runs it on the transaction, replica or connection the context it is
+given carries. `db.Model[T]()` keeps its own connection and ignores the
+context.
+
+```go
+ctx := orm.WithConnection(context.Background(), db) // ormconnector does this for every app context
+posts, err := orm.Model[Post]().Where(orm.Eq("published", true)).Latest().All(ctx)
+
+err = orm.Transaction(ctx, func(ctx context.Context) error {
+    _, err := orm.Model[Post]().Create(ctx, &post) // joins the transaction
+    return err
+})
+```
+
+| Need | Use |
+|---|---|
+| A query with no handle | `orm.Model[T]()`, `orm.Raw[T](sql, args...)`, `orm.Exec(ctx, sql, args...)`, `orm.Relation[P, C](&p, "Name")` |
+| Switch for a request / a block / a query | `orm.UseConnection(c, conn)` / `orm.WithConnection(ctx, conn)` / `.On(conn)` |
+| A read replica | `orm.UseReplica(c, r)`, `orm.WithReplica(ctx, r)` — reads without a lock go there; writes, locking reads, `Raw` and `Exec` go to the primary; a transaction takes everything |
+| A transaction with no tx parameter | `orm.Transaction(ctx, fn)`; nested, a savepoint (an inner failure undoes only the inner work; its observed changes and `AfterCommit` callbacks are dropped) |
+| An explicit transaction in a context | `orm.WithTx(ctx, tx)`, `orm.UseTx(c, tx)`, and `orm.TxFrom(ctx)` back |
+| A record named by a route | `orm.FromRoute[T](c, "id")` — the key read as its own type; malformed or missing is `ErrNotFound` |
+| A default for every context | `p.SetContextValue(orm.ContextEntry(db))` in a provider (ormconnector does it) |
+
+A context with no connection fails with `ErrNoConnection`; a context kept past
+its transaction with `ErrClosed`. The `…SQL` methods of an unbound query return
+`ErrNoConnection` and `SQL()` is empty — the dialect decides the SQL; bind with
+`.On(db)` first. A subquery built with `orm.Model` is rendered with the
+connection of the query it is part of when that runs. Inside an ambient
+transaction the stale-statement retry does not run, as inside an explicit one,
+and a statement budget uses the transaction's setting.
+
 ## Queries
 
 `Model[T]` and `Raw[T]` are generic methods on both `DB` and `Tx`, so a
@@ -58,11 +94,11 @@ handle around.
 | Category | Methods |
 |---|---|
 | Filter | `Where`, `Having`, `GroupBy`, `Distinct`, `Scope` |
-| Shape | `Select`, `OrderBy`, `Limit`, `Offset`, `Table` |
+| Shape | `Select`, `OrderBy`, `Latest`, `Oldest`, `Limit`, `Offset`, `Table` |
 | Join | `Join[U]`, `LeftJoin[U]`, `JoinWithTrashed[U]`, `LeftJoinWithTrashed[U]`, `JoinTable`, `LeftJoinTable` |
 | Read | `All`, `First`, `Find`, `Count`, `Exists`, `Paginate` |
 | Lock | `ForUpdate`, `ForShare`, `ForUpdateOf`, `ForShareOf`, `SkipLocked`, `NoWait` |
-| Transaction | `DB.Transaction`, `DB.Begin`, `DB.BeginTx` |
+| Transaction | `DB.Transaction`, `DB.Begin`, `DB.BeginTx`, `orm.Transaction` |
 | Typed read | `Pluck[V]`, `As[R]`, `Sum[V]`, `Avg[V]`, `Min[V]`, `Max[V]` |
 | Write | `Create`, `CreateBatch`, `Update`, `Delete`, `UpdateAll`, `DeleteAll`, `DeleteInBatches` |
 | Upsert | `Upsert`, `InsertIgnore` |

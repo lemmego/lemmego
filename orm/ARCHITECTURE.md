@@ -3,7 +3,7 @@
 ## Dependency direction
 
 ```text
-orm -> database/sql (+ a small inflector)
+orm -> database/sql (+ a small inflector, + lemmego.org/app/ctxkey, a leaf)
 gpaorm -> orm + gpa
 application -> orm or gpaorm
 ```
@@ -56,6 +56,29 @@ emails, err := db.Model[User]().Where(...).Pluck[string](ctx, "email_address")
 report, err := db.Model[User]().Join[Post](on).As[UserPostRow]().All(ctx)
 total, err := db.Model[Order]().Where(...).Sum[int64](ctx, "cents")
 ```
+
+## The connection in the context
+
+`orm.Model[T]()` returns the existing `*Query[T]` with no handle, and each
+terminal method binds it from its context (`ambient.go`). Three choices bind
+the design:
+
+1. **No package-level default connection.** A global would make per-request
+   switching and parallel tests clash. The default lives in each context
+   instead, put there by `ormconnector` through app's `SetContextValue`.
+2. **One context key, one immutable value.** The key is a `ctxkey.Key`, which
+   a request's `*app.Ctx` answers from a field, so a lookup is O(1) and
+   allocates nothing. The value holds connection, replica and transaction
+   together, so a query resolves with one lookup; switching makes a new value.
+3. **No new generic type.** Binding is a handful of small methods on
+   `*Query[T]` whose work is non-generic (`resolve`), so the per-model compile
+   cost barely moves (P6). A query already bound returns itself; `First` and
+   `Find` bind the clone they make anyway, so an ambient `Find` allocates no
+   more than `db.Model[T]().Find`.
+
+A subquery from `orm.Model` cannot render without a dialect, so it carries a
+`bind` closure and the enclosing query's `lazy` flag; it is rendered when that
+query is bound — at once for a query that already has a handle.
 
 ## Code generation
 

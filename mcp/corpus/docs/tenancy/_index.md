@@ -329,6 +329,19 @@ tx, ok := provider.Tx(ctx)
 `Tx` is the transaction the tenant is bound to. Queries run on it are scoped;
 queries run on the bare handle are not.
 
+Inside `Scoped` it is also the request's ambient transaction, so you rarely
+need `Tx` at all: an `orm.Model[T]()` query made with `c` runs in it, and a
+tenant-scoped model is filtered — and stamped on insert — with the request's
+tenant:
+
+```go
+notes, err := orm.Model[models.Note]().Latest().All(c)   // this tenant's notes only
+```
+
+When `Scoped` returns, `c` carries what it did before, so nothing that runs
+afterwards reaches the finished transaction. See
+[Connections and transactions](/docs/orm/connections).
+
 ## Suspended and archived tenants
 
 `Status.Serves` decides which tenants answer requests: `active`,

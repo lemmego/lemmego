@@ -185,34 +185,39 @@ that.
 
 ## Database work goes in a repository
 
-A repository is a struct holding the handle, with methods that take a context:
+With the Lemmego ORM a repository needs no handle: its methods take a context
+and query through `orm.Model[T]()`, which runs on the connection — or the
+transaction — that context carries. Pass the handler's `c`:
 
     package repos
 
-    type PostRepository struct {
-        db *orm.DB
-    }
+    type PostRepository struct{}
 
-    func Post(a app.App) *PostRepository {
-        return &PostRepository{db: getDB(a)}
-    }
+    func Post() PostRepository { return PostRepository{} }
 
-    func (r *PostRepository) Published(ctx context.Context) ([]models.Post, error) {
-        return r.db.Model[models.Post]().
+    func (PostRepository) Published(ctx context.Context, page int) (*orm.Page[models.Post], error) {
+        return orm.Model[models.Post]().
             Where(orm.Eq("published", true)).
-            OrderBy(orm.Desc("created_at")).
-            All(ctx)
+            Latest().
+            Paginate(ctx, page, 15)
     }
 
-Two things about this that are easy to get wrong:
+    // handler
+    posts, err := repos.Post().Published(c, c.Page())
 
-- **There is no `lemmego gen repo`.** The layer is a convention, established by
-  the generated authentication code in `internal/repos/`. Read
-  `internal/repos/user_repo.go` in this project and match it; do not invent a
-  different shape beside it.
-- **The constructor takes `app.App` and resolves the handle**, rather than the
-  handle being passed in from the handler. That is what keeps handlers from
-  knowing which ORM this project uses.
+Things that are easy to get wrong:
+
+- **`lemmego gen repo Post` scaffolds this shape once** into `internal/repos/`;
+  the file is the project's afterwards. Match an existing repository in the
+  project (`internal/repos/user_repo.go`) rather than inventing another shape.
+- **Pass `c` (or the job's or command's `ctx`), never `context.Background()`**:
+  a context with no connection fails with `orm.ErrNoConnection`.
+- **Inside `orm.Transaction(c, func(ctx context.Context) error {...})`, pass
+  the `ctx` it gives you** to repository methods; they join the transaction
+  with no tx parameter. Passing `c` there runs outside the transaction.
+- A query used once may stay in the handler as `orm.Model[T]()...All(c)`; a
+  query worth a name goes in the repository. With GORM or Bun, the repository
+  still resolves the handle from `app.App` in its constructor.
 
 ## Services are for work that spans repositories
 

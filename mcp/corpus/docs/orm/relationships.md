@@ -1,9 +1,9 @@
 ---
 title: Relationships
 type: docs
-prev: docs/orm/writes
+prev: docs/orm/connections
 next: docs/orm/field-descriptors
-weight: 53
+weight: 54
 sidebar:
   open: true
 ---

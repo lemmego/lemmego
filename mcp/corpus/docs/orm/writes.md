@@ -2,7 +2,7 @@
 title: Writes and Transactions
 type: docs
 prev: docs/orm/queries
-next: docs/orm/relationships
+next: docs/orm/connections
 weight: 52
 sidebar:
   open: true
@@ -370,6 +370,13 @@ that would change the statement's cost and lock footprint. A reindex after a
 bulk write is yours to trigger.
 
 ## Transactions
+
+In application code, `orm.Transaction(c, func(ctx context.Context) error {…})`
+needs no `tx` parameter: every `orm.Model[T]()` query made with its `ctx` joins
+it, and a nested one is a savepoint. See
+[Connections and transactions](/docs/orm/connections#transactions).
+
+With a handle, `db.Transaction` passes the transaction to your function:
 
 ```go
 err := db.Transaction(ctx, func(tx *orm.Tx) error {

@@ -3,7 +3,7 @@ title: GPA Adapter
 type: docs
 prev: docs/orm/field-descriptors
 next: docs/database/
-weight: 55
+weight: 56
 sidebar:
   open: true
 ---

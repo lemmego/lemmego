@@ -98,6 +98,16 @@ It is not a broken policy. It is **a table that gains a tenant column, no
 policy, and nobody notices** — tests pass, the page works, and a customer finds
 it. Run the conformance check the module ships rather than trusting review.
 
+## Queries inside Scoped join the tenant transaction
+
+Inside `Scoped`, the request's tenant transaction is its ambient one: an
+`orm.Model[T]()` query made with `c` runs in it, and a tenant-scoped model is
+filtered and stamped with the request's tenant — no `provider.Tx(c)` needed.
+When `Scoped` returns, `c` carries the default connection again. Query with the
+request's `c`, never `context.Background()` (no connection) or a context
+captured before `Scoped` ran (outside the tenant transaction: a tenant-scoped
+model fails with `ErrNoTenant`).
+
 ## One operational limit worth knowing
 
 A tenant binding is attached by the transaction, and this module holds a
