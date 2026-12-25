@@ -57,7 +57,6 @@ type queryState struct {
 	withs       []string
 	limit       int
 	offset      int
-	distinct    bool
 
 	// lock is the row-locking clause, if any. See locking.go.
 	lock RowLock
@@ -87,8 +86,6 @@ type queryState struct {
 	// rather than a model of a table. How a row is scanned never consults
 	// it, so a DeletedAt on a projection always receives its column.
 	softDeleteColumn string
-	withTrashed      bool
-	onlyTrashed      bool
 
 	// changeSink is where a successful write announces itself, or nil when
 	// nothing is listening. Carried by clone() and As[R] along with
@@ -100,15 +97,20 @@ type queryState struct {
 	// reach the owning transaction through. See DB.Observe.
 	changeSink changeSink
 
+	// err defers a construction failure (an unmappable model, say) to the
+	// point of execution, so the builder chain stays free of error returns.
+	err error
+
+	// The flags sit together so they share one word: every builder method
+	// copies this struct, and its size decides the allocation's size class.
+	distinct    bool
+	withTrashed bool // see softDeleteColumn
+	onlyTrashed bool
 	// lazy says a subquery built from orm.Model[T]() sits in the query's
 	// predicates, expressions or derived table, waiting for the connection
 	// the query runs on to render it. Set by the builder method that added
 	// it, cleared by attach. See ambient.go.
 	lazy bool
-
-	// err defers a construction failure (an unmappable model, say) to the
-	// point of execution, so the builder chain stays free of error returns.
-	err error
 }
 
 func newQuery[T any](db *DB, exec executor) *Query[T] {

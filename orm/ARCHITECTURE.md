@@ -70,11 +70,15 @@ the design:
    a request's `*app.Ctx` answers from a field, so a lookup is O(1) and
    allocates nothing. The value holds connection, replica and transaction
    together, so a query resolves with one lookup; switching makes a new value.
-3. **No new generic type.** Binding is a handful of small methods on
-   `*Query[T]` whose work is non-generic (`resolve`), so the per-model compile
-   cost barely moves (P6). A query already bound returns itself; `First` and
-   `Find` bind the clone they make anyway, so an ambient `Find` allocates no
-   more than `db.Model[T]().Find`.
+3. **No new generic code per model.** A query's state names no `T`, so it is
+   a non-generic `queryState` embedded in `Query[T]` (with the model's
+   `reflect.Type` recorded once), and binding — like the SQL assembly that
+   never needed `T` — is a method of the state, compiled once rather than once
+   per model. Only `bind`, `On`, `Latest` and `Oldest` are new methods of
+   `Query[T]`, each a few lines. A query already bound returns itself; `First`
+   and `Find` bind the clone they make anyway, so an ambient `Find` allocates
+   no more than `db.Model[T]().Find`. Keep `queryState` within its allocation
+   size class: every builder method copies it.
 
 A subquery from `orm.Model` cannot render without a dialect, so it carries a
 `bind` closure and the enclosing query's `lazy` flag; it is rendered when that
