@@ -121,7 +121,7 @@ func (q *Query[T]) withLock(strength LockStrength, of []string) *Query[T] {
 }
 
 // lockClause renders the query's locking clause, or "" for a plain read.
-func (q *Query[T]) lockClause() (string, error) {
+func (q *queryState) lockClause() (string, error) {
 	lock := q.lock
 	if lock.Strength == LockNone {
 		if lock.Wait != LockWaitDefault {
@@ -147,7 +147,7 @@ func (q *Query[T]) lockClause() (string, error) {
 }
 
 // lockedRead is the check every locking terminal makes before it runs.
-func (q *Query[T]) lockedRead() error {
+func (q *queryState) lockedRead() error {
 	if q.lock.Strength == LockNone {
 		return nil
 	}

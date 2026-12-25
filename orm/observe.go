@@ -168,7 +168,7 @@ func call(ctx context.Context, observe func(context.Context, Change), change Cha
 // Called beside each AfterCreate, AfterUpdate and AfterDelete hook, so there
 // are no new places a write can happen — and so an observer sees exactly
 // what an entity hook sees.
-func (q *Query[T]) observe(ctx context.Context, op ChangeOp, entity any) {
+func (q *queryState) observe(ctx context.Context, op ChangeOp, entity any) {
 	if q.changeSink == nil {
 		return
 	}

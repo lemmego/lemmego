@@ -27,7 +27,20 @@ type joinClause struct {
 
 // Query is an immutable, chainable query over T. Every builder method returns
 // a copy, so a partially built query can be shared and branched safely.
+//
+// Its state names no T, so it lives in queryState, and what works on the
+// state alone is a method there: compiled once, not once per model (see
+// ARCHITECTURE.md on compile cost).
 type Query[T any] struct {
+	queryState
+}
+
+// queryState is everything a Query holds. None of it depends on T.
+type queryState struct {
+	// model is T, recorded once so that what needs only its reflect.Type
+	// is a method of the state rather than of every Query[T].
+	model reflect.Type
+
 	db       *DB
 	executor executor
 	dialect  Dialect
@@ -375,7 +388,7 @@ func (q *Query[T]) LeftJoinTableAs(table, alias string, on Predicate) *Query[T] 
 
 // reference is how the statement names the query's table: its alias, or the
 // table itself.
-func (q *Query[T]) reference() string {
+func (q *queryState) reference() string {
 	if q.alias != "" {
 		return q.alias
 	}
@@ -387,7 +400,8 @@ func (q *Query[T]) reference() string {
 // report DTOs usable without dropping to raw SQL: Query[T] would otherwise be
 // permanently locked to returning []T.
 func (q *Query[T]) As[R any]() *Query[R] {
-	return &Query[R]{
+	return &Query[R]{queryState: queryState{
+		model:            reflect.TypeFor[R](),
 		db:               q.db,
 		executor:         q.executor,
 		dialect:          q.dialect,
@@ -415,7 +429,7 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		changeSink:       q.changeSink,
 		lazy:             q.lazy,
 		err:              q.err,
-	}
+	}}
 }
 
 // WithTrashed includes soft-deleted rows. OnlyTrashed returns just those.
@@ -456,7 +470,7 @@ type Scope[T any] func(*Query[T]) *Query[T]
 // The implicit ones are kept apart from q.preds because the bulk-mutation
 // guard must only count predicates the caller actually wrote: a tenant filter
 // is not consent to rewrite a whole table, and neither is a soft-delete one.
-func (q *Query[T]) scopedPredicates() []Predicate {
+func (q *queryState) scopedPredicates() []Predicate {
 	implicit := make([]Predicate, 0, 2)
 
 	if q.tenantColumn != "" {
@@ -506,12 +520,12 @@ func (q *Query[T]) SQL() (string, []any) {
 // buildSelect compiles the statement. Clauses are emitted in execution order
 // so that a single placeholder counter numbers every argument correctly under
 // $N dialects.
-func (q *Query[T]) buildSelect(projection string) (string, []any, error) {
+func (q *queryState) buildSelect(projection string) (string, []any, error) {
 	next := 0
 	return q.buildSelectAt(projection, &next)
 }
 
-func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, error) {
+func (q *queryState) buildSelectAt(projection string, next *int) (string, []any, error) {
 	if q.err != nil {
 		return "", nil, q.err
 	}
@@ -519,7 +533,7 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 		return "", nil, err
 	}
 	if q.table == "" {
-		return "", nil, fmt.Errorf("orm: no table for %s", reflect.TypeFor[T]())
+		return "", nil, fmt.Errorf("orm: no table for %s", q.model)
 	}
 	if err := q.constructionErr(); err != nil {
 		return "", nil, err
@@ -606,7 +620,7 @@ func (q *Query[T]) buildSelectAt(projection string, next *int) (string, []any, e
 
 // constructionErr is the first error a subquery, an expression or a derived
 // table carried from construction into this query.
-func (q *Query[T]) constructionErr() error {
+func (q *queryState) constructionErr() error {
 	if q.from != nil && q.from.err != nil {
 		return q.from.err
 	}
@@ -659,7 +673,7 @@ func (q *Query[T]) constructionErr() error {
 // that rejects unknown columns: any column present in the table but absent
 // from the struct broke every read. Naming the columns removes the failure
 // mode entirely.
-func (q *Query[T]) projection(next *int) (string, []any, error) {
+func (q *queryState) projection(next *int) (string, []any, error) {
 	if len(q.columns) > 0 || len(q.selectExprs) > 0 {
 		quoted := make([]string, 0, len(q.columns)+len(q.selectExprs))
 		args := make([]any, 0)
@@ -677,7 +691,7 @@ func (q *Query[T]) projection(next *int) (string, []any, error) {
 		return strings.Join(quoted, ", "), args, nil
 	}
 
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return "", nil, err
 	}
@@ -841,7 +855,7 @@ func (q *Query[T]) First(ctx context.Context) (*T, error) {
 // Find looks a row up by primary key. A composite key takes one value per
 // column, in declaration order.
 func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1055,7 +1069,7 @@ func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1221,7 +1235,7 @@ func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
 }
 
 func (q *Query[T]) insertParts(entity *T) (*ModelInfo, []string, []string, []any, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -1349,7 +1363,7 @@ func (q *Query[T]) Upsert(ctx context.Context, entity *T, conflict []string, upd
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: Upsert needs at least one conflict column")
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1382,7 +1396,7 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: UpsertExprWhere needs at least one conflict column")
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1456,7 +1470,7 @@ func (q *Query[T]) InsertIgnore(ctx context.Context, entity *T, conflict ...stri
 	if len(conflict) == 0 {
 		return nil, fmt.Errorf("orm: InsertIgnore needs at least one conflict column")
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1477,7 +1491,7 @@ func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflic
 	if !q.dialect.SupportsReturning() {
 		return false, fmt.Errorf("orm: %s does not support InsertIgnoreReturning", q.dialect.Name())
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return false, err
 	}
@@ -1603,7 +1617,7 @@ func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []a
 	if err != nil {
 		return "", nil, 0, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return "", nil, 0, err
 	}
@@ -1667,7 +1681,7 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 	if err := runBeforeUpdate(ctx, entity); err != nil {
 		return nil, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1748,7 +1762,7 @@ func (q *Query[T]) Delete(ctx context.Context, entity *T) (sql.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1822,7 +1836,7 @@ func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1874,7 +1888,7 @@ func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
 
 // orderByClause renders " ORDER BY …", or "" for an unordered query, and
 // the arguments a RawOrdering binds, numbered from next.
-func (q *Query[T]) orderByClause(next *int) (string, []any) {
+func (q *queryState) orderByClause(next *int) (string, []any) {
 	ordered := make([]string, 0, len(q.orders))
 	var args []any
 	for _, ordering := range q.orders {
@@ -1905,7 +1919,7 @@ func (mysqlDialect) nativeMutationLimit() {}
 // LIMIT n), which needs no compile-time option and works on each. What a
 // mutation cannot apply — a join, a GROUP BY, an offset — is refused rather
 // than dropped.
-func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, error) {
+func (q *queryState) mutationScope(operation string, next *int) (string, []any, error) {
 	switch {
 	case len(q.groups) > 0 || len(q.having) > 0:
 		return "", nil, fmt.Errorf("orm: %s cannot apply GroupBy or Having", operation)
@@ -1964,8 +1978,8 @@ func (q *Query[T]) mutationScope(operation string, next *int) (string, []any, er
 // limitKeys are the columns a limited UPDATE or DELETE on PostgreSQL, SQLite
 // or libSQL addresses its rows by: the model's primary key, or — for a
 // table-only query, whose struct names no key — the row's own address.
-func (q *Query[T]) limitKeys(operation string) ([]string, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+func (q *queryState) limitKeys(operation string) ([]string, error) {
+	info, err := modelInfoFor(q.model)
 	if errors.Is(err, errNoMappableFields) {
 		if address, ok := rowAddress(q.dialect); ok {
 			return address, nil
@@ -2061,7 +2075,7 @@ func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
 // setClause renders an UPDATE's assignments, columns sorted so the
 // statement is the same on every run. qualify names every column with the
 // target table, which MySQL needs beside a join.
-func (q *Query[T]) setClause(values map[string]any, next *int, qualify bool) (string, []any, error) {
+func (q *queryState) setClause(values map[string]any, next *int, qualify bool) (string, []any, error) {
 	columns, err := orderAssignments(q.dialect, q.table, values)
 	if err != nil {
 		return "", nil, err
@@ -2165,7 +2179,7 @@ func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
 // are. It reports the error the query was built with — an unbound handle
 // on a tenant-scoped model, say — before anything is written, and refuses
 // a derived table, which FromSub reads and nothing can write.
-func (q *Query[T]) writeTable(operation string) (string, error) {
+func (q *queryState) writeTable(operation string) (string, error) {
 	if q.err != nil {
 		return "", q.err
 	}
@@ -2178,7 +2192,7 @@ func (q *Query[T]) writeTable(operation string) (string, error) {
 // targetErr is why a bulk mutation has nothing to change: the error the
 // query was built with, or no table — a table-only query on an unnamed
 // struct that was never given one with Table.
-func (q *Query[T]) targetErr() error {
+func (q *queryState) targetErr() error {
 	if q.err != nil {
 		return q.err
 	}
@@ -2186,7 +2200,7 @@ func (q *Query[T]) targetErr() error {
 		return err
 	}
 	if q.table == "" {
-		return fmt.Errorf("orm: no table for %s; name it with Table", reflect.TypeFor[T]())
+		return fmt.Errorf("orm: no table for %s; name it with Table", q.model)
 	}
 	return nil
 }
@@ -2274,7 +2288,7 @@ func applyUpdateTimestamp[T any](info *ModelInfo, entity *T) error {
 }
 
 func (q *Query[T]) entityKey(entity *T) (*ModelInfo, reflect.Value, []FieldInfo, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, reflect.Value{}, nil, err
 	}
@@ -2314,7 +2328,7 @@ func (q *Query[T]) entityKey(entity *T) (*ModelInfo, reflect.Value, []FieldInfo,
 
 // keyPredicateSQL renders the WHERE clause addressing one row by its primary
 // key, which is one column for most models and several for a composite key.
-func (q *Query[T]) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args *[]any, next *int) (string, error) {
+func (q *queryState) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args *[]any, next *int) (string, error) {
 	clauses := make([]string, 0, len(keys)+1)
 	for _, key := range keys {
 		keyValue, err := fieldByIndex(value, key.Index)

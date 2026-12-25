@@ -13,7 +13,7 @@ const relationChunkSize = 400
 
 // loadRelations eager-loads the paths registered with With.
 func (q *Query[T]) loadRelations(ctx context.Context, values []T) error {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return err
 	}

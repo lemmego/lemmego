@@ -120,7 +120,7 @@ func (q *Query[T]) bind(ctx context.Context, read bool) (*Query[T], error) {
 
 // bindOwned binds q itself, which the caller has just cloned and nothing
 // else holds — First and Find do, saving bind's copy.
-func (q *Query[T]) bindOwned(ctx context.Context, read bool) error {
+func (q *queryState) bindOwned(ctx context.Context, read bool) error {
 	if q.db != nil && !q.lazy {
 		return nil
 	}
@@ -141,7 +141,7 @@ func (q *Query[T]) bindOwned(ctx context.Context, read bool) error {
 // attach binds the query to h: the handle and its dialect, the tenant its
 // transaction is bound to, and the subqueries made from orm.Model[T]() that
 // were waiting to know where they run.
-func (q *Query[T]) attach(h handle, ambient bool) {
+func (q *queryState) attach(h handle, ambient bool) {
 	q.db, q.executor, q.dialect, q.changeSink = h.db, h.exec, h.db.dialect, h.sink
 	if q.tenantColumn != "" {
 		binding := tenantOf(h.exec)
@@ -179,7 +179,7 @@ func (q *Query[T]) attach(h handle, ambient bool) {
 // orm.Model[T](). A query that already knows its handle binds it at once, so
 // its SQL is whole before it runs; one built with orm.Model binds it with
 // everything else when it runs.
-func (q *Query[T]) addLazy(added bool) {
+func (q *queryState) addLazy(added bool) {
 	if !added {
 		return
 	}
@@ -193,8 +193,8 @@ func (q *Query[T]) addLazy(added bool) {
 // soft-delete column and its tenant column. What it runs on is attached by
 // newQuery, On, or a terminal method's bind.
 func newUnboundQuery[T any]() *Query[T] {
-	query := &Query[T]{}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	query := &Query[T]{queryState: queryState{model: reflect.TypeFor[T]()}}
+	info, err := modelInfoFor(query.model)
 	if errors.Is(err, errNoMappableFields) {
 		// A table-only query: Model[struct{}]().Table("sessions") deletes,
 		// updates, counts and checks rows without a struct to hold them.
@@ -222,7 +222,7 @@ func newUnboundQuery[T any]() *Query[T] {
 
 // unbound is the error a method that renders SQL without a context returns
 // for a query bound to no connection yet: the dialect decides the SQL.
-func (q *Query[T]) unbound() error {
+func (q *queryState) unbound() error {
 	if q.db == nil && q.err == nil {
 		return fmt.Errorf("%w (the query was built with orm.Model and no dialect is known until it runs: bind it with .On(conn) to render its SQL)", ErrNoConnection)
 	}
@@ -347,7 +347,7 @@ func bindAssignments(assignments map[string]SQLExpr, h handle) map[string]SQLExp
 	return out
 }
 
-func (q *Query[T]) handle() handle {
+func (q *queryState) handle() handle {
 	return handle{db: q.db, exec: q.executor, sink: q.changeSink}
 }
 

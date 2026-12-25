@@ -49,7 +49,7 @@ type budget struct {
 	limit   time.Duration
 }
 
-func (q *Query[T]) budget() budget {
+func (q *queryState) budget() budget {
 	return budget{exec: q.executor, dialect: q.dialect, limit: q.maxExecution}
 }
 

@@ -1,7 +1,6 @@
 package orm
 
 import (
-	"reflect"
 	"strings"
 )
 
@@ -20,12 +19,12 @@ import (
 // PostgreSQL and MySQL: SQLite and libSQL read a bare column as the stored
 // row's already, and MariaDB has no row alias to collide with, but naming
 // the table there is harmless, so it shares MySQL's path.
-func (q *Query[T]) qualifyStored(sql string) string {
+func (q *queryState) qualifyStored(sql string) string {
 	kind := upsertQuoting(q.dialect)
 	if kind == quotingNone || q.table == "" || sql == "" {
 		return sql
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return sql
 	}

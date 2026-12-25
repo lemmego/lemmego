@@ -156,7 +156,7 @@ func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []st
 	return result, nil
 }
 
-func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string]SQLExpr, next *int) (string, []any, error) {
+func (q *queryState) batchConflictClause(conflict []string, assignments map[string]SQLExpr, next *int) (string, []any, error) {
 	for _, column := range conflict {
 		if err := CheckIdentifier(column); err != nil {
 			return "", nil, err
@@ -203,11 +203,11 @@ func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string
 // stored values: orm.Added, or an expression naming one of T's columns bare
 // or qualified with T's table. orm.Inserted and EXCLUDED.col name the
 // proposed row, and a subquery's names its own tables.
-func (q *Query[T]) readsStoredRow(assignments map[string]SQLExpr) bool {
+func (q *queryState) readsStoredRow(assignments map[string]SQLExpr) bool {
 	if len(assignments) == 0 {
 		return false
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return false
 	}

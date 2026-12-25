@@ -2,7 +2,6 @@ package orm
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 )
 
@@ -19,7 +18,7 @@ import (
 
 // joinedScope checks what every joined mutation needs and returns its
 // predicates, prepared for the target table.
-func (q *Query[T]) joinedScope(operation string, innerOnly bool) ([]Predicate, error) {
+func (q *queryState) joinedScope(operation string, innerOnly bool) ([]Predicate, error) {
 	switch {
 	case len(q.groups) > 0 || len(q.having) > 0:
 		return nil, fmt.Errorf("orm: %s cannot apply GroupBy or Having", operation)
@@ -47,7 +46,7 @@ func (q *Query[T]) joinedScope(operation string, innerOnly bool) ([]Predicate, e
 }
 
 // joinSQL renders the JOIN clauses as a SELECT has them.
-func (q *Query[T]) joinSQL(next *int) (string, []any) {
+func (q *queryState) joinSQL(next *int) (string, []any) {
 	var builder strings.Builder
 	var args []any
 	for _, join := range q.joins {
@@ -66,7 +65,7 @@ func (q *Query[T]) joinSQL(next *int) (string, []any) {
 
 // fromList renders the joined tables as PostgreSQL's FROM or USING list, and
 // their ON conditions as predicates for the WHERE.
-func (q *Query[T]) fromList() (string, []Predicate) {
+func (q *queryState) fromList() (string, []Predicate) {
 	tables := make([]string, len(q.joins))
 	conditions := make([]Predicate, 0, len(q.joins))
 	for i, join := range q.joins {
@@ -108,8 +107,8 @@ func (q *Query[T]) limitedKeys(keys []string, next *int) (string, []any, error) 
 	return " AND " + target + " IN (" + sub + ")", args, nil
 }
 
-func (q *Query[T]) keyColumns(operation string) ([]string, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+func (q *queryState) keyColumns(operation string) ([]string, error) {
+	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
 	}
