@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"lemmego.org/app/ctxkey"
+	"lemmego.org/ctxkey"
 )
 
 // A *Ctx is a context.Context, so a handler passes c wherever a context is
@@ -98,7 +98,7 @@ func (c *Ctx) requestContext() context.Context {
 // default database connection — is set once by a provider with
 // ProviderContext.SetContextValue instead.
 //
-// The type is declared in the leaf package lemmego.org/app/ctxkey, so a
+// The type is declared in the leaf package lemmego.org/ctxkey, so a
 // package that cannot import app can declare a key too.
 type CtxKey = ctxkey.Key
 

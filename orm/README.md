@@ -4,7 +4,7 @@ An independent SQL persistence module built directly on `database/sql`.
 
 **It stands alone.** Its only dependencies are `database/sql`, two small
 naming libraries (`go-pluralize`, `strcase`) — shared with the CLI and
-migration modules so that table names agree — and `lemmego.org/app/ctxkey`, a
+migration modules so that table names agree — and `lemmego.org/ctxkey`, a
 leaf package declaring the one context key type a request answers in constant
 time. Nothing here needs GPA, a connector, or the framework:
 

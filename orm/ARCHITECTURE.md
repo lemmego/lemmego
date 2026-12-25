@@ -3,7 +3,7 @@
 ## Dependency direction
 
 ```text
-orm -> database/sql (+ a small inflector, + lemmego.org/app/ctxkey, a leaf)
+orm -> database/sql (+ a small inflector, + lemmego.org/ctxkey, a leaf)
 gpaorm -> orm + gpa
 application -> orm or gpaorm
 ```

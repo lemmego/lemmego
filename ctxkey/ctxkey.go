@@ -1,10 +1,10 @@
 // Package ctxkey declares the context key a *app.Ctx answers from a field of
 // its own, as app.CtxKey.
 //
-// It is a leaf package, importing nothing, so a package that must not import
-// lemmego.org/app — the ORM, which resolves its connection from a context on
-// every query — can declare a key that a request's *app.Ctx still answers in
-// constant time. Everything else names the type app.CtxKey and creates one with
+// It is a leaf package, importing nothing and outside lemmego.org/app, so a
+// package that must not link the framework — the ORM, which resolves its
+// connection from a context on every query — can declare a key that a
+// request's *app.Ctx still answers in constant time. Everything else names the type app.CtxKey and creates one with
 // app.NewCtxKey; the two are the same type.
 package ctxkey
 

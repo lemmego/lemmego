@@ -28,7 +28,7 @@ does not exist and your build fails rather than your page.
 The **Lemmego ORM** is the one `lemmego new` sets up by default, built
 directly on Go's own `database/sql`.
 
-It stands alone. Its only dependencies are `database/sql`, two small naming libraries shared with the CLI and migration modules so that table names agree, and `lemmego.org/app/ctxkey`, a leaf package that declares one type. Nothing about it requires the framework:
+It stands alone. Its only dependencies are `database/sql`, two small naming libraries shared with the CLI and migration modules so that table names agree, and `lemmego.org/ctxkey`, a leaf package that declares one type. Nothing about it requires the framework:
 
 ```go
 sqlDB, _ := sql.Open("pgx", dsn)

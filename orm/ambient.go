@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"strconv"
 
-	"lemmego.org/app/ctxkey"
+	"lemmego.org/ctxkey"
 )
 
 // ErrNoConnection reports a query with no connection to run on: built with
