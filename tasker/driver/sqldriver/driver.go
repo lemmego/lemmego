@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lemmego.org/db/dbdriver"
@@ -57,6 +58,12 @@ type Driver struct {
 	// borrowed records that the pool came from Config.DB, so Close does not
 	// shut down a connection the rest of the application is still using.
 	borrowed bool
+
+	// lastLockPrune is when AcquireLock last deleted expired locks, in Unix
+	// nanoseconds, and lockPruneEvery how often it does (lockPruneInterval
+	// when zero).
+	lastLockPrune  atomic.Int64
+	lockPruneEvery time.Duration
 }
 
 const jobColumns = `id, uuid, queue, kind, payload, state, priority, attempt, max_attempts,
@@ -1267,7 +1274,79 @@ func (d *Driver) AcquireLock(ctx context.Context, key string, nodeID tasker.Node
 		return false, err
 	}
 	n, _ := result.RowsAffected()
+	d.pruneExpiredLocks(ctx, now)
 	return n > 0, nil
+}
+
+const (
+	// lockPruneInterval is how often AcquireLock deletes expired locks.
+	lockPruneInterval = time.Minute
+	// lockPruneBatch bounds one prune, so a backlog is cleared over several
+	// minutes rather than in one long statement.
+	lockPruneBatch = 500
+)
+
+// pruneExpiredLocks deletes up to lockPruneBatch expired locks, at most once
+// per lockPruneInterval per driver.
+//
+// AcquireLock already replaces an expired lock when its own key is asked for
+// again, which covers a key that comes back — a job's ShouldLock key, a
+// task's WithoutOverlapping key. A key that never comes back is the gap: the
+// scheduler's OnOneRunner takes one per firing, and a winner that dies before
+// its next firing leaves that key behind, so without this the table grew by
+// a row for every firing a dying scheduler won.
+//
+// The keys are found with a plain bounded read and deleted by primary key with
+// the expiry rechecked, the same portable shape on every dialect, and one that
+// locks only rows that are already dead — never a range an acquiring INSERT
+// would need. A prune that fails is retried at the next interval; the lock
+// being acquired does not depend on it.
+func (d *Driver) pruneExpiredLocks(ctx context.Context, now time.Time) {
+	every := d.lockPruneEvery
+	if every <= 0 {
+		every = lockPruneInterval
+	}
+	last := d.lastLockPrune.Load()
+	if last != 0 && now.UnixNano()-last < int64(every) {
+		return
+	}
+	if !d.lastLockPrune.CompareAndSwap(last, now.UnixNano()) {
+		return // another acquire in this process is pruning
+	}
+	if err := d.deleteExpiredLocks(ctx, now); err != nil {
+		slog.Debug("tasker: pruning expired locks failed; retried at the next interval", "error", err)
+	}
+}
+
+func (d *Driver) deleteExpiredLocks(ctx context.Context, now time.Time) error {
+	p := d.dialect.Placeholder
+	rows, err := d.db.QueryContext(ctx, fmt.Sprintf(`SELECT lock_key FROM %s WHERE expires_at <= %s LIMIT %d`,
+		d.table("locks"), p(1), lockPruneBatch), now)
+	if err != nil {
+		return err
+	}
+	var keys []any
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return err
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	marks := make([]string, len(keys))
+	for i := range keys {
+		marks[i] = p(i + 2)
+	}
+	_, err = d.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE expires_at <= %s AND lock_key IN (%s)`,
+		d.table("locks"), p(1), strings.Join(marks, ", ")), append([]any{now}, keys...)...)
+	return err
 }
 
 func (d *Driver) ReleaseLock(ctx context.Context, key string, nodeID tasker.NodeID) error {
