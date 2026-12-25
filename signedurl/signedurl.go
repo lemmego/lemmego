@@ -89,10 +89,11 @@ func Verify(r *http.Request, secret []byte, now time.Time) error {
 
 // Middleware refuses a request whose URL Verify rejects with 403. secret is
 // read per request, so a key loaded after the routes are registered is still
-// used.
+// used. Expiry is judged by the application's clock (c.Now()), so a test can
+// travel past it.
 func Middleware(secret func() []byte) app.Handler {
 	return func(c app.Context) error {
-		if err := Verify(c.Request(), secret(), time.Now()); err != nil {
+		if err := Verify(c.Request(), secret(), c.Now()); err != nil {
 			return c.Forbidden(err)
 		}
 		return c.Next()

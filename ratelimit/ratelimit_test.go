@@ -393,3 +393,18 @@ func TestClientIPFromRequestAgreesWithClientIP(t *testing.T) {
 		})
 	}
 }
+
+// The window is the App's clock's, so a test travels past it instead of
+// sleeping through it.
+func TestTheWindowRollsWithTheAppsClock(t *testing.T) {
+	a := boot(t, &Opts{Limit: 1, Window: time.Hour, Key: func(app.Context) string {
+		return "clocked-" + t.Name()
+	}})
+	a.FreezeTime(time.Date(2000, 1, 1, 9, 30, 0, 0, time.UTC))
+
+	a.Get("/limited").Send().AssertStatus(http.StatusOK)
+	a.Get("/limited").Send().AssertStatus(http.StatusTooManyRequests).AssertHeader("Retry-After", "1800")
+
+	a.Travel(time.Hour)
+	a.Get("/limited").Send().AssertStatus(http.StatusOK)
+}

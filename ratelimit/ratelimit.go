@@ -57,9 +57,13 @@ func Allow(ctx context.Context, key string, limit int, window time.Duration) (bo
 	// given window expires together and a counter cannot drift forward one
 	// hit at a time. It also makes the remaining time computable without
 	// storing a timestamp.
-	slot := time.Now().UnixNano() / int64(window)
+	//
+	// Now is the application's clock (app.Now), so a test can travel past
+	// the window rather than sleep through it.
+	now := app.Now(ctx).UnixNano()
+	slot := now / int64(window)
 	windowKey := KeyPrefix + key + ":" + strconv.FormatInt(slot, 36)
-	remaining := time.Duration((slot+1)*int64(window) - time.Now().UnixNano())
+	remaining := time.Duration((slot+1)*int64(window) - now)
 
 	// Seed the counter with a TTL before incrementing. cache.Increment takes
 	// no TTL, so a key created by Increment alone would have the store's
