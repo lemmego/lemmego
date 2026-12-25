@@ -202,6 +202,14 @@ func (dataType *DataType) ToString() string {
 		return fmt.Sprintf("%s(%s)", columnType, dataType.quotedEnumValues())
 	}
 
+	// SQLite keeps no precision for a time, and its Go drivers hand a value
+	// back as a time.Time only when the declared type is exactly DATE,
+	// DATETIME or TIMESTAMP: a column declared DATETIME(6) came back as text,
+	// which GORM refuses to scan into a time.Time. So the bare name.
+	if dataType.driver == DriverSQLite && dataType.temporal() {
+		return columnType
+	}
+
 	if dataType.length > 0 {
 		return fmt.Sprintf("%s(%d)", columnType, dataType.length)
 	}
@@ -219,6 +227,15 @@ func (dataType *DataType) ToString() string {
 	}
 
 	return columnType
+}
+
+// temporal reports whether this type holds a date, a time or both.
+func (dataType *DataType) temporal() bool {
+	switch dataType.genericName {
+	case ColTypeDate, ColTypeDateTime, ColTypeDateTimeTz, ColTypeTime, ColTypeTimestamp, ColTypeTimestampTz:
+		return true
+	}
+	return false
 }
 
 // autoIncrements reports whether this type is a generated surrogate key.
