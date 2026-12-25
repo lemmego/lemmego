@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"lemmego.org/config"
@@ -46,6 +48,33 @@ func selectMigrationPaths(cmd *cobra.Command, migrator *migration.Migrator) erro
 		return err
 	}
 	return migrator.UsePaths(paths...)
+}
+
+// applyTimeout bounds the run: --timeout for this run, else
+// MIGRATION_TIMEOUT, else migration.DefaultTimeout. Zero means no limit, and
+// a duration needs its unit ("90s", "15m"): a bare number is refused rather
+// than read as nanoseconds or seconds.
+func applyTimeout(cmd *cobra.Command, migrator *migration.Migrator) error {
+	env := config.ProcessEnv()
+	timeout := env.Duration("MIGRATION_TIMEOUT", migration.DefaultTimeout)
+	if err := env.Err(); err != nil {
+		return err
+	}
+	// A string rather than a duration flag, so "not given" is the empty
+	// string and MIGRATION_TIMEOUT applies, rather than a default that hides
+	// it.
+	if raw, _ := cmd.Flags().GetString("timeout"); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			return fmt.Errorf("--timeout %q is not a duration; use a unit, for example 15m, or 0 for none", raw)
+		}
+		timeout = parsed
+	}
+	if timeout < 0 {
+		return errors.New("migration: the timeout cannot be negative; use 0 for none")
+	}
+	migrator.SetTimeout(timeout)
+	return nil
 }
 
 func GetDriver(cmd *cobra.Command) (string, error) {
@@ -163,6 +192,10 @@ var migrateUpCmd = &cobra.Command{
 			fmt.Println("Unable to select migration paths", err)
 			return
 		}
+		if err := applyTimeout(cmd, migrator); err != nil {
+			fmt.Println("Unable to read the migration timeout", err)
+			return
+		}
 		err = migrator.Up(step)
 		if err != nil {
 			fmt.Println("Unable to run `up` migrations", err.Error())
@@ -208,6 +241,10 @@ var migrateDownCmd = &cobra.Command{
 			fmt.Println("Unable to select migration paths", err)
 			return
 		}
+		if err := applyTimeout(cmd, migrator); err != nil {
+			fmt.Println("Unable to read the migration timeout", err)
+			return
+		}
 
 		err = migrator.Down(step)
 		if err != nil {
@@ -241,6 +278,9 @@ var migrateFreshCmd = &cobra.Command{
 		}
 		if err := selectMigrationPaths(cmd, migrator); err != nil {
 			return fmt.Errorf("unable to select migration paths: %w", err)
+		}
+		if err := applyTimeout(cmd, migrator); err != nil {
+			return fmt.Errorf("unable to read the migration timeout: %w", err)
 		}
 		fmt.Println("Refreshing database: all applied migration data will be removed")
 		return migrator.Fresh()
@@ -297,15 +337,18 @@ func init() {
 	migrateUpCmd.Flags().StringP("driver", "d", "", "Data Source Name")
 	migrateUpCmd.Flags().StringP("dsn", "u", "", "Data Source Name")
 	migrateUpCmd.Flags().StringSlice("path", nil, "Select migration paths (repeatable)")
+	migrateUpCmd.Flags().String("timeout", "", "Bound the run (the whole batch, one transaction): a duration such as 90s or 15m, 0 for none; default MIGRATION_TIMEOUT, else 10m")
 
 	migrateDownCmd.Flags().IntP("step", "s", 0, "Number of migrations to execute")
 	migrateDownCmd.Flags().StringP("driver", "d", "", "Driver Name")
 	migrateDownCmd.Flags().StringP("dsn", "u", "", "Data Source Name")
 	migrateDownCmd.Flags().StringSlice("path", nil, "Select migration paths (repeatable)")
+	migrateDownCmd.Flags().String("timeout", "", "Bound the run (the whole batch, one transaction): a duration such as 90s or 15m, 0 for none; default MIGRATION_TIMEOUT, else 10m")
 
 	migrateFreshCmd.Flags().StringP("driver", "d", "", "Driver Name")
 	migrateFreshCmd.Flags().StringP("dsn", "u", "", "Data Source Name")
 	migrateFreshCmd.Flags().StringSlice("path", nil, "Select migration paths (repeatable)")
+	migrateFreshCmd.Flags().String("timeout", "", "Bound the run (the whole batch, one transaction): a duration such as 90s or 15m, 0 for none; default MIGRATION_TIMEOUT, else 10m")
 
 	// Add "--driver" and "--dsn" flags to "status" command
 	migrateStatusCmd.Flags().StringP("driver", "d", "", "Driver Name")

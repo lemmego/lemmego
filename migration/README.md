@@ -359,6 +359,33 @@ truncates silently and MySQL refuses past 64, is cut to 54 bytes and given
 eight hex digits of its SHA-256. Names that fit, and names set with `Name`,
 are used as they are.
 
+### One run, one transaction, and its timeout
+
+`up`, `down` and `fresh` apply their batch in one transaction, from `BEGIN` to
+`COMMIT`, and bound it with a timeout: `MIGRATION_TIMEOUT` (a duration with a
+unit — `90s`, `15m`, `1h`; a bare number is refused), `--timeout` for one run,
+`0` for no limit, and ten minutes when neither is set:
+
+```sh
+MIGRATION_TIMEOUT=30m go run . up
+go run . up --timeout 0
+```
+
+A run that exceeds it is rolled back and fails naming the timeout. The bound is
+there for a run that hangs — waiting on a lock another session holds — not as a
+budget: an `ALTER` that rewrites a large table takes minutes, so the default is
+generous. `Migrator.SetTimeout` sets it in code.
+
+**On MySQL and MariaDB a failed batch can leave part of itself applied.** Those
+servers commit each DDL statement implicitly — `CREATE TABLE`, `ALTER TABLE`,
+`DROP`, `CREATE INDEX` — so the transaction cannot take them back: when a
+migration fails (or the run times out) halfway, the statements before the
+failure stay applied while `schema_migrations` does not record the migration.
+Postgres and SQLite roll DDL back with everything else. On MySQL and MariaDB,
+keep one schema change per migration where you can, and make a migration that
+may be re-run after a failure tolerate what it already did (`IF NOT EXISTS`,
+`IF EXISTS`).
+
 ### Adding "migrate" command to an existing command:
 If your project already has a command, say `rootCmd`, you could add the `MigrateCmd` to that command to take full control of the package:
 

@@ -46,6 +46,60 @@ type Migrator struct {
 	Versions      []string
 	Migrations    map[string]*Migration
 	selectedPaths map[string]struct{}
+
+	// timeout bounds one Up or Down run; see SetTimeout.
+	timeout    time.Duration
+	timeoutSet bool
+}
+
+// DefaultTimeout bounds one migration run when neither SetTimeout,
+// MIGRATION_TIMEOUT nor --timeout says otherwise.
+const DefaultTimeout = 10 * time.Minute
+
+// SetTimeout bounds each Up and Down run: the whole batch, which is one
+// transaction, from BEGIN to COMMIT. Zero means no limit. A run that
+// exceeds it is rolled back and fails naming the timeout.
+//
+// The bound is for a run that hangs — waiting on a lock another session
+// holds, say — not a performance budget: an ALTER that rewrites a large table
+// on MySQL or MariaDB takes minutes, and on those servers a run cancelled
+// halfway leaves the statements before it applied (each DDL statement
+// commits implicitly), which is worse than waiting. Hence a default of ten
+// minutes rather than seconds. The migrate command sets it from
+// MIGRATION_TIMEOUT, or --timeout for one run.
+func (m *Migrator) SetTimeout(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	m.mu.Lock()
+	m.timeout, m.timeoutSet = d, true
+	m.mu.Unlock()
+}
+
+// runContext is the context one run's transaction lives in. Called with the
+// lock held.
+func (m *Migrator) runContext() (context.Context, context.CancelFunc) {
+	if d := m.timeoutLocked(); d > 0 {
+		return context.WithTimeout(context.Background(), d)
+	}
+	return context.WithCancel(context.Background())
+}
+
+func (m *Migrator) timeoutLocked() time.Duration {
+	if !m.timeoutSet {
+		return DefaultTimeout
+	}
+	return m.timeout
+}
+
+// timedOut names the timeout when it is what ended the run: the driver
+// reports only that the transaction has finished, which reads like a bug.
+func (m *Migrator) timedOut(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("migration: the run exceeded its %s timeout (MIGRATION_TIMEOUT, or --timeout for one run; 0 for none) and was rolled back: %w: %w",
+		m.timeoutLocked(), context.DeadlineExceeded, err)
 }
 
 var migrator = &Migrator{
@@ -329,7 +383,12 @@ func (m *Migrator) Up(step int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer during(m.dialect)()
+	ctx, cancel := m.runContext()
+	defer cancel()
+	return m.timedOut(ctx, m.up(ctx, step))
+}
 
+func (m *Migrator) up(ctx context.Context, step int) error {
 	var bindPlaceHolders string
 	if m.dialect == DriverMySQL || m.dialect == DriverSQLite {
 		bindPlaceHolders = "?, ?"
@@ -338,10 +397,6 @@ func (m *Migrator) Up(step int) error {
 	} else {
 		return errors.New("unsupported driver")
 	}
-
-	// Use background context for transaction
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
 	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {
@@ -419,7 +474,12 @@ func (m *Migrator) Down(step int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer during(m.dialect)()
+	ctx, cancel := m.runContext()
+	defer cancel()
+	return m.timedOut(ctx, m.down(ctx, step))
+}
 
+func (m *Migrator) down(ctx context.Context, step int) error {
 	var bindPlaceHolder string
 	switch m.dialect {
 	case DriverMySQL, DriverSQLite:
@@ -429,10 +489,6 @@ func (m *Migrator) Down(step int) error {
 	default:
 		return errors.New("unsupported driver")
 	}
-
-	// Use background context for transaction
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 
 	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {
@@ -716,4 +772,12 @@ func reverse(arr []string) []string {
 		arr[i], arr[j] = arr[j], arr[i]
 	}
 	return arr
+}
+
+// Timeout is the bound SetTimeout set, DefaultTimeout when it was never
+// called, and zero for none.
+func (m *Migrator) Timeout() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.timeoutLocked()
 }
