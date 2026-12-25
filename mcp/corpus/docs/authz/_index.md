@@ -11,8 +11,8 @@ sidebar:
 **Authorization (`authz`)** — what a user may do. Looking for signing users in?
 See [Authentication (`auth`)](/docs/security/authentication).
 
-`lemmego/authz` decides what a request is allowed to do. You register typed
-policies once at boot and ask them per request.
+`lemmego/authz` decides what a request is allowed to do. You define typed
+abilities once and ask them per request.
 
 It is separate from [`lemmego/auth`](/docs/security/authentication), which
 establishes *who* is asking. Authorization answers *what they may do*, so an
@@ -35,78 +35,66 @@ func LoadProviders() []app.Provider {
 }
 ```
 
-`Policies` is called once at boot with the registry, so every policy in the
-application is declared in one reviewable place:
+The provider holds the registry every check goes through. `Policies` is called
+once at boot with it, for what is not an ability of its own — a
+[`Before` hook](#granting-or-denying-everything-at-once), an observer, or an
+ability registered by name.
+
+## Define an ability
+
+An ability is a package-level value: its name, and a policy taking the
+context, the **typed** user and the **typed** resource.
 
 ```go
 // internal/policies/policies.go
-func Register(r *authz.Registry) {
-    authz.Register(r, "launch.update", launchOwner)
-    authz.Register(r, "comment.delete", commentOwnerOrModerator)
-    authz.Gate(r, "launch.create", verifiedEmail)
-}
+var LaunchUpdate = authz.Define("launch.update",
+    func(c app.Context, u *models.User, l *models.Launch) authz.Decision {
+        if l.UserID == u.ID {
+            return authz.Allow()
+        }
+        return authz.Deny("only the author can edit a launch")
+    })
+
+var LaunchCreate = authz.DefineGate("launch.create", verifiedEmail)
 ```
 
-## Write a policy
+Type parameters are inferred from the function signature. The reason on a
+`Deny` travels with the decision, so a 403 can say something specific instead
+of just "Forbidden".
 
-A policy is a function taking the context, the **typed** user and the
-**typed** resource:
-
-```go
-func launchOwner(c app.Context, u *models.User, l *models.Launch) authz.Decision {
-    if l.UserID == u.ID {
-        return authz.Allow()
-    }
-    return authz.Deny("only the author can edit a launch")
-}
-
-authz.Register(r, "launch.update", launchOwner)
-```
-
-Type parameters are inferred from the function signature, and the registry
-stores the types alongside the policy.
-
-The reason on a `Deny` travels with the decision, so a 403 can say something
-specific instead of just "Forbidden".
+`Define` records the ability for every registry in the process, so it needs no
+registration. Defining a name twice — or registering it with `Register` as
+well — panics at startup rather than enforcing one of the two depending on file
+order, so define each ability once, at package level, never inside a function
+that runs more than once.
 
 ## Check it in a handler
 
 ```go
-if err := authz.Authorize(c, "launch.update", launch); err != nil {
+if err := policies.LaunchUpdate.Authorize(c, launch); err != nil {
     return err
 }
 ```
 
 The returned error carries its own status, which the framework's error mapping
 turns into **403** — or **401** when nobody is signed in, so an anonymous
-visitor is prompted to sign in rather than told they are forbidden.
-
-## Resource abilities and gates
-
-|  | Register with | Ask with | Answers |
-|---|---|---|---|
-| **Resource** | `Register[U, R]` | `Can`, `Explain`, `Authorize` | "may you edit *this* launch" |
-| **Gate** | `Gate[U]` | `Allowed`, `ExplainGate`, `AuthorizeGate` | "may you create launches at all" |
-
-The two are not interchangeable. Asking a resource ability through
-`AuthorizeGate` is refused rather than passed a nil resource, because a policy
-written to inspect a resource and handed none would answer for the wrong
-reason.
+visitor is prompted to sign in rather than told they are forbidden. Handing
+`LaunchUpdate` anything but a `*models.Launch` does not compile.
 
 ### Ways to ask
 
 | Call | Returns | Use when |
 |---|---|---|
-| `Can(c, ability, res)` | `bool` | Deciding whether to render a button |
-| `Explain(c, ability, res)` | `Decision` | You want the reason |
-| `Authorize(c, ability, res)` | `error` | Guarding a write; return it |
-| `Allowed(c, ability)` | `bool` | Gate, in a template |
-| `AuthorizeGate(c, ability)` | `error` | Gate, guarding a write |
+| `LaunchUpdate.Can(c, launch)` | `bool` | Deciding whether to render a button |
+| `LaunchUpdate.Explain(c, launch)` | `Decision` | You want the reason |
+| `LaunchUpdate.Authorize(c, launch)` | `error` | Guarding a write; return it |
+| `LaunchCreate.Allowed(c)` | `bool` | Gate, in a template |
+| `LaunchCreate.Authorize(c)` | `error` | Gate, guarding a write |
 
 `Can` never fails the request, which makes it safe in a props builder:
 
 ```go
-props["can_edit"] = authz.Can(c, "launch.update", launch)
+props["can_edit"] = policies.LaunchUpdate.Can(c, launch)
 ```
 
 ```go
@@ -118,6 +106,36 @@ type Decision struct {
 authz.Allow()
 authz.Deny("only the author can edit a launch")
 ```
+
+Without the provider, `Can` answers false and `Authorize` answers 500: a
+missing registry is the application's mistake, not the reader's.
+
+## Abilities by name
+
+Every ability has a name, and the name works wherever a string is wanted:
+`policies.LaunchCreate.Name()` for [route middleware](#authorize-from-the-route-table),
+and the string functions — `authz.Authorize(c, "launch.update", launch)`,
+`Can`, `Explain`, `Allowed`, `AuthorizeGate`, `ExplainGate`. An ability can
+also be registered by name in `Policies`, which is how
+[database-backed permissions](/docs/rbac/) arrive:
+
+```go
+func Register(r *authz.Registry) {
+    authz.Register(r, "comment.delete", commentOwnerOrModerator)
+    authz.Gate(r, "admin.access", isStaff)
+}
+```
+
+|  | Define or register with | Ask with | Answers |
+|---|---|---|---|
+| **Resource** | `Define[U, R]`, `Register[U, R]` | `.Can`, `.Explain`, `.Authorize`; or `Can`, `Explain`, `Authorize` by name | "may you edit *this* launch" |
+| **Gate** | `DefineGate[U]`, `Gate[U]` | `.Allowed`, `.Explain`, `.Authorize`; or `Allowed`, `ExplainGate`, `AuthorizeGate` by name | "may you create launches at all" |
+
+The two are not interchangeable. Asking a resource ability through
+`AuthorizeGate` is refused rather than passed a nil resource, because a policy
+written to inspect a resource and handed none would answer for the wrong
+reason. A name nobody defined or registered is refused too — a typo is a 403,
+never a pass — which a defined ability's value cannot suffer from.
 
 ## Composing policies
 
@@ -143,8 +161,9 @@ authz.Before(r, func(c app.Context, u *models.User) (authz.Decision, bool) {
 })
 ```
 
-The second return value works in both directions: a `Before` can grant
-everything to an administrator, or deny everything during a read-only
+It goes in `Policies`, and it runs ahead of every ability, defined or
+registered. The second return value works in both directions: a `Before` can
+grant everything to an administrator, or deny everything during a read-only
 maintenance window.
 
 ## Authorize from the route table
@@ -156,7 +175,7 @@ the check costs one query per request rather than two:
 ```go
 r.Put("/launch/{slug}",
     auth.Protected,
-    authz.Owns("launch.update", loadLaunchBySlug),
+    authz.Owns(policies.LaunchUpdate.Name(), loadLaunchBySlug),
     handlers.UpdateLaunch,
 )
 
@@ -172,7 +191,7 @@ repository's not-found maps to — usually a 404, which `authz` leaves alone.
 `Gated` is the resourceless form, and goes after `auth.Protected`:
 
 ```go
-r.Post("/launch", auth.Protected, authz.Gated("launch.create"), handlers.CreateLaunch)
+r.Post("/launch", auth.Protected, authz.Gated(policies.LaunchCreate.Name()), handlers.CreateLaunch)
 ```
 
 ## Failure behaviour

@@ -1,18 +1,18 @@
 # lemmego/authz
 
-Authorization for Lemmego applications: typed policies, registered once at
-boot and asked per request.
+Authorization for Lemmego applications: typed policies, defined once and
+asked per request.
 
 ```go
 import "lemmego.org/authz"
 
-// at boot
-authz.Register(r, "launch.update", authz.OwnedBy[*models.User, *models.Launch](
+// internal/policies/policies.go
+var LaunchUpdate = authz.Define("launch.update", authz.OwnedBy[*models.User, *models.Launch](
     func(l *models.Launch) string { return strconv.FormatUint(l.UserID, 10) },
 ))
 
 // in a handler
-if err := authz.Authorize(c, "launch.update", launch); err != nil {
+if err := policies.LaunchUpdate.Authorize(c, launch); err != nil {
     return err // 403, or 401 if nobody is signed in
 }
 ```
@@ -56,12 +56,43 @@ func Register(r *authz.Registry) {
 }
 ```
 
+## Abilities as values
+
+`Define` makes an ability a package-level value carrying its name and its
+rule, typed for the user and the resource:
+
+```go
+var (
+    LaunchUpdate = authz.Define("launch.update", launchOwner)
+    LaunchCreate = authz.DefineGate("launch.create", verifiedEmail)
+)
+
+policies.LaunchUpdate.Authorize(c, launch) // error: nil, 403 or 401
+policies.LaunchUpdate.Can(c, launch)       // bool
+policies.LaunchUpdate.Explain(c, launch)   // Decision, with the reason
+policies.LaunchCreate.Allowed(c)           // a gate: Allowed, Explain, Authorize
+```
+
+Handing `LaunchUpdate` anything but a `*models.Launch` does not compile, and the
+check carries its rule rather than looking it up by name. Everything else is
+what a registered ability gets: the registry's `Before` hooks run first, its
+observers see the decision, an anonymous request is refused before the rule,
+and with no registry `Can` is false and `Authorize` a 500.
+
+`Define` records the ability for every registry in the process, so it needs no
+line in `Policies`, `Registry.Abilities` lists it, and the name keeps working
+wherever a string is wanted — `authz.Can(c, "launch.update", launch)`,
+`Gated(LaunchCreate.Name())`, `Owns(LaunchUpdate.Name(), load)`. A second
+`Define`, `Register` or `Gate` under the same name panics, at init or at boot.
+Define once, at package level: inside a function that runs twice it panics the
+second time.
+
 ## Two kinds of ability
 
-|  | Registered with | Asked with | For |
+|  | Defined or registered with | Asked with | For |
 |---|---|---|---|
-| **Resource** | `Register[U, R]` | `Can`, `Explain`, `Authorize` | "may you edit *this* launch" |
-| **Gate** | `Gate[U]` | `Allowed`, `ExplainGate`, `AuthorizeGate` | "may you create launches at all" |
+| **Resource** | `Define[U, R]`, `Register[U, R]` | `.Can`, `.Explain`, `.Authorize`; `Can`, `Explain`, `Authorize` by name | "may you edit *this* launch" |
+| **Gate** | `DefineGate[U]`, `Gate[U]` | `.Allowed`, `.Explain`, `.Authorize`; `Allowed`, `ExplainGate`, `AuthorizeGate` by name | "may you create launches at all" |
 
 The two are **not interchangeable**. Asking a resource ability through
 `AuthorizeGate` is refused rather than silently passed a nil resource, because

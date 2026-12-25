@@ -13,6 +13,17 @@ t.Get("mail.hello", i18n.R{"name": "Ada"})        // "Bonjour, Ada"
 t.Choice("feed.posts", 3)                         // "3 publications" — :count is bound for you
 ```
 
+In a handler the request's translator, in the locale negotiated for it, is
+`c.T()`:
+
+```go
+c.T().Get("auth.failed")
+c.T().Choice("feed.posts", len(posts))
+```
+
+`c.T()` is never nil: without the provider it answers every key with the key
+itself and has no messages, so the validator keeps its built-in English.
+
 ## The catalogue
 
 One directory per locale, one JSON file per group, and the key is the file

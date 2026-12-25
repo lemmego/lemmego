@@ -166,6 +166,10 @@ belongs somewhere else.
         return ctx.JSON(app.M{"post": post})
     }
 
+Respond with `ctx.JSON(...)`, never `return app.M{…}`: an `app.M` returned as
+the error still answers 200 with its JSON in v0.8, but that is deprecated (one
+warning per process names the route) and stops compiling in v0.9.
+
 Generate that input with `lemmego gen input post`. It writes a `Validate`
 method that receives `app.Context`; use `ctx.Validate[inputs.PostInput]()`
 (short for `ctx.Inputs().Validate[...]()`) to bind and validate it without a
@@ -305,6 +309,24 @@ Create and Edit; `.Param("post")` renames `{id}`.
 Add a new concern as a new file plus one line in `LoadRoutes()`, rather than
 growing `ApiRoutes` — a route file that needs scrolling is one nobody reads
 before adding a duplicate path.
+
+## Commands are plain cobra, printing through console
+
+`lemmego gen command prune_drafts` writes an `app.Command` in
+`internal/commands/`. Print and prompt through `console.From(cmd)`
+(`lemmego.org/cmder/console`), not `fmt.Println`:
+
+    out := console.From(cmd)
+    if !out.Confirm("Delete them for good?") { // an empty answer, or no stdin, is no
+        return nil
+    }
+    out.Table([]string{"ID", "Title"}, rows)
+    out.Success("Pruned %d drafts", n)
+
+It writes to cobra's own streams (so `cmd.SetOut`/`SetIn` test it), colours
+only on a terminal, sends `Warn` and `Error` to stderr, and has `Ask`, `Choose`
+and `Progress`. Its methods take a format string: print a variable with
+`out.Info("%s", s)`. Return an error from `RunE` to exit non-zero.
 
 ## Configuration
 

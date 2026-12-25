@@ -395,6 +395,57 @@ lemmego g form UserForm -f templ    # Templ flavor
 
 Form field types: text, textarea, integer, decimal, boolean, radio, checkbox, dropdown, date, time, datetime, file.
 
+### `lemmego gen command <name>`
+
+Generates a CLI command in `internal/commands/`, run as `lemmego run <name>`
+once it is listed in `bootstrap.LoadCommands()`:
+
+```shell
+lemmego g command prune_drafts    # internal/commands/prune_drafts.go, "prune-drafts"
+```
+
+A command is a plain [cobra](https://github.com/spf13/cobra) command. What it
+prints and asks goes through `console.From(cmd)` (`lemmego.org/cmder/console`):
+
+```go
+RunE: func(cmd *cobra.Command, args []string) error {
+    out := console.From(cmd)
+    drafts, err := repos.Post().StaleDrafts(cmd.Context())
+    if err != nil {
+        return err
+    }
+    rows := make([][]string, 0, len(drafts))
+    for _, d := range drafts {
+        rows = append(rows, []string{strconv.FormatUint(d.ID, 10), d.Title})
+    }
+    out.Table([]string{"ID", "Title"}, rows)
+    if !out.Confirm("Delete them for good?") {
+        return nil
+    }
+    // …
+    out.Success("Pruned %d drafts", len(drafts))
+    return nil
+},
+```
+
+| Method | Does |
+|---|---|
+| `Line`, `Info` | a line on stdout |
+| `Success` | a line on stdout, with a green mark on a terminal |
+| `Warn`, `Error` | `warning: …` and `error: …` on stderr |
+| `Table(headers, rows)` | columns padded to their widest cell |
+| `Confirm(question)` | `true` for `y` or `yes`; an empty answer, or no input at all, is `false` |
+| `Ask(question, fallback)` | a line of text, or `fallback` |
+| `Choose(question, options, fallback)` | the index of a numbered option |
+| `Progress(total)` | a bar with `Advance(n)` and `Finish()` |
+
+It writes to cobra's own streams, so `cmd.SetOut` and `cmd.SetIn` capture and
+answer it in a test. Colour and the redrawing progress bar appear only on a
+terminal (and not with `NO_COLOR`): CI and a pipe get plain text, and a
+progress bar there is one line when it finishes. The methods take a format
+string, so print a variable as `out.Info("%s", s)`. Returning an error from
+`RunE` is what makes the command exit non-zero.
+
 ## Generated files
 
 Some code is better written by a program than by you: a list of every type

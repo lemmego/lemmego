@@ -306,7 +306,7 @@ func Login(c app.Context) error {
         return err
     }
     user, _ := auth.UserAs[*models.User](c)
-    return app.M{"token": auth.Token(c), "user": user}
+    return c.JSON(app.M{"token": auth.Token(c), "user": user})
 }
 ```
 

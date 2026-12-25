@@ -111,6 +111,11 @@ Don't worry about a key you have not written yet — it comes back as itself.
 spot and quick to grep for, and your page still renders. Each missing key is
 counted once per process, and `Catalog.Misses()` tells you which.
 
+`c.T()` is never nil. In an application without the i18n provider it answers
+every key — `Get` and `Choice` alike — with the key itself, and the validator
+keeps its built-in English, so a handler or a shared helper calls it without
+checking first.
+
 ## Placeholders
 
 A `:name` in a message is replaced by the value you pass:

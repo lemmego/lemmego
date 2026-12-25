@@ -749,6 +749,51 @@ when they are called. Inside a migration, which builds and executes in one
 place, nothing changes. A schema built outside a migration and rendered later
 reads `DB_DRIVER` at `Build`, not at `Create`.
 
+### Framework v0.8.0 — `app.Translator` has `Choice`, and `c.T()` is never nil
+
+**`c.T().Choice(key, n)` picks a plural**, so the plural that needed
+`i18nprovider.From(c).Choice(…)` is `c.T().Choice("posts.count", len(posts))`.
+`app.Translator` gains the method:
+
+```go
+Choice(key string, n int, repl ...map[string]any) string
+```
+
+The i18n provider's translator already has it. Only a translator of your own —
+an implementation of `app.Translator`, usually a test double — must add it; the
+compiler names each one.
+
+**`c.T()` is never nil.** Without the i18n provider it is a translator that
+answers every key with the key itself and has no messages (`Has` is false), so
+the validator and the HTTP messages keep the framework's English as before. A
+`if t := c.T(); t != nil` check still compiles and still works; code that
+treated nil as "no i18n" should ask `Has` instead. See
+[Localization](/docs/localization/#your-first-message).
+
+### Framework v0.8.0 — returning an `app.M` as a handler's error is deprecated
+
+**Answer with `c.JSON`.** `app.M` implements `error`, so a handler could
+`return app.M{"ok": true}` and get `200` with the map's JSON. That still works
+in v0.8, wrapped or not, but the first such answer in a process now logs a
+warning naming the route:
+
+```
+WARN a handler returned app.M as its error, which is deprecated: return c.JSON(m) instead; app.M stops implementing error in v0.9.0 method=GET path=/api/ping
+```
+
+v0.9.0 removes `app.M`'s `Error` method, and every `return app.M{…}` left in a
+function returning `error` stops compiling. Change them now:
+
+```go
+return app.M{"message": "pong"}          // before
+return c.JSON(app.M{"message": "pong"})  // after
+```
+
+A function returning `(app.M, error)` is not affected — only an `app.M` in the
+place of the error. A project generated before v0.8.0 has four in
+`internal/routes/api.go` when it was generated with authentication (one
+without). See [Error handling](/docs/http/error-handling#returning-an-appm-deprecated).
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
@@ -1746,6 +1791,28 @@ cheaper. Existing hashes keep verifying. Check that `.env` does not set it if
 your tests read `.env`; see [Testing](/docs/testing#password-hashing-is-cheap-in-tests).
 
 ## Additive changes
+
+### Framework v0.8.0 — typed abilities, console helpers and the broadcast heartbeat setting
+
+- **Typed abilities**: `var PostUpdate = authz.Define("post.update", rule)` and
+  `authz.DefineGate`, asked through the value —
+  `policies.PostUpdate.Authorize(c, post)`, `Can`, `Explain`; `Allowed` for a
+  gate — with the resource type checked by the compiler. A defined ability
+  needs no registration, and its name keeps working with the string functions,
+  `Gated` and `Owns`. `authz.Register`, `Gate` and the string checks are
+  unchanged. A project generated before can move
+  `internal/policies/policies.go` to `Define` as a new project has it: replace
+  each `authz.Register(r, Name, rule)` with `var Name = authz.Define("name", rule)`
+  and the calls `authz.Authorize(c, policies.Name, x)` with
+  `policies.Name.Authorize(c, x)`. See [Authorization](/docs/authz/#define-an-ability).
+- **Console helpers**: `console.From(cmd)` (`lemmego.org/cmder/console`) gives
+  a command `Success`, `Info`, `Warn`, `Error`, `Table`, `Confirm`, `Ask`,
+  `Choose` and `Progress`, coloured only on a terminal. `lemmego gen command`
+  writes commands that use it. See [the CLI](/docs/cli/#lemmego-gen-command-name).
+- **`BROADCAST_HEARTBEAT`** sets how often an idle broadcast connection is
+  written to (default `15s`, at least `1s`); `broadcast.Config.Heartbeat` in
+  code still wins. A stream that ends is no longer logged as a failed request
+  with a superfluous `WriteHeader`. See [Broadcasting](/docs/broadcast/#choosing-a-transport).
 
 ### Framework v0.8.0 — `broadcast.Publish`, events that broadcast themselves, presence channels, notification defaults and the migration timeout
 

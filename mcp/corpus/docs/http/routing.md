@@ -86,7 +86,9 @@ saying the request is answered; return an error and the framework turns it
 into an error page or a JSON error for you, so you don't have to build one.
 
 `app.M` is just shorthand for `map[string]any`, so that second handler sends
-`{"status":"ok"}`.
+`{"status":"ok"}`. Always answer through `c.JSON`: returning an `app.M` as
+the handler's error still sends it in v0.8, but is deprecated and stops
+compiling in v0.9.
 
 There is a method for every HTTP method: `Get`, `Post`, `Put`, `Patch`,
 `Delete`, `Head`, `Options`, `Connect` and `Trace`.

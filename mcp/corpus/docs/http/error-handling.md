@@ -118,6 +118,15 @@ Any other error — a failed query, a nil map, anything without a status — is 
   what went wrong. An Inertia request gets it as plain text, which Inertia
   shows in its error dialog.
 
+### Returning an `app.M` (deprecated)
+
+A handler that returns an `app.M` as its error — `return app.M{"ok": true}`,
+which compiles because `app.M` implements `error` — answers `200` with the
+map's JSON, wrapped or not. That is deprecated in v0.8: the first such answer
+in a process logs a warning naming the route, and v0.9 removes `app.M`'s
+`Error` method, so the compiler will point at every one left. Answer with
+`return c.JSON(app.M{"ok": true})`.
+
 ### Error pages
 
 Every new project ships pages for the statuses a browser meets most, in

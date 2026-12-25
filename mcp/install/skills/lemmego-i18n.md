@@ -19,6 +19,11 @@ key.
 A placeholder is `:name`, filled from the arguments by name, and `t.Choice`
 binds `:count` for you — not `{{.Count}}`, which is printed as written.
 
+In a handler, `c.T().Choice("apples", n)` and `c.T().Get("auth.failed")`, in
+the request's locale. `c.T()` is never nil — without the provider it returns
+the key — so do not guard it and do not reach for `i18nprovider.From(c)` for a
+plural.
+
 **Not** `"apple|apples"`. This is the one place the module deliberately
 diverges from the common syntax, and the reason is a real bug: a pipe selector
 is a pre-CLDR switch, and it returns the *singular* when a language has

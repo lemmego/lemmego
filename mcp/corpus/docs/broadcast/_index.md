@@ -32,6 +32,7 @@ before anything starts:
 |---|---|---|
 | `BROADCAST_ALLOWED_ORIGINS` | `AllowedOrigins` | `APP_URL` |
 | `BROADCAST_BUS` | `Bus` | `memory` (or `redis`) |
+| `BROADCAST_HEARTBEAT` | `Heartbeat` | `15s`; at least `1s` |
 | `BROADCAST_REDIS_ADDR` | `Redis.Addr` | the shared `REDIS_HOST:REDIS_PORT` |
 | `BROADCAST_REDIS_PASSWORD` | `Redis.Password` | the shared `REDIS_PASSWORD` |
 | `BROADCAST_REDIS_DB` | `Redis.DB` | `2` |
@@ -280,9 +281,13 @@ their leaving announced by a replica still running, within about
 A bus of your own needs `broadcast.Config.Presence`, a `PresenceStore`; a
 `Presence` rule with neither fails the boot.
 
-An event stream only learns its client has gone when a write fails, which on a
-dropped connection can take a minute or more, so a member on SSE can linger
-that long; a WebSocket's heartbeat notices within its pong timeout.
+A client that closes its connection — a closed tab, a navigation — leaves at
+once on either transport. One that vanishes without closing — a laptop lid, a
+dropped network — is different. A WebSocket's heartbeat ping goes unanswered and
+the member leaves within one heartbeat. An event stream's heartbeat is a write
+into the kernel's buffer, which succeeds whether or not anybody is there, so
+the member stays until TCP gives up on the connection, which can be many
+minutes. Where presence must be prompt, use `ws`.
 
 ## Testing
 
@@ -311,6 +316,15 @@ channel and the hub's own `Publish`. An empty channel matches any channel. See
 | Liveness detection | a write can succeed long after the peer is gone | a ping is answered |
 | Dependencies | none | `coder/websocket` |
 | Browser connection cap | one of ~6 per origin on HTTP/1.1 | ~255 |
+
+Every idle connection is written to once per heartbeat — a comment line on an
+event stream, which never reaches your handlers, and a ping on a WebSocket — so
+that a proxy does not close it for being idle. The default, 15 seconds, sits
+under the 60 seconds nginx and the usual load balancers allow; set
+`BROADCAST_HEARTBEAT` (a duration with its unit) when yours allows less, or
+`broadcast.Config.Heartbeat` on the provider in code, which wins. A stream that
+ends — its client leaving, the server shutting down — is logged at debug level
+only.
 
 **Use `sse`** when a proxy such as nginx or Caddy terminates HTTP/2 in front
 of your application. It costs one goroutine instead of two, adds no
