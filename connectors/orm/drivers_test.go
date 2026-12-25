@@ -16,8 +16,9 @@ package ormconnector
 // migration.go blank-imported them. v0.6.0 registers none, so the integration
 // suites went from passing to "unknown driver" — which is the forgotten import
 // the message names, in the test binary rather than in a consumer's.
+// Postgres is pgx's database/sql adapter, which registers "pgx".
 import (
 	_ "github.com/glebarez/go-sqlite"
 	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )

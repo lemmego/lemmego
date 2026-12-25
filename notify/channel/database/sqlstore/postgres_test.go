@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"lemmego.org/db"
 )
@@ -29,7 +29,7 @@ func TestPostgresStoreSatisfiesTheContract(t *testing.T) {
 	}
 
 	storetestRun(t, db.Postgres, func(t *testing.T) *sql.DB {
-		admin, err := sql.Open("postgres", dsn)
+		admin, err := sql.Open("pgx", dsn)
 		if err != nil {
 			t.Fatalf("opening postgres: %v", err)
 		}
@@ -46,7 +46,7 @@ func TestPostgresStoreSatisfiesTheContract(t *testing.T) {
 			t.Fatalf("creating a scratch database: %v", err)
 		}
 
-		pool, err := sql.Open("postgres", replaceDatabase(dsn, name))
+		pool, err := sql.Open("pgx", replaceDatabase(dsn, name))
 		if err != nil {
 			t.Fatalf("opening the scratch database: %v", err)
 		}
@@ -54,7 +54,7 @@ func TestPostgresStoreSatisfiesTheContract(t *testing.T) {
 			pool.Close()
 			// Reopened, because the admin handle above is already closed by
 			// the time this runs.
-			cleanup, err := sql.Open("postgres", dsn)
+			cleanup, err := sql.Open("pgx", dsn)
 			if err != nil {
 				return
 			}

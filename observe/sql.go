@@ -23,7 +23,7 @@ const WatcherSQLDriver = "sqldriver"
 // Register the wrapped driver and point configuration at it:
 //
 //	func init() {
-//	    sql.Register("postgres-observed", observe.Wrap(&pq.Driver{}))
+//	    sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 //	}
 //	// DB_DRIVER=postgres-observed
 //

@@ -19,8 +19,10 @@ type DB struct {
 	// WithStatementCache.
 	statements *stmtcache.Cache
 	// statementCacheSize is what WithStatementCache asked for, read once by
-	// Open: zero or less turns the cache off.
+	// Open: zero or less turns the cache off. statementCacheSet records that
+	// it was asked for at all; otherwise the dialect's default applies.
 	statementCacheSize int
+	statementCacheSet  bool
 
 	// tenantEnter is told about a tenant transaction as it opens, so the
 	// database can be scoped too. Nil when the application installs none.
@@ -45,19 +47,39 @@ func WithDialect(dialect Dialect) Option {
 // that cannot keep prepared statements (PgBouncer in transaction mode before
 // 1.21, or with max_prepared_statements = 0). See package
 // lemmego.org/db/stmtcache for what is cached and when it steps aside.
+//
+// On Postgres it is off by default. pgx, lemmego's Postgres driver, prepares
+// and caches statements on each connection itself, and a second cache in
+// front of it gains nothing: pgx names a statement it is asked to prepare
+// after its text, so after a schema change the cache's unprepared retry
+// would meet the same stale statement it was dropping.
 func WithStatementCache(size int) Option {
-	return func(db *DB) { db.statementCacheSize = size }
+	return func(db *DB) { db.statementCacheSize, db.statementCacheSet = size, true }
 }
 
 func Open(db *sql.DB, dialect Dialect, options ...Option) *DB {
-	ormDB := &DB{db: db, dialect: dialect, statementCacheSize: stmtcache.DefaultSize}
+	ormDB := &DB{db: db, dialect: dialect}
 	for _, option := range options {
 		option(ormDB)
 	}
-	if ormDB.statementCacheSize > 0 {
-		ormDB.statements = stmtcache.New(db, ormDB.statementCacheSize)
+	size := ormDB.statementCacheSize
+	if !ormDB.statementCacheSet {
+		size = defaultStatementCacheSize(ormDB.dialect)
+	}
+	if size > 0 {
+		ormDB.statements = stmtcache.New(db, size)
 	}
 	return ormDB
+}
+
+// defaultStatementCacheSize is the statement cache a dialect gets unless
+// WithStatementCache says otherwise: none on Postgres, whose driver caches
+// statements itself, and stmtcache.DefaultSize everywhere else.
+func defaultStatementCacheSize(dialect Dialect) int {
+	if dialect != nil && dialect.Name() == "postgres" {
+		return 0
+	}
+	return stmtcache.DefaultSize
 }
 
 // StatementCache returns the handle's prepared-statement cache, or nil when

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/migration"
 )
 
@@ -215,7 +216,7 @@ func (a *App) copyOfTemplate(key, driver, adminDSN string) *scratchDB {
 
 // cloneScratch creates a uniquely named copy of a Postgres template.
 func cloneScratch(adminDSN, template string) (*scratchDB, error) {
-	admin, err := sql.Open(migration.DriverPostgres, adminDSN)
+	admin, err := sql.Open(dbdriver.Postgres, adminDSN)
 	if err != nil {
 		return nil, fmt.Errorf("opening the configured database server: %w", err)
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"lemmego.org/search"
 )
 
@@ -25,7 +25,7 @@ func connect(t *testing.T) *sql.DB {
 		t.Skipf("set %s to run the Postgres tests", DSNEnv)
 	}
 
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("opening: %v", err)
 	}

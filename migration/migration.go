@@ -457,11 +457,12 @@ func (m *Migrator) Down(step int) error {
 	// transaction.
 	//
 	// A *sql.Tx holds one connection, and a statement issued while a Rows
-	// from the same Tx is still open desynchronises the wire protocol. With
-	// lib/pq that surfaces as "unexpected Parse response 'C'" on the first
-	// statement the reverted migration runs, so `migrate down` failed on
-	// Postgres every time while passing on MySQL and SQLite, whose drivers
-	// buffer the result set and hide the overlap.
+	// from the same Tx is still open finds the connection busy reading the
+	// first. pgx refuses it as "conn busy" (lib/pq desynchronised and said
+	// "unexpected Parse response 'C'") on the first statement the reverted
+	// migration runs, so `migrate down` failed on Postgres every time while
+	// passing on MySQL and SQLite, whose drivers buffer the result set and
+	// hide the overlap.
 	selectedPaths := m.selectedPaths
 	var applied []struct {
 		version string

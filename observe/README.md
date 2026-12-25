@@ -321,11 +321,11 @@ you chose, including nothing.
 import (
     "database/sql"
     "lemmego.org/observe"
-    "github.com/lib/pq"
+    "github.com/jackc/pgx/v5/stdlib"
 )
 
 func init() {
-    sql.Register("postgres-observed", observe.Wrap(&pq.Driver{}))
+    sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 }
 ```
 

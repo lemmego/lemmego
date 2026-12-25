@@ -22,7 +22,7 @@ import (
 
 	_ "github.com/glebarez/go-sqlite"
 	"github.com/go-sql-driver/mysql"
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect"
 	"github.com/uptrace/bun/dialect/mysqldialect"
@@ -807,13 +807,13 @@ func (r *Result) RowsAffected() (int64, error) {
 // Connection Helpers
 // =====================================
 
-// createPostgresConnection creates a PostgreSQL connection
+// createPostgresConnection creates a PostgreSQL connection, through pgx.
 func createPostgresConnection(config gpa.Config) (*sql.DB, error) {
 	if config.ConnectionURL != "" {
-		return sql.Open("postgres", config.ConnectionURL)
+		return sql.Open("pgx", config.ConnectionURL)
 	}
 
-	return sql.Open("postgres", buildPostgresDSN(config))
+	return sql.Open("pgx", buildPostgresDSN(config))
 }
 
 // buildPostgresDSN is the connection URL built from the configuration's

@@ -94,17 +94,26 @@ func TestEveryDatabaseWrapsItsOwnDriverForObserve(t *testing.T) {
 	}
 }
 
-// packageOf names the package qualifying a driver value, for both &pkg.T{} and
-// pkg.T{}. It returns "" for anything else.
+// packageOf names the package qualifying a driver value, for &pkg.T{},
+// pkg.T{} and pkg.F() — pgx's stdlib.GetDefaultDriver(). It returns "" for
+// anything else.
 func packageOf(arg ast.Expr) string {
 	if unary, ok := arg.(*ast.UnaryExpr); ok {
 		arg = unary.X
 	}
-	lit, ok := arg.(*ast.CompositeLit)
-	if !ok {
+	var qualified ast.Expr
+	switch typed := arg.(type) {
+	case *ast.CompositeLit:
+		qualified = typed.Type
+	case *ast.CallExpr:
+		if len(typed.Args) != 0 {
+			return ""
+		}
+		qualified = typed.Fun
+	default:
 		return ""
 	}
-	sel, ok := lit.Type.(*ast.SelectorExpr)
+	sel, ok := qualified.(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}

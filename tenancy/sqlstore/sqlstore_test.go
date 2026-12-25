@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"lemmego.org/tenancy"
 	"lemmego.org/tenancy/rls"
@@ -77,7 +77,7 @@ func setup(t *testing.T) fixture {
 		t.Skip("TENANCY_OWNER_DSN and TENANCY_APP_DSN are unset, so the membership path is unverified")
 	}
 
-	owner, err := sql.Open("postgres", ownerDSN)
+	owner, err := sql.Open("pgx", ownerDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func setup(t *testing.T) fixture {
 		t.Fatalf("TENANCY_OWNER_DSN: %v", err)
 	}
 
-	app, err := sql.Open("postgres", appDSN)
+	app, err := sql.Open("pgx", appDSN)
 	if err != nil {
 		t.Fatal(err)
 	}

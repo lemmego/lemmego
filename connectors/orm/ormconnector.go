@@ -18,6 +18,7 @@ import (
 
 	"lemmego.org/app"
 	"lemmego.org/db"
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/db/dbserver"
 	"lemmego.org/db/stmtcache"
 	"lemmego.org/gpa"
@@ -190,15 +191,16 @@ func Connect(settings db.ConnectionConfig, options ...orm.Option) (*orm.DB, erro
 // rather than the one the dialect is named after.
 //
 // For an instrumented driver. A wrapper is registered under a name of its own
-// — sql.Register panics on a duplicate, so it cannot take "postgres" — and
+// — sql.Register panics on a duplicate, so it cannot take "pgx" — and
 // Connect opens the canonical name, so there was no way to reach one. The
 // dialect still comes from the configured driver, which is what keeps
 // `lemmego migrate` and the ORM generating the same SQL.
 //
-//	sql.Register("postgres-observed", observe.Wrap(&pq.Driver{}))
+//	sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 //	&ormconnector.Provider{Driver: "postgres-observed"}
 //
-// An empty name means the canonical one, so this is Connect.
+// An empty name means the canonical one, so this is Connect. Postgres is
+// opened through pgx whichever spelling of it is named: see dbdriver.
 func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Option) (*orm.DB, error) {
 	driver, err := driverName(settings.Driver)
 	if err != nil {
@@ -213,9 +215,12 @@ func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Optio
 
 	// The dialect is already decided, so the name below is only what
 	// database/sql is asked to open.
-	open = strings.TrimSpace(open)
+	open = dbdriver.Name(strings.TrimSpace(open))
 	if open == "" {
 		open = registeredDriverFor(settings.Driver, driver)
+	}
+	if err := dbdriver.Registered(open); err != nil {
+		return nil, fmt.Errorf("ormconnector: %w", err)
 	}
 
 	dsn, err := settings.DSN()
@@ -260,8 +265,17 @@ func ConnectWith(settings db.ConnectionConfig, open string, options ...orm.Optio
 // binary protocol a prepared statement answers in is not the text protocol
 // interpolation reads, so values such as FLOAT columns could come back
 // spelled differently.
+//
+// On Postgres it is always off, and DB_STATEMENT_CACHE and
+// DB_STATEMENT_CACHE_SIZE do not apply. pgx prepares and caches every
+// parameterised statement on each connection by itself, so a second cache in
+// front of it prepared each statement twice for no measurable gain — a
+// one-row read took the same time either way, and the HTTP benchmark served
+// slightly more requests without it — and broke the second cache's recovery
+// from a schema change: pgx names a statement it is asked to prepare after
+// its text, so the unprepared retry met the stale statement again.
 func statementCacheSize(settings db.ConnectionConfig, driver, dsn string) int {
-	if settings.DisableStatementCache {
+	if driver == migration.DriverPostgres || settings.DisableStatementCache {
 		return 0
 	}
 	if driver == migration.DriverMySQL && mysqlInterpolates(dsn) {
@@ -354,16 +368,19 @@ func driverName(driver string) (string, error) {
 // registeredDriverFor answers which name to hand database/sql.
 //
 // Normally the canonical dialect name, which is also what the driver packages
-// register. libSQL is the exception: it normalises to "sqlite" for the
+// register. libSQL is one exception: it normalises to "sqlite" for the
 // dialect and for migration, but the driver registered with database/sql is
 // "libsql", so opening "sqlite" would either fail or — worse, on a project
 // that also imports a SQLite driver — open a local file and look like it
 // worked.
+//
+// Postgres is the other: whatever its spelling, it is opened through pgx,
+// which registers "pgx".
 func registeredDriverFor(configured, canonical string) string {
 	if strings.EqualFold(strings.TrimSpace(configured), DriverLibSQL) {
 		return DriverLibSQL
 	}
-	return canonical
+	return dbdriver.Name(canonical)
 }
 
 // SupportedDrivers lists the drivers the connector can open. It is deliberately

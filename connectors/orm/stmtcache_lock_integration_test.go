@@ -56,7 +56,10 @@ func TestIntegrationDroppingStatementsDoesNotWaitOnALockedRow(t *testing.T) {
 			if dsn == "" {
 				t.Skipf("set %s to run the %s integration tests", b.envVar, b.name)
 			}
-			db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 4})
+			// The cache asked for by name: on Postgres the ORM keeps none
+			// unless it is, pgx caching statements itself.
+			db, err := Connect(dbconfig.Connection{Driver: b.name, URL: dsn, MaxOpenConns: 4},
+				orm.WithStatementCache(stmtcache.DefaultSize))
 			if err != nil {
 				t.Fatal(err)
 			}

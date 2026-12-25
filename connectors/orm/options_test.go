@@ -92,7 +92,7 @@ func TestMySQLInterpolationTurnsTheStatementCacheOff(t *testing.T) {
 		t.Errorf("interpolateParams=false: size %d", got)
 	}
 	// The parameter means nothing to another driver.
-	if got := statementCacheSize(dbconfig.Connection{Driver: "postgres"}, "postgres", "host=x interpolateParams=true"); got != stmtcache.DefaultSize {
-		t.Errorf("postgres: size %d", got)
+	if got := statementCacheSize(dbconfig.Connection{Driver: "sqlite"}, "sqlite", "file:x?interpolateParams=true"); got != stmtcache.DefaultSize {
+		t.Errorf("sqlite: size %d", got)
 	}
 }

@@ -80,14 +80,16 @@ func GetDSN(cmd *cobra.Command, driver string) (string, error) {
 	// lands in a deployment's environment as DATABASE_URL — and it is the
 	// wrong endpoint for this command twice over.
 	//
-	// lib/pq issues every parameterised query on the *unnamed* prepared
-	// statement over the extended protocol. Under transaction pooling a Parse
-	// from one logical connection pairs with a Bind from another, which fails
-	// as "bind message supplies N parameters, but prepared statement \"\"
-	// requires M" — intermittently, and in both directions. The migrator's own
-	// bookkeeping queries are parameterised, so a schema change can fail
-	// halfway through a deploy and report a message about a statement nobody
-	// wrote.
+	// pgx prepares every parameterised query as a named statement over the
+	// extended protocol and keeps it on the connection for next time. Under
+	// transaction pooling the next query may reach a backend that never saw
+	// the statement, which fails as "prepared statement ... does not exist"
+	// — intermittently, depending on which backend answers. (lib/pq, which
+	// lemmego used before, used the unnamed statement and failed as "bind
+	// message supplies N parameters, but prepared statement \"\" requires M".)
+	// The migrator's own bookkeeping queries are parameterised, so a schema
+	// change can fail halfway through a deploy and report a message about a
+	// statement nobody wrote.
 	//
 	// Pooled connections are also session-less by design, so anything a
 	// migration does that outlives a statement — an advisory lock, a SET, a

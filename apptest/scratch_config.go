@@ -98,7 +98,7 @@ func serverConnection(t testingT, cfg *db.Config) (string, db.ConnectionConfig, 
 }
 
 // serverDSN is the DSN conn opens, in the form this package's drivers take:
-// lib/pq reads both of Postgres's forms, and a MySQL URL is turned into the
+// pgx reads both of Postgres's forms, and a MySQL URL is turned into the
 // driver's own user:pass@tcp(host)/db with parseTime asked for unless the
 // connection says otherwise, as the ORM connector does.
 func serverDSN(t testingT, name, driver string, conn db.ConnectionConfig) string {

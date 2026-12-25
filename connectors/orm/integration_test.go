@@ -559,6 +559,9 @@ type stmtProbe struct {
 // another process changes the table under it is dropped and the query run
 // again, rather than failing — Postgres answers such a statement "cached plan
 // must not change result type". Set ORM_POSTGRES_DSN and ORM_MYSQL_DSN.
+//
+// On Postgres the cache is pgx's, not the ORM's, and the ORM runs a
+// statement pgx reports stale again itself.
 func TestIntegrationStatementCacheSurvivesASchemaChange(t *testing.T) {
 	for _, b := range backends {
 		t.Run(b.name, func(t *testing.T) {
@@ -572,8 +575,8 @@ func TestIntegrationStatementCacheSurvivesASchemaChange(t *testing.T) {
 			}
 			t.Cleanup(func() { db.Close() })
 			ctx := context.Background()
-			if db.StatementCache() == nil {
-				t.Fatal("the statement cache is off")
+			if postgres := b.family() == "postgres"; postgres != (db.StatementCache() == nil) {
+				t.Fatalf("the ORM's statement cache is %v on %s", db.StatementCache() != nil, b.name)
 			}
 
 			// Straight to the pool, as another process would: nothing here
@@ -614,7 +617,17 @@ func TestIntegrationStatementCacheSurvivesASchemaChange(t *testing.T) {
 				}()
 			}
 			wg.Wait()
-			if db.StatementCache().Len() != 1 {
+			if b.family() == "postgres" {
+				// pgx keeps a copy on each connection, which the server
+				// shows as one prepared statement per backend.
+				var held int
+				if err := pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'SELECT * FROM stmt_probe%'`).Scan(&held); err != nil {
+					t.Fatal(err)
+				}
+				if held == 0 {
+					t.Fatal("no connection ran the probe; the test exercises nothing")
+				}
+			} else if db.StatementCache().Len() != 1 {
 				t.Fatal("the probe was not cached; the test exercises nothing")
 			}
 

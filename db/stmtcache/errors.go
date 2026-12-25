@@ -26,8 +26,8 @@ const (
 	argumentCount
 )
 
-// sqlStater is the SQLSTATE accessor lib/pq's *pq.Error and pgx's
-// *pgconn.PgError both have, so neither driver is imported.
+// sqlStater is the SQLSTATE accessor pgx's *pgconn.PgError has (and lib/pq's
+// *pq.Error had), so no driver is imported.
 type sqlStater interface{ SQLState() string }
 
 // classify reads err for the failures the cache causes. Drivers are matched

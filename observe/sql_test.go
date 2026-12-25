@@ -18,10 +18,10 @@ import (
 //
 // database/sql feature-detects a driver by type assertion, so a wrapper that
 // claims an interface and forwards nothing silently disables a driver
-// feature: without NamedValueChecker lib/pq's array binding stops working,
-// without ConnBeginTx an isolation level is ignored rather than refused. The
-// compile-time assertions in sql_conn.go catch a wrong signature; only this
-// catches a method that was declared and left empty.
+// feature: without NamedValueChecker pgx's binding of a []string as an array
+// stops working, without ConnBeginTx an isolation level is ignored rather
+// than refused. The compile-time assertions in sql_conn.go catch a wrong
+// signature; only this catches a method that was declared and left empty.
 //
 // Verified by deleting a forwarder and watching the matching subtest fail.
 func TestTheWrapperForwardsEveryOptionalInterface(t *testing.T) {

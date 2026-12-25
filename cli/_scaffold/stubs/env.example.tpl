@@ -88,8 +88,8 @@ DB_DATABASE=lemmego
 DB_USERNAME=
 DB_PASSWORD=
 {{- if eq .SQLDriver "postgres"}}
-# lib/pq defaults to sslmode=require and a local Postgres rarely serves TLS.
-# Raise this to require or verify-full wherever the database is not local.
+# A local Postgres rarely serves TLS, so this says not to ask for it. Raise it
+# to require or verify-full wherever the database is not local.
 DB_SSLMODE=disable
 {{- end}}
 

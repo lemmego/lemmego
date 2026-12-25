@@ -7,9 +7,9 @@
 This module does not import a `database/sql` driver, so your application does:
 
 ```go
-import _ "github.com/lib/pq"              // postgres
-import _ "github.com/glebarez/go-sqlite"  // sqlite
-import _ "github.com/go-sql-driver/mysql" // mysql
+import _ "github.com/jackc/pgx/v5/stdlib" // postgres
+import _ "github.com/glebarez/go-sqlite"   // sqlite
+import _ "github.com/go-sql-driver/mysql"  // mysql
 ```
 
 `lemmego new` writes the one your project chose. If you are adding a database

@@ -19,7 +19,7 @@ import (
 	{{- else if eq (printf "%s" .SQLDriver) "mysql"}}
 	_ "github.com/go-sql-driver/mysql"
 	{{- else if eq (printf "%s" .SQLDriver) "postgres"}}
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	{{- else if eq (printf "%s" .SQLDriver) "libsql"}}
 	_ "github.com/tursodatabase/libsql-client-go/libsql"
 	{{- end}}

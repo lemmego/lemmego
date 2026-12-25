@@ -9,7 +9,11 @@ import "testing"
 func TestRegisteredNameOpensAnAliasThroughItsDriver(t *testing.T) {
 	for driver, want := range map[string]string{
 		"mariadb": "mysql",
-		"pgsql":   "postgres",
+		// Every spelling of Postgres is pgx's, even where another driver
+		// has registered "postgres".
+		"pgsql":      "pgx",
+		"postgres":   "pgx",
+		"postgresql": "pgx",
 		// Registered by this package's tests (go-sqlite), so kept.
 		"sqlite": "sqlite",
 		// libSQL's client registers its own name, which is not SQLite's.

@@ -88,8 +88,11 @@ func TestLibSQLOpensItsOwnRegisteredDriverName(t *testing.T) {
 	if got := registeredDriverFor("sqlite3", migration.DriverSQLite); got != migration.DriverSQLite {
 		t.Errorf("registeredDriverFor(sqlite3, sqlite) = %q, want %q", got, migration.DriverSQLite)
 	}
-	if got := registeredDriverFor("pgx", migration.DriverPostgres); got != migration.DriverPostgres {
-		t.Errorf("registeredDriverFor(pgx, postgres) = %q, want %q", got, migration.DriverPostgres)
+	// Postgres is opened through pgx's registration, whatever it is called.
+	for _, configured := range []string{"pgx", "postgres", "pgsql"} {
+		if got := registeredDriverFor(configured, migration.DriverPostgres); got != "pgx" {
+			t.Errorf("registeredDriverFor(%s, postgres) = %q, want pgx", configured, got)
+		}
 	}
 }
 

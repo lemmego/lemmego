@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"lemmego.org/orm"
 
@@ -33,7 +33,7 @@ func schema() store.SchemaConfig {
 
 func connect(t *testing.T, dsn string) *orm.DB {
 	t.Helper()
-	sqlDB, err := sql.Open("postgres", dsn)
+	sqlDB, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("opening postgres: %v", err)
 	}

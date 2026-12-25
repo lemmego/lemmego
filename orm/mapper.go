@@ -183,6 +183,10 @@ var timeLayouts = []string{
 	"2006-01-02T15:04:05",
 	"2006-01-02",
 	"15:04:05",
+	// Postgres TIME WITH TIME ZONE as pgx hands it over, as text: 03:04:05+02
+	// or, for a zone off the hour, 03:04:05+05:30.
+	"15:04:05-07:00",
+	"15:04:05-07",
 }
 
 // timeScanner reads a timestamp column into a time.Time, *time.Time or

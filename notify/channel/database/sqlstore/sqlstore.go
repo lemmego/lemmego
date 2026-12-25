@@ -366,7 +366,7 @@ func (s *Store) scan(queried *sql.Rows) (database.Row, error) {
 
 // nullTime scans a timestamp however the driver chose to hand it over.
 //
-// One scan target for all dialects, because drivers disagree: lib/pq returns
+// One scan target for all dialects, because drivers disagree: pgx returns
 // a time.Time for TIMESTAMPTZ, MySQL may return a time.Time or bytes for
 // DATETIME, and SQLite's TEXT arrives as a string or []byte. The dialect flag
 // preserves MySQL's zone-less wall-clock value as UTC.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
+	"github.com/jackc/pgx/v5/pgconn"
 	"lemmego.org/config"
 	"lemmego.org/db"
 	"lemmego.org/migration"
@@ -60,7 +60,7 @@ func envOr(name, fallback string) string {
 // contributor without one is not owed a failure.
 func skipWithoutPostgres(t *testing.T) {
 	t.Helper()
-	db, err := sql.Open("postgres", testAdminDSN(t))
+	db, err := sql.Open("pgx", testAdminDSN(t))
 	if err != nil {
 		t.Skipf("apptest: no postgres reachable (%v); set PGHOST, PGUSER and PGDATABASE to run these", err)
 	}
@@ -103,7 +103,7 @@ func TestWithScratchDBCreatesAndMigratesAScratchDatabase(t *testing.T) {
 	}
 
 	// The migration ran, in that database.
-	db, err := sql.Open("postgres", dsnForDatabase(a.scratch.adminDSN, name))
+	db, err := sql.Open("pgx", dsnForDatabase(a.scratch.adminDSN, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestTearDownDropsTheDatabaseAndIsIdempotent(t *testing.T) {
 
 func databaseExists(t *testing.T, adminDSN, name string) bool {
 	t.Helper()
-	db, err := sql.Open("postgres", adminDSN)
+	db, err := sql.Open("pgx", adminDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,10 +247,11 @@ func databaseExists(t *testing.T, adminDSN, name string) bool {
 // It calls the builder the library itself uses rather than formatting a DSN
 // beside it. A second copy would have to be kept in step, and the first
 // version of it was already wrong in a way worth remembering: it wrote
-// `password=` with no value for a server that needs no password, and lib/pq
-// read the rest of the string as part of that empty value — so sslmode never
-// arrived and the connection failed with "SSL is not enabled on the server",
-// which is the exact error this whole change exists to stop producing.
+// `password=` with no value for a server that needs no password, and the
+// driver (lib/pq then; pgx reads it the same way) read the rest of the
+// string as part of that empty value — so sslmode never arrived and the
+// connection failed with "SSL is not enabled on the server", which is the
+// exact error this whole change exists to stop producing.
 func testAdminDSN(t *testing.T) string {
 	t.Helper()
 	cfg := postgresDBConfig()
@@ -280,9 +281,10 @@ func TestTheConnectionsParamsSurviveIntoTheScratchDSN(t *testing.T) {
 
 // An empty password is omitted rather than written as an empty value.
 //
-// `password=` followed by a space is read by lib/pq as a value that swallows
-// what comes after it, so the options behind it never arrive. This cost an
-// hour the first time, from a test helper that formatted its own DSN.
+// `password=` followed by a space is read by libpq, lib/pq and pgx alike as a
+// value that swallows what comes after it, so the options behind it never
+// arrive. This cost an hour the first time, from a test helper that formatted
+// its own DSN.
 func TestAnEmptyPasswordIsLeftOutOfTheDSN(t *testing.T) {
 	cfg := postgresDBConfig()
 	conn := cfg.Connections[cfg.Default]
@@ -327,9 +329,9 @@ func TestAScratchDatabaseBesideAMissingPostgresDatabaseSaysItIsMissing(t *testin
 		_ = dropScratch(scratch)
 		t.Fatalf("a scratch database was made beside %s, which does not exist", absent)
 	}
-	var pqErr *pq.Error
+	var pgErr *pgconn.PgError
 	if !strings.Contains(err.Error(), `database "`+absent+`" the connection names does not exist`) ||
-		strings.Contains(err.Error(), "unreachable") || !errors.As(err, &pqErr) || pqErr.Code != "3D000" {
+		strings.Contains(err.Error(), "unreachable") || !errors.As(err, &pgErr) || pgErr.Code != "3D000" {
 		t.Fatalf("got %v; want it to say %s does not exist, with the server's 3D000 underneath", err, absent)
 	}
 }

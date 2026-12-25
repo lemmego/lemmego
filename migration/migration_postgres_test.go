@@ -7,20 +7,20 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // postgresDB opens the database named by MIGRATION_POSTGRES_DSN, skipping when
 // it is unset. SQLite and MySQL buffer a result set, so they cannot exercise
 // the cursor-overlap behaviour this file exists for — only a driver that
-// streams, like lib/pq, can.
+// streams, like pgx, can.
 func postgresDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("MIGRATION_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("set MIGRATION_POSTGRES_DSN to run the Postgres migration tests")
 	}
-	db, err := sql.Open(DriverPostgres, dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +57,9 @@ func postgresDB(t *testing.T) *sql.DB {
 // Down used to run each reverted migration while the cursor that selected the
 // versions was still open on the same transaction. A *sql.Tx holds one
 // connection, so a statement issued mid-iteration desynchronises the wire
-// protocol: lib/pq reported "unexpected Parse response 'C'" on the first
-// statement the Down function ran, and `migrate down` failed every time on
-// Postgres while passing on MySQL and SQLite.
+// protocol: lib/pq reported "unexpected Parse response 'C'" (pgx: "conn
+// busy") on the first statement the Down function ran, and `migrate down`
+// failed every time on Postgres while passing on MySQL and SQLite.
 func TestDownRevertsOnPostgres(t *testing.T) {
 	db := postgresDB(t)
 
@@ -274,7 +274,7 @@ func TestInitTakesDoneStateFromTheDatabase(t *testing.T) {
 // test has two genuinely separate schemas in one process.
 func secondPostgresDB(t *testing.T) *sql.DB {
 	t.Helper()
-	admin, err := sql.Open(DriverPostgres, os.Getenv("MIGRATION_POSTGRES_DSN"))
+	admin, err := sql.Open("pgx", os.Getenv("MIGRATION_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,13 +288,13 @@ func secondPostgresDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 
-	db, err := sql.Open(DriverPostgres, dsnNaming(os.Getenv("MIGRATION_POSTGRES_DSN"), name))
+	db, err := sql.Open("pgx", dsnNaming(os.Getenv("MIGRATION_POSTGRES_DSN"), name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		db.Close()
-		cleanup, err := sql.Open(DriverPostgres, os.Getenv("MIGRATION_POSTGRES_DSN"))
+		cleanup, err := sql.Open("pgx", os.Getenv("MIGRATION_POSTGRES_DSN"))
 		if err == nil {
 			_, _ = cleanup.Exec(`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`)
 			cleanup.Close()
@@ -305,7 +305,7 @@ func secondPostgresDB(t *testing.T) *sql.DB {
 
 // dsnNaming returns dsn pointed at a different database.
 //
-// lib/pq accepts two DSN shapes and this only understood one. The keyword
+// Postgres's drivers accept two DSN shapes and this only understood one. The keyword
 // rewrite it used to do — split on whitespace, cut on "=", put the pairs back
 // together — turns a URL into nonsense rather than refusing it: "sslmode"
 // becomes part of a key and the setting is lost, so the second connection

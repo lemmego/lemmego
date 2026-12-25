@@ -11,11 +11,12 @@ import (
 //
 // database/sql feature-detects a driver by type assertion across ten optional
 // interfaces on a connection alone. A wrapper that embeds the connection and
-// forgets one silently loses it: without NamedValueChecker, lib/pq's array
-// binding stops working; without ConnBeginTx, an isolation level is ignored
-// rather than refused. Nothing reports any of this — it is the same shape as
-// the http.Hijacker bug this framework has already paid for twice, with ten
-// methods instead of three.
+// forgets one silently loses it: without NamedValueChecker, pgx no longer
+// receives arguments as they were passed, so a []string that pgx binds as an
+// array is refused by database/sql's default converter; without ConnBeginTx,
+// an isolation level is ignored rather than refused. Nothing reports any of
+// this — it is the same shape as the http.Hijacker bug this framework has
+// already paid for twice, with ten methods instead of three.
 //
 // Declaring a type per combination would be 2^10 of them. So this wrapper
 // claims every optional interface and, where the wrapped connection does not

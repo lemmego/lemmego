@@ -2,7 +2,8 @@ package apptest
 
 import "testing"
 
-// lib/pq accepts a DSN in two shapes and this package used to understand one.
+// Postgres's drivers accept a DSN in two shapes and this package used to
+// understand one.
 //
 // A URL was not rejected, it was mangled: strings.Fields on
 // "postgres://you@host:5432/db?sslmode=disable" yields a single field, Cut on
@@ -53,7 +54,7 @@ func TestAPasswordSurvivesAURLDSN(t *testing.T) {
 }
 
 // The scratch database's DSN is derived from the administrative one, so a URL
-// in has to produce something lib/pq can open — naming the new database and
+// in has to produce something pgx can open — naming the new database and
 // keeping every other setting, sslmode above all, since getting that wrong is
 // what surfaced the bug.
 func TestTheScratchDSNKeepsTheRestOfTheSettings(t *testing.T) {
@@ -64,8 +65,8 @@ func TestTheScratchDSNKeepsTheRestOfTheSettings(t *testing.T) {
 		t.Errorf("dbname = %q, want scratch_1", got["dbname"])
 	}
 	if got["sslmode"] != "disable" {
-		t.Errorf("sslmode = %q, want disable — dropping it sends lib/pq to its "+
-			"own default of require", got["sslmode"])
+		t.Errorf("sslmode = %q, want disable — dropping it sends the driver to "+
+			"its own default", got["sslmode"])
 	}
 	if got["host"] != "db.internal" || got["port"] != "5433" || got["user"] != "ada" {
 		t.Errorf("the connection details did not survive: %v", got)

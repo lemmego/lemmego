@@ -276,7 +276,7 @@ func TestMySQLParamsAreSupplied(t *testing.T) {
 // TestConnectWithOpensTheNamedDriver.
 //
 // A wrapped driver is registered under a name of its own, because
-// sql.Register panics on a duplicate and so it cannot take "postgres". Connect
+// sql.Register panics on a duplicate and so it cannot take "pgx". Connect
 // opens the canonical name, so without this there is no way to reach one —
 // which is what made an instrumented pool impossible through this connector
 // while migration and tasker, which open the configured name, were fine.

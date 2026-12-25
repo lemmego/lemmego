@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"lemmego.org/tenancy/rls"
 )
@@ -54,7 +54,7 @@ func dsn(t *testing.T, name string) string {
 
 func open(t *testing.T, name string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("postgres", dsn(t, name))
+	db, err := sql.Open("pgx", dsn(t, name))
 	if err != nil {
 		t.Fatal(err)
 	}

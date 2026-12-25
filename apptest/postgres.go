@@ -12,16 +12,18 @@ import (
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"lemmego.org/db"
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/migration"
 
-	// The Postgres driver, registered by this package rather than by the
-	// test that uses it.
+	// The Postgres driver, pgx's database/sql adapter, registered by this
+	// package rather than by the test that uses it.
 	//
 	// Everywhere else in this monorepo registering a driver is the
 	// application's choice, because the driver name comes from its
 	// configuration — ormconnector and queue both say so in a drivers_test.go.
-	// This package is the exception: it opens "postgres" by name itself, as
+	// This package is the exception: it opens Postgres by name itself, as
 	// the implementation of a scratch-database helper somebody calls as
 	// WithScratchDB. A caller cannot reasonably be expected to blank-import
 	// a driver to make a harness's internals work, and a harness is linked
@@ -31,7 +33,7 @@ import (
 	// MySQL and Postgres, and v0.6.0 registers none. Without this the helper
 	// reported "no postgres reachable" and every scratch-database test
 	// skipped — green, and testing nothing.
-	"github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // WithScratchDB gives the test its own database, migrated and then dropped.
@@ -227,7 +229,7 @@ func createScratch(adminDSN string) (*scratchDB, error) {
 }
 
 func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
-	admin, err := sql.Open(driver, adminDSN)
+	admin, err := sql.Open(dbdriver.Name(driver), adminDSN)
 	if err != nil {
 		return nil, fmt.Errorf("opening the configured database server: %w", err)
 	}
@@ -252,10 +254,10 @@ func createScratchFor(driver, adminDSN string) (*scratchDB, error) {
 // that it is unreachable: a server that answered to refuse a database it does
 // not have — PostgreSQL's 3D000, MySQL's 1049 — needs that database created.
 func connectError(driver, dsn string, err error) error {
-	var pqErr *pq.Error
+	var pgErr *pgconn.PgError
 	var mysqlErr *mysql.MySQLError
 	switch {
-	case errors.As(err, &pqErr) && pqErr.Code == "3D000",
+	case errors.As(err, &pgErr) && pgErr.Code == "3D000",
 		errors.As(err, &mysqlErr) && mysqlErr.Number == 1049:
 		named, why := "", ""
 		if driver == migration.DriverMySQL {
@@ -300,7 +302,7 @@ func (a *App) runMigrations(driver, dsn string) {
 			"(as main does), or use WithScratchDBNoMigrate for a test that wants an empty database")
 	}
 
-	db, err := sql.Open(driver, dsn)
+	db, err := sql.Open(dbdriver.Name(driver), dsn)
 	if err != nil {
 		a.t.Fatalf("apptest: opening the scratch database: %v", err)
 	}
@@ -360,8 +362,8 @@ func dsnForDatabase(dsn, name string) string {
 	return strings.Join(pairs, " ")
 }
 
-// parseDSN reads a Postgres DSN in either of the two forms lib/pq accepts and
-// returns it as keyword settings.
+// parseDSN reads a Postgres DSN in either of the two forms pgx accepts, as
+// libpq does, and returns it as keyword settings.
 //
 // Only the keyword form was handled, and a URL was not rejected — it was
 // mangled. strings.Fields on "postgres://you@host:5432/db?sslmode=disable"
@@ -370,6 +372,8 @@ func dsnForDatabase(dsn, name string) string {
 // that came back named the symptom and not the cause:
 //
 //	pq: unsupported sslmode "disable dbname=apptest_20a89edc8248"
+//
+// (lib/pq's words; lemmego opened Postgres through lib/pq then.)
 //
 // URL form is what anybody writes in CI, and what every other tool in this
 // repo accepts, so it is supported rather than diagnosed.
@@ -410,8 +414,8 @@ func urlDSNSettings(parsed *url.URL) map[string]string {
 		parts["dbname"] = name
 	}
 	// Query parameters last, so sslmode and the rest survive. Only the first
-	// value of each: lib/pq takes one, and a DSN repeating a parameter is a
-	// mistake rather than a list.
+	// value of each: the driver takes one, and a DSN repeating a parameter is
+	// a mistake rather than a list.
 	for key, values := range parsed.Query() {
 		if len(values) > 0 && values[0] != "" {
 			parts[key] = values[0]
@@ -450,7 +454,7 @@ type testingT interface {
 // cannot create a table in it. The symptom is a migration failing with
 // "permission denied for schema public" on a database the role owns.
 func handOver(adminDSN, name, role string) error {
-	admin, err := sql.Open("postgres", adminDSN)
+	admin, err := sql.Open(dbdriver.Postgres, adminDSN)
 	if err != nil {
 		return fmt.Errorf("administrative connection: %w", err)
 	}
@@ -462,7 +466,7 @@ func handOver(adminDSN, name, role string) error {
 		return fmt.Errorf("handing %s to %s: %w", name, role, err)
 	}
 
-	inScratch, err := sql.Open("postgres", dsnForDatabase(adminDSN, name))
+	inScratch, err := sql.Open(dbdriver.Postgres, dsnForDatabase(adminDSN, name))
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", name, err)
 	}

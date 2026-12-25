@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/migration"
 )
 
@@ -38,7 +39,7 @@ func sharing(t *testing.T, driver, server string) {
 
 func sharedDatabaseExists(t *testing.T, driver, server, name string) bool {
 	t.Helper()
-	db, err := sql.Open(driver, server)
+	db, err := sql.Open(dbdriver.Name(driver), server)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestMainCopiesAMigratedPostgresTemplate(t *testing.T) {
 				t.Fatalf("test %d reused database %s, want a copy of its own", i, name)
 			}
 			seen[name] = true
-			db, err := sql.Open("postgres", scratchDSN("postgres", server, name))
+			db, err := sql.Open("pgx", scratchDSN("postgres", server, name))
 			if err != nil {
 				t.Fatal(err)
 			}

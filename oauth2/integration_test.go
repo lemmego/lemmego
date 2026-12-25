@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"lemmego.org/oauth2"
 	"lemmego.org/oauth2/storetest"
 )
@@ -26,7 +26,7 @@ import (
 // Each run drops and recreates the tables, so point them at a database you
 // do not mind losing.
 func TestIntegrationPostgres(t *testing.T) {
-	runIntegration(t, "postgres", "postgres", "OAUTH2_POSTGRES_DSN")
+	runIntegration(t, "pgx", "postgres", "OAUTH2_POSTGRES_DSN")
 }
 
 func TestIntegrationMySQL(t *testing.T) {

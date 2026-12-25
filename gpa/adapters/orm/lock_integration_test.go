@@ -8,7 +8,7 @@ import (
 	"database/sql"
 
 	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"lemmego.org/gpa"
 	"lemmego.org/orm"
 )
@@ -20,8 +20,8 @@ type GpaOrmLock struct {
 }
 
 var gpaLockDDL = map[string][]string{
-	"postgres": {"DROP TABLE IF EXISTS gpa_orm_locks", "CREATE TABLE gpa_orm_locks (id SERIAL PRIMARY KEY, status TEXT NOT NULL)"},
-	"mysql":    {"DROP TABLE IF EXISTS gpa_orm_locks", "CREATE TABLE gpa_orm_locks (id INT AUTO_INCREMENT PRIMARY KEY, status VARCHAR(32) NOT NULL) ENGINE=InnoDB"},
+	"pgx":   {"DROP TABLE IF EXISTS gpa_orm_locks", "CREATE TABLE gpa_orm_locks (id SERIAL PRIMARY KEY, status TEXT NOT NULL)"},
+	"mysql": {"DROP TABLE IF EXISTS gpa_orm_locks", "CREATE TABLE gpa_orm_locks (id INT AUTO_INCREMENT PRIMARY KEY, status VARCHAR(32) NOT NULL) ENGINE=InnoDB"},
 }
 
 // A Lock option used to be refused by this adapter or ignored by the others.
@@ -33,7 +33,7 @@ var gpaLockDDL = map[string][]string{
 //	ORM_MARIADB_DSN='root@tcp(127.0.0.1:3307)/lemmego_orm_test?parseTime=true'
 func TestIntegrationLockOptionHoldsTheRow(t *testing.T) {
 	for _, b := range []struct{ name, env, driver string }{
-		{"postgres", "ORM_POSTGRES_DSN", "postgres"},
+		{"postgres", "ORM_POSTGRES_DSN", "pgx"},
 		{"mysql", "ORM_MYSQL_DSN", "mysql"},
 		// A MariaDB server: the MySQL driver and DDL, the MariaDB dialect.
 		{"mariadb", "ORM_MARIADB_DSN", "mysql"},

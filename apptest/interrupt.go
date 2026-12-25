@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"lemmego.org/db/dbdriver"
 )
 
 // Interrupting a test run leaks a scratch database. A signal terminates the
@@ -121,7 +123,7 @@ func dropScratch(s *scratchDB) error {
 	if driver == "" {
 		driver = "postgres"
 	}
-	admin, err := sql.Open(driver, s.adminDSN)
+	admin, err := sql.Open(dbdriver.Name(driver), s.adminDSN)
 	if err != nil {
 		return err
 	}

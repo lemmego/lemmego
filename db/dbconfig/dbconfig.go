@@ -103,9 +103,11 @@ func defaultConnection(driver string) Connection {
 		conn.MaxOpenConns, conn.MaxIdleConns, conn.ConnMaxLifetime = 100, 10, 2*time.Hour
 	case migration.DriverPostgres:
 		conn.Host, conn.Port, conn.Database = "localhost", 5432, "lemmego"
-		// lib/pq defaults to sslmode=require, and a local Postgres almost
-		// never serves TLS; set DB_SSLMODE wherever the database is not on
-		// this machine.
+		// A local Postgres almost never serves TLS, so the default says
+		// plainly not to ask for it — rather than leaving pgx to try TLS
+		// first and fall back (sslmode=prefer), which would let a remote
+		// database be reached in the clear without anybody having chosen
+		// that. Set DB_SSLMODE wherever the database is not on this machine.
 		conn.Params = map[string]string{"sslmode": "disable"}
 		conn.MaxOpenConns, conn.MaxIdleConns, conn.ConnMaxLifetime = 100, 10, 2*time.Hour
 	}
@@ -341,7 +343,7 @@ func (c Connection) GPA() gpa.Config {
 
 // EncodeParams renders params as name=value pairs joined by "&", sorted by
 // name so the DSN is the same on every run. Values are not escaped: the
-// builders split on "&" and lib/pq's keyword form reads them as written.
+// builders split on "&" and the Postgres keyword form reads them as written.
 func EncodeParams(params map[string]string) string {
 	if len(params) == 0 {
 		return ""

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"lemmego.org/search"
 	"lemmego.org/search/enginetest"
@@ -28,7 +28,7 @@ func TestPostgresConformsToTheEngineContract(t *testing.T) {
 	}
 
 	enginetest.Run(t, func(t *testing.T) enginetest.Harness {
-		db, err := sql.Open("postgres", dsn)
+		db, err := sql.Open("pgx", dsn)
 		if err != nil {
 			t.Fatalf("opening: %v", err)
 		}

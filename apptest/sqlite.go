@@ -39,7 +39,7 @@ import (
 //
 // # Why no driver is blank-imported here
 //
-// postgres.go blank-imports lib/pq, on the reasoning that a caller should not
+// postgres.go blank-imports pgx's database/sql adapter, on the reasoning that a caller should not
 // have to import a driver to make a harness's internals work. That reasoning
 // does not survive contact with SQLite, and the failure it would cause is
 // worse than the inconvenience it would save: github.com/glebarez/go-sqlite

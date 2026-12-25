@@ -9,7 +9,7 @@ import (
 {{- else if eq .SQLDriver "mysql"}}
 	"github.com/go-sql-driver/mysql"
 {{- else if eq .SQLDriver "postgres"}}
-	"github.com/lib/pq"
+	"github.com/jackc/pgx/v5/stdlib"
 {{- else if eq .SQLDriver "libsql"}}
 	"github.com/tursodatabase/libsql-client-go/libsql"
 {{- end}}
@@ -39,7 +39,7 @@ func init() {
 {{- else if eq .SQLDriver "mysql"}}
 		&mysql.MySQLDriver{},
 {{- else if eq .SQLDriver "postgres"}}
-		&pq.Driver{},
+		stdlib.GetDefaultDriver(),
 {{- else if eq .SQLDriver "libsql"}}
 		libsql.Driver{},
 {{- end}}

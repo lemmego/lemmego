@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/tasker"
 )
 
@@ -83,7 +84,8 @@ func NewDriver(cfg Config) (*Driver, error) {
 		}, nil
 	}
 
-	db, err := sql.Open(cfg.DriverName, cfg.DSN)
+	// Postgres through pgx, whichever spelling of it DriverName uses.
+	db, err := dbdriver.Open(cfg.DriverName, cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

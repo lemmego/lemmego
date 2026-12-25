@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"lemmego.org/db/dbdriver"
 	"lemmego.org/db/dbserver"
 )
 
@@ -21,17 +22,17 @@ import (
 // paid for the two it had never configured; the pure-Go sqlite driver alone
 // is twenty-nine packages of translated libc.
 //
-//	import _ "github.com/lib/pq"            // or
+//	import _ "github.com/jackc/pgx/v5/stdlib" // or
 //	import _ "github.com/glebarez/go-sqlite"
 //	import _ "github.com/go-sql-driver/mysql"
 //
 // A missing driver fails here rather than later, on every environment at
-// once, with database/sql's own message naming the forgotten import.
+// once, with a message naming the forgotten import.
 func NewDB(dsn string, driverName string) *sql.DB {
 	fmt.Println("Connecting to database...")
 	fmt.Println("DSN:", RedactDSN(dsn))
 
-	db, err := sql.Open(registeredName(driverName), dsn)
+	db, err := dbdriver.Open(registeredName(driverName), dsn)
 	if err != nil {
 		log.Fatal("Unable to connect to database: ", err.Error())
 	}
@@ -95,12 +96,17 @@ func RedactDSN(dsn string) string {
 	return redacted
 }
 
-// registeredName is the name to open driver through. A name database/sql
-// knows is used as it is; an alias it does not is opened through the
-// driver its dialect's canonical name registers — DB_DRIVER=mariadb through
-// the MySQL driver's "mysql", pgsql through "postgres". It used to be passed
+// registeredName is the name to open driver through. Every spelling of
+// Postgres is opened through pgx, which registers "pgx" (see dbdriver) —
+// even where another driver has registered "postgres". Any other name
+// database/sql knows is used as it is; an alias it does not is opened
+// through the driver its dialect's canonical name registers —
+// DB_DRIVER=mariadb through the MySQL driver's "mysql". It used to be passed
 // as it was, and sql.Open refused the alias as an unknown driver.
 func registeredName(driver string) string {
+	if dbdriver.IsPostgres(driver) {
+		return dbdriver.Postgres
+	}
 	if slices.Contains(sql.Drivers(), driver) {
 		return driver
 	}

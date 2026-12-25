@@ -2,10 +2,11 @@ package migration
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The Postgres DSN keeps a value holding a space, a quote or a backslash
@@ -18,7 +19,7 @@ func TestPostgresDSNKeepsEveryValueWhole(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := pq.NewConfig(dsn)
+		cfg, err := pgconn.ParseConfig(dsn)
 		if err != nil {
 			t.Fatalf("password %q: %v\n%s", password, err, dsn)
 		}
@@ -29,11 +30,12 @@ func TestPostgresDSNKeepsEveryValueWhole(t *testing.T) {
 	}
 }
 
-// withoutLibpqEnvironment unsets every PG* variable for the test. libpq, and
-// pq.NewConfig with it, fills a value the DSN leaves out — an empty password,
-// say — from PGPASSWORD and the rest, so with CI's PGPASSWORD=postgres the
-// empty password read back as "postgres" and the test said more about the
-// machine than about the DSN.
+// withoutLibpqEnvironment unsets every PG* variable for the test, and points
+// PGPASSFILE at nothing. libpq, and pgconn.ParseConfig with it, fills a value
+// the DSN leaves out — an empty password, say — from PGPASSWORD and the rest,
+// or from ~/.pgpass, so with CI's PGPASSWORD=postgres the empty password read
+// back as "postgres" and the test said more about the machine than about the
+// DSN.
 func withoutLibpqEnvironment(t *testing.T) {
 	t.Helper()
 	for _, kv := range os.Environ() {
@@ -45,4 +47,5 @@ func withoutLibpqEnvironment(t *testing.T) {
 			}
 		}
 	}
+	t.Setenv("PGPASSFILE", filepath.Join(t.TempDir(), "no-pgpass"))
 }

@@ -65,7 +65,7 @@ func TestTheCoreDoesNotLinkACloudSDK(t *testing.T) {
 // the conversation the number exists to start.
 //
 // The split above took it from 773 to 300. The headroom is deliberate: most
-// of what remains is lemmego/migration blank-importing lib/pq,
+// of what remains is lemmego/migration blank-importing a Postgres driver,
 // go-sql-driver/mysql and modernc.org/sqlite so that `migrate` can run, which
 // is a real finding and a separate change — moving those registrations into a
 // migration/drivers subpackage would take another ~90 packages off this.

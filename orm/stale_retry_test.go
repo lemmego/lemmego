@@ -136,3 +136,27 @@ func TestAStaleStatementInATransactionIsReturned(t *testing.T) {
 		t.Fatalf("a stale statement in a transaction returned %v", err)
 	}
 }
+
+// Postgres's driver caches statements itself, so the handle keeps none of
+// its own there unless asked; every other dialect gets the default cache.
+func TestTheStatementCacheIsOffByDefaultOnPostgres(t *testing.T) {
+	name := fmt.Sprintf("orm_stale_%d", fakeDriverSequence.Add(1))
+	sql.Register(name, &staleDriver{})
+	sqlDB, err := sql.Open(name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	if db := Open(sqlDB, Postgres()); db.StatementCache() != nil {
+		t.Error("Postgres has a statement cache by default")
+	}
+	if db := Open(sqlDB, Postgres(), WithStatementCache(8)); db.StatementCache() == nil || db.StatementCache().Size() != 8 {
+		t.Error("WithStatementCache(8) did not turn the cache on for Postgres")
+	}
+	if db := Open(sqlDB, MySQL()); db.StatementCache() == nil {
+		t.Error("MySQL lost its statement cache")
+	}
+	if db := Open(sqlDB, MySQL(), WithDialect(Postgres())); db.StatementCache() != nil {
+		t.Error("the default followed the dialect Open was given, not the one WithDialect set")
+	}
+}

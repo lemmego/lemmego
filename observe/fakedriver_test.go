@@ -95,7 +95,7 @@ func (c *fullConn) IsValid() bool                      { c.log.record("IsValid")
 func (c *fullConn) Ping(context.Context) error         { c.log.record("Ping"); return nil }
 func (c *fullConn) CheckNamedValue(nv *driver.NamedValue) error {
 	c.log.record("CheckNamedValue")
-	// Stand in for lib/pq's array handling: a checker that accepts a type the
+	// Stand in for pgx's argument handling: a checker that accepts a type the
 	// default converter would refuse. If the wrapper fails to forward this,
 	// the value never binds.
 	if _, ok := nv.Value.([]string); ok {

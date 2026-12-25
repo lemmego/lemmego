@@ -30,7 +30,7 @@ func TestTheAlterPathExecutesOnPostgres(t *testing.T) {
 	if dsn == "" {
 		t.Skip("MIGRATION_POSTGRES_DSN is not set")
 	}
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Skipf("opening postgres: %v", err)
 	}

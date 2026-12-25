@@ -3,10 +3,13 @@
 // parsed by the server once per connection instead of once per call.
 //
 // Most drivers run a query that has arguments in two or three steps: prepare
-// an unnamed statement, execute it, and (on MySQL) close it. Postgres through
-// lib/pq and MySQL through go-sql-driver/mysql each pay a network round trip
-// per step. A statement prepared once and kept executes in one. SQLite and
-// libSQL prepare in-process, where the saving is the parse alone.
+// an unnamed statement, execute it, and (on MySQL) close it. MySQL through
+// go-sql-driver/mysql pays a network round trip per step. A statement
+// prepared once and kept executes in one. SQLite and libSQL prepare
+// in-process, where the saving is the parse alone. Postgres through pgx needs
+// none of this — pgx prepares and caches statements on each connection
+// itself — so the ORM connector leaves the cache off there unless a size is
+// configured.
 //
 // The cache is vendor-neutral: it uses nothing but database/sql's own
 // *sql.Stmt, which prepares lazily on each pool connection that runs it and
