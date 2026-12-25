@@ -97,13 +97,42 @@ type Bus struct {
 
 // subscriber owns the one close of its delivery channel, because both a stop
 // and a bus-wide failure end a subscription and closing twice panics.
+//
+// The close and every send share a lock: the router sends outside the bus's
+// lock, and a stop closing the channel between the router's copy of the
+// subscriber list and its send was a send on a closed channel — a panic in
+// the routing goroutine, which the race detector found once presence made
+// connections come and go while events were in flight.
 type subscriber struct {
 	deliveries chan broadcast.Delivery
-	once       sync.Once
+	mu         sync.Mutex
+	closed     bool
 }
 
 func (s *subscriber) close() {
-	s.once.Do(func() { close(s.deliveries) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		close(s.deliveries)
+	}
+}
+
+// offer hands a delivery over without blocking, reporting false when the
+// subscriber's buffer is full. A closed subscriber takes nothing and is not
+// a full one.
+func (s *subscriber) offer(d broadcast.Delivery) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return true
+	}
+	select {
+	case s.deliveries <- d:
+		return true
+	default:
+		return false
+	}
 }
 
 // bufferSize is how far one subscriber may fall behind.
@@ -376,9 +405,7 @@ func (b *Bus) deliver(channel broadcast.Channel, event broadcast.Event) {
 	b.mu.Unlock()
 
 	for _, sub := range subscribers {
-		select {
-		case sub.deliveries <- broadcast.Delivery{Channel: channel, Event: event}:
-		default:
+		if !sub.offer(broadcast.Delivery{Channel: channel, Event: event}) {
 			b.logger.Warn("broadcast/redis: a subscriber is not draining, so "+
 				"an event was dropped", "channel", channel, "event", event.Name)
 		}
