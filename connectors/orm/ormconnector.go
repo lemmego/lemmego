@@ -16,8 +16,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"lemmego.org/app"
 	"lemmego.org/db"
@@ -28,6 +30,7 @@ import (
 	"lemmego.org/gpa"
 	gpaorm "lemmego.org/gpa/adapters/orm"
 	"lemmego.org/migration"
+	"lemmego.org/observe"
 	"lemmego.org/orm"
 )
 
@@ -72,6 +75,16 @@ type Provider struct {
 	// from configuration, so `lemmego migrate` and the ORM stay in step.
 	Driver string
 
+	// Observe opens the pool through observe.Wrap, so lemmego.org/observe
+	// records every statement run on this connection — by the ORM, raw
+	// SQL, and the queue, session store and anything else borrowing the
+	// connection — with no driver of the application's own to register.
+	// It wraps Driver when that is set, and the driver DB_DRIVER names
+	// otherwise; a driver that is already wrapped is not wrapped twice.
+	// What observe keeps, and whether it records at all, is still decided
+	// by OBSERVE_ENABLED and the observe provider.
+	Observe bool
+
 	db       *orm.DB
 	sqlDB    *sql.DB
 	connName string
@@ -100,7 +113,13 @@ func (p *Provider) Provide(a *app.ProviderContext) error {
 	// a test that freezes it knows the stamp. First, so an Option of the
 	// application's own has the last word.
 	options := append([]orm.Option{orm.WithClock(a.Clock())}, p.Options...)
-	ormDB, err := ConnectWith(settings, p.Driver, options...)
+	open := p.Driver
+	if p.Observe {
+		if open, err = observedDriver(settings, open); err != nil {
+			return err
+		}
+	}
+	ormDB, err := ConnectWith(settings, open, options...)
 	if err != nil {
 		return err
 	}
@@ -469,4 +488,42 @@ func Get(a app.App) *orm.DB { return app.Get[*orm.DB](a) }
 // connection starts after it wherever either is listed.
 func (p *Provider) Provides() []app.Key {
 	return []app.Key{app.KeyOf[db.Connection](), app.KeyOf[*orm.DB]()}
+}
+
+// observedMu guards registering observed drivers, which database/sql allows
+// once per name.
+var observedMu sync.Mutex
+
+// observedDriver registers, once per process, the driver the connection
+// would open wrapped by observe.Wrap, and returns the name it is registered
+// under.
+func observedDriver(settings db.ConnectionConfig, open string) (string, error) {
+	base := dbdriver.Name(strings.TrimSpace(open))
+	if base == "" {
+		driver, err := driverName(settings.Driver)
+		if err != nil {
+			return "", err
+		}
+		base = registeredDriverFor(settings.Driver, driver)
+	}
+	if err := dbdriver.Registered(base); err != nil {
+		return "", fmt.Errorf("ormconnector: %w", err)
+	}
+	name := "lemmego-observed-" + base
+
+	observedMu.Lock()
+	defer observedMu.Unlock()
+	if slices.Contains(sql.Drivers(), name) {
+		return name, nil
+	}
+	// sql.Open does not connect: it finds the registered driver, which is
+	// all that is wanted from it.
+	probe, err := sql.Open(base, "")
+	if err != nil {
+		return "", fmt.Errorf("ormconnector: Observe: %w", err)
+	}
+	wrapped := observe.Wrap(probe.Driver())
+	_ = probe.Close()
+	sql.Register(name, wrapped)
+	return name, nil
 }

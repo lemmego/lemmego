@@ -41,6 +41,12 @@ func Wrap(d driver.Driver) driver.Driver {
 	if d == nil {
 		return nil
 	}
+	// Wrapped once only: a driver already wrapped would record every
+	// statement twice.
+	switch d.(type) {
+	case *observedDriver, *observedDriverContext:
+		return d
+	}
 	w := &observedDriver{wrapped: d}
 	// database/sql prefers OpenConnector when the driver offers it, and most
 	// modern drivers do. Reporting DriverContext only when the wrapped driver
