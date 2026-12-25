@@ -23,7 +23,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -220,10 +219,9 @@ type application struct {
 	// by every context the application hands out. See context_values.go.
 	contextValues atomic.Pointer[contextValues]
 
-	// errByType is errMap keyed by each error's dynamic type, built when the
-	// application starts serving, so a request's error is matched with one
-	// map lookup.
-	errByType map[reflect.Type]Handler
+	// errMatch is errMap prepared when the application starts serving, so a
+	// request's error is matched with map lookups along its chain.
+	errMatch *errMatcher
 
 	// The configure phase: what the options asked for, and what it resolved.
 	options       *Options
@@ -625,7 +623,7 @@ func (a *application) registerRoutes() error {
 	if err := a.router.freeze(); err != nil {
 		return err
 	}
-	a.errByType = errorHandlersByType(a.errMap)
+	a.errMatch = newErrMatcher(a.errMap)
 
 	for _, route := range a.router.routes {
 		slog.Debug("Registering route", "method", route.Method, "path", route.Path)
@@ -680,18 +678,6 @@ func (a *application) registerRoutes() error {
 // notFoundChain is the catch-all's chain, shared by every unmatched request.
 var notFoundChain = []Handler{func(_ Context) error { return ErrNotFound }}
 
-// errorHandlersByType keys an error map by each error's dynamic type, which
-// is what a request's error is matched on.
-func errorHandlersByType(errMap ErrMap) map[reflect.Type]Handler {
-	byType := make(map[reflect.Type]Handler, len(errMap))
-	for e, h := range errMap {
-		if e != nil {
-			byType[reflect.TypeOf(e)] = h
-		}
-	}
-	return byType
-}
-
 // routeHandler serves one route. Everything it needs — the route's chain,
 // the error handlers by type — was built when the application started
 // serving, so a request allocates its Ctx and nothing else here.
@@ -712,10 +698,11 @@ func (a *application) routeHandler(route *Route) http.HandlerFunc {
 }
 
 // handleError answers a request whose chain returned err: the application's
-// error map first, by the error's type, then the framework's own answers.
+// error map first — the entry that is, or whose type is, the outermost error
+// in the chain that has one — then the framework's own answers.
 func (a *application) handleError(ctx *Ctx, err error) {
 	err = notFoundAsHTTP(err)
-	if h, ok := a.errByType[reflect.TypeOf(err)]; ok {
+	if h := a.errMatch.match(err); h != nil {
 		ctx.Set("error", err)
 		h(ctx)
 		return

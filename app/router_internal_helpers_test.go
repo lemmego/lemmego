@@ -16,8 +16,8 @@ func mustServe(a *application) http.Handler {
 // drive a single route through the dispatcher build it.
 func makeHandlerFunc(a *application, rt *Route) http.HandlerFunc {
 	rt.chain = rt.buildChain()
-	if a.errByType == nil {
-		a.errByType = errorHandlersByType(a.errMap)
+	if a.errMatch == nil {
+		a.errMatch = newErrMatcher(a.errMap)
 	}
 	return a.routeHandler(rt)
 }
