@@ -274,8 +274,8 @@ security, which is Postgres's, so it stays Postgres-only.
 You do not need to import a driver for this. [Configuration](/docs/configuration)
 explains that your application registers the SQL driver it configured, and
 `apptest` is the one exception: it opens `postgres` and `mysql` by name itself,
-as the implementation of this helper, so it carries `lib/pq` and
-`go-sql-driver/mysql` for you. A harness links into test binaries only, so the
+as the implementation of this helper, so it carries pgx's `database/sql`
+adapter and `go-sql-driver/mysql` for you. A harness links into test binaries only, so the
 weight costs nobody.
 
 The scratch database is migrated for its own dialect, whatever `DB_DRIVER`

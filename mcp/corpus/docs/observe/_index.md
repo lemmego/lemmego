@@ -109,12 +109,13 @@ Register a wrapped driver and point your configuration at it:
 ```go
 import (
     "database/sql"
+
+    "github.com/jackc/pgx/v5/stdlib"
     "lemmego.org/observe"
-    "github.com/lib/pq"
 )
 
 func init() {
-    sql.Register("postgres-observed", observe.Wrap(&pq.Driver{}))
+    sql.Register("postgres-observed", observe.Wrap(stdlib.GetDefaultDriver()))
 }
 ```
 

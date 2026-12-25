@@ -88,12 +88,24 @@ It builds its DSN with the migration module's own `DataSource` and derives the O
 
 ## Prepared statements
 
-A query with arguments runs on a statement the ORM prepared once per pool
-connection and kept, instead of one it prepares, runs and throws away on every
-call. Over a network that is a round trip or two saved per query — PostgreSQL
-through lib/pq and MySQL each answer a repeated `Find` in one round trip
-instead of two or three. It is on by default, for every driver, and needs
-nothing from you.
+A query with arguments runs on a statement prepared once per pool connection
+and kept, instead of one prepared, run and thrown away on every call. Over a
+network that is a round trip or two saved per query: a repeated `Find` is
+answered in one round trip instead of two or three. It is on by default and
+needs nothing from you.
+
+On PostgreSQL the driver does it. pgx prepares and caches every statement with
+arguments on each connection — up to 512 per connection — so the ORM keeps no
+cache of its own there, and `DB_STATEMENT_CACHE` and `DB_STATEMENT_CACHE_SIZE`
+do not apply. A table altered under a cached statement by another process
+makes PostgreSQL answer "cached plan must not change result type" before
+anything has run; outside a transaction the ORM runs the statement again, on a
+connection whose copy is then gone, and inside one the transaction fails once
+with the server's error. Behind PgBouncer in transaction mode before 1.21, or
+with `max_prepared_statements = 0`, add `default_query_exec_mode=exec` to
+`DB_PARAMS` (or the URL) so pgx keeps no named statements.
+
+On MySQL, MariaDB, SQLite and libSQL the ORM keeps the statements.
 
 What is kept, and when the ORM steps aside:
 

@@ -103,17 +103,17 @@ a pooled one fronted by PgBouncer in transaction mode, and a direct one. Their
 quickstarts point you at the pooled URL, so that is usually what ends up in
 `DATABASE_URL` — and it is the wrong endpoint for a migration, twice over.
 
-`lib/pq` issues every parameterised query on the *unnamed* prepared statement
-over the extended protocol. Under transaction pooling a `Parse` from one
-logical connection can pair with a `Bind` from another, and the migrator's own
-bookkeeping queries are parameterised. So a schema change can fail partway
-through a deploy, reporting a statement nobody wrote:
+pgx prepares every parameterised query as a named statement on the
+connection that runs it, and runs it from there next time. Under transaction
+pooling the next query may reach a backend that never saw the statement, and
+the migrator's own bookkeeping queries are parameterised. So a schema change
+can fail partway through a deploy, reporting a statement nobody wrote:
 
 ```text
-pq: bind message supplies 2 parameters, but prepared statement "" requires 1
+ERROR: prepared statement "stmtcache_…" does not exist (SQLSTATE 26000)
 ```
 
-It is intermittent, happens in both directions, and can leave a schema
+It is intermittent, depends on which backend answers, and can leave a schema
 half-changed.
 
 Pooled connections are also session-less by design, so anything a migration

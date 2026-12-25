@@ -276,10 +276,17 @@ With no `DB_*` set at all you get SQLite at `./storage/database.sqlite`.
 `DB_CONNECTION` names the connection and `DB_DRIVER` its driver; set either
 and the other follows (`pgsql` is `postgres`), and set both when the name
 implies no driver. The pool settings are applied to the connection the
-connector opens. The ORM keeps prepared statements on that pool, at most
-`DB_STATEMENT_CACHE_SIZE` (64); `DB_STATEMENT_CACHE=false` turns that off
-behind a connection pooler that cannot keep them — see
-[Prepared statements](/docs/orm/#prepared-statements).
+connector opens. On MySQL, MariaDB, SQLite and libSQL the ORM keeps prepared
+statements on that pool, at most `DB_STATEMENT_CACHE_SIZE` (64);
+`DB_STATEMENT_CACHE=false` turns that off behind a connection pooler that
+cannot keep them. On Postgres the driver, pgx, keeps them itself and those two
+variables do not apply — see [Prepared statements](/docs/orm/#prepared-statements).
+
+Postgres is opened through [pgx](https://github.com/jackc/pgx)'s `database/sql`
+adapter. Its DSN is libpq's, in either form — `postgres://user:pass@host/db?…`
+or `host=… dbname=… sslmode=…` — and the `PG*` environment variables and
+`~/.pgpass` fill what it leaves out. Unknown keywords such as
+`application_name` or `search_path` are sent to the server as settings.
 
 {{< callout type="warning" >}}
 **Your application registers its own database driver.** `DB_DRIVER` names a
@@ -287,9 +294,9 @@ driver; it does not supply one. The driver registers itself from an `init`, so
 `bootstrap/providers.go` carries a blank import for the one you configured:
 
 ```go
-_ "github.com/lib/pq"              // postgres
-_ "github.com/go-sql-driver/mysql" // mysql
-_ "github.com/glebarez/go-sqlite"  // sqlite
+_ "github.com/jackc/pgx/v5/stdlib" // postgres
+_ "github.com/go-sql-driver/mysql"  // mysql
+_ "github.com/glebarez/go-sqlite"   // sqlite
 _ "github.com/tursodatabase/libsql-client-go/libsql" // libsql
 ```
 

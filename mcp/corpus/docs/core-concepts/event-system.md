@@ -39,10 +39,16 @@ The `App` instance implements the `EventEmitter` interface:
 type EventEmitter interface {
     On(event string, listener EventListener)
     Dispatch(event string, payload ...any)
+    DispatchContext(ctx context.Context, event string, payload ...any)
 }
 
-type EventListener func(payload any) error
+type EventListener func(ctx context.Context, payload any) error
 ```
+
+A listener receives the context the event was dispatched with — the request's,
+from `DispatchContext`, so it can tell which request caused the event, or
+`context.Background()` from `Dispatch` at boot and shutdown. One payload
+reaches it as itself; several reach it as `[]any`.
 
 {{< callout type="warning" >}}
 **`Dispatch` returns nothing.** A listener's error is logged and the remaining
@@ -61,7 +67,7 @@ Register listeners in your provider or bootstrap code:
 
 ```go
 func (p *MyProvider) Provide(a *app.ProviderContext) error {
-    a.On(app.ServerStarted, func(payload any) error {
+    a.On(app.ServerStarted, func(ctx context.Context, payload any) error {
         slog.Info("Server is now listening!")
         return nil
     })
@@ -88,11 +94,11 @@ The framework dispatches events during bootstrapping:
 ## Dispatching Custom Events
 
 ```go
-// Dispatch a custom event
-a.Dispatch("user.registered", user)
+// Dispatch a custom event, with the request's context where there is one
+a.DispatchContext(c.RequestContext(), "user.registered", user)
 
 // Listen for custom events
-a.On("user.registered", func(payload any) error {
+a.On("user.registered", func(ctx context.Context, payload any) error {
     user := payload.(*User)
     return sendWelcomeEmail(user.Email)
 })
@@ -116,7 +122,7 @@ When the application shuts down gracefully:
 - All `ShutdownProvider` instances are notified
 
 ```go
-a.On(app.ServerStarted, func(payload any) error {
+a.On(app.ServerStarted, func(ctx context.Context, payload any) error {
     // This won't run if shutdown has begun
     return nil
 })
@@ -127,7 +133,7 @@ a.On(app.ServerStarted, func(payload any) error {
 If a listener returns an error, the dispatch continues to other listeners. The error is not propagated:
 
 ```go
-a.On("user.registered", func(payload any) error {
+a.On("user.registered", func(ctx context.Context, payload any) error {
     // Even if this fails, other listeners still run
     return someOperation()
 })

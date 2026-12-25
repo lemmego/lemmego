@@ -127,14 +127,13 @@ Managed providers such as Neon and Supabase publish **two** URLs for one
 database: a pooled one fronted by PgBouncer in transaction mode, and a direct
 one. Their quickstarts point you at the pooled URL.
 
-**Do not run migrations through the pooled URL.** `lib/pq` issues every
-parameterised query on the *unnamed* prepared statement over the extended
-protocol, and under transaction pooling a `Parse` from one logical connection
-can pair with a `Bind` from another. The symptom is intermittent and reads like
-a bug in your code:
+**Do not run migrations through the pooled URL.** pgx prepares every
+parameterised query as a named statement on the connection that runs it, and
+under transaction pooling the next query can reach a backend that never saw
+it. The symptom is intermittent and reads like a bug in your code:
 
 ```text
-pq: bind message supplies 2 parameters, but prepared statement "" requires 1
+ERROR: prepared statement "stmtcache_…" does not exist (SQLSTATE 26000)
 ```
 
 The failure is intermittent and can leave a schema half-changed. Pooled
@@ -160,9 +159,12 @@ An explicit `--dsn` still wins, including when you deliberately want the pooled
 endpoint. A present-but-empty `DATABASE_URL_UNPOOLED` does not shadow
 `DATABASE_URL`.
 
-The same applies to the application itself if it uses `lib/pq`: put the pooling
-in `database/sql`, which already holds connections open, and point the app at
-the direct endpoint.
+The same applies to the application itself: put the pooling in
+`database/sql`, which already holds connections open, and point the app at the
+direct endpoint. If it must go through PgBouncer in transaction mode, use
+PgBouncer 1.21 or later with `max_prepared_statements` above zero, or tell pgx
+not to keep statements with `DB_PARAMS=sslmode=require&default_query_exec_mode=exec`
+(one round trip per query, no named statements).
 
 ### Health checks
 

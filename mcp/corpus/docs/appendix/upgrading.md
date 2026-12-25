@@ -21,6 +21,69 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.8.0 — Postgres connects through pgx
+
+**lemmego opens Postgres through [pgx](https://github.com/jackc/pgx)'s
+`database/sql` adapter, `github.com/jackc/pgx/v5/stdlib`, and no longer through
+`github.com/lib/pq`.** There is no setting to choose between them. An
+application on MySQL, MariaDB, SQLite or libSQL, or one that does not import
+`lib/pq`, needs nothing.
+
+A Postgres project generated before v0.8.0 imports `lib/pq` and must swap the
+import, or boot fails with `Postgres is opened through pgx, which is not
+registered`:
+
+```go
+// bootstrap/providers.go
+_ "github.com/jackc/pgx/v5/stdlib" // was _ "github.com/lib/pq"
+
+// internal/plugins/observe_driver.go, with the observe module
+sql.Register(ObservedDriver, observe.Wrap(stdlib.GetDefaultDriver())) // was &pq.Driver{}
+```
+
+Then `go get github.com/jackc/pgx/v5@v5.12.0` and `go mod tidy`, which drops
+`lib/pq`. Leaving the `lib/pq` import in place beside pgx is harmless — it is
+never opened — but it is dead weight.
+
+Nothing about configuration changes: `DB_*`, `DB_URL`, `DB_PARAMS` and
+`DB_SSLMODE` mean what they did, both DSN forms are read, and the `PG*`
+variables fill what a DSN leaves out. What does change:
+
+- **Prepared statements are pgx's.** pgx prepares and caches every statement
+  with arguments on each connection, so the ORM keeps no statement cache of
+  its own on Postgres, and `DB_STATEMENT_CACHE` and `DB_STATEMENT_CACHE_SIZE`
+  no longer apply there. Behind PgBouncer in transaction mode before 1.21, or
+  with `max_prepared_statements = 0`, add `default_query_exec_mode=exec` to
+  `DB_PARAMS` — `DB_STATEMENT_CACHE=false` used to be the answer and now does
+  nothing on Postgres.
+- **Arguments are bound by the parameter's type.** A Go `int`, `float64` or
+  `bool` passed for a `text` parameter — `WHERE name = $1` with a number, or
+  an untyped `SELECT $1` — is refused (`unable to encode 5 into text format`),
+  where `lib/pq` sent its spelling. Pass a string. In return a `[]string` or
+  `[]int64` binds as an array and a `map[string]any` as JSON, with no
+  `pq.Array`.
+- **Scanning into `any` hands over different Go types.** `numeric`, `uuid`,
+  arrays (`{1,2}`), `interval`, `inet` and `money` arrive as a `string` where
+  `lib/pq` gave `[]byte`; `json`, `jsonb` and `bytea` are still `[]byte`; `oid`
+  is an `int64`; `time` and `timetz` are their text (`"03:04:05"`) where
+  `lib/pq` gave a `time.Time`. Struct fields of a concrete type scan as before,
+  and the ORM reads a `time` or `timetz` column into a `time.Time` field.
+- **`timestamptz` comes back in the process's time zone** (`time.Local`)
+  rather than the session's `TimeZone`. It is the same instant; it only
+  formats differently when the two zones differ — call `.UTC()` before
+  formatting, or run the process with `TZ=UTC`. `timestamp` and `date` come
+  back as UTC where `lib/pq` used a nameless zero-offset zone.
+- **Errors are `*pgconn.PgError`.** The ORM's `ConstraintError` and
+  `ErrStatementTimeout` are unchanged; code that type-asserted `*pq.Error`
+  reads `Code` from a `*pgconn.PgError` instead (`errors.As`). Messages read
+  `ERROR: … (SQLSTATE 23505)` rather than `pq: …`.
+- **DSN keywords only `lib/pq` knew** — `binary_parameters`,
+  `disable_prepared_binary_result` — are sent to the server as settings, which
+  refuses them as unrecognised configuration parameters. Remove them. An
+  unset `sslmode` in a DSN of your own means pgx's `prefer` (TLS when the
+  server offers it) rather than `lib/pq`'s `require`; the DSN lemmego builds
+  from `DB_*` still says `sslmode=disable` unless `DB_SSLMODE` says otherwise.
+
 ### Framework v0.7.0 — the APIs deprecated in v0.6.0 are removed
 
 **`c.Input`, `c.SessionString`, `c.PopSessionString` and
