@@ -80,7 +80,49 @@ func TestAProviderStartsAfterWhatItNeedsWhereverItIsListed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Boot() = %v", err)
 	}
-	if want := "logger connector queue session"; strings.Join(got, " ") != want {
+	if want := "connector queue logger session"; strings.Join(got, " ") != want {
+		t.Fatalf("started %v, want %s", got, want)
+	}
+}
+
+// Providers that declare nothing keep their order relative to each other:
+// the connector the session store needs is pulled up to start before it,
+// rather than the session store pushed down past inertia, which is listed
+// below it and expects its middleware first.
+func TestProvidersThatDeclareNothingKeepTheirRelativeOrder(t *testing.T) {
+	var log []string
+	connKey := KeyOf[orderConn]()
+	got, _, err := bootOrder(t,
+		&node{name: "logger", log: &log},
+		declaring{&node{name: "session", log: &log, needs: []Key{connKey.Optional()}}},
+		&node{name: "inertia", log: &log},
+		&node{name: "mail", log: &log},
+		declaring{&node{name: "connector", log: &log, provides: []Key{connKey}, register: []func(*ProviderContext) error{registersConn}}},
+		&node{name: "mcp", log: &log},
+	)
+	if err != nil {
+		t.Fatalf("Boot() = %v", err)
+	}
+	if want := "logger connector session inertia mail mcp"; strings.Join(got, " ") != want {
+		t.Fatalf("started %v, want %s", got, want)
+	}
+}
+
+// A supplier pulled forward brings what it needs with it, in the order
+// they are listed.
+func TestASupplierPulledForwardBringsItsOwnNeeds(t *testing.T) {
+	var log []string
+	connKey, storeKey := KeyOf[orderConn](), KeyOf[*orderStore]()
+	got, _, err := bootOrder(t,
+		declaring{&node{name: "notify", log: &log, needs: []Key{storeKey}}},
+		&node{name: "plain", log: &log},
+		declaring{&node{name: "pay", log: &log, needs: []Key{connKey}, provides: []Key{storeKey}, register: []func(*ProviderContext) error{registersStore}}},
+		declaring{&node{name: "connector", log: &log, provides: []Key{connKey}, register: []func(*ProviderContext) error{registersConn}}},
+	)
+	if err != nil {
+		t.Fatalf("Boot() = %v", err)
+	}
+	if want := "connector pay notify plain"; strings.Join(got, " ") != want {
 		t.Fatalf("started %v, want %s", got, want)
 	}
 }

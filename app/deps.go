@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -139,11 +140,13 @@ func dependenciesOf(p Provider) (needs, provides []Key) {
 // orderProviders sorts providers so that each starts after every provider
 // that provides something it needs.
 //
-// The order they are listed in is the tiebreak, and it is stable: at each
-// step the earliest-listed provider whose needs are all started goes next.
-// A list that already satisfies every declared need is therefore returned
-// unchanged, and a provider that declares nothing is never moved except to
-// make room for one that has to start before it.
+// The list is walked in order, and a provider whose need is provided by one
+// listed later pulls that provider — and, first, whatever it needs — forward
+// to start just before it. Nothing else moves: a list that already
+// satisfies every declared need is returned unchanged, and providers that
+// declare nothing keep their order relative to each other, so the session
+// provider listed above inertia still starts above it when the connector
+// both need is listed below them.
 //
 // A cycle is an error naming every provider in it and what each needs from
 // the next. A need nothing listed provides is not an error here: a provider
@@ -170,98 +173,83 @@ func orderProviders(providers []Provider) ([]providerSlot, error) {
 			}
 		}
 	}
-
-	// edge from → to: from provides key, which to needs.
-	type edge struct {
-		to  int
-		key Key
-	}
-	after := make([][]edge, n) // after[i]: the providers waiting on i
-	waiting := make([]int, n)  // how many providers i still waits on
+	// waitsOn[i] is the providers i needs something from, in list order,
+	// each with the first key it needs from it.
+	waitsOn := make([][]dep, n)
 	for i, s := range slots {
 		seen := map[int]bool{}
 		for _, k := range s.needs {
 			for _, j := range suppliers[k.t] {
-				if j == i || seen[j] {
-					continue
+				if j != i && !seen[j] {
+					seen[j] = true
+					waitsOn[i] = append(waitsOn[i], dep{on: j, key: k})
 				}
-				seen[j] = true
-				after[j] = append(after[j], edge{to: i, key: k})
-				waiting[i]++
 			}
 		}
+		slices.SortFunc(waitsOn[i], func(a, b dep) int { return a.on - b.on })
 	}
 
+	const (
+		unvisited = iota
+		visiting
+		placed
+	)
+	state := make([]int, n)
 	ordered := make([]providerSlot, 0, n)
-	started := make([]bool, n)
-	for len(ordered) < n {
-		next := -1
-		for i := range slots {
-			if !started[i] && waiting[i] == 0 {
-				next = i
-				break
+	var stack []dep // the path being visited: each provider and the key it was reached for
+	var visit func(i int, key Key) error
+	visit = func(i int, key Key) error {
+		switch state[i] {
+		case placed:
+			return nil
+		case visiting:
+			// i is on the stack: from its first appearance on is a cycle.
+			at := 0
+			for k, d := range stack {
+				if d.on == i {
+					at = k
+					break
+				}
+			}
+			path := append(append([]dep(nil), stack[at:]...), dep{on: i, key: key})
+			return cycleError(slots, path)
+		}
+		state[i] = visiting
+		stack = append(stack, dep{on: i, key: key})
+		for _, d := range waitsOn[i] {
+			if err := visit(d.on, d.key); err != nil {
+				return err
 			}
 		}
-		if next < 0 {
-			return nil, cycleError(slots, started, suppliers)
-		}
-		started[next] = true
-		ordered = append(ordered, slots[next])
-		for _, e := range after[next] {
-			waiting[e.to]--
+		stack = stack[:len(stack)-1]
+		state[i] = placed
+		ordered = append(ordered, slots[i])
+		return nil
+	}
+	for i := range slots {
+		if err := visit(i, Key{}); err != nil {
+			return nil, err
 		}
 	}
 	return ordered, nil
 }
 
-// cycleError describes one cycle among the providers not yet started, each
-// of which waits on another of them.
-func cycleError(slots []providerSlot, started []bool, suppliers map[reflect.Type][]int) error {
-	// waitsOn returns a provider i waits on that has not started, and the
-	// key it needs from it.
-	waitsOn := func(i int) (int, Key) {
-		for _, k := range slots[i].needs {
-			for _, j := range suppliers[k.t] {
-				if j != i && !started[j] {
-					return j, k
-				}
-			}
-		}
-		return -1, Key{}
-	}
+// dep is a provider, by index, and the key it is needed for.
+type dep struct {
+	on  int
+	key Key
+}
 
-	first := -1
-	for i := range slots {
-		if !started[i] {
-			first = i
-			break
-		}
-	}
-	// Walk from the first stuck provider to one it waits on until a
-	// provider repeats: everything from its first visit on is the cycle.
-	visited := map[int]int{}
-	var path []int
-	var keys []Key
-	for at := first; at >= 0; {
-		if pos, ok := visited[at]; ok {
-			path, keys = path[pos:], keys[pos:]
-			break
-		}
-		visited[at] = len(path)
-		next, key := waitsOn(at)
-		path = append(path, at)
-		keys = append(keys, key)
-		at = next
-	}
-
+// cycleError describes a cycle: path[0] needs path[1].key from path[1], and
+// so on, the last element being path[0] again.
+func cycleError(slots []providerSlot, path []dep) error {
 	var b strings.Builder
 	b.WriteString("the providers' declared needs form a cycle, so none of them can start first: ")
-	for i, at := range path {
-		next := path[(i+1)%len(path)]
+	for i := 0; i+1 < len(path); i++ {
 		if i > 0 {
 			b.WriteString("; ")
 		}
-		fmt.Fprintf(&b, "%s needs %s, which %s provides", slots[at].label(), keys[i], slots[next].label())
+		fmt.Fprintf(&b, "%s needs %s, which %s provides", slots[path[i].on].label(), path[i+1].key, slots[path[i+1].on].label())
 	}
 	b.WriteString(". Remove one of these needs, or mark it Optional if that provider can start without it")
 	return &ProviderCycleError{msg: b.String()}

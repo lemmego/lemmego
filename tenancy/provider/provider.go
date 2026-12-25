@@ -506,10 +506,14 @@ func (p *Provider) SetLocal(ctx context.Context, exec interface {
 	return p.RLS.SetLocal(ctx, exec, tenantID)
 }
 
-// Needs orders tenancy after the session provider, whose cookie domain its
-// LoadConfig refuses when it would cross tenants, and after the ORM
-// connector, whose *orm.DB tenant transactions open on. Both optional: the
-// checks run when they are there.
+// Needs orders tenancy after the ORM connector, whose *orm.DB tenant
+// transactions open on. Optional, because DB may be set by the application.
+//
+// It does not need the session provider, although its cookie domain is
+// checked: LoadConfig checks it when the session provider is listed first
+// and Provide when it is listed after. Declaring it would move this
+// provider, and the middleware it installs, past every provider listed
+// between the two.
 func (p *Provider) Needs() []app.Key {
-	return []app.Key{app.KeyOf[*session.Session]().Optional(), app.KeyOf[*orm.DB]().Optional()}
+	return []app.Key{app.KeyOf[*orm.DB]().Optional()}
 }
