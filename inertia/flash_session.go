@@ -3,12 +3,15 @@ package inertia
 import (
 	"context"
 	"encoding/gob"
+	"errors"
 
 	"lemmego.org/app"
 	"lemmego.org/session"
 )
 
-// Session keys for what one request leaves for the next.
+// Session keys for what one request leaves for the next. Flash data itself
+// is the application's (app.FlashSessionKey); flashSessionKey is where it was
+// kept before v0.8, read once for sessions written then.
 const (
 	flashSessionKey        = "_inertia.flash"
 	errorsSessionKey       = "_inertia.errors"
@@ -57,16 +60,50 @@ func (p *sessionFlash) GetErrors(ctx context.Context) (ValidationErrors, error) 
 	return ValidationErrors(values), nil
 }
 
+// Flash keeps flash data for the next request in the application's flash —
+// the one c.Flash writes — so c.Flashed, page.flash and a template's .flash
+// all read it there. A key c.Flash already set for the next request keeps
+// its value: gonertia flashes the request's whole flash on a redirect,
+// including what this request received, and a value the handler just set is
+// the newer of the two.
 func (p *sessionFlash) Flash(ctx context.Context, flash Flash) error {
-	return p.put(ctx, flashSessionKey, map[string]any(flash))
+	for key, value := range flash {
+		if p.sess.FlashPending(ctx, key) {
+			continue
+		}
+		// A request the session middleware did not load has nothing to
+		// carry the flash in, which is not this request's error.
+		if err := p.sess.Flash(ctx, key, value); err != nil && !errors.Is(err, session.ErrNotLoaded) {
+			return err
+		}
+	}
+	return nil
 }
 
+// GetFlash is this request's flash, which the application moved out of the
+// session when the request arrived. A session written before v0.8 may still
+// hold flash data under Inertia's own key; it is read once, too.
 func (p *sessionFlash) GetFlash(ctx context.Context) (Flash, error) {
-	values, _ := p.pop(ctx, flashSessionKey).(map[string]any)
-	if len(values) == 0 {
+	flash := Flash(app.Flashes(ctx))
+	// Served outside an application, nothing moved the flash onto the
+	// request, so it is taken from the session here.
+	if _, served := app.FromContext(ctx); !served {
+		flash = p.sess.TakeFlash(ctx)
+	}
+	if legacy, _ := p.pop(ctx, flashSessionKey).(map[string]any); len(legacy) > 0 {
+		if flash == nil {
+			flash = make(Flash, len(legacy))
+		}
+		for key, value := range legacy {
+			if _, set := flash[key]; !set {
+				flash[key] = value
+			}
+		}
+	}
+	if flash == nil {
 		return Flash{}, nil
 	}
-	return Flash(values), nil
+	return flash, nil
 }
 
 func (p *sessionFlash) ShouldClearHistory(ctx context.Context) (bool, error) {

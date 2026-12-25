@@ -995,21 +995,34 @@ func (i *Inertia) Respond(c app.Context, filePath string, props any) error {
 	if errs := c.PopSession("errors"); errs != nil {
 		gProps["errors"] = errs
 	}
+	// The application's flash — what the previous request flashed, and what
+	// this one added with c.FlashNow — is the page's flash.
+	if flash := app.Flashes(c.Request().Context()); len(flash) > 0 {
+		c.SetRequest(c.Request().WithContext(AddFlash(c.Request().Context(), flash)))
+	}
 	ir := &InertiaResponse{Inertia: i, ctx: c, filePath: filePath, gProps: gProps}
 	return c.Render(ir)
 }
 
-// Redirect performs a server-side redirect.
-func (i *Inertia) Redirect(c app.Context, url string) {
+// Redirect answers with a redirect to url: 303 See Other after a PUT, PATCH
+// or DELETE, which an Inertia client must follow with a GET, and 302
+// otherwise. Flash data set on the request context (SetFlashValue) is kept
+// for the request the redirect lands on, as c.Flash's is.
+func (i *Inertia) Redirect(c app.Context, url string) error {
+	if url == "" {
+		return errEmptyRedirect
+	}
 	if c.Request().Method == "PUT" || c.Request().Method == "PATCH" || c.Request().Method == "DELETE" {
 		i.inner.Redirect(c.ResponseWriter(), c.Request(), url, http.StatusSeeOther)
 	} else {
 		i.inner.Redirect(c.ResponseWriter(), c.Request(), url)
 	}
+	return nil
 }
 
-// Back redirects the user to the previous URL.
-func (i *Inertia) Back(c app.Context) {
+// Back redirects to the page the request came from, its Referer, or to the
+// home page when it has none.
+func (i *Inertia) Back(c app.Context) error {
 	status := http.StatusFound
 	if c.Request().Method == "PUT" || c.Request().Method == "PATCH" || c.Request().Method == "DELETE" {
 		status = http.StatusSeeOther
@@ -1022,32 +1035,85 @@ func (i *Inertia) Back(c app.Context) {
 	// usual back() behaviour.
 	if c.Request().Referer() == "" {
 		i.inner.Redirect(c.ResponseWriter(), c.Request(), "/", status)
-		return
+		return nil
 	}
 	i.inner.Back(c.ResponseWriter(), c.Request(), status)
+	return nil
 }
 
-// Location performs an external redirect. For Inertia requests it sends a 409
-// response with an X-Inertia-Location header; otherwise a standard HTTP redirect.
-func (i *Inertia) Location(c app.Context, url string, status ...int) {
+// Location sends the browser to url with a full page load — another site, or
+// a page outside the Inertia app. An Inertia request gets 409 with an
+// X-Inertia-Location header, which its client follows; any other request a
+// plain redirect.
+func (i *Inertia) Location(c app.Context, url string, status ...int) error {
+	if url == "" {
+		return errEmptyRedirect
+	}
 	i.inner.Location(c.ResponseWriter(), c.Request(), url, status...)
+	return nil
 }
 
-// Package-level convenience functions.
+var (
+	errEmptyRedirect = errors.New("inertia: redirect to an empty URL")
 
-// Redirect performs a server-side redirect via the registered Inertia instance.
-func Redirect(c app.Context, url string) {
-	Get(c.App()).Redirect(c, url)
+	// ErrNotRegistered is returned by the package-level redirects when the
+	// application has no Inertia provider.
+	ErrNotRegistered = errors.New("inertia: the Inertia provider is not registered; add &inertia.Provider{} to the providers")
+)
+
+// Package-level convenience functions. Each returns an error, so a handler
+// ends with it:
+//
+//	c.Flash("success", "Post saved")
+//	return inertia.Redirect(c, "/posts")
+
+func lookup(c app.Context) (*Inertia, error) {
+	i, ok := app.Lookup[*Inertia](c.App())
+	if !ok || i == nil {
+		return nil, ErrNotRegistered
+	}
+	return i, nil
 }
 
-// Back redirects the user to the previous URL via the registered Inertia instance.
-func Back(c app.Context) {
-	Get(c.App()).Back(c)
+// Redirect redirects to url through the registered Inertia instance.
+func Redirect(c app.Context, url string) error {
+	i, err := lookup(c)
+	if err != nil {
+		return err
+	}
+	return i.Redirect(c, url)
 }
 
-// Location performs an external redirect via the registered Inertia instance.
-func Location(c app.Context, url string, status ...int) {
-	Get(c.App()).Location(c, url, status...)
+// RedirectRoute redirects to the named route, built with params as c.URL
+// builds it:
+//
+//	return inertia.RedirectRoute(c, "posts.show", post.ID)
+func RedirectRoute(c app.Context, name string, params ...any) error {
+	target, err := c.RoutePath(name, params...)
+	if err != nil {
+		return err
+	}
+	return Redirect(c, target)
+}
+
+// Back redirects to the previous page through the registered Inertia
+// instance.
+func Back(c app.Context) error {
+	i, err := lookup(c)
+	if err != nil {
+		return err
+	}
+	return i.Back(c)
+}
+
+// Location sends the browser to url with a full page load through the
+// registered Inertia instance.
+func Location(c app.Context, url string, status ...int) error {
+	i, err := lookup(c)
+	if err != nil {
+		return err
+	}
+	return i.Location(c, url, status...)
 }
 
 // ---------------------------------------------------------------------------

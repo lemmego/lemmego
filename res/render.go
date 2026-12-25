@@ -162,7 +162,7 @@ func (t *Template) renderOwnClone(w io.Writer, tmpl *template.Template, token st
 	return clone.Funcs(funcs).Execute(w, t.renderData(token))
 }
 
-// renderData is the caller's data plus errors and _token, in a map of its
+// renderData is the caller's data plus errors, flash and _token, in a map of its
 // own so the caller's is never written to.
 func (t *Template) renderData(token string) map[string]any {
 	vErrs := shared.ValidationErrors{}
@@ -177,11 +177,22 @@ func (t *Template) renderData(token string) map[string]any {
 		validationErrors = vErrs
 	}
 
-	data := make(map[string]any, len(t.data)+2)
+	data := make(map[string]any, len(t.data)+3)
 	for key, value := range t.data {
 		data[key] = value
 	}
 	data["errors"] = validationErrors
+
+	// What the previous request flashed (c.Flash), and what this one added
+	// with c.FlashNow, as .flash — {{ .flash.success }}. An explicit value
+	// wins.
+	if _, ok := data["flash"]; !ok && t.ctx != nil {
+		flash := app.Flashes(t.ctx.Request().Context())
+		if flash == nil {
+			flash = map[string]any{}
+		}
+		data["flash"] = flash
+	}
 
 	// The CSRF middleware puts the token on the request context, and every
 	// form that posts needs it in a hidden _token field. Passing it through by

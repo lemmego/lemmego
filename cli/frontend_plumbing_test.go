@@ -575,3 +575,24 @@ func readFileForTest(t *testing.T, path string) string {
 	}
 	return string(raw)
 }
+
+// The Go a flash.ts comment shows is what a handler writes: c.Flash, then the
+// error inertia.Redirect returns. It showed a SetFlashValue/SetRequest dance
+// ending in `return inertia.Redirect(…)`, which did not compile while
+// Redirect returned nothing.
+func TestTheFlashExampleIsTheFlashAPI(t *testing.T) {
+	for _, overlay := range inertiaOverlays {
+		path := filepath.Join(overlay, "resources/js/lib/flash.ts")
+		source := readFileForTest(t, path)
+		var goLines []string
+		for _, line := range strings.Split(source, "\n") {
+			if strings.HasPrefix(line, "//\t") {
+				goLines = append(goLines, strings.TrimPrefix(line, "//\t"))
+			}
+		}
+		example := strings.Join(goLines, "\n")
+		if example != "c.Flash(\"success\", \"Saved\")\nreturn inertia.Redirect(c, \"/things\")" {
+			t.Errorf("%s shows\n%s\nwant c.Flash followed by return inertia.Redirect", path, example)
+		}
+	}
+}

@@ -33,7 +33,7 @@ func TestBackWithoutARefererGoesHome(t *testing.T) {
 		apptest.WithProjectRoot(dir),
 		apptest.WithProviders(&inertia.Provider{}),
 		apptest.WithRoutes(func(a app.App) {
-			back := func(c app.Context) error { inertia.Back(c); return nil }
+			back := func(c app.Context) error { return inertia.Back(c) }
 			a.Router().Get("/roadmaps/{slug}/edit", back)
 			a.Router().Delete("/roadmaps/{slug}", back)
 		}),

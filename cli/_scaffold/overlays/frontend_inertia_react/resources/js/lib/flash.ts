@@ -6,8 +6,7 @@ import { toast, type ToastTone } from "./toast";
 //
 // A handler that redirects after doing something writes one in Go:
 //
-//	ctx := inertia.SetFlashValue(c, "success", "Saved")
-//	c.SetRequest(c.Request().WithContext(ctx))
+//	c.Flash("success", "Saved")
 //	return inertia.Redirect(c, "/things")
 //
 // and it arrives on the next page. This turns the four conventional keys into

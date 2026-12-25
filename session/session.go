@@ -7,7 +7,10 @@ package session
 
 import (
 	"context"
+	"encoding/gob"
+	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"time"
 
@@ -140,3 +143,60 @@ func withoutCookie(r *http.Request, name string) *http.Request {
 	}
 	return clone
 }
+
+// FlashKey is the session key flashed values wait under for the next request.
+const FlashKey = "_flash"
+
+func init() {
+	// The session encodes with gob, which must know the concrete type behind
+	// an interface value.
+	gob.Register(map[string]any{})
+}
+
+// Flash keeps value under key for the next request. It is what app's c.Flash
+// writes; the application moves the values onto the next request as it
+// arrives (TakeFlash), so they last that one request. It fails on a context
+// the session middleware did not load.
+func (s *Session) Flash(ctx context.Context, key string, value any) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = ErrNotLoaded
+		}
+	}()
+	flashed, _ := s.Get(ctx, FlashKey).(map[string]any)
+	next := make(map[string]any, len(flashed)+1)
+	maps.Copy(next, flashed)
+	next[key] = value
+	s.Put(ctx, FlashKey, next)
+	return nil
+}
+
+// FlashPending reports whether key is already flashed for the next request.
+func (s *Session) FlashPending(ctx context.Context, key string) (pending bool) {
+	defer func() {
+		if recover() != nil {
+			pending = false
+		}
+	}()
+	flashed, _ := s.Get(ctx, FlashKey).(map[string]any)
+	_, pending = flashed[key]
+	return pending
+}
+
+// TakeFlash removes and returns what the previous request flashed, or nil.
+func (s *Session) TakeFlash(ctx context.Context) (flashed map[string]any) {
+	defer func() {
+		if recover() != nil {
+			flashed = nil
+		}
+	}()
+	flashed, _ = s.Get(ctx, FlashKey).(map[string]any)
+	if flashed != nil {
+		s.Remove(ctx, FlashKey)
+	}
+	return flashed
+}
+
+// ErrNotLoaded reports a context the session middleware did not load, so
+// there is no session to write to.
+var ErrNotLoaded = errors.New("session: the request's session is not loaded")

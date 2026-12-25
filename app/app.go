@@ -782,7 +782,7 @@ func (a *application) serveHandler() (http.Handler, error) {
 	// the application serving it, and with it that application's
 	// configuration.
 	if sess, ok := Lookup[*session.Session](a); ok && sess != nil {
-		return withApp(a, withRequestMemo(sess.LoadAndSave(withSessionID(sess, a.router)))), nil
+		return withApp(a, withRequestMemo(sess.LoadAndSave(withSessionID(sess, withFlash(sess, a.router))))), nil
 	}
 	return withApp(a, withRequestMemo(a.router)), nil
 }
