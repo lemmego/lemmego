@@ -439,8 +439,13 @@ func (q *queryState) reference() string {
 // source table, predicates, joins and ordering. This is what makes joins and
 // report DTOs usable without dropping to raw SQL: Query[T] would otherwise be
 // permanently locked to returning []T.
-func (q *Query[T]) As[R any]() *Query[R] {
-	return as[R](q.state.project(reflect.TypeFor[R]()))
+//
+// The result is a Projection[R], which has the methods a read goes on to
+// need rather than all of Query's: every method of a generic type is
+// compiled again for each type it is used with, so a projection costs a
+// fraction of what a model costs to compile.
+func (q *Query[T]) As[R any]() *Projection[R] {
+	return projectionOf[R](q.state.project(reflect.TypeFor[R]()))
 }
 
 // project is the state of a reprojection into model: As's body.
@@ -778,8 +783,9 @@ func compileConjunction(predicates []Predicate, dialect Dialect, next *int) (str
 // All executes the query and eager-loads any requested relations.
 func (q *Query[T]) All(ctx context.Context) ([]T, error) { return rowsOf[T](ctx, &q.state) }
 
-// rowsOf is All's body, a function rather than a method so that First,
-// Find and Paginate share one copy of it per row type.
+// rowsOf is All's body, shared by Query and Projection: a function rather
+// than a method, so that a Projection[R] reads its rows without making R a
+// Query[R], whose every method would be compiled for it.
 func rowsOf[T any](ctx context.Context, q *queryState) ([]T, error) {
 	state, query, args, err := q.selectAll(ctx)
 	if err != nil {

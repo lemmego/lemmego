@@ -260,6 +260,15 @@ rows, err := db.Model[Category]().Alias("c").
     As[CategoryRow]().All(ctx)
 ```
 
+**`As` returns an `*orm.Projection[R]`,** not a `Query[R]`: the query read
+into `R`, with the methods a read goes on to need — `Where`, `Select`,
+`SelectExpr`, `OrderBy`, `Latest`, `Oldest`, `GroupBy`, `Having`, `Limit`,
+`Offset`, `ForUpdate`, `ForShare`, then `All`, `First`, `Paginate`, `Count`,
+`Exists` and `SQL`. A helper that builds a projection returns
+`*orm.Projection[R]`. Go compiles every method of a generic type again for
+each type it is used with, so a row type costs a fraction of a model this
+way rather than a whole copy of `Query`.
+
 **Over a join, name the columns.** With no `Select`, `As[R]` reads every
 field of `R` from the query's own table — `"users"."title"` — because a field
 does not say which table it comes from; a field that lives in the joined table

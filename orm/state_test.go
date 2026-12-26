@@ -28,3 +28,7 @@ func (q *Query[T]) qualifyStored(sql string) string { return q.state.qualifyStor
 func (q *Query[T]) batchConflictClause(conflict []string, assignments map[string]SQLExpr, next *int) (string, []any, error) {
 	return q.state.batchConflictClause(conflict, assignments, next)
 }
+
+func (p *Projection[R]) buildSelect(projection string) (string, []any, error) {
+	return p.state.buildSelect(projection)
+}

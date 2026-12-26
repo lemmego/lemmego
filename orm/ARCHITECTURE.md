@@ -71,18 +71,54 @@ the design:
    allocates nothing. The value holds connection, replica and transaction
    together, so a query resolves with one lookup; switching makes a new value.
 3. **No new generic code per model.** A query's state names no `T`, so it is
-   a non-generic `queryState` embedded in `Query[T]` (with the model's
-   `reflect.Type` recorded once), and binding — like the SQL assembly that
-   never needed `T` — is a method of the state, compiled once rather than once
-   per model. Only `bind`, `On`, `Latest` and `Oldest` are new methods of
-   `Query[T]`, each a few lines. A query already bound returns itself; `First`
-   and `Find` bind the clone they make anyway, so an ambient `Find` allocates
-   no more than `db.Model[T]().Find`. Keep `queryState` within its allocation
+   a non-generic `queryState` (with the model's `reflect.Type` recorded
+   once), and binding — like the SQL assembly that never needed `T` — is a
+   method of the state, compiled once rather than once per model. See
+   "Compile cost" below. A query already bound returns itself; `First` and
+   `Find` bind the clone they make anyway, so an ambient `Find` allocates no
+   more than `db.Model[T]().Find`. Keep `queryState` within its allocation
    size class: every builder method copies it.
 
 A subquery from `orm.Model` cannot render without a dialect, so it carries a
 `bind` closure and the enclosing query's `lazy` flag; it is rendered when that
 query is bound — at once for a query that already has a handle.
+
+## Compile cost
+
+Go compiles every method of a generic type again for each type argument it
+is instantiated with — a copy for the argument's shape and a wrapper for the
+argument itself, and a model struct is a shape of its own — whether or not
+the method is called. An application with 150 models and 450 report rows
+instantiates `Query` 600 times, so what a `Query[T]` method costs is paid
+600 times over. Four rules keep that small:
+
+1. **Every method of `Query[T]` is a forwarder.** Its work is a method of
+   `queryState` taking `any` for an entity, and the builder methods return
+   the state's result viewed as the `*Query[T]` it belongs to (`as[T]`, an
+   `unsafe.Pointer` conversion: `Query[T]` is `queryState` and nothing
+   else). What must know `T` — reading rows into a `[]T` — is a package
+   function (`rowsOf`, `firstOf`, `pageOf`), shared with `Projection`.
+2. **The state is a named field, not an embedded one.** An embedded
+   struct's methods are promoted, and each promoted method — exported or
+   not — is compiled again per type argument like a declared one. Embedded,
+   `queryState`'s hundred methods added 80 functions to every model.
+   `TestQueryAndProjectionStayCheapToInstantiate` guards this; the tests
+   reach the state's internals through test-only forwarders in
+   `state_test.go`, which the package itself does not carry.
+3. **A projection is a `Projection[R]`, not a `Query[R]`.** `As[R]`
+   returns the same state with the eighteen methods real code uses after a
+   projection — FeatureShark alone projects into 460 row types, and as a
+   `Query[R]` each cost what a model costs. Add a method to `Projection`
+   only when a read needs it; the test above caps it.
+4. **Helpers take the state, not the query.** `InQuery`, `Sub`,
+   `InsertSelect` and `CreateIf` are generic only in their signature and
+   hand `&q.state` to a non-generic body.
+
+On FeatureShark's repositories (40,000 lines, 607 instantiations) the first
+two took the package from 46 s to compile to 11 s, and the third to 8.6 s;
+a probe of N one-line queries over distinct models costs 24 ms and 142
+functions per model, down from 67 ms and 254, and one of N projections
+10 ms and 50 functions per row type.
 
 ## Code generation
 
