@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -58,7 +59,11 @@ type rebuildHarness struct {
 	done    chan struct{}
 }
 
-func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func(dir string) *exec.Cmd) *rebuildHarness {
+func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func(dir string, env []string) *exec.Cmd) *rebuildHarness {
+	return startRebuilderWith(t, duration, readyAddr, nil, app...)
+}
+
+func startRebuilderWith(t *testing.T, duration string, readyAddr string, proxy *devProxy, app ...func(dir string, env []string) *exec.Cmd) *rebuildHarness {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -75,9 +80,9 @@ func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func
 			cmd.Dir = dir
 			return cmd
 		},
-		appCommand: func() *exec.Cmd {
+		appCommand: func(env []string) *exec.Cmd {
 			if len(app) > 0 {
-				return app[0](dir)
+				return app[0](dir, env)
 			}
 			cmd := exec.Command("sh", "-c", "echo $$ >> apps; exec sleep 600")
 			cmd.Dir = dir
@@ -88,6 +93,7 @@ func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func
 		restartGrace: time.Second,
 		log:          h.log,
 		readyAddr:    readyAddr, readyURL: "http://" + readyAddr,
+		proxy: proxy, overlap: proxy != nil,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -320,6 +326,30 @@ func TestDevBuildFrameworkAppHelper(t *testing.T) {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	record("apps", strconv.Itoa(os.Getpid()))
+	if os.Getenv(lockAppEnv) != "" {
+		lock := filepath.Join(dir, "lock")
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(3) // held by the build still serving
+		}
+		f.Close()
+		defer os.Remove(lock)
+	}
+	if delay := os.Getenv(listenAppEnv); delay != "" {
+		ms, _ := strconv.Atoi(delay)
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+		ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("APP_PORT"))
+		if err != nil {
+			os.Exit(4)
+		}
+		pid := strconv.Itoa(os.Getpid())
+		firstDelay, _ := strconv.Atoi(os.Getenv(slowFirstRequestEnv))
+		var once sync.Once
+		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			once.Do(func() { time.Sleep(time.Duration(firstDelay) * time.Millisecond) })
+			w.Write([]byte(pid))
+		}))
+	}
 	<-signals
 	stopping := time.Now()
 	followUp := make(chan os.Signal, 1)
@@ -331,14 +361,33 @@ func TestDevBuildFrameworkAppHelper(t *testing.T) {
 		time.Sleep(1500 * time.Millisecond)
 		record("stops", "graceful "+strconv.FormatInt(time.Since(stopping).Milliseconds(), 10))
 	}
+	os.Remove(filepath.Join(dir, "lock"))
 	os.Exit(0)
 }
 
-func frameworkApp(dir string) *exec.Cmd {
+// listenAppEnv makes the helper listen on APP_PORT, after the number of
+// milliseconds it holds, answering every request with its pid; lockAppEnv
+// makes it exit at once if another instance is running, as an application
+// holding a lock file or a second port would.
+// slowFirstRequestEnv makes its first request take that many milliseconds,
+// as a freshly linked binary's does while its code is paged in.
+const (
+	listenAppEnv        = "LEMMEGO_DEVBUILD_LISTEN_AFTER_MS"
+	lockAppEnv          = "LEMMEGO_DEVBUILD_EXCLUSIVE"
+	slowFirstRequestEnv = "LEMMEGO_DEVBUILD_FIRST_REQUEST_MS"
+)
+
+func frameworkApp(dir string, env []string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestDevBuildFrameworkAppHelper$")
-	cmd.Env = append(os.Environ(), frameworkAppEnv+"="+dir)
+	cmd.Env = append(append(os.Environ(), frameworkAppEnv+"="+dir), env...)
 	cmd.Dir = dir
 	return cmd
+}
+
+func listeningApp(bootMS int, extra ...string) func(dir string, env []string) *exec.Cmd {
+	return func(dir string, env []string) *exec.Cmd {
+		return frameworkApp(dir, append(append(env, listenAppEnv+"="+strconv.Itoa(bootMS)), extra...))
+	}
 }
 
 // A new build replaces a Lemmego application the way a watcher restart is
@@ -447,5 +496,115 @@ func TestDevRebuilderStartsBuildingSoonAfterASave(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if builds := len(h.lines("builds")); builds != 2 {
 		t.Fatalf("five files saved together ran %d builds, want one", builds-1)
+	}
+}
+
+// startProxy serves a dev proxy on a loopback port for the test.
+func startProxy(t *testing.T) (*devProxy, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newDevProxy()
+	ctx, cancel := context.WithCancel(context.Background())
+	go proxy.serve(ctx, ln)
+	t.Cleanup(cancel)
+	return proxy, "http://" + ln.Addr().String()
+}
+
+// get returns the body of a request through the proxy, or "" if it failed,
+// and how long it took.
+func get(url string) (string, time.Duration) {
+	start := time.Now()
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(url)
+	if err != nil {
+		return "", time.Since(start)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", time.Since(start)
+	}
+	return string(body), time.Since(start)
+}
+
+// Behind the proxy a new build boots while the previous one goes on
+// answering: through a rebuild no request fails, none waits for the new
+// build's boot or its slow first request, and the proxy moves to the new
+// build once it has answered one.
+func TestDevRebuilderSwapsBuildsWithoutDowntime(t *testing.T) {
+	proxy, url := startProxy(t)
+	const boot = 400
+	h := startRebuilderWith(t, "0.1", "", proxy, listeningApp(boot, slowFirstRequestEnv+"=300"))
+	h.waitFor("the first application", func() bool { body, _ := get(url); return body != "" })
+	first := pidIn(t, h, "apps")
+
+	stop := make(chan struct{})
+	type sample struct {
+		body string
+		took time.Duration
+	}
+	samples := make(chan sample, 10000)
+	go func() {
+		defer close(samples)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			body, took := get(url)
+			samples <- sample{body, took}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	h.changes <- "main.go"
+	h.waitFor("the second build to answer", func() bool {
+		body, _ := get(url)
+		return body != "" && body != strconv.Itoa(first)
+	})
+	close(stop)
+	failed, slowest := 0, time.Duration(0)
+	for s := range samples {
+		if s.body == "" {
+			failed++
+		}
+		slowest = max(slowest, s.took)
+	}
+	if failed > 0 || slowest > boot*time.Millisecond/2 {
+		t.Fatalf("during the rebuild %d requests failed and the slowest took %s (the new build boots in %dms)\n%s", failed, slowest, boot, h.log.String())
+	}
+	h.waitFor("the previous build to stop", func() bool { return !alive(first) })
+}
+
+// An application that cannot run beside its previous build — it holds a
+// lock file, a second port, a database that admits one process — still
+// restarts: the new build is started again once the previous one has
+// stopped, and every later rebuild works that way.
+func TestDevRebuilderRunsBuildsOneAtATimeWhenTheyCannotOverlap(t *testing.T) {
+	proxy, url := startProxy(t)
+	h := startRebuilderWith(t, "0.1", "", proxy, listeningApp(50, lockAppEnv+"=1"))
+	h.waitFor("the first application", func() bool { body, _ := get(url); return body != "" })
+	first := pidIn(t, h, "apps")
+	h.changes <- "main.go"
+	h.waitFor("a build that answers in place of the first", func() bool {
+		body, _ := get(url)
+		return body != "" && body != strconv.Itoa(first)
+	})
+	if apps := len(h.lines("apps")); apps != 3 {
+		t.Fatalf("%d applications were started, want the first, the one that could not start beside it, and its retry", apps)
+	}
+	if !strings.Contains(h.log.String(), "starting it again with the previous one stopped") {
+		t.Fatalf("the fallback was not explained:\n%s", h.log.String())
+	}
+	second := pidIn(t, h, "apps")
+	h.changes <- "main.go"
+	h.waitFor("the next build", func() bool {
+		body, _ := get(url)
+		return body != "" && body != strconv.Itoa(second)
+	})
+	if apps := len(h.lines("apps")); apps != 4 {
+		t.Fatalf("after the fallback a rebuild started %d applications, want one", apps-3)
 	}
 }

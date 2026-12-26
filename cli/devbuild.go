@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -446,8 +449,9 @@ type devRebuilder struct {
 	// buildCommand makes the build process; it is run in a process group of
 	// its own so that cancelling it reaches the compiler processes too.
 	buildCommand func() *exec.Cmd
-	// appCommand makes the application process.
-	appCommand func() *exec.Cmd
+	// appCommand makes the application process, with env added to its
+	// environment.
+	appCommand func(env []string) *exec.Cmd
 	// debounce is how long the changes must stop for before a build starts.
 	// Told about each save as it lands, 25ms gathers what one save writes —
 	// an editor saving every open file, a formatter rewriting the file it
@@ -468,10 +472,20 @@ type devRebuilder struct {
 	// "Ready at readyURL" is printed once it accepts connections.
 	readyAddr, readyURL string
 
-	mu  sync.Mutex
-	app *exec.Cmd
-	// appExited is closed when the running application's process exits.
-	appExited chan struct{}
+	// proxy, when set, holds readyAddr, and each build of the application
+	// listens on a loopback port of its own behind it.
+	proxy *devProxy
+	// overlap lets a new build boot while the previous one is still serving.
+	// It is turned off for the rest of the session the first time a new build
+	// cannot start beside the old one.
+	overlap bool
+
+	mu sync.Mutex
+	// serving is the application answering requests.
+	serving *devInstance
+	// starting is a build that has been started and is not listening yet.
+	// Only Run touches it.
+	starting *devInstance
 }
 
 func (r *devRebuilder) logf(format string, args ...any) {
@@ -496,11 +510,15 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 		changed     string    // the file whose change the next build is for
 		started     time.Time // when the running build started
 	)
+	events := make(chan instanceEvent)
 	defer func() {
 		timer.Stop()
 		if cancelBuild != nil {
 			cancelBuild()
 			<-buildDone
+		}
+		if r.starting != nil {
+			r.stopInstance(r.starting, true)
 		}
 		r.stopApp()
 	}()
@@ -545,11 +563,15 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 				r.logf("Build failed after %s: %v\n%s", time.Since(started).Round(100*time.Millisecond), result.err, strings.TrimRight(result.output, "\n"))
 				if r.appRunning() {
 					r.logf("The previous build is still serving.")
+				} else if r.proxy != nil && r.starting == nil {
+					r.proxy.fail("the build failed")
 				}
 				continue
 			}
 			r.logf("Built in %s", time.Since(started).Round(100*time.Millisecond))
-			r.restartApp(ctx)
+			r.restartApp(ctx, events)
+		case event := <-events:
+			r.started(ctx, event, events)
 		}
 	}
 }
@@ -596,68 +618,193 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func (r *devRebuilder) appRunning() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.app == nil {
+// devInstance is one running build of the application.
+type devInstance struct {
+	cmd *exec.Cmd
+	// exited is closed when the process has exited.
+	exited chan struct{}
+	// addr is where it listens, or "" when that is not known.
+	addr string
+}
+
+func (i *devInstance) running() bool {
+	if i == nil {
 		return false
 	}
 	select {
-	case <-r.appExited:
+	case <-i.exited:
 		return false
 	default:
 		return true
 	}
 }
 
-// restartApp stops the running application, if any, and starts the one just
-// built.
-func (r *devRebuilder) restartApp(ctx context.Context) {
-	r.replaceApp()
-	cmd := r.appCommand()
+// instanceEvent says that a starting instance is listening, or that it
+// exited before it was.
+type instanceEvent struct {
+	instance *devInstance
+	ready    bool
+}
+
+func (r *devRebuilder) appRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.serving.running()
+}
+
+// restartApp starts the build that just succeeded. With the proxy, the
+// application that is serving goes on serving until the new one is
+// listening; without it, the address is the application's own, so the old
+// one is stopped first.
+func (r *devRebuilder) restartApp(ctx context.Context, events chan<- instanceEvent) {
+	if r.starting != nil {
+		// A build that has not finished booting is already out of date.
+		r.stopInstance(r.starting, true)
+		r.starting = nil
+	}
+	addr := r.readyAddr
+	var env []string
+	if r.proxy != nil {
+		port, err := freeLoopbackPort()
+		if err != nil {
+			r.logf("choosing a port for the application: %v", err)
+			return
+		}
+		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		env = []string{"APP_HOST=127.0.0.1", "APP_PORT=" + strconv.Itoa(port)}
+	}
+	if r.proxy == nil || !r.overlap {
+		if r.proxy != nil {
+			r.proxy.hold()
+		}
+		r.replaceApp()
+	}
+	cmd := r.appCommand(env)
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		r.logf("starting the application: %v", err)
+		if r.proxy != nil {
+			r.proxy.fail("the application could not be started: " + err.Error())
+		}
 		return
 	}
-	exited := make(chan struct{})
+	instance := &devInstance{cmd: cmd, exited: make(chan struct{}), addr: addr}
 	go func() {
 		_ = cmd.Wait()
-		close(exited)
+		if closer, ok := cmd.Stdout.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		close(instance.exited)
 	}()
-	r.mu.Lock()
-	r.app, r.appExited = cmd, exited
-	r.mu.Unlock()
-	if r.readyAddr != "" {
-		go r.announceReady(ctx, exited)
+	if addr == "" {
+		r.mu.Lock()
+		r.serving = instance
+		r.mu.Unlock()
+		return
 	}
+	r.starting = instance
+	go r.watchStart(ctx, instance, events)
 }
 
-// announceReady prints "Ready at …" once the application accepts
-// connections, or nothing if it exits first.
-func (r *devRebuilder) announceReady(ctx context.Context, exited <-chan struct{}) {
-	ticker := time.NewTicker(50 * time.Millisecond)
+// watchStart reports when instance accepts connections, or exits before it
+// does.
+func (r *devRebuilder) watchStart(ctx context.Context, instance *devInstance, events chan<- instanceEvent) {
+	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
+	ready := false
+wait:
 	for {
-		if listening(r.readyAddr) {
-			r.logf("Ready at %s", r.readyURL)
-			return
+		if listening(instance.addr) {
+			ready = true
+			break
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-exited:
-			r.logf("The application exited before it was ready.")
-			return
+		case <-instance.exited:
+			break wait
 		case <-ticker.C:
 		}
+	}
+	if ready && r.proxy != nil {
+		r.warmUp(ctx, instance)
+	}
+	select {
+	case events <- instanceEvent{instance: instance, ready: ready}:
+	case <-ctx.Done():
+	}
+}
+
+// devReadyPath is what a new build is asked for before it takes over. No
+// application serves it; the 404 is the point.
+const devReadyPath = "/__lemmego/dev/ready"
+
+// warmUp sends a new build one request before the proxy hands it any. A
+// process that has just accepted its first connection has not yet run its
+// router, middleware or response writing, and on a binary linked a moment
+// ago each page of that code is read and verified as it is first touched:
+// on a large application the first request took about 600ms where the
+// second took a few. Paid here, the previous build answers in the meantime.
+// Any response will do, and so will none: the instance is listening.
+func (r *devRebuilder) warmUp(ctx context.Context, instance *devInstance) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+instance.addr+devReadyPath, nil)
+	if err != nil {
+		return
+	}
+	if u, err := url.Parse(r.readyURL); err == nil && u.Host != "" {
+		req.Host = u.Host
+	}
+	client := &http.Client{
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if resp, err := client.Do(req); err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+// started handles the outcome of starting an instance.
+func (r *devRebuilder) started(ctx context.Context, event instanceEvent, events chan<- instanceEvent) {
+	if event.instance != r.starting {
+		return // superseded by a newer build, and already stopped
+	}
+	r.starting = nil
+	if event.ready {
+		r.mu.Lock()
+		previous := r.serving
+		r.serving = event.instance
+		r.mu.Unlock()
+		if r.proxy != nil {
+			r.proxy.set(event.instance.addr)
+		}
+		r.logf("Ready at %s", r.readyURL)
+		if previous != nil {
+			r.stopInstance(previous, true)
+		}
+		return
+	}
+	if r.proxy != nil && r.overlap && r.appRunning() {
+		// Something the application holds — a second port, a lock file, a
+		// database that admits one process — could not be shared with the
+		// build that is still serving. Run them one at a time instead.
+		r.overlap = false
+		r.logf("The new build exited before it was ready while the previous one was still running; starting it again with the previous one stopped, as each rebuild will from now on.")
+		r.restartApp(ctx, events)
+		return
+	}
+	r.logf("The application exited before it was ready.")
+	if r.proxy != nil && !r.appRunning() {
+		r.proxy.fail("the application exited before it was ready")
 	}
 }
 
 // stopApp interrupts the running application and its children, and kills
 // them if they have not exited within stopGrace. This is the stop for dev
 // itself ending, so the application runs its whole shutdown.
-func (r *devRebuilder) stopApp() { r.stop(false) }
+func (r *devRebuilder) stopApp() { r.stopInstance(r.takeServing(), false) }
 
 // replaceApp stops the running application to make way for a new build.
 //
@@ -671,16 +818,22 @@ func (r *devRebuilder) stopApp() { r.stop(false) }
 // So the interrupt is followed by a terminate, repeated until the process
 // exits — the first may land before the application is listening for it —
 // and a process that ignores them is killed after restartGrace.
-func (r *devRebuilder) replaceApp() { r.stop(true) }
+func (r *devRebuilder) replaceApp() { r.stopInstance(r.takeServing(), true) }
 
-func (r *devRebuilder) stop(replacing bool) {
+// takeServing removes the serving instance from the rebuilder and returns it.
+func (r *devRebuilder) takeServing() *devInstance {
 	r.mu.Lock()
-	cmd, exited := r.app, r.appExited
-	r.app, r.appExited = nil, nil
-	r.mu.Unlock()
-	if cmd == nil {
+	defer r.mu.Unlock()
+	instance := r.serving
+	r.serving = nil
+	return instance
+}
+
+func (r *devRebuilder) stopInstance(instance *devInstance, replacing bool) {
+	if instance == nil {
 		return
 	}
+	cmd, exited := instance.cmd, instance.exited
 	select {
 	case <-exited:
 		return
@@ -729,9 +882,12 @@ func newDevRebuilder(cfg devBuildConfig, env []string, readyURL string, out io.W
 			cmd.Env = append(os.Environ(), env...)
 			return cmd
 		},
-		appCommand: func() *exec.Cmd {
+		appCommand: func(extra []string) *exec.Cmd {
 			cmd := exec.Command(cfg.Bin, cfg.ArgsBin...)
-			cmd.Env = append(os.Environ(), env...)
+			cmd.Env = append(append(os.Environ(), env...), extra...)
+			// Each process gets a writer of its own, closed when it exits, so
+			// two builds running side by side during a swap cannot split each
+			// other's lines.
 			cmd.Stdout = prefixedWriter(out, processPrefix("app"))
 			cmd.Stderr = cmd.Stdout
 			return cmd
@@ -744,8 +900,9 @@ func newDevRebuilder(cfg devBuildConfig, env []string, readyURL string, out io.W
 	}
 }
 
-// prefixedWriter writes each line to out behind prefix.
-func prefixedWriter(out io.Writer, prefix string) io.Writer {
+// prefixedWriter writes each line to out behind prefix. Closing it ends the
+// goroutine that does so.
+func prefixedWriter(out io.Writer, prefix string) io.WriteCloser {
 	pr, pw := io.Pipe()
 	go func() {
 		scanner := bufio.NewScanner(pr)

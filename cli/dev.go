@@ -197,7 +197,23 @@ var devCmd = &cobra.Command{
 			return fmt.Errorf(".air.toml: %w", err)
 		}
 		buildCtx, stopBuilds := context.WithCancel(context.Background())
+		useProxy, _ := cmd.Flags().GetBool("proxy")
+		if useProxy && strings.TrimSpace(os.Getenv("APP_URL")) == "" {
+			// Behind the proxy the application listens on a port of its own,
+			// and would otherwise build its URLs from that.
+			appEnv = append(appEnv, "APP_URL="+templProxy)
+		}
 		rebuilder := newDevRebuilder(buildCfg, appEnv, templProxy, os.Stdout)
+		if useProxy {
+			ln, err := net.Listen("tcp", devListenAddress(cmd, templProxy))
+			if err != nil {
+				stopBuilds()
+				return fmt.Errorf("listening for the application: %w", err)
+			}
+			rebuilder.proxy = newDevProxy()
+			rebuilder.overlap = true
+			go rebuilder.proxy.serve(buildCtx, ln)
+		}
 		watcher.log = rebuilder.log
 		changes := watcher.Watch(buildCtx, 300*time.Millisecond)
 		if watcher.polling {
@@ -230,6 +246,23 @@ var devCmd = &cobra.Command{
 func addDevFlags(cmd *cobra.Command) {
 	cmd.Flags().String("host", "", "Host address for the application server")
 	cmd.Flags().Int("port", 0, "Port for the application server")
+	cmd.Flags().Bool("proxy", true, "Serve the application through a proxy, so a rebuild replaces it without downtime; --proxy=false lets the application listen on the address itself")
+}
+
+// devListenAddress is the address the application would listen on itself:
+// APP_HOST, or --host, and the port of url. An empty host is every
+// interface, as it is for the application.
+func devListenAddress(cmd *cobra.Command, url string) string {
+	host := strings.TrimSpace(os.Getenv("APP_HOST"))
+	if cmd.Flags().Changed("host") {
+		host, _ = cmd.Flags().GetString("host")
+		host = strings.TrimSpace(host)
+	}
+	port := "1490"
+	if _, p, err := net.SplitHostPort(strings.TrimPrefix(url, "http://")); err == nil {
+		port = p
+	}
+	return net.JoinHostPort(strings.Trim(host, "[]"), port)
 }
 
 func devServerOverrides(cmd *cobra.Command) ([]string, string, error) {

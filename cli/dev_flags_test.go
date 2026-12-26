@@ -84,3 +84,32 @@ func TestDevHostFlagRejectsAnEmptyValue(t *testing.T) {
 		t.Fatal("an explicitly empty host was accepted")
 	}
 }
+
+// The dev proxy listens where the application would have: the configured or
+// given host (every interface when there is none) and port.
+func TestDevProxyListensWhereTheApplicationWould(t *testing.T) {
+	for _, tc := range []struct {
+		host string
+		args []string
+		want string
+	}{
+		{"", nil, ":1490"},
+		{"127.0.0.1", nil, "127.0.0.1:1490"},
+		{"", []string{"--host", "::1", "--port", "8081"}, "[::1]:8081"},
+		{"0.0.0.0", []string{"--port", "8081"}, "0.0.0.0:8081"},
+	} {
+		t.Setenv("APP_HOST", tc.host)
+		t.Setenv("APP_PORT", "")
+		cmd := commandWithDevFlags(t, tc.args...)
+		_, url, err := devServerOverrides(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := devListenAddress(cmd, url); got != tc.want {
+			t.Errorf("APP_HOST=%q %v: the proxy listens on %q, want %q", tc.host, tc.args, got, tc.want)
+		}
+	}
+	if proxy, _ := commandWithDevFlags(t).Flags().GetBool("proxy"); !proxy {
+		t.Error("the proxy is off unless asked for")
+	}
+}
