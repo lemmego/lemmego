@@ -32,7 +32,7 @@ func PostIndexHandler() error { return nil }
 func PostExportInvokeHandler() error { return nil }
 func helper() {}
 `)
-	write("internal/models/post.go", "package models\n\nfunc (p Post) TooLong() {\n"+strings.Repeat("\t_ = 1\n", 20)+"}\n")
+	write("internal/models/post.go", "package models\n\nfunc (p Post) TooLong() {\n"+strings.Repeat("\t_ = 1\n", 40)+"}\n")
 	write("internal/handlers/scratch.txt", "temporary")
 	write("internal/custom/package.go", "package custom")
 
@@ -174,5 +174,34 @@ func TestReviewCodeAcceptsADTOLayerWithResourcePackages(t *testing.T) {
 	}
 	if !rules["resource-package"] || !rules["resource-directory-name"] || rules["internal-directory"] {
 		t.Fatalf("want the package checks on dto and no custom-directory finding, got %+v", out.Findings)
+	}
+}
+
+func TestReviewCodeFunctionLengthAllowsFortyLines(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "services")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A function of n lines: the signature, n-2 statements and the closing brace.
+	fn := func(name string, n int) string {
+		return "func " + name + "() {\n" + strings.Repeat("\t_ = 1\n", n-2) + "}\n"
+	}
+	src := "package services\n\n" + fn("Forty", 40) + "\n" + fn("FortyOne", 41)
+	if err := os.WriteFile(filepath.Join(dir, "report_service.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, out, err := (&Server{}).reviewCode(context.Background(), nil, reviewCodeInput{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flagged []string
+	for _, finding := range out.Findings {
+		if finding.Rule == "function-length" {
+			flagged = append(flagged, finding.Message)
+		}
+	}
+	if len(flagged) != 1 || !strings.HasPrefix(flagged[0], "FortyOne is 41 lines") {
+		t.Fatalf("function-length findings = %q, want only FortyOne (41 lines)", flagged)
 	}
 }

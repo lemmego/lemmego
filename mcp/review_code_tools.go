@@ -66,7 +66,7 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "review-code",
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
-			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
+			"one handler kind per file, helper functions kept out of handler files, 40-line function limits in " +
 			"handlers/models/repos/services/inputs/dto, typed request validation through c.Validate[T](), " +
 			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto/repos, layer packages grown too large to rebuild quickly (a warning), custom internal directories, " +
 			"and imports of framework packages whose name is not their path's last element (ormconnector) written without that name. " +
@@ -151,6 +151,12 @@ func (s *Server) reviewInternalDirectories(root, internal string, out *reviewCod
 		}
 	}
 }
+
+// maxFunctionLines is the longest function review-code accepts in a layer
+// directory, counting the signature and the closing brace. It was 20, which on
+// FeatureShark flagged 360 functions whose median was 26 lines, so the finding
+// marked ordinary code rather than the functions worth splitting.
+const maxFunctionLines = 40
 
 // resourceLayers may contain nested packages beneath their configured layer
 // root — internal/repos/feedback/, internal/handlers/admin/accounts/. Every
@@ -254,9 +260,9 @@ func (s *Server) reviewLayer(root, dir, layer string, out *reviewCodeOutput) {
 			}
 			start := fset.Position(fn.Pos()).Line
 			end := fset.Position(fn.End()).Line
-			if end-start+1 > 20 {
+			if end-start+1 > maxFunctionLines {
 				addReviewFinding(root, out, path, start, "function-length",
-					fmt.Sprintf("%s is %d lines; refactor functions in internal/%s to 20 lines or fewer", fn.Name.Name, end-start+1, layer))
+					fmt.Sprintf("%s is %d lines; refactor functions in internal/%s to %d lines or fewer", fn.Name.Name, end-start+1, layer, maxFunctionLines))
 			}
 			return false
 		})
