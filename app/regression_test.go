@@ -223,3 +223,38 @@ func TestProvidersShutDownInReverse(t *testing.T) {
 		}
 	}
 }
+
+// c.InternalServerError(err) and the other 5xx helpers carry the cause in their
+// message ("server error: <cause>"). In production that message must not reach
+// the client, any more than a plain returned error's does; outside production
+// it still does, for the developer.
+func TestServerErrorHelperHidesItsCauseInProduction(t *testing.T) {
+	for _, accept := range []string{"application/json", "text/html"} {
+		for _, production := range []bool{true, false} {
+			a := testErrorHandlerApp(t, production)
+			route := &Route{
+				Method: http.MethodGet,
+				Path:   "/failure",
+				Handlers: []Handler{func(c Context) error {
+					return c.InternalServerError(errors.New("database password leaked"))
+				}},
+				router: a.router,
+			}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/failure", nil)
+			r.Header.Set("Accept", accept)
+			serveErrorRoute(a, route, w, r)
+
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("%s production=%v: expected 500, got %d", accept, production, w.Code)
+			}
+			leaked := strings.Contains(w.Body.String(), "database password leaked")
+			if production && leaked {
+				t.Errorf("%s in production: the cause reached the client: %s", accept, w.Body.String())
+			}
+			if !production && !leaked {
+				t.Errorf("%s in development: the cause should be shown: %s", accept, w.Body.String())
+			}
+		}
+	}
+}

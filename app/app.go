@@ -737,6 +737,21 @@ func (a *application) handleError(ctx *Ctx, err error) {
 		// place it can be localised. The sentinels themselves are never
 		// touched: see defaultHTTPMessage.
 		message := httpErr.GetHttpMessage()
+		// c.InternalServerError(err) and the other 5xx helpers carry their
+		// cause in the message. In production the client gets the status's
+		// standard message instead, as for a plain error, and the cause is
+		// logged.
+		if message.Status >= http.StatusInternalServerError && a.InProduction() {
+			standard := defaultHTTPMessage[message.Status]
+			if standard == "" {
+				standard = http.StatusText(message.Status)
+			}
+			if message.Message != standard {
+				r := ctx.Request()
+				slog.Error("request failed", "error", err, "status", message.Status, "method", r.Method, "path", r.URL.Path)
+				message.Message = standard
+			}
+		}
 		a.renderError(ctx, message.Status, errors.New(ctx.translateHTTP(message)))
 		return
 	}
