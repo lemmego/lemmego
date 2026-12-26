@@ -43,6 +43,9 @@ var reviewLayerFiles = map[string]func(string) bool{
 	"repos": func(name string) bool {
 		return strings.HasSuffix(name, "_repo.go") || strings.HasSuffix(name, "_repository.go")
 	},
+	"repositories": func(name string) bool {
+		return strings.HasSuffix(name, "_repo.go") || strings.HasSuffix(name, "_repository.go")
+	},
 	"services": func(name string) bool { return name == "doc.go" || strings.HasSuffix(name, "_service.go") },
 	"inputs":   func(name string) bool { return strings.HasSuffix(name, "_input.go") },
 	// Response structs, named for what they describe: dto/articles/article.go.
@@ -62,7 +65,7 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
 			"handlers/models/repos/services/inputs/dto, typed request validation through c.Validate[T](), " +
-			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto, custom internal directories, " +
+			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto/repos, custom internal directories, " +
 			"and imports of framework packages whose name is not their path's last element (ormconnector) written without that name. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
@@ -113,15 +116,19 @@ func (s *Server) reviewCode(_ context.Context, _ *sdk.CallToolRequest, in review
 		fmt.Fprintf(&b, "review-code: no findings in %s\n", root)
 	} else {
 		fmt.Fprintf(&b, "review-code: %d finding(s) in %s\n", len(out.Findings), root)
-		for _, finding := range out.Findings {
-			if finding.Line > 0 {
-				fmt.Fprintf(&b, "  %s:%d [%s] %s\n", finding.Path, finding.Line, finding.Rule, finding.Message)
-			} else {
-				fmt.Fprintf(&b, "  %s [%s] %s\n", finding.Path, finding.Rule, finding.Message)
-			}
-		}
+		writeReviewFindings(&b, out.Findings)
 	}
 	return text(b.String()), out, nil
+}
+
+func writeReviewFindings(b *strings.Builder, findings []reviewCodeFinding) {
+	for _, finding := range findings {
+		if finding.Line > 0 {
+			fmt.Fprintf(b, "  %s:%d [%s] %s\n", finding.Path, finding.Line, finding.Rule, finding.Message)
+		} else {
+			fmt.Fprintf(b, "  %s [%s] %s\n", finding.Path, finding.Rule, finding.Message)
+		}
+	}
 }
 
 func (s *Server) reviewInternalDirectories(root, internal string, out *reviewCodeOutput) {
@@ -138,9 +145,15 @@ func (s *Server) reviewInternalDirectories(root, internal string, out *reviewCod
 }
 
 // resourceLayers may contain nested packages beneath their configured layer
-// root. Every directory segment is a Go package name and files declare the
-// name of the package directory they are in.
-var resourceLayers = map[string]bool{"handlers": true, "services": true, "inputs": true, "models": true, "dto": true}
+// root — internal/repos/feedback/, internal/handlers/admin/accounts/. Every
+// directory segment is a Go package name and files declare the name of the
+// package directory they are in. Models may nest, but nothing recommends it:
+// models relate to each other, and models in packages of their own import
+// each other in a cycle. Routes, middleware and migrations stay flat.
+var resourceLayers = map[string]bool{
+	"handlers": true, "services": true, "inputs": true, "models": true, "dto": true,
+	"repos": true, "repositories": true,
+}
 
 func reviewLayerDirectory(root, dir, layer, path string, out *reviewCodeOutput) error {
 	if path == dir {
