@@ -21,6 +21,30 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.8.0 — upgrade the CLI and rewrite the agent guidance first
+
+**Before anything else on this page, run `lemmego upgrade`, then
+`lemmego mcp:install` in the project.** The `CLAUDE.md` and `AGENTS.md`
+block, the `.ai/skills/*/SKILL.md` files and the MCP configuration are
+written by the CLI from what the CLI binary carries, not from `go.mod`, so a
+project upgraded with `go get` alone keeps the v0.7 guidance. That guidance
+contradicts this release in places an agent acts on: it says provider order in
+`LoadProviders` is load-bearing (v0.8 orders providers by what they declare
+they need) and to write migrations with raw `tx.Exec` because of the schema
+builder's sharp edges on Postgres (v0.8 fixes them and writes migrations with
+`migration.Add`). An agent reading it undoes the steps below.
+
+```sh
+lemmego upgrade             # the CLI, to the latest release
+lemmego --version           # v0.8.0
+cd your-project
+go get lemmego.org@v0.8.0
+lemmego mcp:install         # rewrites the guidance block, skills and MCP config
+```
+
+`mcp:install` replaces only the marked block of `CLAUDE.md` and `AGENTS.md`,
+so anything you wrote around it stays, and leaves `.ai/rules` alone.
+
 ### Framework v0.8.0 — Postgres connects through pgx
 
 **lemmego opens Postgres through [pgx](https://github.com/jackc/pgx)'s
@@ -500,6 +524,13 @@ What a client sees changes in two ways if you delete it:
   sent `{"error": …, "status": …}`; a client that reads `error` needs to read
   `message`.
 
+**This includes a path no route matches.** It is answered as a handler
+returning `app.ErrNotFound` is: your error map's entry while you keep one, and
+otherwise `templates/404.page.gohtml` for a browser and `{"message": "Not
+Found"}` for JSON. v0.7.0 answered it from the error map or else with
+net/http's plain-text `404 page not found`, so before this release deleting
+`errmap.go` turned an unknown URL's 404 page into that text.
+
 See [Error handling](/docs/http/error-handling#the-built-in-answers).
 
 ### Framework v0.8.0 — `Observe: true` replaces `internal/plugins/observe_driver.go`
@@ -589,23 +620,30 @@ the decoy comparison for an unknown email, and the session, JWT and
 remember-me work:
 
 ```go
-// before
-account, err := repos.User(c.App()).ForLogin(c, input.Email)
+// before (internal/routes/api.go as v0.7.0 generated it)
+account, err := repos.User(a).ForLogin(c.RequestContext(), input.Email)
 if err != nil {
     return err
 }
 result := auth.Login(c, account, input.Email, input.Password)
 if result.Err != nil {
-    return c.Error(422, errInvalidCredentials)
+    return c.Error(http.StatusUnprocessableEntity, errInvalidCredentials)
 }
-return c.JSON(app.M{"token": result.JwtToken})
+return app.M{"message": "login successful", "token": result.JwtToken, "user": account}
 
 // after
 if err := auth.Attempt(c, input.Email, input.Password, auth.Remember(input.Remember)); err != nil {
     return err
 }
-return c.JSON(app.M{"token": auth.Token(c)})
+user, _ := auth.UserAs[*models.User](c)
+return c.JSON(app.M{"message": "login successful", "token": auth.Token(c), "user": user})
 ```
+
+Keep the user in the answer. `account` is gone, and `auth.UserAs` reads back
+the user `Attempt` signed in; a v0.7.0 project's own
+`TestARegistrationIsStampedInUTC` reads `user.created_at` from the login
+answer and fails without it. Delete `errInvalidCredentials` and the `errors`
+and `net/http` imports, which nothing else in the generated file uses.
 
 A failed sign-in is now a 422 validation error on `email` saying "These
 credentials do not match our records." — `{"errors": {"email": [...]}}` in
@@ -617,18 +655,64 @@ message. Add `Remember bool` to your login input for the "Remember me" box.
 `GetUsername` and `GetPassword`, and the repository's `ForLogin` and any
 `FindByID` that only the loader called. Keep them if you use social sign-in:
 its `SocialStore` still returns `auth.UserProvider`. Code that called
-`user.GetID()` elsewhere reads `auth.UserID(c)`, or formats the key itself.
+`user.GetID()` elsewhere reads `auth.UserID(c)`, which returns
+`(string, bool)`, or formats the key itself.
 
-**4. Add the `remember_tokens` table**, if you use remember-me. Generate a
-migration and create the table with the DDL auth gives you for the database
-being migrated:
+A project with the OAuth2 module calls `GetID` in
+`internal/plugins/oauth2.go`, and stops compiling when it goes. Its
+`ResourceOwner` returns the id auth verified instead:
 
 ```go
-var _ = migration.Add("20261226120000_create_remember_tokens_table",
+// before
+ResourceOwner: func(c app.Context) (string, bool) {
+    user, ok := auth.UserAs[*models.User](c)
+    if !ok {
+        return "", false
+    }
+    return user.GetID(), true
+},
+
+// after
+ResourceOwner: func(c app.Context) (string, bool) {
+    if _, ok := auth.UserAs[*models.User](c); !ok {
+        return "", false
+    }
+    return auth.UserID(c)
+},
+```
+
+`grep -rn 'GetID()' --include='*.go' .` finds any other caller.
+
+**4. Add the `remember_tokens` table**, if you use remember-me. Generate the
+migration with the table's name — the generator adds `create_` and `_table`
+itself, so `create_remember_tokens_table` as the argument would create a table
+of that name:
+
+```sh
+lemmego g migration remember_tokens
+```
+
+It writes `internal/migrations/<timestamp>_create_remember_tokens_table.go`
+with a `migration.Create("remember_tokens", …)` step holding only `t.ID()`,
+and `migration.Drop("remember_tokens")` as its down. Replace both with the DDL
+auth gives you for the database being migrated, keeping the name the generator
+wrote:
+
+```go
+package migrations
+
+import (
+    "lemmego.org/auth"
+    "lemmego.org/migration"
+)
+
+var _ = migration.Add("20261226120000_create_remember_tokens_table", // your timestamp
     migration.SQLFor(auth.RememberTokensTable),
     migration.SQL(`DROP TABLE IF EXISTS remember_tokens`),
 )
 ```
+
+Then run `lemmego run migrate up`.
 
 Without the table, `auth.Remember(true)` fails when it saves the token; with
 no database connector at all it returns `auth.ErrRememberUnavailable`.
@@ -2079,9 +2163,15 @@ written changes behaviour; three things are worth knowing:
   as it is; `lemmego gen repo <Model>` scaffolds new ones in the new shape.
 
 Also new: `Latest()` and `Oldest()`, `c.Page()`, `orm.FromRoute[T](c, "id")`,
-`orm.Raw` and `orm.Exec` without a handle, `orm.Relation`, and
+`orm.Raw` and `orm.Exec` without a handle, `orm.Relation`,
 `ProviderContext.SetContextValue` for a value every context of the
-application should carry.
+application should carry, and `app.CtxKey` with `app.NewCtxKey` for a key
+`c` answers from a field of its own. The key type is declared in the leaf
+package `lemmego.org/ctxkey` (`ctxkey.Key`, `ctxkey.New`), which a package
+that must not import the framework uses instead; `app.CtxKey` is an alias for
+it. v0.7.0 had neither. Development snapshots of v0.8.0 declared it at
+`lemmego.org/app/ctxkey`, which no longer exists: code built against one
+imports `lemmego.org/ctxkey`, or names `app.CtxKey`.
 
 ### Framework v0.7.0 — `INERTIA_SSR_PORT` moves the application's renderer too
 
