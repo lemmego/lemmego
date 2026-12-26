@@ -560,6 +560,11 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 			timerC = nil
 			templChanged = false
 			if r.stopBeforeBuild {
+				if r.proxy != nil {
+					// Requests wait for the new build rather than reach a
+					// process that has gone.
+					r.proxy.hold()
+				}
 				r.replaceApp()
 			}
 			if changed == "" {

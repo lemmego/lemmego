@@ -47,8 +47,13 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// harnessDebounce is the quiet period of the rebuilders the tests start.
-var harnessDebounce = 150 * time.Millisecond
+// harnessDebounce is the quiet period of the rebuilders the tests start, and
+// harnessStopBeforeBuild whether they stop the application before building,
+// as on Windows.
+var (
+	harnessDebounce        = 150 * time.Millisecond
+	harnessStopBeforeBuild = false
+)
 
 type rebuildHarness struct {
 	t       *testing.T
@@ -94,6 +99,7 @@ func startRebuilderWith(t *testing.T, duration string, readyAddr string, proxy *
 		log:          h.log,
 		readyAddr:    readyAddr, readyURL: "http://" + readyAddr,
 		proxy: proxy, overlap: proxy != nil,
+		stopBeforeBuild: harnessStopBeforeBuild,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -622,4 +628,23 @@ func TestDevRebuilderWaitsForTemplToGenerate(t *testing.T) {
 		t.Fatalf("a build started within 200ms of a .templ change, before templ generate could write its Go")
 	}
 	h.waitFor("the build for the .templ change", func() bool { return len(h.lines("apps")) == 2 })
+}
+
+// Where the application has to stop before its binary can be rebuilt, as on
+// Windows, a request during the build waits for the new build instead of
+// reaching a process that has gone.
+func TestDevRebuilderHoldsRequestsWhileItStopsToBuild(t *testing.T) {
+	harnessStopBeforeBuild = true
+	defer func() { harnessStopBeforeBuild = false }()
+	proxy, url := startProxy(t)
+	h := startRebuilderWith(t, "0.1", "", proxy, listeningApp(50))
+	h.waitFor("the first application", func() bool { body, _ := get(url); return body != "" })
+	first := pidIn(t, h, "apps")
+	h.set("duration", "0.5")
+	h.changes <- "main.go"
+	h.waitFor("the first application to stop for the build", func() bool { return !alive(first) })
+	body, _ := get(url)
+	if body == "" || body == strconv.Itoa(first) {
+		t.Fatalf("a request during the build got %q, want an answer from the new build\n%s", body, h.log.String())
+	}
 }
