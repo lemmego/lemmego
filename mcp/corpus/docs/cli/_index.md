@@ -192,7 +192,7 @@ each environment before you deploy. See
 Starts the development server with hot reload. Orchestrates up to five parallel processes:
 
 ```shell
-lemmego dev [--host address] [--port number]
+lemmego dev [--host address] [--port number] [--proxy=false]
 ```
 
 `--host` and `--port` override the app server's bind address for this run.
@@ -204,21 +204,42 @@ interfaces on port `1490`.
 1. **the Inertia renderer** — `node --watch bootstrap/ssr/ssr.js` on `:13714`, with `vite build --ssr --watch` keeping that bundle current (if it exists)
 2. **vite dev** — Frontend dev server (if `package.json` exists)
 3. **sqld** — a [libSQL](/docs/database/libsql/) server, when `DB_DRIVER=libsql`, `DB_URL` points at your own machine and nothing is answering there yet
-4. **the Go application** — built and restarted on every save, on `:1490`
+4. **the Go application** — built and swapped in on every save, served on `:1490`
 5. **templ generate --watch** — Templ file watcher (if `.templ` files exist)
 
 Output is color-coded with `[ssr]`, `[ssr-build]`, `[vite]`, `[libsql]`, `[go]`, `[app]` and `[templ]` prefixes.
 
-`dev` builds the Go application itself, one build at a time. A save during a
-build cancels it — `go build` and the compiler processes it started — and one
-fresh build starts once the saves stop for 200 ms, so a burst of saves is one
-build. The running application is replaced only by a build that succeeded: a
-failed build prints its error and the previous binary keeps serving. `[go]`
-says what is happening — `Building…` or `Rebuilding… (change in <file>)`,
-`Built in <duration>`, then `Ready at <url>` once the application is
-listening. The `[build]` table of `.air.toml` configures it: `cmd`, `bin`,
+`dev` builds the Go application itself, one build at a time. The operating
+system tells it about each save, and a build starts 25 ms after the saves stop
+(300 ms after a `.templ` save, so that `templ generate` has written its Go
+first); where notifications cannot be set up, it says so and checks the tree
+every 300 ms instead. A save during a build cancels it — `go build` and the
+compiler processes it started — and the fresh build that follows is the only
+one running. A failed build prints its error and the previous binary keeps
+serving. `[go]` says what is happening — `Building…` or `Rebuilding… (change
+in <file>)`, `Built in <duration>`, then `Ready at <url>` once the new build is
+answering. The `[build]` table of `.air.toml` configures it: `cmd`, `bin`,
 `args_bin`, `exclude_dir`, `include_ext` and `exclude_regex`. Air itself is
 not needed.
+
+A rebuild costs no downtime. `dev` holds the application's address behind a
+small proxy and runs each build on a loopback port of its own, setting
+`APP_HOST` and `APP_PORT` for it, and `APP_URL` to the address the browser uses
+when your project leaves it unset. The new build boots and answers one warm-up
+request (`/__lemmego/dev/ready`, which is a 404) while the previous one keeps
+serving; then the proxy switches to it, and only then is the previous one
+stopped — interrupted and then terminated, which a Lemmego application takes
+as a restart: it gives open connections 100 ms and leaves its providers alone.
+A request that arrives while no build is up — the first build, say — waits for
+one instead of being refused. WebSockets and event streams pass through, and
+reconnect to the new build when the old one stops.
+
+If your application cannot run beside its previous build — it holds a lock
+file, listens on a second port, or uses a database only one process may open —
+the first rebuild finds out, says so, and from then on each build stops the
+previous one before it starts. `--proxy=false` turns the proxy off: the
+application listens on the address itself, and each rebuild stops it before
+starting the next.
 
 The database starts before the Go application, because your application migrates its queue
 tables at startup and cannot boot without one. If a server is already answering

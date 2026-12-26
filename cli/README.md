@@ -175,23 +175,39 @@ command for rotating the key later, when the database does work.
 ## `lemmego dev` — the development loop
 
 ```sh
-lemmego dev [--host address] [--port number]
+lemmego dev [--host address] [--port number] [--proxy=false]
 ```
 
 Starts Vite (if there is a `package.json`), then the Go application, then
 `templ generate --watch` (if there are `.templ` files), with each process's
 output prefixed and coloured. Ctrl+C stops all of them.
 
-The Go application is rebuilt by `lemmego dev` itself, one build at a time: a
-save during a build cancels it — `go build` and the compiler processes it
-started — and one fresh build starts once the saves stop (200 ms). The running
-application is replaced only by a build that succeeded; a failed build prints
-its error and the previous binary keeps serving. It prints `Building…` or
+The Go application is rebuilt by `lemmego dev` itself, one build at a time.
+The operating system tells it about each save (kqueue, inotify,
+ReadDirectoryChangesW; it polls every 300 ms only where that cannot be set
+up), and a build starts 25 ms after the saves stop — 300 ms after a `.templ`
+save, so that `templ generate` has written its Go first. A save during a build
+cancels it — `go build` and the compiler processes it started — and the fresh
+build that follows is the only one running. A failed build prints its error
+and the previous binary keeps serving. It prints `Building…` or
 `Rebuilding… (change in <file>)`, then `Built in <duration>` and `Ready at
-<url>` once the application is listening. The build command, binary, its
+<url>` once the new build is answering. The build command, binary, its
 arguments and what is watched come from the `[build]` table of `.air.toml`
 (`cmd`, `bin`, `args_bin`, `exclude_dir`, `include_ext`, `exclude_regex`);
 air itself is no longer needed.
+
+A rebuild costs no downtime. `lemmego dev` holds the application's address
+behind a small proxy and runs each build on a loopback port of its own
+(setting `APP_HOST`, `APP_PORT`, and `APP_URL` when the project leaves it
+unset): the new build boots and answers one warm-up request
+(`/__lemmego/dev/ready`, a 404) while the previous one keeps serving, then
+takes over, and only then is the previous one stopped — interrupted and then
+terminated, which a Lemmego application takes as a restart and stops in about
+100 ms. Requests that arrive while no build is up wait for one rather than
+being refused. An application that cannot run beside its previous build (a
+lock file, a second port) is detected on the first rebuild, and from then on
+each build stops the previous one first. `--proxy=false` lets the application
+listen on the address itself, as before.
 
 Use `--host` and `--port` to override the application's bind address for this
 run. For example, `lemmego dev --host 0.0.0.0 --port 8080` makes the app
