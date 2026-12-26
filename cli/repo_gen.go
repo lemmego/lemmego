@@ -19,13 +19,38 @@ var repoStub string
 
 // RepoGenerator scaffolds a repository for one model, once: the file is the
 // project's afterwards, so an existing one is never overwritten.
+//
+// It goes into a package of its own below the repos directory —
+// internal/repos/post/ for Post — unless dir names another package or flat
+// asks for the repos package itself. Repositories in one package recompile
+// together, with every package that imports them, after an edit to any one
+// of them; FeatureShark's 240 in one package took 35–56 s a rebuild.
 type RepoGenerator struct {
 	model string
 	dir   string
+	flat  bool
 }
 
 func NewRepoGenerator(model, dir string) *RepoGenerator {
 	return &RepoGenerator{model: strings.TrimSpace(model), dir: dir}
+}
+
+// Flat writes into the repos package itself, as projects generated before
+// a package per resource was the default do.
+func (g *RepoGenerator) Flat() *RepoGenerator {
+	g.flat = true
+	return g
+}
+
+// resourcePackage is the package a model's repository goes in: the model's
+// name in lowercase letters and digits — blogpost for BlogPost — or its
+// plural where that name is a Go keyword.
+func resourcePackage(typeName string) string {
+	name := strings.ToLower(typeName)
+	if token.Lookup(name).IsKeyword() {
+		name += "s"
+	}
+	return name
 }
 
 // repoBase is where repositories go: a repos package beside the models.
@@ -38,7 +63,14 @@ func (g *RepoGenerator) Generate() error {
 	if !token.IsIdentifier(g.model) || !token.IsIdentifier(typeName) || !token.IsExported(typeName) {
 		return fmt.Errorf("repo: %q is not a model name; give the model's type, such as Post", g.model)
 	}
-	dir, packageName, err := packageDirectory(repoBase(), g.dir)
+	if g.flat && strings.TrimSpace(g.dir) != "" {
+		return errors.New("repo: --flat writes into the repos package itself and --dir into a package below it; give one")
+	}
+	sub := g.dir
+	if sub == "" && !g.flat {
+		sub = resourcePackage(typeName)
+	}
+	dir, packageName, err := packageDirectory(repoBase(), sub)
 	if err != nil {
 		return err
 	}
@@ -81,13 +113,19 @@ func (g *RepoGenerator) Generate() error {
 var repoCmd = &cobra.Command{
 	Use:   "repo <Model>",
 	Short: "Scaffold a repository for a model, once",
-	Long: "Scaffold a repository for a model into a repos package beside the models: a few named\n" +
-		"queries over orm.Model, whose connection or transaction comes from each call's context.\n" +
-		"The file is written once and is yours afterwards; an existing one is never overwritten.",
+	Long: "Scaffold a repository for a model into a package of its own below the repos directory —\n" +
+		"internal/repos/post/post_repo.go, package post, for Post: a few named queries over orm.Model,\n" +
+		"whose connection or transaction comes from each call's context. --flat writes into the repos\n" +
+		"package itself, as earlier projects have it; --dir names the package. The file is written once\n" +
+		"and is yours afterwards; an existing one is never overwritten.",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dir, _ := cmd.Flags().GetString("dir")
-		if err := NewRepoGenerator(args[0], dir).Generate(); err != nil {
+		generator := NewRepoGenerator(args[0], dir)
+		if flat, _ := cmd.Flags().GetBool("flat"); flat {
+			generator.Flat()
+		}
+		if err := generator.Generate(); err != nil {
 			return err
 		}
 		fmt.Println("Repository generated successfully.")
@@ -96,5 +134,6 @@ var repoCmd = &cobra.Command{
 }
 
 func init() {
-	repoCmd.Flags().String("dir", "", "write into a package below the repos directory, such as billing")
+	repoCmd.Flags().String("dir", "", "write into this package below the repos directory, such as billing (default: the model's name, post for Post)")
+	repoCmd.Flags().Bool("flat", false, "write into the repos package itself rather than a package per resource")
 }

@@ -35,8 +35,8 @@ differs. `db.Model[T]()` keeps its own connection and ignores the context.
   that query's connection, transaction and tenant when it runs.
 
 Repositories still hold the queries worth a name, and take the context too,
-so they need no handle: `lemmego gen repo Post` scaffolds one once
-(`repos.Post().Find(c, id)`); it is never overwritten.
+so they need no handle: `lemmego gen repo Post` scaffolds one once, into
+`internal/repos/post/` (`post.Post().Find(c, id)`); it is never overwritten.
 
 ## Transactions need no tx parameter
 

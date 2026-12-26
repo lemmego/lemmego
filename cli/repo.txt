@@ -33,7 +33,7 @@ func (r {{.Type}}Repository) Find(ctx context.Context, id any) (*{{.ModelPackage
 // Latest returns one page of {{.Readable}} rows, newest first by created_at
 // (name another column, Latest("published_at"), if the table has none):
 //
-//	page, err := repos.{{.Type}}().Latest(c, c.Page(), 15)
+//	page, err := {{.PackageName}}.{{.Type}}().Latest(c, c.Page(), 15)
 func (r {{.Type}}Repository) Latest(ctx context.Context, page, perPage int) (*orm.Page[{{.ModelPackage}}.{{.Type}}], error) {
 	return r.query().Latest().Paginate(ctx, page, perPage)
 }

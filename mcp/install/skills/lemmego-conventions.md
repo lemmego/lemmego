@@ -17,7 +17,7 @@ of what this skill is about:
     lemmego gen dto post --dir posts --model Post --field id:uint64 --field title:string
     lemmego gen command rebuild_index
     lemmego gen form post             # frontend form
-    lemmego gen repo Post             # internal/repos/post_repo.go, once
+    lemmego gen repo Post             # internal/repos/post/post_repo.go (package post), once; --flat for internal/repos/
     lemmego gen factory Post          # internal/factories/post.go, once (test data)
     lemmego generate                  # *_gen.go files, e.g. internal/jobs/jobs_gen.go — rerun after adding a job
 
@@ -63,6 +63,15 @@ live in nested packages:
     lemmego gen invoke post_export --dir admin/accounts
     lemmego gen input post --dir admin/accounts
     lemmego gen service publish_invoice --dir billing/reports
+    lemmego gen repo Invoice --dir billing   # repositories default to a package per model
+
+Repositories go into a package per resource by default — `internal/repos/post/`,
+`package post` — because a layer package is compiled as one unit: an edit to
+any file recompiles all of it and every package that imports it. `--flat`
+writes into `internal/repos/` itself, as projects generated earlier have it;
+flat files stay valid, and nothing needs to move. Do not nest models: they
+refer to each other, and models in separate packages import each other in a
+cycle.
 
 Every nested directory is a Go package, named with lowercase letters and
 digits, no underscores or Go keywords (`helpcenter`, not `help_center`). Files
@@ -72,8 +81,12 @@ agent generators; migrations stay at their configured root because generated
 migration registration runs from package initialization.
 
 `review-code` checks nested directories and package clauses for handlers,
-services, inputs, models and dto. Keep related code together under the chosen
-nested package rather than splitting one concept between the root and a child.
+services, inputs, models, dto and repos (or repositories). Keep related code
+together under the chosen nested package rather than splitting one concept
+between the root and a child. It also warns, as a `large-layer-package`
+warning rather than a finding, when one package directly in `internal/repos`,
+`services`, `handlers` or `inputs` passes 50 files or 10,000 lines — that is
+the point to split it into a package per resource.
 
 ## Responses are DTOs, not models
 
@@ -227,7 +240,7 @@ With the Lemmego ORM a repository needs no handle: its methods take a context
 and query through `orm.Model[T]()`, which runs on the connection — or the
 transaction — that context carries. Pass the handler's `c`:
 
-    package repos
+    package post // internal/repos/post
 
     type PostRepository struct{}
 
@@ -241,13 +254,14 @@ transaction — that context carries. Pass the handler's `c`:
     }
 
     // handler
-    posts, err := repos.Post().Published(c, c.Page())
+    posts, err := post.Post().Published(c, c.Page())
 
 Things that are easy to get wrong:
 
-- **`lemmego gen repo Post` scaffolds this shape once** into `internal/repos/`;
-  the file is the project's afterwards. Match an existing repository in the
-  project (`internal/repos/user_repo.go`) rather than inventing another shape.
+- **`lemmego gen repo Post` scaffolds this shape once** into
+  `internal/repos/post/`; the file is the project's afterwards. Match an
+  existing repository in the project (`internal/repos/user_repo.go`) rather
+  than inventing another shape.
 - **Pass `c` (or the job's or command's `ctx`), never `context.Background()`**:
   a context with no connection fails with `orm.ErrNoConnection`.
 - **Inside `orm.Transaction(c, func(ctx context.Context) error {...})`, pass

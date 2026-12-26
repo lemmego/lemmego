@@ -93,7 +93,7 @@ generators, flags, and example invocations are:
 | `lemmego gen command <name>` | `--dir <path>` | Generate a Cobra application command. Register it in `bootstrap.LoadCommands()`. | `lemmego gen command sync_records --dir admin` |
 | `lemmego gen service <name>` | `--dir <path>` | Generate a service type and constructor for application business logic. | `lemmego gen service publish_invoice --dir billing` |
 | `lemmego gen dto <name>` | `--dir <path>`, `--field name:type` (repeatable), `--model <Model>` | Generate a JSON-tagged response struct in `internal/dto` (`DTO_PATH`), with constructors from a model. | `lemmego gen dto article --dir articles --model Article --field id:uint64 --field title:string` |
-| `lemmego gen repo <Model>` | `--dir <path>` | Scaffold a repository over `orm.Model` beside the models, once; an existing file is never overwritten. | `lemmego gen repo Invoice` |
+| `lemmego gen repo <Model>` | `--dir <path>`, `--flat` | Scaffold a repository over `orm.Model` into a package of its own (`internal/repos/invoice/`), once; `--flat` writes into `internal/repos/` itself. An existing file is never overwritten. | `lemmego gen repo Invoice` |
 | `lemmego gen factory <Model>` | `--dir <path>` | Scaffold a test factory beside the models, once, giving each field a fake value by its name and type; an existing file is never overwritten. | `lemmego gen factory Invoice` |
 
 The `-i` / `--interactive` flag prompts for names and fields on generators
