@@ -307,6 +307,23 @@ func TestDevWatcherReportsChangedFiles(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("a change to %s was not reported", watched)
 		}
+		drainChanges(changes, watched)
+	}
+}
+
+// drainChanges discards further reports of path for 100ms: a write that
+// truncates the file first is told about twice, at the truncation and at the
+// write, and the rebuilder's quiet period makes the two one build.
+func drainChanges(changes <-chan string, path string) {
+	for {
+		select {
+		case got := <-changes:
+			if got != path {
+				panic("drainChanges: " + got + " reported while draining " + path)
+			}
+		case <-time.After(100 * time.Millisecond):
+			return
+		}
 	}
 }
 
@@ -452,6 +469,7 @@ func TestDevWatcherIsToldAboutChangesAsTheyHappen(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("%s was not reported within a second", what)
 		}
+		drainChanges(changes, want)
 	}
 	started := time.Now()
 	_ = os.WriteFile(filepath.Join(root, "main.go"), []byte("changed"), 0o644)
