@@ -16,10 +16,23 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.0`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.1`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### CLI v0.8.1 — `lemmego dev` serves your application through a proxy
+
+Nothing to change, but three things look different. `lemmego dev` now holds
+`APP_PORT` itself and runs each build on a loopback port of its own, so the
+application's own log line names that port rather than yours; open the address
+`[go] Ready at …` prints, as before. Requests reach the application from
+`127.0.0.1`, with `X-Forwarded-For`, `X-Forwarded-Host` and
+`X-Forwarded-Proto` set. And when `APP_URL` is unset, `dev` sets it to that
+address, which is what the application would have defaulted to. Run
+`lemmego dev --proxy=false` to have the application listen on the address
+itself again. The framework module is unchanged in v0.8.1; `go get
+lemmego.org@v0.8.1` is optional.
 
 ### Framework v0.8.0 — upgrade the CLI and rewrite the agent guidance first
 
