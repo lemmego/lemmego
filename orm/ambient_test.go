@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -14,9 +12,47 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
-	"lemmego.org/app"
+	"lemmego.org/ctxkey"
 	"lemmego.org/orm"
 )
+
+// setterCtx keeps values set on it for every later lookup, as a request's
+// *app.Ctx does, so UseConnection and its relatives can be tested without
+// linking the framework into the ORM's tests: a test binary carrying the
+// framework's packages pays a larger fixed cost in every garbage collection,
+// which the read and write benchmarks here then measure as the ORM's. The
+// *app.Ctx itself is tested with the ORM in lemmego.org/connectors/orm.
+type setterCtx struct {
+	context.Context
+	mu     sync.Mutex
+	values map[*ctxkey.Key]any
+}
+
+func newSetterCtx() *setterCtx {
+	return &setterCtx{Context: context.Background(), values: map[*ctxkey.Key]any{}}
+}
+
+func (s *setterCtx) SetValue(key *ctxkey.Key, value any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value == nil {
+		delete(s.values, key)
+		return
+	}
+	s.values[key] = value
+}
+
+func (s *setterCtx) Value(key any) any {
+	if k, ok := key.(*ctxkey.Key); ok {
+		s.mu.Lock()
+		value, found := s.values[k]
+		s.mu.Unlock()
+		if found {
+			return value
+		}
+	}
+	return s.Context.Value(key)
+}
 
 type ambientNote struct {
 	ID        int64 `orm:"primaryKey;autoIncrement"`
@@ -224,15 +260,15 @@ func TestSwitchingConnections(t *testing.T) {
 	mustCreate(t, orm.WithConnection(context.Background(), other), "other")
 	mustCreate(t, orm.WithConnection(context.Background(), third), "third")
 
-	// The request: a *app.Ctx carrying main, switched to other for the rest
+	// The request: a context carrying main, switched to other for the rest
 	// of the request with UseConnection, and put back with what it returns.
-	c := app.NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	c := newSetterCtx()
 	restoreMain := orm.UseConnection(c, main)
 	if got := bodies(t)(orm.Model[ambientNote]().All(c)); got != "main" {
 		t.Fatalf("request = %q", got)
 	}
 	restore := orm.UseConnection(c, other)
-	for name, ctx := range map[string]context.Context{"c": c, "RequestContext": c.RequestContext(), "derived": context.WithValue(c, struct{}{}, 1)} {
+	for name, ctx := range map[string]context.Context{"c": c, "derived": context.WithValue(c, struct{}{}, 1)} {
 		if got := bodies(t)(orm.Model[ambientNote]().All(ctx)); got != "other" {
 			t.Fatalf("%s after UseConnection = %q", name, got)
 		}
@@ -308,7 +344,7 @@ func TestReplicaTakesReadsOnly(t *testing.T) {
 	if got := bodies(t)(q.All(orm.WithConnection(ctx, primary))); got != "primary,written" {
 		t.Fatalf("WithConnection kept the replica: %q", got)
 	}
-	c := app.NewContext(nil, httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	c := newSetterCtx()
 	orm.UseConnection(c, primary)
 	orm.UseReplica(c, replica)
 	if got := bodies(t)(q.All(c)); got != "replica" {
