@@ -16,7 +16,7 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.7.0`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.0`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
