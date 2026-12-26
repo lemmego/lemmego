@@ -449,6 +449,10 @@ type devRebuilder struct {
 	// appCommand makes the application process.
 	appCommand func() *exec.Cmd
 	// debounce is how long the changes must stop for before a build starts.
+	// Told about each save as it lands, 25ms gathers what one save writes —
+	// an editor saving every open file, a formatter rewriting the file it
+	// just saved — without making anybody wait for it; a save during the
+	// build cancels it anyway.
 	debounce time.Duration
 	// stopGrace is how long a stopping application has to exit after an
 	// interrupt before it is killed, when dev itself is stopping.
@@ -732,7 +736,7 @@ func newDevRebuilder(cfg devBuildConfig, env []string, readyURL string, out io.W
 			cmd.Stderr = cmd.Stdout
 			return cmd
 		},
-		debounce:        200 * time.Millisecond,
+		debounce:        25 * time.Millisecond,
 		stopGrace:       5 * time.Second,
 		restartGrace:    time.Second,
 		stopBeforeBuild: runtime.GOOS == "windows",

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -45,6 +46,9 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+// harnessDebounce is the quiet period of the rebuilders the tests start.
+var harnessDebounce = 150 * time.Millisecond
+
 type rebuildHarness struct {
 	t       *testing.T
 	dir     string
@@ -79,7 +83,7 @@ func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func
 			cmd.Dir = dir
 			return cmd
 		},
-		debounce:     150 * time.Millisecond,
+		debounce:     harnessDebounce,
 		stopGrace:    5 * time.Second,
 		restartGrace: time.Second,
 		log:          h.log,
@@ -421,4 +425,27 @@ func TestDevWatcherIsToldAboutChangesAsTheyHappen(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(root, "main.go"))
 	expect("a removal", "main.go")
+}
+
+// A build starts as soon as a save lands: the quiet period that gathers one
+// save's writes is a few tens of milliseconds, and the files an editor writes
+// together are still one build.
+func TestDevRebuilderStartsBuildingSoonAfterASave(t *testing.T) {
+	r := newDevRebuilder(defaultDevBuildConfig(), nil, "", io.Discard)
+	if r.debounce > 50*time.Millisecond {
+		t.Fatalf("a build starts %s after the last save", r.debounce)
+	}
+	harnessDebounce = r.debounce
+	defer func() { harnessDebounce = 150 * time.Millisecond }()
+	h := startRebuilder(t, "0.1", "")
+	h.waitFor("the first build and the application", func() bool { return len(h.lines("apps")) == 1 })
+	for i := 0; i < 5; i++ {
+		h.changes <- "internal/handlers/post.go"
+		time.Sleep(time.Millisecond)
+	}
+	h.waitFor("the application from the second build", func() bool { return len(h.lines("apps")) == 2 })
+	time.Sleep(300 * time.Millisecond)
+	if builds := len(h.lines("builds")); builds != 2 {
+		t.Fatalf("five files saved together ran %d builds, want one", builds-1)
+	}
 }
