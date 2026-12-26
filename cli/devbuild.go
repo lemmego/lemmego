@@ -449,6 +449,15 @@ type devRebuilder struct {
 	// buildCommand makes the build process; it is run in a process group of
 	// its own so that cancelling it reaches the compiler processes too.
 	buildCommand func() *exec.Cmd
+	// buildTemp is the directory a build's GOTMPDIR names: go build keeps
+	// its work directory there — hundreds of megabytes of objects for a large
+	// application — and removes it when it finishes, but not when it is
+	// killed. Run makes it, empties it after each cancelled build, and
+	// removes it when it returns.
+	buildTemp string
+	// buildGrace is how long a cancelled build has to stop after an
+	// interrupt before it is killed. Zero means half a second.
+	buildGrace time.Duration
 	// appCommand makes the application process, with env added to its
 	// environment.
 	appCommand func(env []string) *exec.Cmd
@@ -519,11 +528,17 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 		started      time.Time // when the running build started
 	)
 	events := make(chan instanceEvent)
+	if dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "lemmego-dev-build-"); err == nil {
+		r.buildTemp = dir
+	}
 	defer func() {
 		timer.Stop()
 		if cancelBuild != nil {
 			cancelBuild()
 			<-buildDone
+		}
+		if r.buildTemp != "" {
+			_ = os.RemoveAll(r.buildTemp)
 		}
 		if r.starting != nil {
 			r.stopInstance(r.starting, true)
@@ -602,6 +617,12 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 func (r *devRebuilder) startBuild(ctx context.Context) <-chan buildResult {
 	done := make(chan buildResult, 1)
 	cmd := r.buildCommand()
+	if r.buildTemp != "" {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, "GOTMPDIR="+r.buildTemp)
+	}
 	setProcessGroup(cmd)
 	var output strings.Builder
 	var outMu sync.Mutex
@@ -620,12 +641,40 @@ func (r *devRebuilder) startBuild(ctx context.Context) <-chan buildResult {
 			defer outMu.Unlock()
 			done <- buildResult{err: err, output: output.String()}
 		case <-ctx.Done():
-			killProcessGroup(cmd)
-			<-waited
+			// Interrupted, go build stops its compilers and removes its
+			// work directory; killed, it leaves the directory behind. It
+			// is killed only if it has not stopped within the grace, and
+			// whatever it left in buildTemp is removed either way.
+			interruptProcessGroup(cmd)
+			grace := r.buildGrace
+			if grace <= 0 {
+				grace = 500 * time.Millisecond
+			}
+			select {
+			case <-waited:
+			case <-time.After(grace):
+				killProcessGroup(cmd)
+				<-waited
+			}
+			emptyDir(r.buildTemp)
 			done <- buildResult{err: ctx.Err()}
 		}
 	}()
 	return done
+}
+
+// emptyDir removes everything in dir, leaving dir itself.
+func emptyDir(dir string) {
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+	}
 }
 
 type lockedWriter struct {
