@@ -36,6 +36,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 )
 
 // Flavor is the lexical grammar of a database's SQL: which quotes, comments
@@ -128,14 +129,18 @@ func Rebind(flavor Flavor, query string, args []any) (string, []any, error) {
 	if text, ok := CutVerbatim(query); ok {
 		return text, args, nil
 	}
+	if len(args) == 0 && strings.IndexByte(query, '?') < 0 {
+		// No ?, so nothing to number, no ?? to unescape, and no count that
+		// can disagree with the arguments.
+		return query, args, nil
+	}
 	lists, named := classify(args)
 	if named {
 		return query, args, nil
 	}
 	memo := &memos[flavor]
 	if !lists {
-		if hit, ok := memo.entries.Load(query); ok {
-			entry := hit.(*memoEntry)
+		if entry := memo.lookup(query); entry != nil {
 			if err := verdict(flavor, query, args, entry.params, entry.numbered, -1); err != nil {
 				return query, args, err
 			}
@@ -153,7 +158,9 @@ func Rebind(flavor Flavor, query string, args []any) (string, []any, error) {
 	}
 	if !lists && memo.size.Load() < memoLimit {
 		memo.size.Add(1)
-		memo.entries.Store(query, &memoEntry{out: out, params: facts.params, numbered: facts.numbered})
+		entry := &memoEntry{text: query, out: out, params: facts.params, numbered: facts.numbered}
+		memo.entries.Store(query, entry)
+		memo.recent[recentSlot(query)].Store(entry)
 	}
 	return out, bound, nil
 }
@@ -165,12 +172,45 @@ const memoLimit = 4096
 
 // memos hold, per flavor, each statement's rewrite and what the scan found,
 // keyed by its text: a statement seen before costs one map read.
-var memos [3]struct {
+var memos [3]memo
+
+type memo struct {
 	entries sync.Map // string → *memoEntry
 	size    atomic.Int32
+	// recent sits in front of entries, a slot per place a statement's text
+	// can be stored: a statement written as a literal is the same bytes at
+	// the same address on every call, so finding it costs an address, a
+	// load and a comparison that stops at the address, where entries hashes
+	// the whole text. A slot holds the last entry found through it and is
+	// trusted only when its text is the statement's.
+	recent [recentSlots]atomic.Pointer[memoEntry]
+}
+
+const recentSlots = 256
+
+// recentSlot is the slot for query's text, from its address and length.
+func recentSlot(query string) uintptr {
+	at := uintptr(unsafe.Pointer(unsafe.StringData(query)))
+	return (at>>3 ^ at>>11 ^ uintptr(len(query))) % recentSlots
+}
+
+// lookup is query's entry, or nil when it has not been rewritten before.
+func (m *memo) lookup(query string) *memoEntry {
+	slot := &m.recent[recentSlot(query)]
+	if entry := slot.Load(); entry != nil && entry.text == query {
+		return entry
+	}
+	hit, ok := m.entries.Load(query)
+	if !ok {
+		return nil
+	}
+	entry := hit.(*memoEntry)
+	slot.Store(entry)
+	return entry
 }
 
 type memoEntry struct {
+	text     string
 	out      string
 	params   int
 	numbered bool

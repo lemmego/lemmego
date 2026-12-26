@@ -844,12 +844,17 @@ func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*Simp
 
 // First returns the first matching row, or ErrNotFound.
 func (q *Query[T]) First(ctx context.Context) (*T, error) {
-	limited := q.Limit(1)
-	// Bound in place: the clone is this call's alone.
-	if err := limited.bindOwned(ctx, true); err != nil {
+	return q.Limit(1).firstOwned(ctx)
+}
+
+// firstOwned is First on a query the caller has just cloned and limited to
+// one row, which nothing else holds: it is bound in place, and Find, which
+// clones once for its key, skips First's second copy.
+func (q *Query[T]) firstOwned(ctx context.Context) (*T, error) {
+	if err := q.bindOwned(ctx, true); err != nil {
 		return nil, err
 	}
-	values, err := limited.All(ctx)
+	values, err := q.All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -874,11 +879,15 @@ func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
 			info.Type, len(info.PrimaryKeys), len(keys))
 	}
 
-	query := q
+	// One clone for the key, whatever its width, limited in place.
+	var buffer [4]Predicate
+	predicates := buffer[:0]
 	for i, key := range info.PrimaryKeys {
-		query = query.Where(Eq(key.Column, keys[i]))
+		predicates = append(predicates, Eq(key.Column, keys[i]))
 	}
-	return query.First(ctx)
+	query := q.Where(predicates...)
+	query.limit = 1
+	return query.firstOwned(ctx)
 }
 
 // Pluck reads a single column across all matching rows.
