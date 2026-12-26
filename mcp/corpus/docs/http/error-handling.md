@@ -103,6 +103,12 @@ The message is the one your error carries. The framework's standard texts —
 `Not Found`, `Forbidden` — are translated into the request's locale; a message
 you wrote yourself is sent as it is.
 
+The exception is a `5xx` in production. `c.InternalServerError(err)` carries
+its cause — `server error: dial tcp 10.0.0.5:3306: …` — and the cause is for
+your logs, not your users, so in production the client gets the status's
+standard message, `Internal Server Error`, and the cause is logged with the
+request. Outside production the message is shown as it is.
+
 A validation error keeps its own answer: a `422` with each field's message,
 or, for an Inertia form, back to the form with the errors on its fields. See
 [Input structs and validation](/docs/http/request-handling#input-structs-and-validation).
