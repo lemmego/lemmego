@@ -499,6 +499,12 @@ type buildResult struct {
 	output string
 }
 
+// templQuiet is how long a build waits after a change to a .templ file. The
+// build compiles what templ generate --watch writes from it, the _templ.go
+// beside it, which is excluded from watching so that one save is one build;
+// built 25ms after the save, it would compile the previous version.
+const templQuiet = 300 * time.Millisecond
+
 // Run builds and starts the application, then rebuilds on every change until
 // ctx ends, when it cancels any build and stops the application.
 func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
@@ -507,8 +513,10 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 		buildDone   <-chan buildResult
 		timer       = time.NewTimer(0) // the first build starts at once
 		timerC      = timer.C
-		changed     string    // the file whose change the next build is for
-		started     time.Time // when the running build started
+		changed     string // the file whose change the next build is for
+		// templChanged is set when the next build is for a .templ file.
+		templChanged bool
+		started      time.Time // when the running build started
 	)
 	events := make(chan instanceEvent)
 	defer func() {
@@ -533,16 +541,24 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 				cancelBuild, buildDone = nil, nil
 			}
 			changed = path
+			if strings.HasSuffix(path, ".templ") {
+				templChanged = true
+			}
 			if !timer.Stop() {
 				select {
 				case <-timer.C:
 				default:
 				}
 			}
-			timer.Reset(r.debounce)
+			quiet := r.debounce
+			if templChanged {
+				quiet = max(quiet, templQuiet)
+			}
+			timer.Reset(quiet)
 			timerC = timer.C
 		case <-timerC:
 			timerC = nil
+			templChanged = false
 			if r.stopBeforeBuild {
 				r.replaceApp()
 			}

@@ -608,3 +608,18 @@ func TestDevRebuilderRunsBuildsOneAtATimeWhenTheyCannotOverlap(t *testing.T) {
 		t.Fatalf("after the fallback a rebuild started %d applications, want one", apps-3)
 	}
 }
+
+// A .templ file is compiled through the _templ.go that templ generate writes
+// from it, so its build waits long enough for that to land.
+func TestDevRebuilderWaitsForTemplToGenerate(t *testing.T) {
+	harnessDebounce = 25 * time.Millisecond
+	defer func() { harnessDebounce = 150 * time.Millisecond }()
+	h := startRebuilder(t, "0.1", "")
+	h.waitFor("the first build and the application", func() bool { return len(h.lines("apps")) == 1 })
+	h.changes <- "views/home.templ"
+	time.Sleep(200 * time.Millisecond)
+	if builds := len(h.lines("builds")); builds != 1 {
+		t.Fatalf("a build started within 200ms of a .templ change, before templ generate could write its Go")
+	}
+	h.waitFor("the build for the .templ change", func() bool { return len(h.lines("apps")) == 2 })
+}
