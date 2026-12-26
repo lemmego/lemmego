@@ -198,7 +198,9 @@ func TestScheduleRetryUpdatesExistingJobAndReclaimsWhenDue(t *testing.T) {
 		t.Fatalf("initial claim: jobs=%d err=%v", len(claimed), err)
 	}
 
-	due := time.Now().Add(100 * time.Millisecond)
+	// Far enough off that the checks before it finish first on a slow
+	// runner under the race detector; the sleep waits until it is past.
+	due := time.Now().Add(500 * time.Millisecond)
 	if err := d.ScheduleRetry(ctx, job.ID, errors.New("temporary"), due); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +221,7 @@ func TestScheduleRetryUpdatesExistingJobAndReclaimsWhenDue(t *testing.T) {
 	if claimed, err := d.Claim(ctx, job.Queue, "worker-b", 1); err != nil || len(claimed) != 0 {
 		t.Fatalf("retry claimed before due: jobs=%d err=%v", len(claimed), err)
 	}
-	time.Sleep(110 * time.Millisecond)
+	time.Sleep(time.Until(due) + 10*time.Millisecond)
 	claimed, err = d.Claim(ctx, job.Queue, "worker-b", 1)
 	if err != nil || len(claimed) != 1 || claimed[0].ID != job.ID || claimed[0].Attempt != 2 {
 		t.Fatalf("retry not reclaimed: jobs=%#v err=%v", claimed, err)
