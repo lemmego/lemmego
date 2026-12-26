@@ -195,6 +195,8 @@ func (h *Hub) join(ctx context.Context, state *connState, ch Channel, m Member) 
 // leave takes a connection off a presence channel and announces the
 // member's last connection going.
 func (h *Hub) leave(state *connState, ch Channel) {
+	state.storeMu.Lock()
+	defer state.storeMu.Unlock()
 	if !state.left(ch) {
 		return
 	}
@@ -276,19 +278,31 @@ func (h *Hub) renew(interval time.Duration) {
 		}
 		h.mu.RUnlock()
 		for _, state := range states {
-			for ch, m := range state.presenceSnapshot() {
-				ctx, cancel := context.WithTimeout(context.Background(), interval)
-				change, err := h.presence.Join(ctx, ch, state.stream, m)
-				if err != nil {
-					h.cfg.Logger.Warn("broadcast: a presence connection was not renewed",
-						"channel", ch, "stream", state.stream, "error", err)
-				} else {
-					h.announce(ctx, ch, change)
-				}
-				cancel()
+			for ch := range state.presenceSnapshot() {
+				h.renewOne(state, ch, interval)
 			}
 		}
 	}
+}
+
+// renewOne renews one connection on one channel, unless it has left since
+// the loop read its channels. See connState.storeMu.
+func (h *Hub) renewOne(state *connState, ch Channel, timeout time.Duration) {
+	state.storeMu.Lock()
+	defer state.storeMu.Unlock()
+	m, ok := state.memberOn(ch)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	change, err := h.presence.Join(ctx, ch, state.stream, m)
+	if err != nil {
+		h.cfg.Logger.Warn("broadcast: a presence connection was not renewed",
+			"channel", ch, "stream", state.stream, "error", err)
+		return
+	}
+	h.announce(ctx, ch, change)
 }
 
 // memoryPresence is the in-process bus's presence store: members are

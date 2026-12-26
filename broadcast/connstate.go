@@ -28,6 +28,15 @@ type connState struct {
 	// members is who this connection is on each presence channel it has
 	// joined; read by the hub's renewal loop, hence under mu.
 	members map[Channel]Member
+
+	// storeMu is held across a renewal's store call and across a leave, so
+	// the two cannot interleave. A renewal is a join, and a join of a
+	// connection the store no longer has records it again: a renewal that
+	// read members just before the connection left, and reached the store
+	// just after, brought it back — announced as joining again, and, being
+	// on no connection, never renewed or left, so announced as leaving a TTL
+	// later.
+	storeMu sync.Mutex
 }
 
 func (s *connState) joined(channel Channel, m Member) {
@@ -66,6 +75,14 @@ func (s *connState) isOwnPresence(channel Channel, data json.RawMessage) bool {
 		} `json:"member"`
 	}
 	return json.Unmarshal(data, &meta) == nil && meta.Member != nil && meta.Member.ID == own.ID
+}
+
+// memberOn returns who this connection is on channel, if it is still there.
+func (s *connState) memberOn(channel Channel) (Member, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.members[channel]
+	return m, ok
 }
 
 func (s *connState) presenceSnapshot() map[Channel]Member {

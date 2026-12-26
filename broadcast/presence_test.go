@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -171,4 +173,64 @@ func TestPresenceChannelsAddedAndRemovedMidConnection(t *testing.T) {
 
 	conn.commands <- Command{Kind: CommandUnsubscribe, Channels: []Channel{room}}
 	waitForPresence(t, watcher, "here:bob", "join:ada", "leave:ada")
+}
+
+// gatedPresence is an in-process store that expires, so the hub renews its
+// connections, and that holds one renewal of ada's back until her leave has
+// reached it or a while has passed.
+type gatedPresence struct {
+	memoryPresence
+	armed   atomic.Bool
+	entered chan struct{}
+	leaving chan struct{}
+	left    sync.Once
+}
+
+func (g *gatedPresence) PresenceTTL() time.Duration { return 300 * time.Millisecond }
+
+func (g *gatedPresence) Join(ctx context.Context, ch Channel, conn string, m Member) (PresenceChange, error) {
+	if m.ID == "ada" && g.armed.CompareAndSwap(true, false) {
+		close(g.entered)
+		select {
+		case <-g.leaving:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return g.memoryPresence.Join(ctx, ch, conn, m)
+}
+
+func (g *gatedPresence) Leave(ctx context.Context, ch Channel, conn string) (PresenceChange, error) {
+	g.left.Do(func() { close(g.leaving) })
+	return g.memoryPresence.Leave(ctx, ch, conn)
+}
+
+// A connection that leaves while the hub is renewing it stays gone. The
+// renewal had read the connection's channels already, and a renewal is a
+// join: reaching the store after the leave, it recorded the connection
+// again — announced as joining, and left on no connection to say goodbye.
+func TestALeaveDuringARenewalIsNotUndoneByIt(t *testing.T) {
+	store := &gatedPresence{entered: make(chan struct{}), leaving: make(chan struct{})}
+	hub := New(Config{Authorizer: presenceAuthorizer{}, Presence: store})
+	defer hub.Close()
+	room := Presence("room", "1")
+
+	ada, adaGone := connect(t, hub, "ada", room)
+	waitForPresence(t, ada, "here:ada")
+	bob, bobGone := connect(t, hub, "bob", room)
+	defer bobGone()
+	waitForPresence(t, bob, "here:ada,bob")
+
+	store.armed.Store(true)
+	select {
+	case <-store.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the hub never renewed ada's connection")
+	}
+	adaGone()
+
+	waitForPresence(t, bob, "here:ada,bob", "leave:ada")
+	members, err := store.Members(context.Background(), room)
+	if err != nil || len(members) != 1 || members[0].ID != "bob" {
+		t.Fatalf("members after ada left mid-renewal: %v (%v)", members, err)
+	}
 }
