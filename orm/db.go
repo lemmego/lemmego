@@ -120,7 +120,7 @@ func (db *DB) Dialect() Dialect { return db.dialect }
 func (db *DB) Model[T any]() *Query[T] {
 	// Observed by the handle, so a write outside a transaction announces
 	// itself immediately.
-	return newQuery[T](db, db.executor()).observedBy(db)
+	return newQuery[T](db, db.executor(), db)
 }
 
 // executor returns the connection, through the statement cache when there
@@ -259,7 +259,7 @@ func (tx *Tx) Model[T any]() *Query[T] {
 	// held until the commit succeeds. This is the line that makes
 	// DB.Observe's after-commit guarantee true, and it is also where
 	// tx.Model used to throw the owning transaction away.
-	return newQuery[T](tx.db, tx.executor()).observedBy(tx)
+	return newQuery[T](tx.db, tx.executor(), tx)
 }
 
 // executor returns the transaction, wrapped for logging when one is installed

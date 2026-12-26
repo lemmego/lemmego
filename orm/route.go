@@ -14,14 +14,20 @@ import (
 //
 //	posts, err := orm.Model[models.Post]().Latest().Paginate(c, c.Page(), 15)
 //	orm.Model[models.Event]().Latest("starts_at")
-func (q *Query[T]) Latest(column ...string) *Query[T] {
-	return q.OrderBy(Desc(timeColumn(column)))
-}
+func (q *Query[T]) Latest(column ...string) *Query[T] { return as[T](q.state.latest(column, true)) }
 
 // Oldest orders the query oldest first: ORDER BY created_at ASC, or by the
 // column named instead.
-func (q *Query[T]) Oldest(column ...string) *Query[T] {
-	return q.OrderBy(Asc(timeColumn(column)))
+func (q *Query[T]) Oldest(column ...string) *Query[T] { return as[T](q.state.latest(column, false)) }
+
+// latest orders by column, created_at when it names none: newest first, or
+// oldest first.
+func (q *queryState) latest(column []string, newest bool) *queryState {
+	ordering := Asc(timeColumn(column))
+	if newest {
+		ordering = Desc(timeColumn(column))
+	}
+	return q.orderBy([]Ordering{ordering})
 }
 
 func timeColumn(column []string) string {

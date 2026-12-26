@@ -75,45 +75,43 @@ var ErrLockOutsideTransaction = errors.New("orm: a locking read must run inside 
 // count can hold the rows it counted — and refuses to run outside a
 // transaction. SQLite and libSQL have no row locks and answer
 // ErrUnsupported.
-func (q *Query[T]) ForUpdate() *Query[T] { return q.withLock(LockForUpdate, nil) }
+func (q *Query[T]) ForUpdate() *Query[T] { return as[T](q.state.withLock(LockForUpdate, nil)) }
 
 // ForShare takes a shared lock on the rows the query reads: other
 // transactions can read them, and share-lock them, but cannot change them
 // until this one ends. MySQL spells it FOR SHARE, MariaDB LOCK IN SHARE MODE.
-func (q *Query[T]) ForShare() *Query[T] { return q.withLock(LockForShare, nil) }
+func (q *Query[T]) ForShare() *Query[T] { return as[T](q.state.withLock(LockForShare, nil)) }
 
 // ForUpdateOf locks only the rows of the named tables, for a query with
 // joins: SELECT … FOR UPDATE OF orders. PostgreSQL requires it when the query
 // has a LEFT JOIN, since the nullable side of an outer join cannot be locked.
 // MariaDB cannot name tables and answers ErrUnsupported.
 func (q *Query[T]) ForUpdateOf(tables ...string) *Query[T] {
-	return q.withLock(LockForUpdate, tables)
+	return as[T](q.state.withLock(LockForUpdate, tables))
 }
 
 // ForShareOf is ForShare restricted to the named tables.
 func (q *Query[T]) ForShareOf(tables ...string) *Query[T] {
-	return q.withLock(LockForShare, tables)
+	return as[T](q.state.withLock(LockForShare, tables))
 }
 
 // SkipLocked leaves out rows another transaction has locked rather than
 // waiting for them. It modifies ForUpdate or ForShare, in either order, and a
 // query with neither refuses to run.
-func (q *Query[T]) SkipLocked() *Query[T] {
-	next := q.clone()
-	next.lock.Wait = LockSkipLocked
-	return next
-}
+func (q *Query[T]) SkipLocked() *Query[T] { return as[T](q.state.withWait(LockSkipLocked)) }
 
 // NoWait fails the statement at once when a row it would lock is already
 // locked, rather than waiting for it. Like SkipLocked it modifies ForUpdate
 // or ForShare.
-func (q *Query[T]) NoWait() *Query[T] {
+func (q *Query[T]) NoWait() *Query[T] { return as[T](q.state.withWait(LockNoWait)) }
+
+func (q *queryState) withWait(wait LockWait) *queryState {
 	next := q.clone()
-	next.lock.Wait = LockNoWait
+	next.lock.Wait = wait
 	return next
 }
 
-func (q *Query[T]) withLock(strength LockStrength, of []string) *Query[T] {
+func (q *queryState) withLock(strength LockStrength, of []string) *queryState {
 	next := q.clone()
 	next.lock.Strength = strength
 	next.lock.Of = append([]string(nil), of...)

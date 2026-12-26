@@ -175,13 +175,6 @@ func (q *queryState) observe(ctx context.Context, op ChangeOp, entity any) {
 	q.changeSink.emit(ctx, Change{Op: op, Entity: entity, Table: q.table})
 }
 
-// observedBy attaches a sink, returning the same query for chaining at a
-// constructor.
-func (q *Query[T]) observedBy(sink changeSink) *Query[T] {
-	q.changeSink = sink
-	return q
-}
-
 // observerState is embedded in DB.
 type observerState struct {
 	observerMu sync.RWMutex

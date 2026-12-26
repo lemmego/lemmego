@@ -12,14 +12,12 @@ import (
 const relationChunkSize = 400
 
 // loadRelations eager-loads the paths registered with With.
-func (q *Query[T]) loadRelations(ctx context.Context, values []T) error {
+func (q *queryState) loadRelations(ctx context.Context, values reflect.Value) error {
 	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return err
 	}
-	// Slice elements are addressable through reflection, which is what lets
-	// the loader assign into each parent in place.
-	return loadPaths(ctx, q.executor, q.dialect, reflect.ValueOf(values), info, q.withs)
+	return loadPaths(ctx, q.executor, q.dialect, values, info, q.withs)
 }
 
 // groupPaths splits "Posts.Comments" into the first segment and the remainder,
@@ -407,9 +405,9 @@ func newRelationHandle[Parent, Child any](db *DB, exec executor, parent *Parent,
 
 // Query returns a query over the related rows, ready for further filtering.
 func (h *RelationHandle[Parent, Child]) Query() *Query[Child] {
-	query := newQueryForTable[Child](h.db, h.executor, "").observedBy(h.sink)
+	query := newQueryForTable[Child](h.db, h.executor, "", h.sink)
 	if h.err != nil {
-		query.err = h.err
+		query.state.err = h.err
 		return query
 	}
 	if h.relation.Kind == ManyToMany {
@@ -417,15 +415,15 @@ func (h *RelationHandle[Parent, Child]) Query() *Query[Child] {
 	}
 	parentField, childField, err := relationKeys(h.info, h.child, h.relation)
 	if err != nil {
-		query.err = err
+		query.state.err = err
 		return query
 	}
 	value, err := fieldByIndex(reflect.ValueOf(h.parent).Elem(), parentField.Index)
 	if err != nil {
-		query.err = err
+		query.state.err = err
 		return query
 	}
-	query.table = h.child.Table
+	query.state.table = h.child.Table
 	return query.Where(Eq(childField.Column, value.Interface()))
 }
 
@@ -472,7 +470,7 @@ func (h *RelationHandle[Parent, Child]) Add(ctx context.Context, children ...*Ch
 	if h.relation.Kind == ManyToMany {
 		return h.Attach(ctx, children...)
 	}
-	query := newQueryForTable[Child](h.db, h.executor, h.child.Table).observedBy(h.sink)
+	query := newQueryForTable[Child](h.db, h.executor, h.child.Table, h.sink)
 
 	for _, child := range children {
 		if child == nil {
@@ -518,7 +516,7 @@ func (h *RelationHandle[Parent, Child]) Remove(ctx context.Context, children ...
 			return err
 		}
 		target.SetZero()
-		parentQuery := newQueryForTable[Parent](h.db, h.executor, h.info.Table).observedBy(h.sink).observedBy(h.sink)
+		parentQuery := newQueryForTable[Parent](h.db, h.executor, h.info.Table, h.sink)
 		_, err = parentQuery.Update(ctx, h.parent)
 		return err
 	}
@@ -527,7 +525,7 @@ func (h *RelationHandle[Parent, Child]) Remove(ctx context.Context, children ...
 	if err != nil {
 		return err
 	}
-	query := newQueryForTable[Child](h.db, h.executor, h.child.Table).observedBy(h.sink)
+	query := newQueryForTable[Child](h.db, h.executor, h.child.Table, h.sink)
 	for _, child := range children {
 		if child == nil {
 			continue
@@ -579,7 +577,7 @@ func (h *RelationHandle[Parent, Child]) pointParentAt(ctx context.Context, child
 	if err := assignKey(target, source); err != nil {
 		return err
 	}
-	parentQuery := newQueryForTable[Parent](h.db, h.executor, h.info.Table).observedBy(h.sink)
+	parentQuery := newQueryForTable[Parent](h.db, h.executor, h.info.Table, h.sink)
 	_, err = parentQuery.Update(ctx, h.parent)
 	return err
 }
@@ -831,10 +829,10 @@ func assignManyToMany(parents, children reflect.Value, relation RelationInfo, pl
 func (h *RelationHandle[Parent, Child]) manyToManyQuery(query *Query[Child]) *Query[Child] {
 	plan, key, err := h.pivot()
 	if err != nil {
-		query.err = err
+		query.state.err = err
 		return query
 	}
-	query.table = h.child.Table
+	query.state.table = h.child.Table
 	if h.db == nil {
 		// From orm.Relation: no dialect yet to write the condition in, so
 		// it is a subquery the query renders once it is bound.

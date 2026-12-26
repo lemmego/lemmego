@@ -41,7 +41,15 @@ func (d questionMarks) LockClause(lock RowLock) (string, error) {
 	return "", &UnsupportedFeatureError{Dialect: d.Dialect.Name(), Feature: "row locks"}
 }
 
-func newSubquery[T any](q *Query[T], projection string) *subquery {
+// stateOf is a query's state, or nil for a nil query.
+func stateOf[T any](q *Query[T]) *queryState {
+	if q == nil {
+		return nil
+	}
+	return &q.state
+}
+
+func newSubquery(q *queryState, projection string) *subquery {
 	if q == nil {
 		return &subquery{err: errors.New("orm: a subquery needs a query")}
 	}
@@ -67,7 +75,7 @@ func newSubquery[T any](q *Query[T], projection string) *subquery {
 }
 
 // subqueryTables lists the tables q reads, its nested subqueries' included.
-func subqueryTables[T any](q *Query[T]) []string {
+func subqueryTables(q *queryState) []string {
 	tables := []string{q.table}
 	for _, join := range q.joins {
 		tables = append(tables, join.table)
@@ -82,7 +90,7 @@ func subqueryTables[T any](q *Query[T]) []string {
 // a scalar subquery need.
 // A star counts as an unknown number of columns, so it is refused here
 // rather than by the database: "*" is one Select argument and every column.
-func singleColumn[T any](q *Query[T], use string) error {
+func singleColumn(q *queryState, use string) error {
 	if q == nil {
 		return nil
 	}
@@ -143,13 +151,13 @@ func mysqlFamily(dialect Dialect) bool {
 //	db.Model[User]().Where(orm.InQuery("id",
 //	    db.Model[Order]().Select("user_id").Where(orm.Eq("paid", true))))
 func InQuery[T any](column string, q *Query[T]) Predicate {
-	return subqueryPredicate(column, "IN", q)
+	return subqueryPredicate(column, "IN", stateOf(q))
 }
 
 // NotInQuery is InQuery's opposite. Like NOT IN with a list, it matches
 // nothing when the subquery returns a NULL.
 func NotInQuery[T any](column string, q *Query[T]) Predicate {
-	return subqueryPredicate(column, "NOT IN", q)
+	return subqueryPredicate(column, "NOT IN", stateOf(q))
 }
 
 // ExistsQuery matches when the query returns any row: EXISTS (SELECT 1 …).
@@ -157,15 +165,15 @@ func NotInQuery[T any](column string, q *Query[T]) Predicate {
 //
 //	orm.ExistsQuery(db.Model[Order]().Where(orm.ColEq("orders.user_id", "users.id")))
 func ExistsQuery[T any](q *Query[T]) Predicate {
-	return Predicate{kind: predicateSubquery, op: "EXISTS", sub: newSubquery(q, "1")}
+	return Predicate{kind: predicateSubquery, op: "EXISTS", sub: newSubquery(stateOf(q), "1")}
 }
 
 // NotExistsQuery matches when the query returns no row.
 func NotExistsQuery[T any](q *Query[T]) Predicate {
-	return Predicate{kind: predicateSubquery, op: "NOT EXISTS", sub: newSubquery(q, "1")}
+	return Predicate{kind: predicateSubquery, op: "NOT EXISTS", sub: newSubquery(stateOf(q), "1")}
 }
 
-func subqueryPredicate[T any](column, op string, q *Query[T]) Predicate {
+func subqueryPredicate(column, op string, q *queryState) Predicate {
 	sub := newSubquery(q, "")
 	if err := singleColumn(q, op+" with a subquery"); err != nil && (sub.err == nil || sub.bind != nil) {
 		sub.err, sub.bind = err, nil
@@ -179,7 +187,9 @@ func subqueryPredicate[T any](column, op string, q *Query[T]) Predicate {
 //	db.Model[User]().Select("id").SelectExpr(orm.Sub(
 //	    db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("orders.user_id", "users.id")),
 //	).As("orders"))
-func Sub[T any](q *Query[T]) SQLExpr {
+func Sub[T any](q *Query[T]) SQLExpr { return subExpr(stateOf(q)) }
+
+func subExpr(q *queryState) SQLExpr {
 	sub := newSubquery(q, "")
 	if err := singleColumn(q, "Sub"); err != nil && (sub.err == nil || sub.bind != nil) {
 		sub.err, sub.bind = err, nil
@@ -446,12 +456,16 @@ func (p Predicate) compileSubquery(dialect Dialect, next *int) (string, []any) {
 //	totals := db.Model[Order]().Select("user_id").SelectExpr(orm.Expr("SUM(cents) AS cents")).GroupBy("user_id")
 //	big, err := db.Model[UserTotal]().FromSub("totals", totals).Where(orm.Gt("cents", 10000)).All(ctx)
 func (q *Query[T]) FromSub[S any](alias string, sub *Query[S]) *Query[T] {
+	return as[T](q.state.fromSub(alias, newSubquery(stateOf(sub), "")))
+}
+
+func (q *queryState) fromSub(alias string, from *subquery) *queryState {
 	next := q.clone()
 	if err := CheckIdentifier(alias); err != nil {
 		next.err = err
 		return next
 	}
-	next.from = newSubquery(sub, "")
+	next.from = from
 	next.addLazy(next.from.bind != nil)
 	next.table = alias
 	next.softDeleteColumn, next.withTrashed, next.onlyTrashed = "", false, false

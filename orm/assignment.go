@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"unsafe"
 )
 
 // Assignment is one column set by a typed bulk update: built by a field
@@ -32,23 +33,32 @@ func (f Field[Model, Value]) SetExpr(expression SQLExpr) Assignment[Model] {
 // UpdateSet is UpdateAll with typed assignments in place of a map, under the
 // same rules: a predicate is required, and Limit, OrderBy and joins apply.
 func (q *Query[T]) UpdateSet(ctx context.Context, assignments ...Assignment[T]) (sql.Result, error) {
-	values, err := assignmentValues(assignments)
+	values, err := assignmentValues(untyped(assignments))
 	if err != nil {
 		return nil, err
 	}
-	return q.UpdateAll(ctx, values)
+	return q.state.updateAll(ctx, values)
 }
 
 // UpdateSetSQL renders UpdateSet without running it.
 func (q *Query[T]) UpdateSetSQL(assignments ...Assignment[T]) (string, []any, error) {
-	values, err := assignmentValues(assignments)
+	values, err := assignmentValues(untyped(assignments))
 	if err != nil {
 		return "", nil, err
 	}
-	return q.UpdateAllSQL(values)
+	return q.state.updateAllSQL(values)
 }
 
-func assignmentValues[T any](assignments []Assignment[T]) (map[string]any, error) {
+// untyped is assignments with the model they belong to forgotten. An
+// Assignment's model is a type parameter its fields never use, so every
+// Assignment[T] has Assignment[struct{}]'s layout, and the conversion is a
+// view of the same slice: what reads the assignments is compiled once, not
+// once per model.
+func untyped[T any](assignments []Assignment[T]) []Assignment[struct{}] {
+	return unsafe.Slice((*Assignment[struct{}])(unsafe.Pointer(unsafe.SliceData(assignments))), len(assignments))
+}
+
+func assignmentValues(assignments []Assignment[struct{}]) (map[string]any, error) {
 	if len(assignments) == 0 {
 		return nil, errors.New("orm: UpdateSet requires at least one assignment")
 	}

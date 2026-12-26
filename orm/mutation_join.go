@@ -84,7 +84,7 @@ func (q *queryState) fromList() (string, []Predicate) {
 // ORDER BY … LIMIT n)", which picks a limited joined mutation's rows, or ""
 // when there is no limit. keys are the target's key columns; rowid serves
 // SQLite.
-func (q *Query[T]) limitedKeys(keys []string, next *int) (string, []any, error) {
+func (q *queryState) limitedKeys(keys []string, next *int) (string, []any, error) {
 	if q.limit <= 0 {
 		return "", nil, nil
 	}
@@ -122,7 +122,7 @@ func (q *queryState) keyColumns(operation string) ([]string, error) {
 	return keys, nil
 }
 
-func (q *Query[T]) joinedUpdateSQL(values map[string]any) (string, []any, error) {
+func (q *queryState) joinedUpdateSQL(values map[string]any) (string, []any, error) {
 	if mysqlFamily(q.dialect) {
 		predicates, err := q.joinedScope("UpdateAll", false)
 		if err != nil {
@@ -180,7 +180,7 @@ func (q *Query[T]) joinedUpdateSQL(values map[string]any) (string, []any, error)
 	return query, args, nil
 }
 
-func (q *Query[T]) joinedDeleteSQL() (string, []any, error) {
+func (q *queryState) joinedDeleteSQL() (string, []any, error) {
 	_, sqliteFamily := q.dialect.(interface{ isSQLiteFamily() })
 	switch {
 	case mysqlFamily(q.dialect):

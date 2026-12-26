@@ -91,7 +91,9 @@ func Model[T any]() *Query[T] {
 // whatever connection or transaction the context carries.
 //
 //	rows, err := orm.Model[models.Order]().On(analytics).Where(...).All(c)
-func (q *Query[T]) On(conn *DB) *Query[T] {
+func (q *Query[T]) On(conn *DB) *Query[T] { return as[T](q.state.on(conn)) }
+
+func (q *queryState) on(conn *DB) *queryState {
 	next := q.clone()
 	if conn == nil {
 		next.err = errors.New("orm: On needs a connection")
@@ -104,7 +106,7 @@ func (q *Query[T]) On(conn *DB) *Query[T] {
 // bind returns the query bound to what it runs on: itself when it already
 // is, otherwise a copy bound to the handle ctx resolves. read says the
 // terminal only reads, which lets a replica answer it unless it locks rows.
-func (q *Query[T]) bind(ctx context.Context, read bool) (*Query[T], error) {
+func (q *queryState) bind(ctx context.Context, read bool) (*queryState, error) {
 	if q.db != nil && !q.lazy {
 		return q, nil
 	}
@@ -194,7 +196,7 @@ func (q *queryState) addLazy(added bool) {
 // newQuery, On, or a terminal method's bind.
 func newUnboundQuery[T any]() *Query[T] {
 	query := &Query[T]{}
-	query.initUnbound(reflect.TypeFor[T]())
+	query.state.initUnbound(reflect.TypeFor[T]())
 	return query
 }
 

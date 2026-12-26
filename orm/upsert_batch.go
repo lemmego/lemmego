@@ -120,6 +120,10 @@ func insertedRef(dialect Dialect, column string) string {
 // Hooks and timestamps run as for CreateBatch; generated keys are not
 // written back, since a row may have been updated rather than inserted.
 func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []string, assignments map[string]SQLExpr) (sql.Result, error) {
+	return q.state.upsertBatch(ctx, entityList(reflect.ValueOf(entities)), conflict, assignments)
+}
+
+func (q *queryState) upsertBatch(ctx context.Context, entities []any, conflict []string, assignments map[string]SQLExpr) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -131,7 +135,7 @@ func (q *Query[T]) UpsertBatch(ctx context.Context, entities []*T, conflict []st
 	if len(conflict) == 0 {
 		return nil, errors.New("orm: UpsertBatch needs at least one conflict column")
 	}
-	unique, err := lastPerConflict(entities, conflict, q.readsStoredRow(assignments))
+	unique, err := lastPerConflict(q.model, entities, conflict, q.readsStoredRow(assignments))
 	if err != nil {
 		return nil, err
 	}
@@ -266,8 +270,8 @@ func namesTable(sql string, kind identifierQuoting, table string) bool {
 // in the position of the first — or, when refuse is set because an
 // assignment reads the stored row, refuses a repeated set with
 // ErrDuplicateConflictKeys.
-func lastPerConflict[T any](entities []*T, conflict []string, refuse bool) ([]*T, error) {
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+func lastPerConflict(model reflect.Type, entities []any, conflict []string, refuse bool) ([]any, error) {
+	info, err := modelInfoFor(model)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +285,7 @@ func lastPerConflict[T any](entities []*T, conflict []string, refuse bool) ([]*T
 	}
 	position := make(map[string]int, len(entities))
 	firstIndex := make(map[string]int, len(entities))
-	unique := make([]*T, 0, len(entities))
+	unique := make([]any, 0, len(entities))
 	for index, entity := range entities {
 		if entity == nil {
 			return nil, fmt.Errorf("orm: cannot insert a nil %s", info.Type)

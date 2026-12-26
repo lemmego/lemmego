@@ -29,6 +29,10 @@ var ErrStatementTimeout = errors.New("orm: the statement ran past its time budge
 // the other aggregates — and UpdateAll and DeleteAll. A statement stopped
 // for it returns an error that errors.Is reports as ErrStatementTimeout.
 func (q *Query[T]) MaxExecutionTime(d time.Duration) *Query[T] {
+	return as[T](q.state.withMaxExecution(d))
+}
+
+func (q *queryState) withMaxExecution(d time.Duration) *queryState {
 	next := q.clone()
 	next.maxExecution = d
 	return next

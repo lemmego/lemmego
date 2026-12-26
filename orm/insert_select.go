@@ -45,6 +45,10 @@ func OnConflictUpdate(columns []string, update ...string) InsertConflict {
 // same handle or transaction. A tenant-scoped target takes its rows from a
 // source bound to the same tenant, and must name its tenant column.
 func InsertSelect[T, S any](ctx context.Context, target *Query[T], columns []string, source *Query[S], conflict ...InsertConflict) (sql.Result, error) {
+	return insertSelect(ctx, stateOf(target), columns, stateOf(source), conflict)
+}
+
+func insertSelect(ctx context.Context, target *queryState, columns []string, source *queryState, conflict []InsertConflict) (sql.Result, error) {
 	if target != nil && source != nil {
 		var err error
 		if target, err = target.bind(ctx, false); err != nil {
@@ -54,7 +58,7 @@ func InsertSelect[T, S any](ctx context.Context, target *Query[T], columns []str
 			return nil, err
 		}
 	}
-	query, args, err := InsertSelectSQL(target, columns, source, conflict...)
+	query, args, err := insertSelectSQL(target, columns, source, conflict)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +71,10 @@ func InsertSelect[T, S any](ctx context.Context, target *Query[T], columns []str
 
 // InsertSelectSQL renders InsertSelect without running it.
 func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query[S], conflict ...InsertConflict) (string, []any, error) {
+	return insertSelectSQL(stateOf(target), columns, stateOf(source), conflict)
+}
+
+func insertSelectSQL(target *queryState, columns []string, source *queryState, conflict []InsertConflict) (string, []any, error) {
 	switch {
 	case target == nil || source == nil:
 		return "", nil, errors.New("orm: InsertSelect needs a target and a source query")
@@ -109,7 +117,7 @@ func InsertSelectSQL[T, S any](target *Query[T], columns []string, source *Query
 	if len(conflict) == 1 && sqliteFamily {
 		// SQLite reads ON CONFLICT after a SELECT with no WHERE as part of a
 		// join, so the SELECT always gets one.
-		source = source.Where(RawPredicate("1 = 1"))
+		source = source.where([]Predicate{RawPredicate("1 = 1")})
 	}
 	next := 0
 	derived := len(conflict) == 1 && mysqlFamily(target.dialect)
@@ -158,7 +166,7 @@ var trailingAlias = regexp.MustCompile("(?is)\\s+AS\\s+(?:`[^`]+`|\"[^\"]+\"|[A-
 // aliasedProjection is source's select list with each value named after the
 // column it fills, in the order projection writes them: Select's columns,
 // then SelectExpr's expressions. A name a value already had is replaced.
-func aliasedProjection[S any](source *Query[S], columns []string, next *int) (string, []any, error) {
+func aliasedProjection(source *queryState, columns []string, next *int) (string, []any, error) {
 	dialect := source.dialect
 	items := make([]string, 0, len(columns))
 	var args []any

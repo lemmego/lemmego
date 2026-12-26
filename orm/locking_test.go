@@ -128,7 +128,7 @@ func TestLockedAggregatesLockADerivedTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := derivedAggregate(q.dialect, "COUNT(*)", inner)
+	got := derivedAggregate(q.state.dialect, "COUNT(*)", inner)
 	want := `SELECT COUNT(*) FROM (SELECT 1 FROM "users" WHERE "id" = $1 FOR UPDATE) AS "orm_rows"`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)

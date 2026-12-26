@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 // Numeric constrains the aggregate helpers that only make sense over numbers.
@@ -32,7 +33,10 @@ type joinClause struct {
 // state alone is a method there: compiled once, not once per model (see
 // ARCHITECTURE.md on compile cost).
 type Query[T any] struct {
-	queryState
+	// state is a named field, not an embedded one: an embedded struct's
+	// methods would be promoted to Query[T], and each promoted method is
+	// compiled again — a shaped copy and a wrapper — for every model.
+	state queryState
 }
 
 // queryState is everything a Query holds. None of it depends on T.
@@ -113,33 +117,49 @@ type queryState struct {
 	lazy bool
 }
 
-func newQuery[T any](db *DB, exec executor) *Query[T] {
+func newQuery[T any](db *DB, exec executor, sink changeSink) *Query[T] {
 	query := newUnboundQuery[T]()
-	if db == nil {
+	query.state.connect(db, exec, sink)
+	return query
+}
+
+// connect is newQuery's body, which needs no T: the query bound to db, if
+// there is one, and announcing its writes to sink.
+func (q *queryState) connect(db *DB, exec executor, sink changeSink) {
+	switch {
+	case db == nil:
 		// orm.Relation's handle, bound to nothing yet: the query binds
 		// when it runs.
-		return query
-	}
-	if query.err == nil {
+	case q.err == nil:
 		// Fail closed at construction, so that every terminal method — All,
 		// First, Count, Create, Paginate — reports a missing tenant rather
 		// than one of them quietly returning everything.
-		query.attach(handle{db: db, exec: exec}, false)
-	} else {
-		query.db, query.executor, query.dialect = db, exec, db.dialect
+		q.attach(handle{db: db, exec: exec}, false)
+	default:
+		q.db, q.executor, q.dialect = db, exec, db.dialect
 	}
-	return query
+	q.changeSink = sink
 }
 
 // newQueryForTable builds a query against an already-resolved table, for
 // relation loading where the model is known but the entry point is not.
-func newQueryForTable[T any](db *DB, exec executor, table string) *Query[T] {
-	query := newQuery[T](db, exec)
-	query.table = table
+func newQueryForTable[T any](db *DB, exec executor, table string, sink changeSink) *Query[T] {
+	query := newQuery[T](db, exec, sink)
+	query.state.table = table
 	return query
 }
 
-func (q *Query[T]) clone() *Query[T] {
+// as views a query state as the Query[T] it belongs to. Query[T] is
+// queryState and nothing else, so the two share one layout: a builder
+// method of Query[T] is a forwarder to the state's, compiled once, with
+// this conversion — which costs nothing — around its result. Every method
+// of Query[T] is compiled again for each model, so the less each does, the
+// less a model costs to compile (see ARCHITECTURE.md on compile cost).
+func as[T any](q *queryState) *Query[T] {
+	return (*Query[T])(unsafe.Pointer(q))
+}
+
+func (q *queryState) clone() *queryState {
 	next := *q
 	next.columns = append([]string(nil), q.columns...)
 	next.selectExprs = append([]SQLExpr(nil), q.selectExprs...)
@@ -161,14 +181,18 @@ func (q *Query[T]) clone() *Query[T] {
 // InsertSelect's target — so one model can stand for several tables of the
 // same shape. Relations loaded with With come from each related model's own
 // table: Table names this query's rows and nothing it relates to.
-func (q *Query[T]) Table(name string) *Query[T] {
+func (q *Query[T]) Table(name string) *Query[T] { return as[T](q.state.withTable(name)) }
+
+func (q *queryState) withTable(name string) *queryState {
 	next := q.clone()
 	next.table = name
 	return next
 }
 
 // Where appends predicates, combined with AND.
-func (q *Query[T]) Where(predicates ...Predicate) *Query[T] {
+func (q *Query[T]) Where(predicates ...Predicate) *Query[T] { return as[T](q.state.where(predicates)) }
+
+func (q *queryState) where(predicates []Predicate) *queryState {
 	next := q.clone()
 	for _, predicate := range predicates {
 		if !predicate.IsZero() {
@@ -180,7 +204,9 @@ func (q *Query[T]) Where(predicates ...Predicate) *Query[T] {
 }
 
 // Select restricts the projection to the named columns.
-func (q *Query[T]) Select(columns ...string) *Query[T] {
+func (q *Query[T]) Select(columns ...string) *Query[T] { return as[T](q.state.selectColumns(columns)) }
+
+func (q *queryState) selectColumns(columns []string) *queryState {
 	next := q.clone()
 	next.columns = append(next.columns, columns...)
 	return next
@@ -189,25 +215,35 @@ func (q *Query[T]) Select(columns ...string) *Query[T] {
 // SelectExpr appends trusted SQL expressions to the projection. Values must
 // be bound as expression arguments rather than interpolated into SQL.
 func (q *Query[T]) SelectExpr(expressions ...SQLExpr) *Query[T] {
+	return as[T](q.state.selectExpressions(expressions))
+}
+
+func (q *queryState) selectExpressions(expressions []SQLExpr) *queryState {
 	next := q.clone()
 	next.selectExprs = append(next.selectExprs, expressions...)
 	next.addLazy(exprsNeedBinding(expressions))
 	return next
 }
 
-func (q *Query[T]) Distinct() *Query[T] {
+func (q *Query[T]) Distinct() *Query[T] { return as[T](q.state.setDistinct()) }
+
+func (q *queryState) setDistinct() *queryState {
 	next := q.clone()
 	next.distinct = true
 	return next
 }
 
-func (q *Query[T]) OrderBy(orderings ...Ordering) *Query[T] {
+func (q *Query[T]) OrderBy(orderings ...Ordering) *Query[T] { return as[T](q.state.orderBy(orderings)) }
+
+func (q *queryState) orderBy(orderings []Ordering) *queryState {
 	next := q.clone()
 	next.orders = append(next.orders, orderings...)
 	return next
 }
 
-func (q *Query[T]) GroupBy(columns ...string) *Query[T] {
+func (q *Query[T]) GroupBy(columns ...string) *Query[T] { return as[T](q.state.groupBy(columns)) }
+
+func (q *queryState) groupBy(columns []string) *queryState {
 	next := q.clone()
 	next.groups = append(next.groups, columns...)
 	return next
@@ -216,6 +252,10 @@ func (q *Query[T]) GroupBy(columns ...string) *Query[T] {
 // GroupByExpr groups by expressions — orm.Expr("date(created_at)") — where
 // GroupBy takes column names only.
 func (q *Query[T]) GroupByExpr(expressions ...SQLExpr) *Query[T] {
+	return as[T](q.state.groupByExpressions(expressions))
+}
+
+func (q *queryState) groupByExpressions(expressions []SQLExpr) *queryState {
 	next := q.clone()
 	next.groupExprs = append(next.groupExprs, expressions...)
 	next.addLazy(exprsNeedBinding(expressions))
@@ -223,6 +263,10 @@ func (q *Query[T]) GroupByExpr(expressions ...SQLExpr) *Query[T] {
 }
 
 func (q *Query[T]) Having(predicates ...Predicate) *Query[T] {
+	return as[T](q.state.havingAlso(predicates))
+}
+
+func (q *queryState) havingAlso(predicates []Predicate) *queryState {
 	next := q.clone()
 	for _, predicate := range predicates {
 		if !predicate.IsZero() {
@@ -233,20 +277,26 @@ func (q *Query[T]) Having(predicates ...Predicate) *Query[T] {
 	return next
 }
 
-func (q *Query[T]) Limit(limit int) *Query[T] {
+func (q *Query[T]) Limit(limit int) *Query[T] { return as[T](q.state.withLimit(limit)) }
+
+func (q *queryState) withLimit(limit int) *queryState {
 	next := q.clone()
 	next.limit = limit
 	return next
 }
 
-func (q *Query[T]) Offset(offset int) *Query[T] {
+func (q *Query[T]) Offset(offset int) *Query[T] { return as[T](q.state.withOffset(offset)) }
+
+func (q *queryState) withOffset(offset int) *queryState {
 	next := q.clone()
 	next.offset = offset
 	return next
 }
 
 // With eager-loads relations, including nested paths such as "Posts.Comments".
-func (q *Query[T]) With(paths ...string) *Query[T] {
+func (q *Query[T]) With(paths ...string) *Query[T] { return as[T](q.state.withRelations(paths)) }
+
+func (q *queryState) withRelations(paths []string) *queryState {
 	next := q.clone()
 	next.withs = append(next.withs, paths...)
 	return next
@@ -264,56 +314,42 @@ func (q *Query[T]) With(paths ...string) *Query[T] {
 // LeftJoinWithTrashed match deleted rows too, the join's counterpart of
 // WithTrashed, which is the query's own model's and leaves joins alone.
 func (q *Query[T]) Join[U any](on Predicate) *Query[T] {
-	return q.addJoin(reflect.TypeFor[U](), "INNER", on)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "INNER", "", on, false))
 }
 
 func (q *Query[T]) LeftJoin[U any](on Predicate) *Query[T] {
-	return q.addJoin(reflect.TypeFor[U](), "LEFT", on)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "LEFT", "", on, false))
 }
 
 // JoinWithTrashed and LeftJoinWithTrashed are Join and LeftJoin matching U's
 // soft-deleted rows as well — for a comment shown with the name of an author
 // whose account was deleted since.
 func (q *Query[T]) JoinWithTrashed[U any](on Predicate) *Query[T] {
-	return q.addModelJoin(reflect.TypeFor[U](), "INNER", "", on, true)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "INNER", "", on, true))
 }
 
 func (q *Query[T]) LeftJoinWithTrashed[U any](on Predicate) *Query[T] {
-	return q.addModelJoin(reflect.TypeFor[U](), "LEFT", "", on, true)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "LEFT", "", on, true))
 }
 
 // JoinTable and LeftJoinTable join a table by name, for the cases where the
 // joined side has no model to infer it from — a lookup table, or a caller such
 // as the GPA adapter that receives the table as a runtime string.
 func (q *Query[T]) JoinTable(table string, on Predicate) *Query[T] {
-	next := q.clone()
-	next.joins = append(next.joins, joinClause{kind: "INNER", table: table, on: on})
-	next.addLazy(predicatesNeedBinding([]Predicate{on}))
-	return next
+	return as[T](q.state.withJoin("INNER", table, "", on))
 }
 
 func (q *Query[T]) LeftJoinTable(table string, on Predicate) *Query[T] {
-	next := q.clone()
-	next.joins = append(next.joins, joinClause{kind: "LEFT", table: table, on: on})
-	next.addLazy(predicatesNeedBinding([]Predicate{on}))
-	return next
-}
-
-func (q *Query[T]) addJoin(target reflect.Type, kind string, on Predicate) *Query[T] {
-	return q.addModelJoin(target, kind, "", on, false)
-}
-
-func (q *Query[T]) addJoinAs(target reflect.Type, kind, alias string, on Predicate) *Query[T] {
-	return q.addModelJoin(target, kind, alias, on, false)
+	return as[T](q.state.withJoin("LEFT", table, "", on))
 }
 
 // addModelJoin joins target's table. Unless withTrashed, a soft-deletable
 // target's filter joins the ON condition, which every rendering of a join —
 // a read's, and each database's joined UPDATE and DELETE — already carries.
-func (q *Query[T]) addModelJoin(target reflect.Type, kind, alias string, on Predicate, withTrashed bool) *Query[T] {
-	next := q.clone()
+func (q *queryState) addModelJoin(target reflect.Type, kind, alias string, on Predicate, withTrashed bool) *queryState {
 	info, err := modelInfoFor(target)
 	if err != nil {
+		next := q.clone()
 		next.err = err
 		return next
 	}
@@ -324,10 +360,10 @@ func (q *Query[T]) addModelJoin(target reflect.Type, kind, alias string, on Pred
 		}
 		on = And(on, IsNull(reference+"."+info.SoftDelete.Column))
 	}
-	return next.withJoin(kind, info.Table, alias, on)
+	return q.withJoin(kind, info.Table, alias, on)
 }
 
-func (q *Query[T]) withJoin(kind, table, alias string, on Predicate) *Query[T] {
+func (q *queryState) withJoin(kind, table, alias string, on Predicate) *queryState {
 	next := q.clone()
 	if alias != "" {
 		if err := CheckIdentifier(alias); err != nil {
@@ -348,7 +384,9 @@ func (q *Query[T]) withJoin(kind, table, alias string, on Predicate) *Query[T] {
 //	db.Model[Category]().Alias("c").
 //	    LeftJoinAs[Category]("parent", orm.ColEq("parent.id", "c.parent_id")).
 //	    Select("c.id", "c.name", "parent.name AS parent_name")
-func (q *Query[T]) Alias(alias string) *Query[T] {
+func (q *Query[T]) Alias(alias string) *Query[T] { return as[T](q.state.withAlias(alias)) }
+
+func (q *queryState) withAlias(alias string) *queryState {
 	next := q.clone()
 	if err := CheckIdentifier(alias); err != nil {
 		next.err = err
@@ -362,30 +400,30 @@ func (q *Query[T]) Alias(alias string) *Query[T] {
 // predicate and the query's columns then use: a table joined twice, or to
 // itself, needs one. A soft-deletable U's filter names the alias.
 func (q *Query[T]) JoinAs[U any](alias string, on Predicate) *Query[T] {
-	return q.addJoinAs(reflect.TypeFor[U](), "INNER", alias, on)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "INNER", alias, on, false))
 }
 
 func (q *Query[T]) LeftJoinAs[U any](alias string, on Predicate) *Query[T] {
-	return q.addJoinAs(reflect.TypeFor[U](), "LEFT", alias, on)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "LEFT", alias, on, false))
 }
 
 // JoinAsWithTrashed and LeftJoinAsWithTrashed are JoinAs and LeftJoinAs
 // matching U's soft-deleted rows as well.
 func (q *Query[T]) JoinAsWithTrashed[U any](alias string, on Predicate) *Query[T] {
-	return q.addModelJoin(reflect.TypeFor[U](), "INNER", alias, on, true)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "INNER", alias, on, true))
 }
 
 func (q *Query[T]) LeftJoinAsWithTrashed[U any](alias string, on Predicate) *Query[T] {
-	return q.addModelJoin(reflect.TypeFor[U](), "LEFT", alias, on, true)
+	return as[T](q.state.addModelJoin(reflect.TypeFor[U](), "LEFT", alias, on, true))
 }
 
 // JoinTableAs and LeftJoinTableAs join a table by name under an alias.
 func (q *Query[T]) JoinTableAs(table, alias string, on Predicate) *Query[T] {
-	return q.withJoin("INNER", table, alias, on)
+	return as[T](q.state.withJoin("INNER", table, alias, on))
 }
 
 func (q *Query[T]) LeftJoinTableAs(table, alias string, on Predicate) *Query[T] {
-	return q.withJoin("LEFT", table, alias, on)
+	return as[T](q.state.withJoin("LEFT", table, alias, on))
 }
 
 // reference is how the statement names the query's table: its alias, or the
@@ -402,8 +440,13 @@ func (q *queryState) reference() string {
 // report DTOs usable without dropping to raw SQL: Query[T] would otherwise be
 // permanently locked to returning []T.
 func (q *Query[T]) As[R any]() *Query[R] {
-	return &Query[R]{queryState: queryState{
-		model:            reflect.TypeFor[R](),
+	return as[R](q.state.project(reflect.TypeFor[R]()))
+}
+
+// project is the state of a reprojection into model: As's body.
+func (q *queryState) project(model reflect.Type) *queryState {
+	return &queryState{
+		model:            model,
 		db:               q.db,
 		executor:         q.executor,
 		dialect:          q.dialect,
@@ -431,23 +474,20 @@ func (q *Query[T]) As[R any]() *Query[R] {
 		changeSink:       q.changeSink,
 		lazy:             q.lazy,
 		err:              q.err,
-	}}
+	}
 }
 
 // WithTrashed includes soft-deleted rows. OnlyTrashed returns just those.
 // Both are about the query's own model; a joined model's deleted rows are
 // matched by JoinWithTrashed and its siblings.
-func (q *Query[T]) WithTrashed() *Query[T] {
-	next := q.clone()
-	next.withTrashed = true
-	next.onlyTrashed = false
-	return next
-}
+func (q *Query[T]) WithTrashed() *Query[T] { return as[T](q.state.trashed(true, false)) }
 
-func (q *Query[T]) OnlyTrashed() *Query[T] {
+func (q *Query[T]) OnlyTrashed() *Query[T] { return as[T](q.state.trashed(false, true)) }
+
+func (q *queryState) trashed(with, only bool) *queryState {
 	next := q.clone()
-	next.onlyTrashed = true
-	next.withTrashed = false
+	next.withTrashed = with
+	next.onlyTrashed = only
 	return next
 }
 
@@ -511,7 +551,9 @@ func (q *queryState) scopedPredicates() []Predicate {
 // SQL renders the SELECT statement and its arguments. A query built with
 // orm.Model renders nothing until it is bound: its dialect decides the SQL.
 // Bind it with .On(conn) to see it.
-func (q *Query[T]) SQL() (string, []any) {
+func (q *Query[T]) SQL() (string, []any) { return q.state.sql() }
+
+func (q *queryState) sql() (string, []any) {
 	query, args, err := q.buildSelect("")
 	if err != nil {
 		return "", nil
@@ -734,28 +776,44 @@ func compileConjunction(predicates []Predicate, dialect Dialect, next *int) (str
 }
 
 // All executes the query and eager-loads any requested relations.
-func (q *Query[T]) All(ctx context.Context) ([]T, error) {
-	q, err := q.bind(ctx, true)
+func (q *Query[T]) All(ctx context.Context) ([]T, error) { return rowsOf[T](ctx, &q.state) }
+
+// rowsOf is All's body, a function rather than a method so that First,
+// Find and Paginate share one copy of it per row type.
+func rowsOf[T any](ctx context.Context, q *queryState) ([]T, error) {
+	state, query, args, err := q.selectAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := q.lockedRead(); err != nil {
-		return nil, err
-	}
-	query, args, err := q.buildSelect("")
+	values, err := readAll[T](ctx, state.budget(), query, args, true)
 	if err != nil {
 		return nil, err
 	}
-	values, err := readAll[T](ctx, q.budget(), query, args, true)
-	if err != nil {
-		return nil, err
-	}
-	if len(q.withs) > 0 && len(values) > 0 {
-		if err := q.loadRelations(ctx, values); err != nil {
+	if len(state.withs) > 0 && len(values) > 0 {
+		// Slice elements are addressable through reflection, which is what
+		// lets the loader assign into each parent in place.
+		if err := state.loadRelations(ctx, reflect.ValueOf(values)); err != nil {
 			return nil, err
 		}
 	}
 	return values, nil
+}
+
+// selectAll is All up to reading the rows: the query bound, its lock
+// checked and its statement rendered.
+func (q *queryState) selectAll(ctx context.Context) (*queryState, string, []any, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if err := q.lockedRead(); err != nil {
+		return nil, "", nil, err
+	}
+	query, args, err := q.buildSelect("")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return q, query, args, nil
 }
 
 // Page is one page of results plus the totals needed to render a pager.
@@ -776,31 +834,42 @@ func (p *Page[T]) HasPrev() bool { return p.Page > 1 }
 // Paginate returns one page of results together with the total row count.
 // Pages are 1-based.
 func (q *Query[T]) Paginate(ctx context.Context, page, perPage int) (*Page[T], error) {
-	q, err := q.bind(ctx, true)
+	return pageOf[T](ctx, &q.state, page, perPage)
+}
+
+func pageOf[T any](ctx context.Context, q *queryState, page, perPage int) (*Page[T], error) {
+	window, page, perPage, total, err := q.paginate(ctx, page, perPage)
 	if err != nil {
 		return nil, err
 	}
-	if page < 1 {
-		page = 1
+	items, err := rowsOf[T](ctx, window)
+	if err != nil {
+		return nil, err
 	}
-	if perPage < 1 {
-		perPage = 1
+	return &Page[T]{Items: items, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages(total, perPage)}, nil
+}
+
+// paginate is Paginate's work that needs no T: the query bound, the page
+// and its size clamped to at least 1, the total counted, and the page's
+// window of the query.
+func (q *queryState) paginate(ctx context.Context, page, perPage int) (*queryState, int, int, int64, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, 0, 0, 0, err
 	}
+	page, perPage = max(page, 1), max(perPage, 1)
 
 	// The count deliberately drops any limit or offset already on the query,
 	// so Total reflects the whole result set rather than the page.
-	total, err := q.Limit(0).Offset(0).Count(ctx)
+	total, err := q.withLimit(0).withOffset(0).count(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, 0, err
 	}
+	return q.withLimit(perPage).withOffset((page - 1) * perPage), page, perPage, total, nil
+}
 
-	items, err := q.Limit(perPage).Offset((page - 1) * perPage).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	totalPages := int((total + int64(perPage) - 1) / int64(perPage))
-	return &Page[T]{Items: items, Page: page, PerPage: perPage, Total: total, TotalPages: totalPages}, nil
+func totalPages(total int64, perPage int) int {
+	return int((total + int64(perPage) - 1) / int64(perPage))
 }
 
 // SimplePage is one page of results without a total: whether there is a
@@ -821,17 +890,11 @@ func (p *SimplePage[T]) HasPrev() bool { return p.Page > 1 }
 // perPage. On a large table a COUNT can cost more than the page itself, and a
 // "next" link needs only to know there is one. Pages are 1-based.
 func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*SimplePage[T], error) {
-	q, err := q.bind(ctx, true)
+	window, page, perPage, err := q.state.simplePaginate(ctx, page, perPage)
 	if err != nil {
 		return nil, err
 	}
-	if page < 1 {
-		page = 1
-	}
-	if perPage < 1 {
-		perPage = 1
-	}
-	items, err := q.Limit(perPage + 1).Offset((page - 1) * perPage).All(ctx)
+	items, err := rowsOf[T](ctx, window)
 	if err != nil {
 		return nil, err
 	}
@@ -842,19 +905,28 @@ func (q *Query[T]) SimplePaginate(ctx context.Context, page, perPage int) (*Simp
 	return &SimplePage[T]{Items: items, Page: page, PerPage: perPage, HasMore: more}, nil
 }
 
-// First returns the first matching row, or ErrNotFound.
-func (q *Query[T]) First(ctx context.Context) (*T, error) {
-	return q.Limit(1).firstOwned(ctx)
+func (q *queryState) simplePaginate(ctx context.Context, page, perPage int) (*queryState, int, int, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	page, perPage = max(page, 1), max(perPage, 1)
+	return q.withLimit(perPage + 1).withOffset((page - 1) * perPage), page, perPage, nil
 }
 
-// firstOwned is First on a query the caller has just cloned and limited to
-// one row, which nothing else holds: it is bound in place, and Find, which
-// clones once for its key, skips First's second copy.
-func (q *Query[T]) firstOwned(ctx context.Context) (*T, error) {
-	if err := q.bindOwned(ctx, true); err != nil {
+// First returns the first matching row, or ErrNotFound.
+func (q *Query[T]) First(ctx context.Context) (*T, error) {
+	first, err := q.state.first(ctx)
+	return firstOf[T](ctx, first, err)
+}
+
+// firstOf reads the first row of q, a query First or Find prepared — or
+// reports the error preparing it failed with.
+func firstOf[T any](ctx context.Context, q *queryState, err error) (*T, error) {
+	if err != nil {
 		return nil, err
 	}
-	values, err := q.All(ctx)
+	values, err := rowsOf[T](ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -864,9 +936,26 @@ func (q *Query[T]) firstOwned(ctx context.Context) (*T, error) {
 	return &values[0], nil
 }
 
+// first is the query First reads: limited to one row and bound, in one
+// copy.
+func (q *queryState) first(ctx context.Context) (*queryState, error) {
+	next := q.withLimit(1)
+	if err := next.bindOwned(ctx, true); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
 // Find looks a row up by primary key. A composite key takes one value per
 // column, in declaration order.
 func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
+	found, err := q.state.find(ctx, keys)
+	return firstOf[T](ctx, found, err)
+}
+
+// find is the query Find reads: one clone for the key, whatever its width,
+// limited and bound in place.
+func (q *queryState) find(ctx context.Context, keys []any) (*queryState, error) {
 	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, err
@@ -878,61 +967,72 @@ func (q *Query[T]) Find(ctx context.Context, keys ...any) (*T, error) {
 		return nil, fmt.Errorf("orm: %s is keyed on %d columns, got %d key values",
 			info.Type, len(info.PrimaryKeys), len(keys))
 	}
-
-	// One clone for the key, whatever its width, limited in place.
 	var buffer [4]Predicate
 	predicates := buffer[:0]
 	for i, key := range info.PrimaryKeys {
 		predicates = append(predicates, Eq(key.Column, keys[i]))
 	}
-	query := q.Where(predicates...)
+	query := q.where(predicates)
 	query.limit = 1
-	return query.firstOwned(ctx)
+	if err := query.bindOwned(ctx, true); err != nil {
+		return nil, err
+	}
+	return query, nil
 }
 
 // Pluck reads a single column across all matching rows.
 func (q *Query[T]) Pluck[V any](ctx context.Context, column string) ([]V, error) {
-	q, err := q.bind(ctx, true)
+	state, query, args, err := q.state.pluck(ctx, column)
 	if err != nil {
 		return nil, err
 	}
+	return readAll[V](ctx, state.budget(), query, args, false)
+}
+
+func (q *queryState) pluck(ctx context.Context, column string) (*queryState, string, []any, error) {
+	q, err := q.bind(ctx, true)
+	if err != nil {
+		return nil, "", nil, err
+	}
 	if err := q.lockedRead(); err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 	if err := checkColumn(column, "Pluck"); err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 	query, args, err := q.buildSelect(quoteColumn(q.dialect, column))
 	if err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
-	return readAll[V](ctx, q.budget(), query, args, false)
+	return q, query, args, nil
 }
 
 // Sum, Avg, Min and Max evaluate an aggregate over the current predicates.
 func (q *Query[T]) Sum[V Numeric](ctx context.Context, column string) (V, error) {
-	return aggregate[T, V](ctx, q, "SUM", column)
+	return aggregate[V](ctx, &q.state, "SUM", column)
 }
 
 func (q *Query[T]) Avg[V Numeric](ctx context.Context, column string) (V, error) {
-	return aggregate[T, V](ctx, q, "AVG", column)
+	return aggregate[V](ctx, &q.state, "AVG", column)
 }
 
 func (q *Query[T]) Min[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[T, V](ctx, q, "MIN", column)
+	return aggregate[V](ctx, &q.state, "MIN", column)
 }
 
 func (q *Query[T]) Max[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[T, V](ctx, q, "MAX", column)
+	return aggregate[V](ctx, &q.state, "MAX", column)
 }
 
-func aggregate[T, V any](ctx context.Context, q *Query[T], function, column string) (V, error) {
+// aggregate reads one aggregate of the query. It is generic in the value
+// read and not in the model, so Count's int64 is compiled once, not once
+// per model.
+func aggregate[V any](ctx context.Context, q *queryState, function, column string) (V, error) {
+	var zero V
 	q, err := q.bind(ctx, true)
 	if err != nil {
-		var zero V
 		return zero, err
 	}
-	var zero V
 	if err := q.lockedRead(); err != nil {
 		return zero, err
 	}
@@ -965,7 +1065,7 @@ func aggregate[T, V any](ctx context.Context, q *Query[T], function, column stri
 //     row. Sum and Avg add each distinct value of the column once; Min and
 //     Max are the same with or without DISTINCT.
 //   - Locked: PostgreSQL refuses FOR UPDATE beside an aggregate.
-func (q *Query[T]) aggregateSQL(function, column string) (string, []any, error) {
+func (q *queryState) aggregateSQL(function, column string) (string, []any, error) {
 	if column != "*" || function != "COUNT" {
 		use := strings.ToUpper(function[:1]) + strings.ToLower(function[1:])
 		if err := checkColumn(column, use); err != nil {
@@ -1004,7 +1104,7 @@ func (q *Query[T]) aggregateSQL(function, column string) (string, []any, error) 
 // "column must appear in the GROUP BY clause or be used in an aggregate
 // function". Paginate hits this, since it counts the query it is about to
 // page over.
-func (q *Query[T]) unordered() *Query[T] {
+func (q *queryState) unordered() *queryState {
 	if len(q.orders) == 0 {
 		return q
 	}
@@ -1021,7 +1121,9 @@ func (q *Query[T]) unordered() *Query[T] {
 // group's — while SELECT DISTINCT COUNT(*) counts every row. So
 // GroupBy("user_id").Count is the number of users, and Distinct().Count the
 // number of distinct rows, which is what Paginate's Total needs too.
-func (q *Query[T]) Count(ctx context.Context) (int64, error) {
+func (q *Query[T]) Count(ctx context.Context) (int64, error) { return q.state.count(ctx) }
+
+func (q *queryState) count(ctx context.Context) (int64, error) {
 	q, err := q.bind(ctx, true)
 	if err != nil {
 		return 0, err
@@ -1032,13 +1134,13 @@ func (q *Query[T]) Count(ctx context.Context) (int64, error) {
 	case len(q.groups) > 0, q.lock.Strength != LockNone:
 		return countDerived(ctx, q, "1")
 	}
-	return aggregate[T, int64](ctx, q, "COUNT", "*")
+	return aggregate[int64](ctx, q, "COUNT", "*")
 }
 
 // countDerived counts the rows of the query as a derived table:
 // SELECT COUNT(*) FROM (SELECT <projection> …) AS "orm_rows". An empty
 // projection is the query's own, which a Distinct query needs.
-func countDerived[T any](ctx context.Context, q *Query[T], projection string) (int64, error) {
+func countDerived(ctx context.Context, q *queryState, projection string) (int64, error) {
 	if err := q.lockedRead(); err != nil {
 		return 0, err
 	}
@@ -1056,7 +1158,9 @@ func countDerived[T any](ctx context.Context, q *Query[T], projection string) (i
 	return values[0], nil
 }
 
-func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
+func (q *Query[T]) Exists(ctx context.Context) (bool, error) { return q.state.exists(ctx) }
+
+func (q *queryState) exists(ctx context.Context) (bool, error) {
 	q, err := q.bind(ctx, true)
 	if err != nil {
 		return false, err
@@ -1064,7 +1168,7 @@ func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
 	if err := q.lockedRead(); err != nil {
 		return false, err
 	}
-	query, args, err := q.Limit(1).buildSelect("1")
+	query, args, err := q.withLimit(1).buildSelect("1")
 	if err != nil {
 		return false, err
 	}
@@ -1078,6 +1182,10 @@ func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
 
 // Create inserts one entity and writes any generated key back onto it.
 func (q *Query[T]) Create(ctx context.Context, entity *T) (sql.Result, error) {
+	return q.state.createEntity(ctx, entity)
+}
+
+func (q *queryState) createEntity(ctx context.Context, entity any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1239,9 +1347,7 @@ func (q *queryState) stampTenant(info *ModelInfo, value reflect.Value) error {
 	return nil
 }
 
-func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) {
-	return q.insertSQL(entity)
-}
+func (q *Query[T]) InsertSQL(entity *T) (string, []any, error) { return q.state.insertSQL(entity) }
 
 func (q *queryState) insertSQL(entity any) (string, []any, error) {
 	if err := q.unbound(); err != nil {
@@ -1300,6 +1406,10 @@ func (q *queryState) insertParts(entity any) (*ModelInfo, []string, []string, []
 // queries must use the same transaction. This keeps authorization predicates
 // and the insert atomic without embedding the statement in a raw SQL string.
 func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard *Query[G]) (sql.Result, error) {
+	return createIf(ctx, stateOf(target), entity, stateOf(guard))
+}
+
+func createIf(ctx context.Context, target *queryState, entity any, guard *queryState) (sql.Result, error) {
 	if target != nil && guard != nil {
 		var err error
 		if target, err = target.bind(ctx, false); err != nil {
@@ -1318,7 +1428,7 @@ func CreateIf[T, G any](ctx context.Context, target *Query[T], entity *T, guard 
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
-	info, err := modelInfoFor(reflect.TypeFor[T]())
+	info, err := modelInfoFor(target.model)
 	if err != nil {
 		return nil, err
 	}
@@ -1382,6 +1492,10 @@ func executorIdentity(exec executor) uintptr {
 // A generated key is not written back: the statement may update an existing
 // row rather than insert, so there is no new key to report.
 func (q *Query[T]) Upsert(ctx context.Context, entity *T, conflict []string, update ...string) (sql.Result, error) {
+	return q.state.upsertEntity(ctx, entity, conflict, update)
+}
+
+func (q *queryState) upsertEntity(ctx context.Context, entity any, conflict []string, update []string) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1406,13 +1520,17 @@ func (q *Query[T]) Upsert(ctx context.Context, entity *T, conflict []string, upd
 // assignments. Expressions keep their bind values separate and placeholders
 // are numbered after the inserted values.
 func (q *Query[T]) UpsertExpr(ctx context.Context, entity *T, conflict []string, assignments map[string]SQLExpr) (sql.Result, error) {
-	return q.UpsertExprWhere(ctx, entity, conflict, assignments, Predicate{})
+	return q.state.upsertExprWhere(ctx, entity, conflict, assignments, Predicate{})
 }
 
 // UpsertExprWhere adds a predicate to the conflict-update branch. The
 // predicate is evaluated by the database against the conflicting row and the
 // proposed excluded row, preserving monotonic/idempotent writes under races.
 func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []string, assignments map[string]SQLExpr, where Predicate) (sql.Result, error) {
+	return q.state.upsertExprWhere(ctx, entity, conflict, assignments, where)
+}
+
+func (q *queryState) upsertExprWhere(ctx context.Context, entity any, conflict []string, assignments map[string]SQLExpr, where Predicate) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1432,7 +1550,7 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return nil, err
 	}
-	query, args, err := q.InsertSQL(entity)
+	query, args, err := q.insertSQL(entity)
 	if err != nil {
 		return nil, err
 	}
@@ -1489,6 +1607,10 @@ func (q *Query[T]) UpsertExprWhere(ctx context.Context, entity *T, conflict []st
 
 // InsertIgnore inserts the entity, doing nothing if it already exists.
 func (q *Query[T]) InsertIgnore(ctx context.Context, entity *T, conflict ...string) (sql.Result, error) {
+	return q.state.insertIgnore(ctx, entity, conflict)
+}
+
+func (q *queryState) insertIgnore(ctx context.Context, entity any, conflict []string) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1507,6 +1629,10 @@ func (q *Query[T]) InsertIgnore(ctx context.Context, entity *T, conflict ...stri
 // existed. It uses RETURNING rather than RowsAffected because callers such as
 // one-time token redemption need an explicit inserted/no-row answer.
 func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflict ...string) (bool, error) {
+	return q.state.insertIgnoreReturning(ctx, entity, conflict)
+}
+
+func (q *queryState) insertIgnoreReturning(ctx context.Context, entity any, conflict []string) (bool, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return false, err
@@ -1527,7 +1653,7 @@ func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflic
 	if err := applyCreateTimestamps(q.db, info, entity); err != nil {
 		return false, err
 	}
-	query, args, err := q.InsertSQL(entity)
+	query, args, err := q.insertSQL(entity)
 	if err != nil {
 		return false, err
 	}
@@ -1557,7 +1683,7 @@ func (q *Query[T]) InsertIgnoreReturning(ctx context.Context, entity *T, conflic
 	return true, nil
 }
 
-func (q *Query[T]) upsert(ctx context.Context, entity *T, info *ModelInfo, conflict, update []string) (sql.Result, error) {
+func (q *queryState) upsert(ctx context.Context, entity any, info *ModelInfo, conflict, update []string) (sql.Result, error) {
 	if err := runBeforeCreate(ctx, entity); err != nil {
 		return nil, err
 	}
@@ -1565,7 +1691,7 @@ func (q *Query[T]) upsert(ctx context.Context, entity *T, info *ModelInfo, confl
 		return nil, err
 	}
 
-	query, args, err := q.InsertSQL(entity)
+	query, args, err := q.insertSQL(entity)
 	if err != nil {
 		return nil, err
 	}
@@ -1611,6 +1737,10 @@ func updatableColumns(info *ModelInfo, conflict []string) []string {
 
 // CreateBatch inserts many entities in a single multi-row statement.
 func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, error) {
+	return q.state.createBatch(ctx, entityList(reflect.ValueOf(entities)))
+}
+
+func (q *queryState) createBatch(ctx context.Context, entities []any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1635,10 +1765,22 @@ func (q *Query[T]) CreateBatch(ctx context.Context, entities []*T) (sql.Result, 
 	return result, nil
 }
 
+// entityList is a []*T as the []any the batch writes take, a nil pointer
+// as a nil entity: what needs no T is compiled once.
+func entityList(entities reflect.Value) []any {
+	list := make([]any, entities.Len())
+	for i := range list {
+		if entity := entities.Index(i); !entity.IsNil() {
+			list[i] = entity.Interface()
+		}
+	}
+	return list
+}
+
 // prepareBatch runs each entity's BeforeCreate hook, stamps its timestamps
 // and tenant, and renders one multi-row INSERT. It reports how many
 // placeholders the statement used, for a clause appended after it.
-func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []any, int, error) {
+func (q *queryState) prepareBatch(ctx context.Context, entities []any) (string, []any, int, error) {
 	table, err := q.writeTable("a batch insert")
 	if err != nil {
 		return "", nil, 0, err
@@ -1700,6 +1842,10 @@ func (q *Query[T]) prepareBatch(ctx context.Context, entities []*T) (string, []a
 }
 
 func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
+	return q.state.updateEntity(ctx, entity)
+}
+
+func (q *queryState) updateEntity(ctx context.Context, entity any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1714,7 +1860,7 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 	if err := applyUpdateTimestamp(q.db, info, entity); err != nil {
 		return nil, err
 	}
-	query, args, err := q.UpdateSQL(entity)
+	query, args, err := q.updateSQL(entity, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1731,6 +1877,10 @@ func (q *Query[T]) Update(ctx context.Context, entity *T) (sql.Result, error) {
 
 // UpdateSQL writes every non-key column, or only the named ones.
 func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error) {
+	return q.state.updateSQL(entity, columns)
+}
+
+func (q *queryState) updateSQL(entity any, columns []string) (string, []any, error) {
 	if err := q.unbound(); err != nil {
 		return "", nil, err
 	}
@@ -1784,6 +1934,10 @@ func (q *Query[T]) UpdateSQL(entity *T, columns ...string) (string, []any, error
 // Delete removes the entity. When the model declares a soft-delete column the
 // row is marked rather than removed; ForceDelete always removes it.
 func (q *Query[T]) Delete(ctx context.Context, entity *T) (sql.Result, error) {
+	return q.state.deleteEntity(ctx, entity)
+}
+
+func (q *queryState) deleteEntity(ctx context.Context, entity any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1800,6 +1954,10 @@ func (q *Query[T]) Delete(ctx context.Context, entity *T) (sql.Result, error) {
 
 // ForceDelete issues a real DELETE even for a soft-deletable model.
 func (q *Query[T]) ForceDelete(ctx context.Context, entity *T) (sql.Result, error) {
+	return q.state.forceDeleteEntity(ctx, entity)
+}
+
+func (q *queryState) forceDeleteEntity(ctx context.Context, entity any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1807,11 +1965,11 @@ func (q *Query[T]) ForceDelete(ctx context.Context, entity *T) (sql.Result, erro
 	return q.forceDelete(ctx, entity)
 }
 
-func (q *Query[T]) forceDelete(ctx context.Context, entity *T) (sql.Result, error) {
+func (q *queryState) forceDelete(ctx context.Context, entity any) (sql.Result, error) {
 	if err := runBeforeDelete(ctx, entity); err != nil {
 		return nil, err
 	}
-	query, args, err := q.DeleteSQL(entity)
+	query, args, err := q.deleteSQL(entity)
 	if err != nil {
 		return nil, err
 	}
@@ -1826,7 +1984,7 @@ func (q *Query[T]) forceDelete(ctx context.Context, entity *T) (sql.Result, erro
 	return result, nil
 }
 
-func (q *Query[T]) softDelete(ctx context.Context, info *ModelInfo, entity *T) (sql.Result, error) {
+func (q *queryState) softDelete(ctx context.Context, info *ModelInfo, entity any) (sql.Result, error) {
 	if err := runBeforeDelete(ctx, entity); err != nil {
 		return nil, err
 	}
@@ -1838,7 +1996,7 @@ func (q *Query[T]) softDelete(ctx context.Context, info *ModelInfo, entity *T) (
 		return nil, err
 	}
 
-	query, args, err := q.UpdateSQL(entity, info.SoftDelete.Column)
+	query, args, err := q.updateSQL(entity, []string{info.SoftDelete.Column})
 	if err != nil {
 		return nil, err
 	}
@@ -1858,6 +2016,10 @@ func (q *Query[T]) softDelete(ctx context.Context, info *ModelInfo, entity *T) (
 
 // Restore clears the soft-delete marker on an entity.
 func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
+	return q.state.restore(ctx, entity)
+}
+
+func (q *queryState) restore(ctx context.Context, entity any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -1875,7 +2037,7 @@ func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
 	}
 	field.SetZero()
 
-	query, args, err := q.UpdateSQL(entity, info.SoftDelete.Column)
+	query, args, err := q.updateSQL(entity, []string{info.SoftDelete.Column})
 	if err != nil {
 		return nil, err
 	}
@@ -1891,7 +2053,9 @@ func (q *Query[T]) Restore(ctx context.Context, entity *T) (sql.Result, error) {
 	return result, nil
 }
 
-func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) {
+func (q *Query[T]) DeleteSQL(entity *T) (string, []any, error) { return q.state.deleteSQL(entity) }
+
+func (q *queryState) deleteSQL(entity any) (string, []any, error) {
 	if err := q.unbound(); err != nil {
 		return "", nil, err
 	}
@@ -2054,12 +2218,16 @@ func rowAddress(dialect Dialect) ([]string, bool) {
 //
 //	q.UpdateAll(ctx, map[string]any{"views": orm.Expr("views + ?", 1)})
 func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Result, error) {
+	return q.state.updateAll(ctx, values)
+}
+
+func (q *queryState) updateAll(ctx context.Context, values map[string]any) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
 	}
 	values = bindValues(values, q.handle())
-	query, args, err := q.UpdateAllSQL(values)
+	query, args, err := q.updateAllSQL(values)
 	if err != nil {
 		return nil, err
 	}
@@ -2069,6 +2237,10 @@ func (q *Query[T]) UpdateAll(ctx context.Context, values map[string]any) (sql.Re
 // UpdateAllSQL renders UpdateAll without executing it. It refuses an unfiltered
 // mutation for the same reason UpdateAll does.
 func (q *Query[T]) UpdateAllSQL(values map[string]any) (string, []any, error) {
+	return q.state.updateAllSQL(values)
+}
+
+func (q *queryState) updateAllSQL(values map[string]any) (string, []any, error) {
 	if err := q.targetErr(); err != nil {
 		return "", nil, err
 	}
@@ -2139,7 +2311,9 @@ func (q *queryState) setClause(values map[string]any, next *int, qualify bool) (
 // DeleteAll removes every matching row — or, with a Limit, the first that
 // many in the query's order. Like UpdateAll it refuses to run without a
 // predicate.
-func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
+func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) { return q.state.deleteAll(ctx) }
+
+func (q *queryState) deleteAll(ctx context.Context) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -2151,7 +2325,7 @@ func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
 		return nil, ErrUnsafeMutation
 	}
 	if q.softDeleteColumn != "" && !q.withTrashed {
-		return q.UpdateAll(ctx, map[string]any{q.softDeleteColumn: q.db.now()})
+		return q.updateAll(ctx, map[string]any{q.softDeleteColumn: q.db.now()})
 	}
 	return q.forceDeleteAll(ctx)
 }
@@ -2159,6 +2333,10 @@ func (q *Query[T]) DeleteAll(ctx context.Context) (sql.Result, error) {
 // ForceDeleteAll removes matching rows outright, even for a soft-deletable
 // model. It carries the same predicate requirement as DeleteAll.
 func (q *Query[T]) ForceDeleteAll(ctx context.Context) (sql.Result, error) {
+	return q.state.forceDeleteAllChecked(ctx)
+}
+
+func (q *queryState) forceDeleteAllChecked(ctx context.Context) (sql.Result, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return nil, err
@@ -2172,8 +2350,8 @@ func (q *Query[T]) ForceDeleteAll(ctx context.Context) (sql.Result, error) {
 	return q.forceDeleteAll(ctx)
 }
 
-func (q *Query[T]) forceDeleteAll(ctx context.Context) (sql.Result, error) {
-	query, args, err := q.DeleteAllSQL()
+func (q *queryState) forceDeleteAll(ctx context.Context) (sql.Result, error) {
+	query, args, err := q.deleteAllSQL()
 	if err != nil {
 		return nil, err
 	}
@@ -2182,7 +2360,9 @@ func (q *Query[T]) forceDeleteAll(ctx context.Context) (sql.Result, error) {
 
 // DeleteAllSQL renders the DELETE that ForceDeleteAll runs, and that DeleteAll
 // runs for a model without soft deletes. It refuses an unfiltered delete.
-func (q *Query[T]) DeleteAllSQL() (string, []any, error) {
+func (q *Query[T]) DeleteAllSQL() (string, []any, error) { return q.state.deleteAllSQL() }
+
+func (q *queryState) deleteAllSQL() (string, []any, error) {
 	if err := q.targetErr(); err != nil {
 		return "", nil, err
 	}
@@ -2242,6 +2422,10 @@ func (q *queryState) targetErr() error {
 // marks leave the query, so the loop ends. A Limit already on the query is
 // replaced by size.
 func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error) {
+	return q.state.deleteInBatches(ctx, size)
+}
+
+func (q *queryState) deleteInBatches(ctx context.Context, size int) (int64, error) {
 	q, err := q.bind(ctx, false)
 	if err != nil {
 		return 0, err
@@ -2249,13 +2433,13 @@ func (q *Query[T]) DeleteInBatches(ctx context.Context, size int) (int64, error)
 	if size < 1 {
 		return 0, fmt.Errorf("orm: DeleteInBatches needs a batch size of at least 1, got %d", size)
 	}
-	batch := q.Limit(size)
+	batch := q.withLimit(size)
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		result, err := batch.DeleteAll(ctx)
+		result, err := batch.deleteAll(ctx)
 		if err != nil {
 			return total, err
 		}
@@ -2302,7 +2486,7 @@ func applyCreateTimestamps(db *DB, info *ModelInfo, entity any) error {
 }
 
 // applyUpdateTimestamp always refreshes UpdatedAt, which is the point of it.
-func applyUpdateTimestamp[T any](db *DB, info *ModelInfo, entity *T) error {
+func applyUpdateTimestamp(db *DB, info *ModelInfo, entity any) error {
 	if info.UpdatedAt == nil {
 		return nil
 	}
@@ -2313,7 +2497,7 @@ func applyUpdateTimestamp[T any](db *DB, info *ModelInfo, entity *T) error {
 	return setTime(field, db.now())
 }
 
-func (q *Query[T]) entityKey(entity *T) (*ModelInfo, reflect.Value, []FieldInfo, error) {
+func (q *queryState) entityKey(entity any) (*ModelInfo, reflect.Value, []FieldInfo, error) {
 	info, err := modelInfoFor(q.model)
 	if err != nil {
 		return nil, reflect.Value{}, nil, err
