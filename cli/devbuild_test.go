@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ type rebuildHarness struct {
 	done    chan struct{}
 }
 
-func startRebuilder(t *testing.T, duration string, readyAddr string) *rebuildHarness {
+func startRebuilder(t *testing.T, duration string, readyAddr string, app ...func(dir string) *exec.Cmd) *rebuildHarness {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -71,14 +72,18 @@ func startRebuilder(t *testing.T, duration string, readyAddr string) *rebuildHar
 			return cmd
 		},
 		appCommand: func() *exec.Cmd {
+			if len(app) > 0 {
+				return app[0](dir)
+			}
 			cmd := exec.Command("sh", "-c", "echo $$ >> apps; exec sleep 600")
 			cmd.Dir = dir
 			return cmd
 		},
-		debounce:  150 * time.Millisecond,
-		stopGrace: 2 * time.Second,
-		log:       h.log,
-		readyAddr: readyAddr, readyURL: "http://" + readyAddr,
+		debounce:     150 * time.Millisecond,
+		stopGrace:    5 * time.Second,
+		restartGrace: time.Second,
+		log:          h.log,
+		readyAddr:    readyAddr, readyURL: "http://" + readyAddr,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -286,5 +291,75 @@ func TestDevWatcherReportsChangedFiles(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("a change to %s was not reported", watched)
 		}
+	}
+}
+
+// frameworkAppEnv makes the test binary stand in for a Lemmego application's
+// signal handling (app.HandleSignals): told to stop, it waits half a second
+// for a second signal; with one it exits at once, as a watcher restart, and
+// without one it takes two seconds, as a Ctrl+C with an event stream open.
+// Which way it stopped, and how long after the first signal, goes in "stops".
+const frameworkAppEnv = "LEMMEGO_DEVBUILD_FRAMEWORK_APP"
+
+func TestDevBuildFrameworkAppHelper(t *testing.T) {
+	dir := os.Getenv(frameworkAppEnv)
+	if dir == "" {
+		t.Skip("run as the application by the rebuilder tests")
+	}
+	record := func(name, line string) {
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			f.WriteString(line + "\n")
+			f.Close()
+		}
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	record("apps", strconv.Itoa(os.Getpid()))
+	<-signals
+	stopping := time.Now()
+	followUp := make(chan os.Signal, 1)
+	signal.Notify(followUp, syscall.SIGTERM)
+	select {
+	case <-followUp:
+		record("stops", "replaced "+strconv.FormatInt(time.Since(stopping).Milliseconds(), 10))
+	case <-time.After(500 * time.Millisecond):
+		time.Sleep(1500 * time.Millisecond)
+		record("stops", "graceful "+strconv.FormatInt(time.Since(stopping).Milliseconds(), 10))
+	}
+	os.Exit(0)
+}
+
+func frameworkApp(dir string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDevBuildFrameworkAppHelper$")
+	cmd.Env = append(os.Environ(), frameworkAppEnv+"="+dir)
+	cmd.Dir = dir
+	return cmd
+}
+
+// A new build replaces a Lemmego application the way a watcher restart is
+// meant to: it takes the quick path, not the two seconds and the provider
+// shutdown that Ctrl+C gets.
+func TestDevRebuilderReplacesAnApplicationWithoutItsCtrlCShutdown(t *testing.T) {
+	h := startRebuilder(t, "0.1", "", frameworkApp)
+	h.waitFor("the first application", func() bool { return len(h.lines("apps")) == 1 })
+	h.changes <- "main.go"
+	h.waitFor("the replacement application", func() bool { return len(h.lines("apps")) == 2 })
+	stops := h.lines("stops")
+	if len(stops) != 2 || stops[0] != "replaced" {
+		t.Fatalf("the replaced application stopped as %v, want the watcher-restart path", stops)
+	}
+	if ms, _ := strconv.Atoi(stops[1]); ms > 250 {
+		t.Fatalf("the replaced application took %dms to stop", ms)
+	}
+}
+
+// When dev itself stops, the application gets its whole shutdown.
+func TestDevRebuilderGivesTheApplicationItsWholeShutdownWhenDevStops(t *testing.T) {
+	h := startRebuilder(t, "0.1", "", frameworkApp)
+	h.waitFor("the application", func() bool { return len(h.lines("apps")) == 1 })
+	h.stop()
+	if stops := h.lines("stops"); len(stops) != 2 || stops[0] != "graceful" {
+		t.Fatalf("the application stopped as %v when dev stopped, want its whole shutdown", stops)
 	}
 }

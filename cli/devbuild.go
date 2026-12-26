@@ -289,8 +289,11 @@ type devRebuilder struct {
 	// debounce is how long the changes must stop for before a build starts.
 	debounce time.Duration
 	// stopGrace is how long a stopping application has to exit after an
-	// interrupt before it is killed.
+	// interrupt before it is killed, when dev itself is stopping.
 	stopGrace time.Duration
+	// restartGrace is how long an application being replaced by a new build
+	// has to exit before it is killed. Zero means stopGrace.
+	restartGrace time.Duration
 	// stopBeforeBuild stops the application before building rather than
 	// after: Windows cannot replace a running executable.
 	stopBeforeBuild bool
@@ -357,7 +360,7 @@ func (r *devRebuilder) Run(ctx context.Context, changes <-chan string) {
 		case <-timerC:
 			timerC = nil
 			if r.stopBeforeBuild {
-				r.stopApp()
+				r.replaceApp()
 			}
 			if changed == "" {
 				r.logf("Building…")
@@ -444,7 +447,7 @@ func (r *devRebuilder) appRunning() bool {
 // restartApp stops the running application, if any, and starts the one just
 // built.
 func (r *devRebuilder) restartApp(ctx context.Context) {
-	r.stopApp()
+	r.replaceApp()
 	cmd := r.appCommand()
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
@@ -486,8 +489,25 @@ func (r *devRebuilder) announceReady(ctx context.Context, exited <-chan struct{}
 }
 
 // stopApp interrupts the running application and its children, and kills
-// them if they have not exited within stopGrace.
-func (r *devRebuilder) stopApp() {
+// them if they have not exited within stopGrace. This is the stop for dev
+// itself ending, so the application runs its whole shutdown.
+func (r *devRebuilder) stopApp() { r.stop(false) }
+
+// replaceApp stops the running application to make way for a new build.
+//
+// A Lemmego application told to stop by an interrupt waits half a second for
+// a second signal before it decides how to shut down: a second signal means
+// a watcher is replacing it, and it gives open connections 100ms and skips
+// closing its providers, which the replacement is about to open again; none
+// means somebody pressed Ctrl+C, and it waits up to two seconds for open
+// connections and then closes every provider. That half second, and the two
+// seconds with an event stream or a WebSocket open, were spent on every save.
+// So the interrupt is followed by a terminate, repeated until the process
+// exits — the first may land before the application is listening for it —
+// and a process that ignores them is killed after restartGrace.
+func (r *devRebuilder) replaceApp() { r.stop(true) }
+
+func (r *devRebuilder) stop(replacing bool) {
 	r.mu.Lock()
 	cmd, exited := r.app, r.appExited
 	r.app, r.appExited = nil, nil
@@ -501,11 +521,29 @@ func (r *devRebuilder) stopApp() {
 	default:
 	}
 	interruptProcessGroup(cmd)
-	select {
-	case <-exited:
-	case <-time.After(r.stopGrace):
-		killProcessGroup(cmd)
-		<-exited
+	grace := r.stopGrace
+	if replacing && r.restartGrace > 0 {
+		grace = r.restartGrace
+	}
+	deadline := time.NewTimer(grace)
+	defer deadline.Stop()
+	var again <-chan time.Time
+	if replacing {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		again = ticker.C
+	}
+	for {
+		select {
+		case <-exited:
+			return
+		case <-again:
+			terminateProcessGroup(cmd)
+		case <-deadline.C:
+			killProcessGroup(cmd)
+			<-exited
+			return
+		}
 	}
 }
 
@@ -534,6 +572,7 @@ func newDevRebuilder(cfg devBuildConfig, env []string, readyURL string, out io.W
 		},
 		debounce:        200 * time.Millisecond,
 		stopGrace:       5 * time.Second,
+		restartGrace:    time.Second,
 		stopBeforeBuild: runtime.GOOS == "windows",
 		log:             prefixedWriter(out, prefix),
 	}

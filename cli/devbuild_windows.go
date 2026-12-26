@@ -23,3 +23,7 @@ func killProcessGroup(cmd *exec.Cmd) {
 // interruptProcessGroup ends the tree: Windows has no interrupt to send a
 // console process from another one.
 func interruptProcessGroup(cmd *exec.Cmd) { killProcessGroup(cmd) }
+
+// terminateProcessGroup is a no-op: interruptProcessGroup already ended the
+// tree.
+func terminateProcessGroup(*exec.Cmd) {}
