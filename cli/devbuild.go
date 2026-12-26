@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fsnotify/fsnotify"
 )
 
 // The Go half of `lemmego dev`: watch the project, rebuild the binary, and
@@ -157,16 +159,30 @@ func stripTOMLComment(line string) string {
 	return line
 }
 
-// devWatcher reports changes to the files a rebuild depends on, by comparing
-// the tree's modification times and sizes every interval. Polling rather than
-// file-system notifications: it needs no descriptor per file, no dependency,
-// and a stat walk of a project with node_modules and storage excluded takes
-// milliseconds.
+// devWatcher reports changes to the files a rebuild depends on.
+//
+// It is told about them by the operating system (fsnotify: kqueue, inotify,
+// ReadDirectoryChangesW), so a save is seen as it happens and an idle watcher
+// costs nothing. It used to compare the tree's modification times every
+// 300ms instead, which on a real application (2,900 files outside the
+// excluded directories) cost a tenth of a core while nothing changed and
+// added up to 300ms to every save. If notifications cannot be set up — a
+// tree with more files than the process may open, on kqueue — it falls back
+// to that polling, and says so.
+//
+// Either way a file counts as changed only when its modification time or
+// size did, or it appeared or went: notifications are a prompt to look, not
+// a verdict, so attribute changes from Spotlight or a backup tool rebuild
+// nothing.
 type devWatcher struct {
 	root       string
 	excludeDir map[string]bool
 	includeExt map[string]bool
 	exclude    []*regexp.Regexp
+	// log, when set, is told about a fallback to polling.
+	log io.Writer
+	// polling is set by Watch when notifications were unavailable.
+	polling bool
 }
 
 func newDevWatcher(root string, cfg devBuildConfig) (*devWatcher, error) {
@@ -209,9 +225,30 @@ func (w *devWatcher) watched(rel string) bool {
 	return true
 }
 
-func (w *devWatcher) snapshot() map[string]fileStamp {
-	stamps := map[string]fileStamp{}
-	_ = filepath.WalkDir(w.root, func(path string, d fs.DirEntry, err error) error {
+// skipDir reports whether the directory rel (relative to the root) and
+// everything under it are left unwatched: an excluded directory, or a hidden
+// one such as .git.
+func (w *devWatcher) skipDir(rel string) bool {
+	if rel == "." {
+		return false
+	}
+	return w.excludeDir[rel] || strings.HasPrefix(filepath.Base(rel), ".")
+}
+
+// inSkippedDir reports whether the file rel lies under a skipped directory.
+func (w *devWatcher) inSkippedDir(rel string) bool {
+	for dir := filepath.Dir(rel); dir != "." && dir != "/" && dir != ""; dir = filepath.Dir(dir) {
+		if w.skipDir(dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// walk calls dir for each watched directory under start and file for each
+// watched file.
+func (w *devWatcher) walk(start string, dir func(path string) error, file func(rel string, d fs.DirEntry)) error {
+	return filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -220,48 +257,173 @@ func (w *devWatcher) snapshot() map[string]fileStamp {
 			return nil
 		}
 		if d.IsDir() {
-			if rel != "." && (w.excludeDir[rel] || strings.HasPrefix(d.Name(), ".")) {
+			if w.skipDir(rel) {
 				return filepath.SkipDir
+			}
+			if dir != nil {
+				return dir(path)
 			}
 			return nil
 		}
-		if !w.watched(rel) {
-			return nil
+		if file != nil && w.watched(rel) {
+			file(rel, d)
 		}
+		return nil
+	})
+}
+
+func (w *devWatcher) snapshot() map[string]fileStamp {
+	stamps := map[string]fileStamp{}
+	_ = w.walk(w.root, nil, func(rel string, d fs.DirEntry) {
 		if info, err := d.Info(); err == nil {
 			stamps[rel] = fileStamp{mod: info.ModTime(), size: info.Size()}
 		}
-		return nil
 	})
 	return stamps
 }
 
 // Watch sends the path of a watched file that was added, changed or removed,
 // until ctx ends. Sends do not block: a change already waiting to be read
-// stands for any that follow it.
+// stands for any that follow it. interval is how often the tree is compared
+// when notifications are unavailable.
 func (w *devWatcher) Watch(ctx context.Context, interval time.Duration) <-chan string {
 	changes := make(chan string, 1)
+	send := func(path string) {
+		select {
+		case changes <- path:
+		default:
+		}
+	}
+	notify, err := fsnotify.NewWatcher()
+	if err == nil {
+		err = w.walk(w.root, notify.Add, nil)
+		if err != nil {
+			_ = notify.Close()
+		}
+	}
+	if err != nil {
+		w.polling = true
+		if w.log != nil {
+			fmt.Fprintf(w.log, "File notifications are unavailable (%v); checking for changes every %s instead.\n", err, interval)
+		}
+		go w.poll(ctx, interval, send)
+		return changes
+	}
+	stamps := w.snapshot()
+	dirs := map[string]bool{}
+	_ = w.walk(w.root, func(path string) error { dirs[path] = true; return nil }, nil)
 	go func() {
-		previous := w.snapshot()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		defer notify.Close()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-			}
-			current := w.snapshot()
-			if path, changed := firstChange(previous, current); changed {
-				select {
-				case changes <- path:
-				default:
+			case _, ok := <-notify.Errors:
+				if !ok {
+					return
+				}
+				// An overflow loses events: compare the whole tree.
+				current := w.snapshot()
+				if path, changed := firstChange(stamps, current); changed {
+					send(path)
+				}
+				stamps = current
+			case event, ok := <-notify.Events:
+				if !ok {
+					return
+				}
+				for _, rel := range w.changed(notify, event.Name, stamps, dirs) {
+					send(rel)
 				}
 			}
-			previous = current
 		}
 	}()
 	return changes
+}
+
+// changed looks at the path an event named and returns the watched files
+// whose stamp it changed, updating stamps. A new directory is watched, and
+// the files already in it count as added; a directory that went takes its
+// files with it.
+func (w *devWatcher) changed(notify *fsnotify.Watcher, path string, stamps map[string]fileStamp, dirs map[string]bool) []string {
+	rel, err := filepath.Rel(w.root, path)
+	if err != nil || rel == "." || w.inSkippedDir(rel) {
+		return nil
+	}
+	info, statErr := os.Lstat(path)
+	if statErr == nil && info.IsDir() {
+		// kqueue also reports a directory whose entries changed; the files
+		// themselves are reported on their own, so only a new one matters.
+		if dirs[path] || w.skipDir(rel) {
+			return nil
+		}
+		var added []string
+		_ = w.walk(path, func(dir string) error {
+			dirs[dir] = true
+			return notify.Add(dir)
+		}, func(rel string, d fs.DirEntry) {
+			if info, err := d.Info(); err == nil {
+				if _, seen := stamps[rel]; !seen {
+					added = append(added, rel)
+				}
+				stamps[rel] = fileStamp{mod: info.ModTime(), size: info.Size()}
+			}
+		})
+		return added
+	}
+	if statErr != nil && dirs[path] {
+		delete(dirs, path)
+		var gone []string
+		prefix := rel + string(filepath.Separator)
+		for name := range stamps {
+			if strings.HasPrefix(name, prefix) {
+				delete(stamps, name)
+				gone = append(gone, name)
+			}
+		}
+		for dir := range dirs {
+			if strings.HasPrefix(dir, path+string(filepath.Separator)) {
+				delete(dirs, dir)
+			}
+		}
+		return gone
+	}
+	if !w.watched(rel) {
+		return nil
+	}
+	old, had := stamps[rel]
+	if statErr != nil {
+		if !had {
+			return nil
+		}
+		delete(stamps, rel)
+		return []string{rel}
+	}
+	stamp := fileStamp{mod: info.ModTime(), size: info.Size()}
+	if had && old == stamp {
+		return nil
+	}
+	stamps[rel] = stamp
+	return []string{rel}
+}
+
+// poll compares the tree every interval.
+func (w *devWatcher) poll(ctx context.Context, interval time.Duration, send func(string)) {
+	previous := w.snapshot()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		current := w.snapshot()
+		if path, changed := firstChange(previous, current); changed {
+			send(path)
+		}
+		previous = current
+	}
 }
 
 // firstChange names a file that differs between two snapshots.

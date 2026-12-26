@@ -363,3 +363,62 @@ func TestDevRebuilderGivesTheApplicationItsWholeShutdownWhenDevStops(t *testing.
 		t.Fatalf("the application stopped as %v when dev stopped, want its whole shutdown", stops)
 	}
 }
+
+// The watcher hears about a save when it happens, not on its next look at
+// the tree: with an hour between looks, a change is still reported at once.
+// A file in a directory made after it started is reported too, and a change
+// to a file's attributes alone is not.
+func TestDevWatcherIsToldAboutChangesAsTheyHappen(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newDevWatcher(root, defaultDevBuildConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := w.Watch(ctx, time.Hour)
+	if w.polling {
+		t.Fatal("the watcher fell back to polling")
+	}
+	expect := func(what, want string) {
+		t.Helper()
+		select {
+		case path := <-changes:
+			if path != want {
+				t.Fatalf("%s was reported as %s", what, path)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s was not reported within a second", what)
+		}
+	}
+	started := time.Now()
+	_ = os.WriteFile(filepath.Join(root, "main.go"), []byte("changed"), 0o644)
+	expect("a save", "main.go")
+	if took := time.Since(started); took > 200*time.Millisecond {
+		t.Errorf("a save took %s to be reported", took)
+	}
+
+	dir := filepath.Join(root, "internal", "posts")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "post.go"), []byte("x"), 0o644)
+	expect("a file in a new directory", filepath.Join("internal", "posts", "post.go"))
+	time.Sleep(50 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(dir, "post.go"), []byte("edited"), 0o644)
+	expect("a save in the new directory", filepath.Join("internal", "posts", "post.go"))
+
+	if err := os.Chmod(filepath.Join(root, "main.go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case path := <-changes:
+		t.Fatalf("a change of permissions alone was reported as %s", path)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = os.Remove(filepath.Join(root, "main.go"))
+	expect("a removal", "main.go")
+}

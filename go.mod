@@ -15,6 +15,7 @@ require (
 	github.com/charmbracelet/huh v1.0.1
 	github.com/coder/websocket v1.8.16
 	github.com/firebase/genkit/go v1.14.0
+	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gertd/go-pluralize v0.2.1
 	github.com/glebarez/go-sqlite v1.23.0
 	github.com/glebarez/sqlite v1.11.0

@@ -198,10 +198,17 @@ var devCmd = &cobra.Command{
 		}
 		buildCtx, stopBuilds := context.WithCancel(context.Background())
 		rebuilder := newDevRebuilder(buildCfg, appEnv, templProxy, os.Stdout)
+		watcher.log = rebuilder.log
+		changes := watcher.Watch(buildCtx, 300*time.Millisecond)
+		if watcher.polling {
+			// A poll sees a save up to an interval late and may see half of
+			// a burst; the longer quiet period gathers the rest.
+			rebuilder.debounce = 200 * time.Millisecond
+		}
 		rebuilderDone := make(chan struct{})
 		go func() {
 			defer close(rebuilderDone)
-			rebuilder.Run(buildCtx, watcher.Watch(buildCtx, 300*time.Millisecond))
+			rebuilder.Run(buildCtx, changes)
 		}()
 		defer func() {
 			stopBuilds()
