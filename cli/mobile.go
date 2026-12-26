@@ -82,7 +82,7 @@ func syncMobile() error {
 }
 
 func syncMobileAt(appRoot string) error {
-	output, err := runCommand(appRoot, "go", "list", "-deps", "-json", "./cmd/app")
+	output, err := runGoCommand(appRoot, "go", "list", "-deps", "-json", "./cmd/app")
 	if err != nil {
 		return fmt.Errorf("discovering Go packages: %w", err)
 	}

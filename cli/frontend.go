@@ -71,7 +71,7 @@ func init() {
 }
 
 func syncFrontend() error {
-	output, err := runCommand(".", "go", "list", "-deps", "-json", "./cmd/app")
+	output, err := runGoCommand(".", "go", "list", "-deps", "-json", "./cmd/app")
 	if err != nil {
 		return fmt.Errorf("discovering Go packages: %w", err)
 	}

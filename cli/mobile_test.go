@@ -97,9 +97,9 @@ func TestSyncMobileWritesDeterministicSelectedManifest(t *testing.T) {
 	appRoot := filepath.Join(workspace, "app")
 	moduleRoot := filepath.Join(workspace, "attendance")
 	writeMobileFixture(t, moduleRoot, `{"schema":1,"id":"attendance","entry":"mobile/index.tsx"}`)
-	oldRunCommand := runCommand
-	t.Cleanup(func() { runCommand = oldRunCommand })
-	runCommand = func(dirPath, command string, args ...string) ([]byte, error) {
+	oldRunCommand := runGoCommand
+	t.Cleanup(func() { runGoCommand = oldRunCommand })
+	runGoCommand = func(dirPath, command string, args ...string) ([]byte, error) {
 		if dirPath != appRoot || command != "go" || len(args) != 4 || args[0] != "list" || args[1] != "-deps" || args[2] != "-json" || args[3] != "./cmd/app" {
 			t.Fatalf("unexpected package discovery command: dir=%q command=%q args=%q", dirPath, command, args)
 		}

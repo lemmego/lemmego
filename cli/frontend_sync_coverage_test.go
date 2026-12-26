@@ -21,9 +21,9 @@ func TestSyncFrontendWritesOnlyChangedManifests(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(packageDir, frontendManifestName), []byte(`{"schema":1,"id":"module","framework":"react","pages":{"module/Page":"frontend/Page.tsx"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	old := runCommand
-	t.Cleanup(func() { runCommand = old })
-	runCommand = func(_ string, command string, args ...string) ([]byte, error) {
+	old := runGoCommand
+	t.Cleanup(func() { runGoCommand = old })
+	runGoCommand = func(_ string, command string, args ...string) ([]byte, error) {
 		if command != "go" || len(args) == 0 || args[0] != "list" {
 			t.Fatalf("unexpected discovery command %s %v", command, args)
 		}
@@ -47,9 +47,9 @@ func TestSyncFrontendWritesOnlyChangedManifests(t *testing.T) {
 }
 
 func TestFrontendSyncReportsDiscoveryAndManifestErrors(t *testing.T) {
-	old := runCommand
-	t.Cleanup(func() { runCommand = old })
-	runCommand = func(string, string, ...string) ([]byte, error) {
+	old := runGoCommand
+	t.Cleanup(func() { runGoCommand = old })
+	runGoCommand = func(string, string, ...string) ([]byte, error) {
 		return nil, errors.New("go list failed")
 	}
 	if err := syncFrontend(); err == nil || !strings.Contains(err.Error(), "discovering Go packages") {
