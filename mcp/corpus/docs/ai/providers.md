@@ -3,7 +3,7 @@ title: Providers and setup
 type: docs
 prev: docs/ai/
 next: docs/ai/generating-text
-weight: 136
+weight: 137
 sidebar:
   open: true
 ---

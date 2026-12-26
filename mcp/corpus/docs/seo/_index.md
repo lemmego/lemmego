@@ -3,7 +3,7 @@ title: SEO
 type: docs
 prev: docs/search/
 next: docs/payments/
-weight: 133
+weight: 134
 sidebar:
   open: true
 ---

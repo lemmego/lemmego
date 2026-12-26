@@ -2,7 +2,7 @@
 title: FAQ
 type: docs
 prev: docs/appendix/upgrading
-weight: 173
+weight: 183
 sidebar:
   open: true
 ---

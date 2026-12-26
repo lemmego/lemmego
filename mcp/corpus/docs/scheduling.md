@@ -3,7 +3,9 @@ title: Task Scheduling
 type: docs
 prev: docs/queue
 next: docs/mail/
-weight: 126
+weight: 127
+sidebar:
+  open: true
 ---
 
 Some work happens because time passed, not because somebody clicked

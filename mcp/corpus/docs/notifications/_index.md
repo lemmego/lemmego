@@ -3,7 +3,7 @@ title: Notifications
 type: docs
 prev: docs/mail/
 next: docs/broadcast/
-weight: 128
+weight: 129
 sidebar:
   open: true
 ---

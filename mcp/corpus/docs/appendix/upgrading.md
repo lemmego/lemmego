@@ -3,7 +3,7 @@ title: Upgrade notes
 type: docs
 prev: docs/appendix/
 next: docs/appendix/faq
-weight: 172
+weight: 182
 sidebar:
   open: true
 ---

@@ -3,7 +3,7 @@ title: Connections and transactions
 type: docs
 prev: docs/orm/writes
 next: docs/orm/relationships
-weight: 53
+weight: 54
 sidebar:
   open: true
 ---

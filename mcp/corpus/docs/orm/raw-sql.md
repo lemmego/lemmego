@@ -3,7 +3,7 @@ title: Raw SQL
 type: docs
 prev: docs/orm/queries
 next: docs/orm/writes
-weight: 51
+weight: 52
 sidebar:
   open: true
 ---

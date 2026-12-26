@@ -3,7 +3,7 @@ title: Payments
 type: docs
 prev: docs/seo/
 next: docs/ai/
-weight: 134
+weight: 135
 sidebar:
   open: true
 ---

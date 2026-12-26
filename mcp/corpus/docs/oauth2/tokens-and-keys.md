@@ -3,7 +3,7 @@ title: Tokens and keys
 type: docs
 prev: docs/oauth2/consent-screen
 next: docs/oauth2/third-party-apis
-weight: 157
+weight: 167
 sidebar:
   open: true
 ---

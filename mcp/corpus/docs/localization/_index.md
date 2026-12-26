@@ -3,7 +3,7 @@ title: Localization
 type: docs
 prev: docs/ai/background-jobs
 next: docs/oauth2/
-weight: 148
+weight: 149
 sidebar:
   open: true
 ---

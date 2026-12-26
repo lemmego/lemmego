@@ -3,7 +3,7 @@ title: "CLI & Generators"
 type: docs
 prev: docs/oauth2/third-party-apis
 next: docs/testing/
-weight: 160
+weight: 170
 sidebar:
   open: true
 ---

@@ -3,7 +3,7 @@ title: Generating text
 type: docs
 prev: docs/ai/providers
 next: docs/ai/tools
-weight: 137
+weight: 138
 sidebar:
   open: true
 ---

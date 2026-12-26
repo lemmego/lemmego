@@ -3,7 +3,7 @@ title: AI SDK
 type: docs
 prev: docs/payments/
 next: docs/ai/providers
-weight: 135
+weight: 136
 sidebar:
   open: true
 ---

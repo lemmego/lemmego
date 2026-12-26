@@ -3,7 +3,7 @@ title: Protecting routes
 type: docs
 prev: docs/oauth2/grants
 next: docs/oauth2/consent-screen
-weight: 155
+weight: 165
 sidebar:
   open: true
 ---

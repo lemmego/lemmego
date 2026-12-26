@@ -3,7 +3,7 @@ title: AI Agents (MCP)
 type: docs
 prev: docs/deployment/
 next: docs/prompting
-weight: 163
+weight: 173
 sidebar:
   open: true
 ---

@@ -3,7 +3,7 @@ title: Media & Images
 type: docs
 prev: docs/filesystem/
 next: docs/search/
-weight: 131
+weight: 132
 sidebar:
   open: true
 ---

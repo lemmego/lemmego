@@ -3,7 +3,7 @@ title: Mail
 type: docs
 prev: docs/scheduling
 next: docs/notifications/
-weight: 127
+weight: 128
 sidebar:
   open: true
 ---

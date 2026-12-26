@@ -3,7 +3,7 @@ title: Installation
 type: docs
 prev: docs/oauth2/
 next: docs/oauth2/configuration
-weight: 151
+weight: 161
 sidebar:
   open: true
 ---

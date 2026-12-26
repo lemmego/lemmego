@@ -3,7 +3,7 @@ title: Search
 type: docs
 prev: docs/media/
 next: docs/seo/
-weight: 132
+weight: 133
 sidebar:
   open: true
 ---

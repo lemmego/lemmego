@@ -3,7 +3,7 @@ title: Fallbacks, middleware and capabilities
 type: docs
 prev: docs/ai/media
 next: docs/ai/background-jobs
-weight: 146
+weight: 147
 sidebar:
   open: true
 ---

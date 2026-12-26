@@ -3,7 +3,7 @@ title: Tools
 type: docs
 prev: docs/ai/generating-text
 next: docs/ai/agents
-weight: 138
+weight: 139
 sidebar:
   open: true
 ---

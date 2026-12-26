@@ -3,7 +3,7 @@ title: Architecture
 type: docs
 prev: docs/prompting
 next: docs/appendix/
-weight: 170
+weight: 180
 sidebar:
   open: true
 ---
