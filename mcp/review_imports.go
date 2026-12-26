@@ -29,8 +29,11 @@ var namedImports = map[string]string{
 }
 
 // reviewImportNames reports an import of a namedImports package that does
-// not give its name, in every Go file of the project.
-func reviewImportNames(root string, out *reviewCodeOutput) {
+// not give its name, in every Go file of the project. It returns, for each
+// import path, the directories of the packages whose non-test files import
+// it, which reviewLargeLayerPackages counts.
+func reviewImportNames(root string, out *reviewCodeOutput) map[string]map[string]bool {
+	importers := map[string]map[string]bool{}
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -55,6 +58,12 @@ func reviewImportNames(root string, out *reviewCodeOutput) {
 			if err != nil {
 				continue
 			}
+			if !strings.HasSuffix(path, "_test.go") {
+				if importers[importPath] == nil {
+					importers[importPath] = map[string]bool{}
+				}
+				importers[importPath][filepath.Dir(path)] = true
+			}
 			name, named := namedImports[importPath]
 			if !named || spec.Name != nil {
 				continue
@@ -65,4 +74,5 @@ func reviewImportNames(root string, out *reviewCodeOutput) {
 		}
 		return nil
 	})
+	return importers
 }

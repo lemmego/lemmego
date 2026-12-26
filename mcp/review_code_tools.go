@@ -28,6 +28,9 @@ type reviewCodeFinding struct {
 type reviewCodeOutput struct {
 	Root     string              `json:"root"`
 	Findings []reviewCodeFinding `json:"findings"`
+	// Warnings are worth acting on and not wrong: a caller that fails on any
+	// finding is not failed by one, which is why they are kept apart.
+	Warnings []reviewCodeFinding `json:"warnings"`
 }
 
 var handlerActionSuffixes = []string{
@@ -65,7 +68,7 @@ func (s *Server) addReviewCode(server *sdk.Server) {
 		Description: "Check a Lemmego project's predictable internal layout: resourceful versus invokable handler names, " +
 			"one handler kind per file, helper functions kept out of handler files, 20-line function limits in " +
 			"handlers/models/repos/services/inputs/dto, typed request validation through c.Validate[T](), " +
-			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto/repos, custom internal directories, " +
+			"layer-specific filenames, nested Go package folders in handlers/services/inputs/models/dto/repos, layer packages grown too large to rebuild quickly (a warning), custom internal directories, " +
 			"and imports of framework packages whose name is not their path's last element (ormconnector) written without that name. " +
 			"Pass a project root or omit it to inspect the current working directory. This reports findings; it does not edit files.",
 	}, s.reviewCode)
@@ -89,11 +92,12 @@ func (s *Server) reviewCode(_ context.Context, _ *sdk.CallToolRequest, in review
 		return failure("project root %q is not a readable directory", root), reviewCodeOutput{}, nil
 	}
 
-	out := reviewCodeOutput{Root: root, Findings: []reviewCodeFinding{}}
-	reviewImportNames(root, &out)
+	out := reviewCodeOutput{Root: root, Findings: []reviewCodeFinding{}, Warnings: []reviewCodeFinding{}}
+	importers := reviewImportNames(root, &out)
 	internal := filepath.Join(root, "internal")
 	if _, err := os.Stat(internal); err == nil {
 		s.reviewInternalDirectories(root, internal, &out)
+		reviewLargeLayerPackages(root, internal, importers, &out)
 		for layer := range reviewLayerFiles {
 			layerPath := filepath.Join(internal, layer)
 			if _, err := os.Stat(layerPath); err == nil {
@@ -117,6 +121,10 @@ func (s *Server) reviewCode(_ context.Context, _ *sdk.CallToolRequest, in review
 	} else {
 		fmt.Fprintf(&b, "review-code: %d finding(s) in %s\n", len(out.Findings), root)
 		writeReviewFindings(&b, out.Findings)
+	}
+	if len(out.Warnings) > 0 {
+		fmt.Fprintf(&b, "review-code: %d warning(s)\n", len(out.Warnings))
+		writeReviewFindings(&b, out.Warnings)
 	}
 	return text(b.String()), out, nil
 }
