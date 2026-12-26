@@ -222,11 +222,15 @@ func (b *Bus) broadcastChannel(wire string) (broadcast.Channel, bool) {
 	return broadcast.Channel(strings.TrimPrefix(wire, prefix)), true
 }
 
-func (b *Bus) Publish(ctx context.Context, channel broadcast.Channel, event broadcast.Event) error {
+// isClosed reports whether Close has begun.
+func (b *Bus) isClosed() bool {
 	b.mu.Lock()
-	closed := b.closed
-	b.mu.Unlock()
-	if closed {
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func (b *Bus) Publish(ctx context.Context, channel broadcast.Channel, event broadcast.Event) error {
+	if b.isClosed() {
 		return broadcast.ErrClosed
 	}
 

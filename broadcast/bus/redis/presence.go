@@ -116,6 +116,9 @@ func (b *Bus) PresenceTTL() time.Duration { return b.presenceTTL }
 // already recorded, and sweeps the connections whose process stopped
 // renewing them.
 func (b *Bus) Join(ctx context.Context, channel broadcast.Channel, conn string, m broadcast.Member) (broadcast.PresenceChange, error) {
+	if b.isClosed() {
+		return broadcast.PresenceChange{}, broadcast.ErrClosed
+	}
 	encoded, err := json.Marshal(m)
 	if err != nil {
 		return broadcast.PresenceChange{}, fmt.Errorf("broadcast/redis: encoding a member: %w", err)
@@ -138,7 +141,21 @@ func (b *Bus) Join(ctx context.Context, channel broadcast.Channel, conn string, 
 }
 
 // Leave forgets a connection on a presence channel.
+//
+// A closed bus refuses, without touching Redis, because it can no longer
+// publish: a leave recorded now would take the member out of the store with
+// nobody told, and no sweep could find it afterwards. Refused, the
+// connection stays in the store until its TTL runs out, and the next process
+// to renew sweeps it and announces the leave. Close sets this off itself:
+// it ends every subscription, and the hub closes the connections they
+// belonged to. With a client the bus does not own, every one of those leaves
+// was recorded and none announced; with its own, they raced the client
+// closing, and one that reached Redis first was recorded with its reply
+// lost.
 func (b *Bus) Leave(ctx context.Context, channel broadcast.Channel, conn string) (broadcast.PresenceChange, error) {
+	if b.isClosed() {
+		return broadcast.PresenceChange{}, broadcast.ErrClosed
+	}
 	reply, err := leaveScript.Run(ctx, b.client, b.presenceKeys(channel), conn).Result()
 	if err == goredis.Nil {
 		return broadcast.PresenceChange{}, nil
@@ -152,6 +169,9 @@ func (b *Bus) Leave(ctx context.Context, channel broadcast.Channel, conn string)
 // Members returns everybody with a live connection on a presence channel,
 // ordered by ID.
 func (b *Bus) Members(ctx context.Context, channel broadcast.Channel) ([]broadcast.Member, error) {
+	if b.isClosed() {
+		return nil, broadcast.ErrClosed
+	}
 	reply, err := membersScript.Run(ctx, b.client, b.presenceKeys(channel)).Result()
 	if err != nil && err != goredis.Nil {
 		return nil, fmt.Errorf("%w: listing %s: %w", broadcast.ErrBusUnavailable, channel, err)

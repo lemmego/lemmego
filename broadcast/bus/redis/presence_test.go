@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/go-redis/redis/v8"
 
 	"lemmego.org/broadcast"
 	redisbus "lemmego.org/broadcast/bus/redis"
@@ -179,5 +181,38 @@ func TestPresenceIsSharedBetweenProcessesThroughRedis(t *testing.T) {
 	members, err := nodeB.Presence().Members(context.Background(), room)
 	if err != nil || len(members) != 1 || members[0].ID != "ada" {
 		t.Fatalf("members seen from the other process: %v (%v)", members, err)
+	}
+}
+
+// A bus closing under live presence connections — a process going away
+// with its connections still open — leaves them for another process to sweep
+// and announce, even when the bus was given a client it does not close: a
+// closed bus cannot publish a leave, so it must not record one either.
+func TestAClosedBusLeavesItsMembersToBeSwept(t *testing.T) {
+	addr, prefix := redisAddr(t)
+	const ttl = 1500 * time.Millisecond
+	nodeA, _ := node(t, addr, prefix, ttl)
+	room := broadcast.Presence("room", "1")
+	ada, adaGone := join(t, nodeA, "ada", room)
+	defer adaGone()
+	ada.waitFor(t, "here:ada", 3*time.Second)
+
+	client := goredis.NewClient(&goredis.Options{Addr: addr})
+	t.Cleanup(func() { client.Close() })
+	busC, err := redisbus.New(redisbus.Config{Client: client, Prefix: prefix, PresenceTTL: ttl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeC := broadcast.New(broadcast.Config{Bus: busC, Authorizer: headerAuthorizer{}})
+	t.Cleanup(func() { nodeC.Close() })
+	cleo, cleoGone := join(t, nodeC, "cleo", room)
+	cleo.waitFor(t, "here:ada,cleo", 3*time.Second)
+	ada.waitFor(t, "here:ada join:cleo", 3*time.Second)
+
+	busC.Close()
+	cleoGone()
+	ada.waitFor(t, "here:ada join:cleo leave:cleo", ttl+ttl/3+3*time.Second)
+	if _, err := busC.Leave(context.Background(), room, "anything"); !errors.Is(err, broadcast.ErrClosed) {
+		t.Fatalf("a leave on a closed bus: %v, want ErrClosed", err)
 	}
 }
