@@ -16,10 +16,45 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.1`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.2`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### Framework v0.8.2 — `As` returns an `*orm.Projection[R]`
+
+Run `go get lemmego.org@v0.8.2`, then `lemmego upgrade` and
+`lemmego mcp:install`.
+
+`As[R]()` now returns an `*orm.Projection[R]` rather than an
+`*orm.Query[R]`. A chain that ends in a read — `.As[Row]().All(ctx)`,
+`.As[Row]().Where(…).OrderBy(…).First(ctx)` — compiles unchanged. Code that
+names the result's type changes the type:
+
+```go
+func reportRows(db *orm.DB) *orm.Query[Row] { return db.Model[Order]().As[Row]() }      // before
+func reportRows(db *orm.DB) *orm.Projection[Row] { return db.Model[Order]().As[Row]() } // after
+```
+
+A projection has `Where`, `Select`, `SelectExpr`, `OrderBy`, `Latest`,
+`Oldest`, `GroupBy`, `Having`, `Limit`, `Offset`, `ForUpdate`, `ForShare`,
+`All`, `First`, `Paginate`, `Count`, `Exists` and `SQL`. Move anything else
+(a join, `With`, `Distinct`) before `As`, and build a subquery for
+`orm.InQuery`, `orm.Sub` or `FromSub` from the query rather than from its
+projection.
+
+In return, the ORM compiles in a fraction of the time: each model costs about
+a third of what it did and each projected row type about a seventh — on a
+40,000-line repository package with 600 query types, the package compiles in
+8.6 s instead of 46 s.
+
+`lemmego gen repo Post` now writes `internal/repos/post/post_repo.go` in
+`package post`, a package per resource; pass `--flat` for the old
+`internal/repos/post_repo.go`. Repositories you already have stay where they
+are. The `review-code` MCP tool accepts those nested repository packages, and
+warns — in a new `warnings` list, apart from its findings — when one package
+directly in `internal/repos`, `services`, `handlers` or `inputs` passes 50
+files or 10,000 lines.
 
 ### CLI v0.8.1 — `lemmego dev` serves your application through a proxy
 

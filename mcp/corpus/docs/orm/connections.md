@@ -64,14 +64,19 @@ handle:
 lemmego gen repo Post
 ```
 
-writes `internal/repos/post_repo.go`, with `Find`, `Latest` and `Create` to
-start from:
+writes `internal/repos/post/post_repo.go`, in a package of its own, with
+`Find`, `Latest` and `Create` to start from:
 
 ```go
-post, err := repos.Post().Find(c, id)
+row, err := post.Post().Find(c, id)
 ```
 
-The file is yours after that: `gen repo` never overwrites it.
+The file is yours after that: `gen repo` never overwrites it. Each model's
+repository gets a package because a package is compiled as one unit — with
+every repository in one, an edit to any of them recompiles all of them and
+everything that imports them. `--flat` writes into `internal/repos/` itself,
+which is how projects generated before v0.8.2 have it; those files keep
+working where they are.
 
 ## Loading the record a route names
 

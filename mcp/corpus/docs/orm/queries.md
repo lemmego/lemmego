@@ -176,6 +176,21 @@ report, err := db.Model[User]().
     All(ctx)
 ```
 
+`As` returns an `*orm.Projection[R]`: the query, with its table, predicates, joins, ordering, lock and its model's tenant and soft-delete filters, read into `R`. It has the methods a read goes on to need — `Where`, `Select`, `SelectExpr`, `OrderBy`, `Latest`, `Oldest`, `GroupBy`, `Having`, `Limit`, `Offset`, `ForUpdate` and `ForShare` to narrow it, and `All`, `First`, `Paginate`, `Count`, `Exists` and `SQL` to read it — so a helper can build the projection and its callers finish it:
+
+```go
+func postRows(db *orm.DB) *orm.Projection[PostRow] {
+    return db.Model[Post]().Alias("p").
+        JoinAs[User]("u", orm.ColEq("u.id", "p.user_id")).
+        Select("p.id", "p.title", "u.name AS author").
+        As[PostRow]()
+}
+
+rows, err := postRows(db).Where(orm.Eq("p.published", true)).OrderBy(orm.Desc("p.id")).Limit(20).All(ctx)
+```
+
+Anything else — a join, `With`, `Distinct`, `WithTrashed` — goes on the query before `As`. A projection is not a `*orm.Query[R]`, and that is the point: Go compiles every method of a generic type again for each type it is used with, so an application with hundreds of report rows would compile hundreds of copies of `Query`; a `Projection` costs a fraction of that. It cannot be passed where a query is taken — `orm.InQuery`, `orm.Sub`, `FromSub` — so build those from the query itself.
+
 Over a join, name the columns `As` reads. With no `Select`, every field of the row type is read from the query's own table — `"users"."title"` — since a field does not say which table it lives in, and one that lives in the joined table fails as an unknown column. `Select("posts.title")`, or `SelectExpr(orm.Expr("posts.title AS title"))` for a renamed or computed column, says where it comes from.
 
 An aggregate over no rows is `NULL`, and reads back as the zero value rather than failing.

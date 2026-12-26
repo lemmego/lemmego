@@ -357,6 +357,28 @@ lemmego g dto article --dir articles --model Article --field id:uint64 --field t
 Return the DTO rather than the model, so a column added to the table is not
 published by accident.
 
+### `lemmego gen repo <Model>`
+
+Scaffolds a repository for a model, once, in a package of its own below
+`internal/repos/` — named for the model in lowercase letters — with `Find`,
+`Latest` and `Create` over `orm.Model`, whose connection comes from each
+call's context:
+
+```shell
+lemmego g repo Post
+# Creates: internal/repos/post/post_repo.go   (package post)
+#   post.Post().Find(c, id)
+
+lemmego g repo Refund --dir billing   # internal/repos/billing/refund_repo.go
+lemmego g repo Invoice --flat         # internal/repos/invoice_repo.go, package repos
+```
+
+A package per resource keeps rebuilds short: everything in one package is
+compiled together, so a single `internal/repos` package recompiles whole,
+with everything that imports it, after an edit to any repository. `--flat`
+keeps that one package, as projects generated earlier have it. An existing
+file is never overwritten.
+
 ### `lemmego gen factory <Model>`
 
 Scaffolds a [test factory](/docs/testing#factories) for a model, once, in
@@ -523,7 +545,7 @@ version you name. `lemmego update` does the same.
 
 ```shell
 lemmego upgrade                    # the latest release
-lemmego upgrade --version v0.8.1  # a specific release; 0.8.1 works too
+lemmego upgrade --version v0.8.2  # a specific release; 0.8.2 works too
 lemmego upgrade --force            # reinstall the version you already have
 ```
 
