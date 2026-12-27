@@ -230,6 +230,15 @@ when it runs, and asking later is what makes the answer right.
 Return `false` for "this person has not chosen", which is different from
 choosing the default and is treated differently.
 
+`UserLocale` gets a Context for the request as it stands when the hook runs.
+It sees what your route's middleware has set, such as the tenant or the user
+`auth.Protected` loaded, and it has the response writer, so a cookie set from
+inside it is sent. You can call `auth.Check` there, and a remember-me cookie
+signs the reader in. The one difference from your handler's Context is its
+translator. Inside the hook, translations use the language from the cookie,
+`?lang=` or `Accept-Language`, because the hook itself is deciding the final
+language.
+
 The language is settled by the first translation on a request and does not
 change after that. `provider.Prefer` returns `i18n.ErrLocaleAlreadyUsed` if
 you call it too late, rather than doing nothing — otherwise you could render

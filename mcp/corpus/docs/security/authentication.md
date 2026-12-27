@@ -476,6 +476,24 @@ With no database connector and no `RememberTokens`, `auth.Remember(true)`
 returns `auth.ErrRememberUnavailable` and nobody is signed in. Everything
 else about signing in keeps working.
 
+### When a cookie signs a browser in
+
+The first `auth.Check` on a request with no session uses the cookie. That
+check usually comes from `auth.Protected` or `auth.Guest`, but it can come
+from your own code too, such as a `UserLocale` that asks who the reader is.
+The token is replaced and the new cookie is set on the response, so:
+
+- **A token is used once per request.** Any later `Check` on the same
+  request, on any Context built from it, gets the account the first one
+  signed in.
+- **A Context with no response writer never uses a token.** On a Context
+  made with `app.NewContext(a, nil, r)`, `Check` treats the request as signed
+  out and leaves the token alone, because the cookie that replaces it could
+  not be sent.
+- **Check before you write the response.** A cookie set after the response
+  has started is never sent. `Protected` and `Guest` run before your handler,
+  so a protected page is covered.
+
 ### How long a token lasts
 
 A token lasts `AUTH_REMEMBER_LIFETIME` — 30 days by default — counted from the

@@ -21,7 +21,7 @@ application imports.
 
 ## Breaking changes
 
-### Framework v0.8.3 — a 5xx's own message stays in the logs in production
+### Framework v0.8.3 — a 5xx's own message stays in the logs in production; remember-me and transaction budgets fixed
 
 Run `go get lemmego.org@v0.8.3`, then `lemmego upgrade` and
 `lemmego mcp:install`. Nothing to change in your code.
@@ -34,6 +34,24 @@ a file path. Outside production the message is shown as before. `4xx`
 messages, such as `c.NotFound(err)`'s, are unchanged.
 
 The `review-code` MCP tool now reports functions over 40 lines, not 20.
+
+A remember-me cookie now signs a browser back in when something reads the
+request's language before your route's `auth.Protected` runs. Before, if your
+`UserLocale` called `auth.Check`, the token was used up on a Context that
+could not send the cookie replacing it, and the reader was signed out. Now:
+
+- `UserLocale` gets the request's own response writer, along with what your
+  route's middleware has set.
+- A token is used at most once per request.
+- A Context with no response writer never uses a token.
+- `SetCookie` on such a Context logs a warning and does nothing; it used to
+  panic.
+- The new `app.ContextOf(ctx)` returns the router's Context for a request.
+
+Inside a PostgreSQL transaction, `MaxExecutionTime` now also limits how long
+your code waits. A statement stopped part-way through a large result returns
+`orm.ErrStatementTimeout` within about 100ms of the budget, where it could
+take seconds to read the rows the server had already sent.
 
 ### Framework v0.8.2 — `As` returns an `*orm.Projection[R]`
 
