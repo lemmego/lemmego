@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -132,13 +133,24 @@ func (d *Driver) table(name string) string {
 	return d.config.TablePrefix + name
 }
 
+// utcNow is the time every statement is given as now. Every time the driver
+// writes or compares is bound in UTC, and none is read from the database's
+// clock: the columns are TIMESTAMP without a time zone, which keep the wall
+// time they are given, so a time bound in the process's zone (Asia/Dhaka, a
+// server's local zone) beside NOW() or CURRENT_TIMESTAMP in the database
+// session's — UTC, as servers usually run — compared two different wall
+// clocks, and a PostgreSQL queue on a machine six hours ahead of UTC claimed
+// nothing for six hours. Bound in UTC on every side, the comparison holds
+// whatever zone the application, the machine or the database runs in.
+func utcNow() time.Time { return time.Now().UTC() }
+
 func (d *Driver) nowSQL() string {
 	return d.dialect.Placeholder(1)
 }
 
 func (d *Driver) nowArgs(n int) []interface{} {
 	args := make([]interface{}, n)
-	now := time.Now()
+	now := utcNow()
 	for i := range args {
 		args[i] = now
 	}
@@ -146,7 +158,7 @@ func (d *Driver) nowArgs(n int) []interface{} {
 }
 
 func (d *Driver) nowArgsList() []interface{} {
-	return []interface{}{time.Now()}
+	return []interface{}{utcNow()}
 }
 
 func (d *Driver) Ping(ctx context.Context) error {
@@ -309,7 +321,7 @@ func (d *Driver) Enqueue(ctx context.Context, job *tasker.JobRow) error {
 	args := []interface{}{
 		job.UUID, string(job.Queue), job.Kind, job.Payload, string(job.State),
 		job.Priority, job.Attempt, job.MaxAttempts,
-		attemptedBy, string(errorsJSON), tags, job.ScheduledAt, job.CreatedAt,
+		attemptedBy, string(errorsJSON), tags, job.ScheduledAt.UTC(), job.CreatedAt.UTC(),
 		job.BatchID, int64(job.Timeout), string(metaJSON), nullableString(job.UniqueKey),
 	}
 	if _, postgres := d.dialect.(*postgresDialect); postgres {
@@ -370,7 +382,7 @@ func (d *Driver) EnqueueBatch(ctx context.Context, jobs []*tasker.JobRow) error 
 		args := []interface{}{
 			job.UUID, string(job.Queue), job.Kind, job.Payload, string(job.State),
 			job.Priority, job.Attempt, job.MaxAttempts,
-			attemptedBy, string(errorsJSON), tags, job.ScheduledAt, job.CreatedAt,
+			attemptedBy, string(errorsJSON), tags, job.ScheduledAt.UTC(), job.CreatedAt.UTC(),
 			job.BatchID, int64(job.Timeout), string(metaJSON), nullableString(job.UniqueKey),
 		}
 		if _, postgres := d.dialect.(*postgresDialect); postgres {
@@ -423,7 +435,8 @@ func (d *Driver) claimSkipLocked(ctx context.Context, queue tasker.QueueName, no
 	nv := d.dialect.Now()
 	nowSQL := nv.SQL
 	if nowSQL == "" {
-		nowSQL = d.dialect.Placeholder(1)
+		// After the queue, the limit and the node: $4.
+		nowSQL = d.dialect.Placeholder(4)
 	}
 	query := fmt.Sprintf(`
 		WITH locked AS (
@@ -459,8 +472,8 @@ func (d *Driver) claimSkipLocked(ctx context.Context, queue tasker.QueueName, no
 		d.table("jobs"), nowSQL, d.table("jobs"), nowSQL, nowSQL)
 
 	args := []interface{}{string(queue), max, string(nodeID)}
-	if nv.Value != nil {
-		args = append(args, nv.Value, nv.Value, nv.Value)
+	if nv.SQL == "" {
+		args = append(args, nv.Value)
 	}
 	rows, err := d.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -491,7 +504,7 @@ func (d *Driver) claimTransaction(ctx context.Context, queue tasker.QueueName, n
 		)
 		RETURNING %s`, d.table("jobs"), d.table("jobs"), jobColumns)
 
-	nowTime := time.Now()
+	nowTime := utcNow()
 	rows, err := d.db.QueryContext(ctx, query,
 		nowTime, nowTime, string(nodeID), string(nodeID), string(nodeID),
 		string(queue), nowTime, max)
@@ -510,7 +523,7 @@ func (d *Driver) claimMySQL(ctx context.Context, queue tasker.QueueName, nodeID 
 	}
 	defer tx.Rollback()
 
-	now := time.Now()
+	now := utcNow()
 	rows, err := tx.QueryContext(ctx, d.dialect.ClaimQuery(d.table("jobs")), string(queue), now, max)
 	if err != nil {
 		return nil, fmt.Errorf("select jobs to claim: %w", err)
@@ -586,7 +599,7 @@ func (d *Driver) complete(ctx context.Context, id tasker.JobID, lease *tasker.Le
 		WHERE id = %s AND state = 'running'%s`,
 		d.table("jobs"), p(1), p(2), p(3), p(4), fenced)
 
-	now := time.Now()
+	now := utcNow()
 	result, err := d.db.ExecContext(ctx, query, append([]interface{}{output, now, now, id}, fenceArgs...)...)
 	if err != nil {
 		return err
@@ -625,7 +638,7 @@ func (d *Driver) RenewLease(ctx context.Context, lease tasker.Lease) error {
 	p := d.dialect.Placeholder
 	fenced, fenceArgs := d.leaseWhere(&lease, 3)
 	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET attempted_at = %s WHERE id = %s%s`,
-		d.table("jobs"), p(1), p(2), fenced), append([]interface{}{time.Now(), lease.JobID}, fenceArgs...)...)
+		d.table("jobs"), p(1), p(2), fenced), append([]interface{}{utcNow(), lease.JobID}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
@@ -655,7 +668,7 @@ func (d *Driver) ReleaseLeased(ctx context.Context, lease tasker.Lease, schedule
 	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'scheduled', scheduled_at = %s,
 		attempt = attempt - 1, node_id = NULL, attempted_at = NULL, started_at = NULL
 		WHERE id = %s%s`, d.table("jobs"), p(1), p(2), fenced),
-		append([]interface{}{scheduledAt, lease.JobID}, fenceArgs...)...)
+		append([]interface{}{scheduledAt.UTC(), lease.JobID}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
@@ -699,13 +712,13 @@ func (d *Driver) fail(ctx context.Context, id tasker.JobID, lease *tasker.Lease,
 	if len(existing) > 0 && json.Unmarshal(existing, &attemptErrors) != nil {
 		return fmt.Errorf("decode job errors")
 	}
-	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: fmt.Sprint(jobErr), Timestamp: time.Now()})
+	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: fmt.Sprint(jobErr), Timestamp: utcNow()})
 	errorsJSON, err := json.Marshal(attemptErrors)
 	if err != nil {
 		return fmt.Errorf("encode job errors: %w", err)
 	}
 	p := d.dialect.Placeholder
-	now := time.Now()
+	now := utcNow()
 	fenced, fenceArgs = d.leaseWhere(lease, 5)
 	result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET state = 'failed', errors = %s,
 		finalized_at = %s, completed_at = %s, node_id = NULL WHERE id = %s AND state IN ('running', 'retryable')%s`,
@@ -763,7 +776,7 @@ func (d *Driver) scheduleRetry(ctx context.Context, id tasker.JobID, lease *task
 			return fmt.Errorf("decode job errors: %w", err)
 		}
 	}
-	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: fmt.Sprint(jobErr), Timestamp: time.Now()})
+	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: fmt.Sprint(jobErr), Timestamp: utcNow()})
 	errorsJSON, err := json.Marshal(attemptErrors)
 	if err != nil {
 		return fmt.Errorf("encode job errors: %w", err)
@@ -773,7 +786,7 @@ func (d *Driver) scheduleRetry(ctx context.Context, id tasker.JobID, lease *task
 		scheduled_at = %s, node_id = NULL, attempted_at = NULL, started_at = NULL,
 		completed_at = NULL, finalized_at = NULL, output = NULL
 		WHERE id = %s AND state = 'running'%s`, d.table("jobs"), p(1), p(2), p(3), fenced),
-		append([]interface{}{string(errorsJSON), scheduledAt, id}, fenceArgs...)...)
+		append([]interface{}{string(errorsJSON), scheduledAt.UTC(), id}, fenceArgs...)...)
 	if err != nil {
 		return err
 	}
@@ -793,7 +806,7 @@ func (d *Driver) Retry(ctx context.Context, id tasker.JobID) (*tasker.JobRow, er
 		WHERE id = %s AND state IN ('failed', 'completed', 'cancelled', 'retryable')`,
 		d.table("jobs"), p(1), p(2), p(3), p(4))
 
-	result, err := d.db.ExecContext(ctx, query, time.Now(), "[]", d.emptyArray(), id)
+	result, err := d.db.ExecContext(ctx, query, utcNow(), "[]", d.emptyArray(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -826,7 +839,7 @@ func (d *Driver) RetryBatch(ctx context.Context, ids []tasker.JobID) error {
 	defer stmt.Close()
 
 	for _, id := range ids {
-		if _, err := stmt.ExecContext(ctx, time.Now(), "[]", d.emptyArray(), id); err != nil {
+		if _, err := stmt.ExecContext(ctx, utcNow(), "[]", d.emptyArray(), id); err != nil {
 			return err
 		}
 	}
@@ -893,7 +906,7 @@ func (d *Driver) cancelTx(ctx context.Context, tx *sql.Tx, id tasker.JobID) (boo
 		UPDATE %s
 		SET state = 'cancelled', finalized_at = %s, node_id = NULL
 		WHERE id = %s AND state IN ('available', 'pending', 'scheduled', 'retryable')`,
-		d.table("jobs"), p(1), p(2)), time.Now(), id)
+		d.table("jobs"), p(1), p(2)), utcNow(), id)
 	if err != nil {
 		return false, err
 	}
@@ -1055,7 +1068,7 @@ func (d *Driver) QueueStats(ctx context.Context, queue tasker.QueueName) (*taske
 		return nil, err
 	}
 
-	cutoffHour := time.Now().Add(-time.Hour)
+	cutoffHour := utcNow().Add(-time.Hour)
 	durationExpr := d.durationMillisSQL("started_at", "completed_at")
 	runtimeQuery := fmt.Sprintf(`
 		SELECT COALESCE(AVG(%s), 0) FROM %s WHERE queue = %s AND state = 'completed'
@@ -1068,7 +1081,7 @@ func (d *Driver) QueueStats(ctx context.Context, queue tasker.QueueName) (*taske
 	throughputQuery := fmt.Sprintf(`
 		SELECT COALESCE(COUNT(*), 0) FROM %s
 		WHERE queue = %s AND created_at > %s`, d.table("jobs"), p(1), p(2))
-	if err := d.db.QueryRowContext(ctx, throughputQuery, string(queue), time.Now().Add(-time.Minute)).Scan(&stats.ThroughputPerMin); err != nil {
+	if err := d.db.QueryRowContext(ctx, throughputQuery, string(queue), utcNow().Add(-time.Minute)).Scan(&stats.ThroughputPerMin); err != nil {
 		return nil, err
 	}
 
@@ -1087,7 +1100,7 @@ func (d *Driver) GlobalStats(ctx context.Context) (*tasker.GlobalStats, error) {
 		FROM %s`, d.dialect.Placeholder(1), d.dialect.Placeholder(2), d.table("jobs"))
 
 	var jobsPerMin, failedJobs, recentJobs int64
-	if err := d.db.QueryRowContext(ctx, query, time.Now().Add(-time.Minute), time.Now().Add(-time.Hour)).Scan(&jobsPerMin, &failedJobs, &recentJobs); err != nil {
+	if err := d.db.QueryRowContext(ctx, query, utcNow().Add(-time.Minute), utcNow().Add(-time.Hour)).Scan(&jobsPerMin, &failedJobs, &recentJobs); err != nil {
 		return nil, err
 	}
 	stats.JobsPerMinute = jobsPerMin
@@ -1109,7 +1122,7 @@ func (d *Driver) GlobalStats(ctx context.Context) (*tasker.GlobalStats, error) {
 	if err := d.db.QueryRowContext(ctx, fmt.Sprintf(
 		`SELECT COALESCE(COUNT(*), 0) FROM %s WHERE last_heartbeat > %s`,
 		d.table("nodes"), d.dialect.Placeholder(1)),
-		time.Now().Add(-tasker.NodeLivenessWindow)).Scan(&processes); err != nil {
+		utcNow().Add(-tasker.NodeLivenessWindow)).Scan(&processes); err != nil {
 		// Not fatal: the job figures above are already read and are worth
 		// more than this one. A zero here reads as "no workers", which is
 		// what a failed read means anyway.
@@ -1138,7 +1151,7 @@ func (d *Driver) JobStats(ctx context.Context, kind string) (*tasker.JobTypeStat
 	d.db.QueryRowContext(ctx, fmt.Sprintf(`
 		SELECT COALESCE(COUNT(*), 0) FROM %s
 		WHERE kind = %s AND created_at > %s`, d.table("jobs"), p(1), p(2)),
-		kind, time.Now().Add(-time.Minute)).Scan(&stats.Throughput)
+		kind, utcNow().Add(-time.Minute)).Scan(&stats.Throughput)
 
 	return stats, nil
 }
@@ -1172,7 +1185,7 @@ func (d *Driver) RegisterNode(ctx context.Context, node tasker.NodeInfo, ttl tim
 	_, err = d.db.ExecContext(ctx, query,
 		string(node.ID), node.Host, node.Port,
 		queuesValue, node.Workers,
-		node.Status, node.StartedAt, time.Now(),
+		node.Status, node.StartedAt.UTC(), utcNow(),
 		node.Version)
 	return err
 }
@@ -1186,7 +1199,7 @@ func (d *Driver) DeregisterNode(ctx context.Context, nodeID tasker.NodeID) error
 func (d *Driver) Heartbeat(ctx context.Context, nodeID tasker.NodeID, ttl time.Duration) error {
 	p := d.dialect.Placeholder
 	query := fmt.Sprintf(`UPDATE %s SET last_heartbeat = %s WHERE node_id = %s`, d.table("nodes"), p(1), p(2))
-	result, err := d.db.ExecContext(ctx, query, time.Now(), string(nodeID))
+	result, err := d.db.ExecContext(ctx, query, utcNow(), string(nodeID))
 	if err != nil {
 		return err
 	}
@@ -1210,7 +1223,7 @@ func (d *Driver) ListNodes(ctx context.Context) ([]tasker.NodeInfo, error) {
 		WHERE last_heartbeat > %s
 		ORDER BY started_at`, d.table("nodes"), d.dialect.Placeholder(1))
 
-	rows, err := d.db.QueryContext(ctx, query, time.Now().Add(-tasker.NodeLivenessWindow))
+	rows, err := d.db.QueryContext(ctx, query, utcNow().Add(-tasker.NodeLivenessWindow))
 	if err != nil {
 		return nil, err
 	}
@@ -1236,7 +1249,7 @@ func (d *Driver) ListNodes(ctx context.Context) ([]tasker.NodeInfo, error) {
 
 func (d *Driver) LeaderElection(ctx context.Context, nodeID tasker.NodeID, ttl time.Duration) (bool, error) {
 	p := d.dialect.Placeholder
-	now := time.Now()
+	now := utcNow()
 	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET node_id = %s, started_at = %s,
 		last_heartbeat = %s WHERE id = 1 AND (node_id = %s OR last_heartbeat <= %s)`,
 		d.table("leader"), p(1), p(2), p(3), p(4), p(5)),
@@ -1275,7 +1288,7 @@ func (d *Driver) IsLeader(ctx context.Context, nodeID tasker.NodeID) (bool, erro
 		              AND last_heartbeat > %s)`,
 		d.table("leader"), d.dialect.Placeholder(1), d.dialect.Placeholder(2))
 	var exists bool
-	err := d.db.QueryRowContext(ctx, query, string(nodeID), time.Now().Add(-15*time.Second)).Scan(&exists)
+	err := d.db.QueryRowContext(ctx, query, string(nodeID), utcNow().Add(-15*time.Second)).Scan(&exists)
 	return exists, err
 }
 
@@ -1287,7 +1300,7 @@ func (d *Driver) ResignLeadership(ctx context.Context, nodeID tasker.NodeID) err
 }
 
 func (d *Driver) AcquireLock(ctx context.Context, key string, nodeID tasker.NodeID, ttl time.Duration) (bool, error) {
-	now := time.Now()
+	now := utcNow()
 	result, err := d.db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET expires_at = %s
 		WHERE lock_key = %s AND node_id = %s AND expires_at > %s`, d.table("locks"),
 		d.dialect.Placeholder(1), d.dialect.Placeholder(2), d.dialect.Placeholder(3), d.dialect.Placeholder(4)),
@@ -1307,10 +1320,21 @@ func (d *Driver) AcquireLock(ctx context.Context, key string, nodeID tasker.Node
 		d.table("locks"), d.dialect.Placeholder(1), d.dialect.Placeholder(2), d.dialect.Placeholder(3)),
 		key, string(nodeID), now.Add(ttl))
 	if err != nil {
+		if lockInsertRefused != nil {
+			lockInsertRefused()
+		}
 		var existing string
-		if scanErr := d.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT node_id FROM %s WHERE lock_key = %s`,
-			d.table("locks"), d.dialect.Placeholder(1)), key).Scan(&existing); scanErr == nil {
+		scanErr := d.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT node_id FROM %s WHERE lock_key = %s`,
+			d.table("locks"), d.dialect.Placeholder(1)), key).Scan(&existing)
+		switch {
+		case scanErr == nil:
 			return existing == string(nodeID), nil
+		case errors.Is(scanErr, sql.ErrNoRows):
+			// Another node held the key when the insert ran — the insert
+			// was refused as a duplicate — and released it before the
+			// read: not acquired, which is the answer at the insert's
+			// moment, rather than the duplicate key as an error.
+			return false, nil
 		}
 		return false, err
 	}
@@ -1318,6 +1342,10 @@ func (d *Driver) AcquireLock(ctx context.Context, key string, nodeID tasker.Node
 	d.pruneExpiredLocks(ctx, now)
 	return n > 0, nil
 }
+
+// lockInsertRefused, when set by a test, runs between an AcquireLock insert
+// the database refused and the read of who holds the key.
+var lockInsertRefused func()
 
 const (
 	// lockPruneInterval is how often AcquireLock deletes expired locks.
@@ -1408,7 +1436,7 @@ func (d *Driver) ReleaseLock(ctx context.Context, key string, nodeID tasker.Node
 // available, and never run, forever.
 func (d *Driver) RequeueStale(ctx context.Context, timeout time.Duration) (int64, error) {
 	p := d.dialect.Placeholder
-	now := time.Now()
+	now := utcNow()
 	cutoff := now.Add(-timeout)
 
 	failed, err := d.failExpired(ctx, cutoff, timeout)
@@ -1544,7 +1572,7 @@ func (d *Driver) failExpiredJob(ctx context.Context, id tasker.JobID, attempt in
 			return false, fmt.Errorf("decode job errors: %w", err)
 		}
 	}
-	now := time.Now()
+	now := utcNow()
 	attemptErrors = append(attemptErrors, tasker.AttemptError{Attempt: attempt, Error: jobErr.Error(), Timestamp: now})
 	errorsJSON, err := json.Marshal(attemptErrors)
 	if err != nil {
@@ -1579,7 +1607,7 @@ func (d *Driver) Prune(ctx context.Context, before time.Time, states []tasker.St
 	p := d.dialect.Placeholder
 	placeholders := make([]string, len(states))
 	args := make([]interface{}, len(states)+1)
-	args[0] = before
+	args[0] = before.UTC()
 	for i, s := range states {
 		placeholders[i] = p(i + 2)
 		args[i+1] = string(s)
@@ -1606,12 +1634,12 @@ type sqlExecer interface {
 func (d *Driver) insertFailedJobTx(ctx context.Context, execer sqlExecer, id tasker.JobID) error {
 	p := d.dialect.Placeholder
 	query := fmt.Sprintf(`
-		INSERT INTO %s (uuid, queue, kind, payload, attempt, max_attempts, errors, tags)
-		SELECT uuid, queue, kind, payload, attempt, max_attempts, errors, tags
+		INSERT INTO %s (uuid, queue, kind, payload, attempt, max_attempts, errors, tags, failed_at)
+		SELECT uuid, queue, kind, payload, attempt, max_attempts, errors, tags, %s
 		FROM %s WHERE id = %s`,
-		d.table("failed_jobs"), d.table("jobs"), p(1))
+		d.table("failed_jobs"), p(1), d.table("jobs"), p(2))
 
-	_, err := execer.ExecContext(ctx, query, id)
+	_, err := execer.ExecContext(ctx, query, utcNow(), id)
 	return err
 }
 

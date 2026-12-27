@@ -2,7 +2,6 @@ package sqldriver
 
 import (
 	"fmt"
-	"time"
 )
 
 type NowValue struct {
@@ -21,8 +20,10 @@ type Dialect interface {
 
 type postgresDialect struct{}
 
+// Now is bound from the process's clock in UTC, as every time the driver
+// writes is, rather than read from the server's NOW(): see utcNow.
 func (d *postgresDialect) Now() NowValue {
-	return NowValue{SQL: "NOW()"}
+	return NowValue{Value: utcNow()}
 }
 
 func (d *postgresDialect) ILike() string { return "ILIKE" }
@@ -68,7 +69,7 @@ func (d *postgresDialect) ArrayType() string { return "TEXT[]" }
 
 type mysqlDialect struct{}
 
-func (d *mysqlDialect) Now() NowValue { return NowValue{SQL: "NOW()"} }
+func (d *mysqlDialect) Now() NowValue { return NowValue{Value: utcNow()} }
 
 func (d *mysqlDialect) ILike() string { return "LIKE" }
 
@@ -89,7 +90,7 @@ func (d *mysqlDialect) ArrayType() string { return "JSON" }
 type sqliteDialect struct{}
 
 func (d *sqliteDialect) Now() NowValue {
-	return NowValue{Value: time.Now()}
+	return NowValue{Value: utcNow()}
 }
 
 func (d *sqliteDialect) ILike() string { return "LIKE" }

@@ -199,6 +199,15 @@ Leases compare times written by different machines, so keep their clocks
 synchronised. MySQL's `TIMESTAMP` holds whole seconds, so a lease there has to
 be several seconds long; the 60s default is.
 
+The SQL driver writes and compares every time in UTC, from the process's
+clock — never the database's `NOW()` — so claims, leases and locks hold
+whatever zone the application, its machine or the database session runs
+in. Its columns are `TIMESTAMP` without a zone: before v0.8.4 a PostgreSQL
+queue on a machine ahead of UTC stored local wall times beside the server's
+UTC `NOW()` and claimed nothing until the difference had passed. A row
+written by such a version is read in UTC as written, offset by the zone it
+was written in, and runs that much early or late, once.
+
 ## Jobs that must not overlap: `ShouldLock`
 
 ```go
