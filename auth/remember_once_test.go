@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -147,4 +148,35 @@ func TestTwoContextsOfOneRequestSpendTheRememberTokenOnce(t *testing.T) {
 	if got := store.selectors(); len(got) != 1 || got[0] != replacement || replacement == selector {
 		t.Fatalf("tokens stored = %v; want only the replacement %q", got, replacement)
 	}
+}
+
+// A store that cannot prune.
+type keepingStore struct{ memRemember }
+
+// PruneRememberTokens hands the store the time it is given and reports
+// what it deleted; with no store there is nothing to prune, and a store that
+// cannot prune says so.
+func TestPruneRememberTokensAsksTheStore(t *testing.T) {
+	pruner := &countingPruner{}
+	a := &Auth{remember: pruner}
+	at := time.Date(2027, 1, 25, 10, 30, 0, 0, time.UTC)
+	if n, err := a.PruneRememberTokens(context.Background(), at); err != nil || n != 3 || !pruner.at.Equal(at) {
+		t.Fatalf("PruneRememberTokens = %d, %v at %v; want 3 at %v", n, err, pruner.at, at)
+	}
+	if n, err := (&Auth{}).PruneRememberTokens(context.Background(), at); err != nil || n != 0 {
+		t.Fatalf("with no store: %d, %v", n, err)
+	}
+	if _, err := (&Auth{remember: &keepingStore{}}).PruneRememberTokens(context.Background(), at); !errors.Is(err, ErrRememberPruneUnsupported) {
+		t.Fatalf("a store that cannot prune: %v, want ErrRememberPruneUnsupported", err)
+	}
+}
+
+type countingPruner struct {
+	memRemember
+	at time.Time
+}
+
+func (p *countingPruner) PruneExpired(_ context.Context, now time.Time) (int64, error) {
+	p.at = now
+	return 3, nil
 }

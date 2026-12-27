@@ -58,6 +58,60 @@ type RememberStore interface {
 	DeleteUser(ctx context.Context, userID string) error
 }
 
+// RememberPruner is a RememberStore that can delete the tokens that have
+// expired. A token is deleted when it is used, replaced or revoked, but one
+// whose browser never comes back stays in the store past its expiry, a row
+// per sign-in nobody returned from; PruneExpired deletes those. The default
+// SQL store implements it, and so may any other:
+//
+//	s.Call("auth:prune-remember-tokens", auth.PruneRememberTokens(s.App())).Daily().OnOneRunner()
+type RememberPruner interface {
+	// PruneExpired deletes every token that expired at or before now,
+	// reporting how many it deleted.
+	PruneExpired(ctx context.Context, now time.Time) (int64, error)
+}
+
+// ErrRememberPruneUnsupported reports PruneRememberTokens on an application
+// whose RememberStore does not implement RememberPruner.
+var ErrRememberPruneUnsupported = errors.New("auth: the remember-me store cannot delete expired tokens; implement auth.RememberPruner")
+
+// PruneRememberTokens returns a task that deletes the expired remember-me
+// tokens of a's authenticator, by the application's clock, for the
+// scheduler:
+//
+//	queue.Provider{Tasks: func(s *scheduler.Schedule) {
+//	    s.Call("auth:prune-remember-tokens", auth.PruneRememberTokens(s.App())).Daily().OnOneRunner()
+//	}}
+//
+// An application with nowhere to keep tokens has none to prune, and the task
+// does nothing; a store that cannot prune fails it with
+// ErrRememberPruneUnsupported, so the schedule says so rather than nothing
+// happening.
+func PruneRememberTokens(a app.App) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := Get(a).PruneRememberTokens(ctx, a.Clock().Now())
+		return err
+	}
+}
+
+// PruneRememberTokens deletes the remember-me tokens that expired at or
+// before now from the store, and reports how many it deleted. See the
+// package-level PruneRememberTokens for scheduling it.
+func (a *Auth) PruneRememberTokens(ctx context.Context, now time.Time) (int64, error) {
+	if a.remember == nil {
+		return 0, nil
+	}
+	pruner, ok := a.remember.(RememberPruner)
+	if !ok {
+		return 0, fmt.Errorf("%w (%T)", ErrRememberPruneUnsupported, a.remember)
+	}
+	n, err := pruner.PruneExpired(ctx, now)
+	if n > 0 {
+		slog.Info("auth: deleted expired remember-me tokens", "count", n)
+	}
+	return n, err
+}
+
 var (
 	// ErrRememberTokenNotFound is a RememberStore's answer for a selector
 	// it does not hold.
@@ -113,9 +167,14 @@ func RememberTokensTable(d db.Dialect) []string {
 // connection. Expiry is stored as Unix seconds, which every database and
 // driver reads back the same way.
 type sqlRememberStore struct {
-	pool                           *sql.DB
-	save, find, remove, removeUser string
+	pool                                  *sql.DB
+	save, find, remove, removeUser, prune string
 }
+
+// rememberPruneBatch is how many expired tokens one statement of
+// PruneExpired deletes, so a backlog is cleared in short statements rather
+// than one long one holding the table's locks.
+const rememberPruneBatch = 1000
 
 // NewSQLRememberStore returns the default store, on conn's pool and in its
 // dialect, keeping tokens in the remember_tokens table.
@@ -129,6 +188,33 @@ func NewSQLRememberStore(conn db.Connection) RememberStore {
 		find:       "SELECT token_hash, user_id, fingerprint, expires_at FROM remember_tokens WHERE selector = " + p(1),
 		remove:     "DELETE FROM remember_tokens WHERE selector = " + p(1),
 		removeUser: "DELETE FROM remember_tokens WHERE user_id = " + p(1),
+		// A bounded batch by primary key, the same on every database: the
+		// derived table is how MySQL takes a LIMIT inside IN (error 1235)
+		// and a subquery of the table it deletes from (error 1093).
+		prune: "DELETE FROM remember_tokens WHERE selector IN (SELECT selector FROM (SELECT selector FROM remember_tokens WHERE expires_at <= " +
+			p(1) + " LIMIT " + fmt.Sprint(rememberPruneBatch) + ") expired)",
+	}
+}
+
+// PruneExpired deletes the tokens that expired at or before now, a batch
+// per statement until none is left. It uses the index on expires_at that
+// the scaffold's migration creates (see the upgrade notes for an existing
+// table); without it each batch reads the whole table.
+func (s *sqlRememberStore) PruneExpired(ctx context.Context, now time.Time) (int64, error) {
+	var total int64
+	for {
+		result, err := s.pool.ExecContext(ctx, s.prune, now.Unix())
+		if err != nil {
+			return total, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < rememberPruneBatch {
+			return total, nil
+		}
 	}
 }
 

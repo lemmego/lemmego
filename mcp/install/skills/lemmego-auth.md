@@ -110,6 +110,14 @@ a SHA-256 is stored) so a browser that lost its session signs back in.
 - Revoked by `auth.Logout` (that browser only), a password change (tokens are
   tied to the hash), a wrong validator with a valid selector (all that user's
   tokens), and `auth.Forget(c, userID)` (sign out everywhere).
+- Expired tokens whose browser never returns stay in the table until pruned:
+  schedule `s.Call("auth:prune-remember-tokens", auth.PruneRememberTokens(s.App())).Daily().OnOneRunner()`
+  in `queue.Provider.Tasks`. A custom store opts in with `auth.RememberPruner`
+  (`PruneExpired(ctx, now) (int64, error)`); one without it fails the task with
+  `auth.ErrRememberPruneUnsupported`. New projects index `expires_at`; an
+  existing table gets a migration of its own
+  (`migration.Alter("remember_tokens", func(t *migration.Table) { t.Index("expires_at") })`) —
+  never edit the existing create migration.
 
 ## Events
 

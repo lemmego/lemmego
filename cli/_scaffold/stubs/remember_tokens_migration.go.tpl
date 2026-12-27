@@ -15,8 +15,15 @@ import (
 // migrated, so the same file serves SQLite in development and Postgres or
 // MySQL in production.
 //
+// The index on expires_at is what auth.PruneRememberTokens deletes expired
+// tokens by; schedule it so a token whose browser never came back does not
+// stay in the table forever.
+//
 // Dropping the table forgets every remembered browser; their sessions stay.
 var _ = migration.Add("20250903034030_create_remember_tokens_table",
-	migration.SQLFor(auth.RememberTokensTable),
+	migration.Steps(
+		migration.SQLFor(auth.RememberTokensTable),
+		migration.Alter("remember_tokens", func(t *migration.Table) { t.Index("expires_at") }),
+	),
 	migration.SQL(`DROP TABLE IF EXISTS remember_tokens`),
 )

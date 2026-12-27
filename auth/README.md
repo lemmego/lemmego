@@ -59,7 +59,9 @@ is read:
 ```
 
 `RememberTokens` keeps remember-me tokens somewhere other than the
-`remember_tokens` table, and `Opts` keeps the rest of what only code can say:
+`remember_tokens` table (implement `RememberPruner` too, and
+`auth.PruneRememberTokens(a)` — a scheduler task — deletes its expired
+tokens, as it does the table's), and `Opts` keeps the rest of what only code can say:
 `JwtClaims`, `SocialProviders`, `SocialStore` and `LinkPolicy`. The JWT and
 remember-me cookies take their path, domain, `Secure`, `HttpOnly` and
 `SameSite` from `*session.Config`.
