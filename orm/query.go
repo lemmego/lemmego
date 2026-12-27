@@ -2582,13 +2582,17 @@ func (q *queryState) keyPredicateSQL(value reflect.Value, keys []FieldInfo, args
 //     mixing the two fails with ErrMixedPlaceholders;
 //   - placeholders and arguments that differ in number fail with
 //     ErrArgumentCount, before anything is sent;
-//   - orm.Verbatim(sql) is sent exactly as written.
+//   - orm.Verbatim(sql) is sent exactly as written;
+//   - an orm.Sub(q) or orm.SubProjection(p) argument writes the query's
+//     SELECT in place of its ?, rendered on the connection or transaction
+//     the statement runs on, its arguments bound where it stands.
 //
 // SQL returns the statement as it was written.
 type RawQuery[T any] struct {
 	err          error
 	executor     executor
 	dialect      Dialect
+	db           *DB // what a subquery argument is rendered for; nil for orm.Raw until it runs
 	query        string
 	args         []any
 	maxExecution time.Duration
@@ -2604,16 +2608,21 @@ func (q *RawQuery[T]) All(ctx context.Context) ([]T, error) {
 		return nil, q.err
 	}
 	exec, dialect := q.executor, q.dialect
+	h := handle{db: q.db, exec: exec}
 	if exec == nil {
 		// orm.Raw: the context's transaction or connection. Never its
 		// replica — a hand-written statement may write.
-		h, err := resolve(ctx, false)
-		if err != nil {
+		var err error
+		if h, err = resolve(ctx, false); err != nil {
 			return nil, err
 		}
 		exec, dialect = h.exec, h.db.dialect
 	}
-	query, args, err := rebind(dialect, q.query, q.args)
+	args, err := spliced(h, q.args)
+	if err != nil {
+		return nil, err
+	}
+	query, args, err := rebind(dialect, q.query, args)
 	if err != nil {
 		return nil, err
 	}
@@ -2628,7 +2637,7 @@ func (q *RawQuery[T]) On(conn *DB) *RawQuery[T] {
 		next.err = errors.New("orm: On needs a connection")
 		return &next
 	}
-	next.executor, next.dialect = conn.executor(), conn.dialect
+	next.executor, next.dialect, next.db = conn.executor(), conn.dialect, conn
 	return &next
 }
 

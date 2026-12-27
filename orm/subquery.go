@@ -187,14 +187,42 @@ func subqueryPredicate(column, op string, q *queryState) Predicate {
 //	db.Model[User]().Select("id").SelectExpr(orm.Sub(
 //	    db.Model[Order]().SelectExpr(orm.Expr("COUNT(*)")).Where(orm.ColEq("orders.user_id", "users.id")),
 //	).As("orders"))
+//
+// As an argument of hand-written SQL — Raw and Exec, on the context, a
+// connection or a transaction — it is the query's SELECT, whatever it
+// selects, written in place of its ?: write the parentheses around the ?
+// yourself, as IN (?), JOIN (?) x and FROM (?) t do. It is rendered when the
+// statement runs, on the statement's connection or transaction and with its
+// tenant, and its arguments are bound where it stands, PostgreSQL's $N
+// numbered on through it:
+//
+//	orm.Raw[Row]("SELECT s.id, COUNT(x.id) AS n FROM surveys s LEFT JOIN (?) x ON x.survey_id = s.id "+
+//	    "WHERE s.tenant_id = ? GROUP BY s.id", orm.Sub(submissions), tenantID).All(c)
 func Sub[T any](q *Query[T]) SQLExpr { return subExpr(stateOf(q)) }
 
 func subExpr(q *queryState) SQLExpr {
-	sub := newSubquery(q, "")
+	whole := newSubquery(q, "")
+	sub := whole
 	if err := singleColumn(q, "Sub"); err != nil && (sub.err == nil || sub.bind != nil) {
-		sub.err, sub.bind = err, nil
+		// A scalar needs one column; hand-written SQL, which may join or
+		// union it, takes the query as it is (whole).
+		checked := *sub
+		checked.err, checked.bind = err, nil
+		sub = &checked
 	}
-	return SQLExpr{SQL: "(" + sub.sql + ")", Args: sub.args, sub: sub}
+	return SQLExpr{SQL: "(" + sub.sql + ")", Args: sub.args, sub: sub, whole: whole}
+}
+
+// SubProjection is Sub for a query read into a row type of its own
+// (Query.As): a scalar (SELECT …) for SelectExpr and UpdateAll, or a
+// subquery written into hand-written SQL by Raw and Exec.
+//
+//	orm.Raw[Day]("SELECT DISTINCT day FROM (?) held", orm.SubProjection(days))
+func SubProjection[R any](p *Projection[R]) SQLExpr {
+	if p == nil {
+		return subExpr(nil)
+	}
+	return subExpr(&p.state)
 }
 
 // As names an expression in a projection: Sub(q).As("total") renders

@@ -23,6 +23,10 @@
 //     values is written IN (?, ?, ?), each value bound on its own. An empty
 //     list is written NULL, so IN (?) matches no row; under NOT IN, where
 //     NULL would match no row either, it is refused with ErrEmptyNotIn.
+//   - An argument made with FragmentOf stands for SQL of its own, written
+//     with ? as well: a subquery. It is written in place of its ?, its ?
+//     rewritten with the statement's — PostgreSQL's numbers run on through
+//     it — and its arguments bound where it stood.
 //
 // The scan is one pass over the text with no allocation; a statement it
 // leaves as it is costs nothing more than that pass.
@@ -118,9 +122,60 @@ func (l List) Len() int { return len(l.values) }
 // Values is the list's values.
 func (l List) Values() []any { return l.values }
 
+// Fragment is an argument that stands for SQL written in place of its ?,
+// with arguments of its own: a subquery rendered by a query builder, spliced
+// into hand-written SQL. Make one with FragmentOf.
+type Fragment struct {
+	sql  string
+	args []any
+}
+
+// FragmentOf makes an argument that writes sql in place of its ?. sql is
+// written with ? placeholders, as the statement is, and with ?? for a
+// literal ?; args are its placeholders' values, in order. The ? it fills is
+// written as sql, with no parentheses added: write them in the statement,
+// as IN (?), JOIN (?) x and FROM (?) t do.
+func FragmentOf(sql string, args ...any) Fragment {
+	return Fragment{sql: sql, args: append([]any(nil), args...)}
+}
+
+// SQL is the fragment's text, as it was made.
+func (f Fragment) SQL() string { return f.sql }
+
+// Args is the fragment's arguments.
+func (f Fragment) Args() []any { return f.args }
+
+// ErrNumberedFragment reports a Fragment that numbers its own parameters
+// ($1): it is part of a statement whose numbering it cannot know.
+var ErrNumberedFragment = errors.New("a fragment numbers its own parameters; write them as ?")
+
+// fragmentsErr checks each Fragment among args as Check checks a statement.
+func fragmentsErr(flavor Flavor, args []any) error {
+	for _, arg := range args {
+		fragment, ok := arg.(Fragment)
+		if !ok {
+			continue
+		}
+		s := scanner{flavor: flavor, text: fragment.sql}
+		for {
+			kind, _, _ := s.next()
+			if kind == markEnd {
+				break
+			}
+			if kind == markNumbered {
+				return ErrNumberedFragment
+			}
+		}
+		if err := Check(flavor, fragment.sql, fragment.args); err != nil {
+			return fmt.Errorf("a fragment: %w", err)
+		}
+	}
+	return nil
+}
+
 // Rebind rewrites a whole statement for flavor, numbering PostgreSQL's
 // parameters from $1, and returns it with the arguments to bind — the same
-// slice unless a List was expanded. A statement with nothing to rewrite is
+// slice unless a List was expanded or a Fragment written in. A statement with nothing to rewrite is
 // returned as it is, without allocating.
 //
 // Statements carrying a sql.NamedArg are returned untouched: their
@@ -137,6 +192,11 @@ func Rebind(flavor Flavor, query string, args []any) (string, []any, error) {
 	lists, named := classify(args)
 	if named {
 		return query, args, nil
+	}
+	if lists {
+		if err := fragmentsErr(flavor, args); err != nil {
+			return query, args, err
+		}
 	}
 	memo := &memos[flavor]
 	if !lists {
@@ -250,8 +310,14 @@ func Check(flavor Flavor, sql string, args []any) error {
 	if _, ok := CutVerbatim(sql); ok {
 		return nil
 	}
-	if _, named := classify(args); named {
+	lists, named := classify(args)
+	if named {
 		return nil
+	}
+	if lists {
+		if err := fragmentsErr(flavor, args); err != nil {
+			return err
+		}
 	}
 	s := scanner{flavor: flavor, text: sql}
 	params, numbered, empty := 0, false, -1
@@ -309,12 +375,13 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// classify reports whether args hold a List, and whether they hold a
+// classify reports whether args hold a List or a Fragment — either changes
+// the text and the arguments by what it holds — and whether they hold a
 // sql.NamedArg.
 func classify(args []any) (lists, named bool) {
 	for _, arg := range args {
 		switch arg.(type) {
-		case List:
+		case List, Fragment:
 			lists = true
 		case sql.NamedArg:
 			named = true
@@ -367,6 +434,15 @@ func (b Binder) bind(text string, args []any, lists bool) (string, []any, facts)
 			var list List
 			isList := false
 			if index < len(args) {
+				if fragment, ok := args[index].(Fragment); ok {
+					// Its own ? are numbered on from here, and its
+					// arguments bound where it stands.
+					inner, innerArgs, _ := b.bind(fragment.sql, fragment.args, true)
+					w.replace(start, end, len(inner))
+					w.out.WriteString(inner)
+					bound = append(bound, innerArgs...)
+					continue
+				}
 				list, isList = args[index].(List)
 			}
 			switch {

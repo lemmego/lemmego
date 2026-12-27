@@ -108,6 +108,10 @@ docs, err := db.Raw[Doc]("SELECT id FROM docs WHERE data ?? 'key' AND owner_id =
 | `orm.InList(values)` | its `?` becomes one placeholder per value; empty is `NULL`, and under `NOT IN` is `ErrEmptyNotIn` |
 | a bare slice argument | one value — a PostgreSQL array, for `= ANY(?)` |
 | `orm.Verbatim(sql)` | sent exactly as written |
+| `orm.Sub(q)`, `orm.SubProjection(p)` | the query's `SELECT` in place of its `?` — write the parentheses, `IN (?)`, `JOIN (?) x` — rendered on the statement's connection or transaction, with its tenant; its arguments bound where it stands, `$N` numbered on through it |
+
+`orm.SQLOf(ctx, q)` renders an `orm.Model[T]()` query for the context's
+connection, as `SQL()` renders one already bound with `.On(conn)`.
 
 Each statement's rewrite is remembered by its text (up to 4096 per dialect),
 so a repeated statement costs one map read and no allocation.

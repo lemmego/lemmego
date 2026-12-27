@@ -392,6 +392,14 @@ func (q *queryState) handle() handle {
 // it there. Placeholders are written ? on every database, as DB.Raw's are.
 //
 //	rows, err := orm.Raw[Totals]("SELECT user_id, SUM(cents) AS cents FROM orders GROUP BY user_id").All(c)
+//
+// A query built with the builder is an argument like any other, written in
+// with orm.Sub, rendered in the same transaction and with the same tenant
+// the statement runs with:
+//
+//	paid := orm.Model[Order]().Select("user_id", "cents").Where(orm.Eq("paid", true))
+//	rows, err := orm.Raw[Totals]("SELECT u.id, COALESCE(SUM(p.cents), 0) AS cents FROM users u "+
+//	    "LEFT JOIN (?) p ON p.user_id = u.id GROUP BY u.id", orm.Sub(paid)).All(c)
 func Raw[T any](query string, args ...any) *RawQuery[T] {
 	return &RawQuery[T]{query: query, args: append([]any(nil), args...)}
 }
@@ -400,9 +408,14 @@ func Raw[T any](query string, args ...any) *RawQuery[T] {
 // connection. Placeholders are written ? on every database, as DB.Raw's are:
 //
 //	orm.Exec(ctx, "DELETE FROM sessions WHERE user_id = ? AND id NOT IN (?)", userID, orm.InList(keep))
+//
+// An orm.Sub(q) argument writes q's SELECT in place of its ?, as Raw does.
 func Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	h, err := resolve(ctx, false)
 	if err != nil {
+		return nil, err
+	}
+	if args, err = spliced(h, args); err != nil {
 		return nil, err
 	}
 	query, args, err = rebind(h.db.dialect, query, args)

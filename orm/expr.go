@@ -118,6 +118,7 @@ type SQLExpr struct {
 	// is set by Inserted and Added, and added by Added; see
 	// upsert_batch.go.
 	sub      *subquery
+	whole    *subquery // the query as hand-written SQL takes it; see Sub
 	alias    string
 	err      error
 	inserted string

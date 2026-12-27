@@ -250,3 +250,34 @@ func TestRebindChecksTheArgumentsOfARememberedStatement(t *testing.T) {
 		t.Fatalf("MySQL err = %v", err)
 	}
 }
+
+func TestFragmentIsWrittenInPlaceOfItsPlaceholder(t *testing.T) {
+	sub := sqlbind.FragmentOf("SELECT id FROM t WHERE a = ? AND b IN (?) AND c ?? 'k'", "x", sqlbind.ListOf([]int{1, 2}))
+	runRebind(t, sqlbind.Postgres, []rebindCase{
+		{name: "numbers run on through the fragment", query: "SELECT * FROM u WHERE z = ? AND id IN (?) AND y = ?",
+			args:  []any{"before", sub, "after"},
+			want:  "SELECT * FROM u WHERE z = $1 AND id IN (SELECT id FROM t WHERE a = $2 AND b IN ($3, $4) AND c ? 'k') AND y = $5",
+			bound: []any{"before", "x", 1, 2, "after"}},
+		{name: "a fragment twice", query: "? UNION ?", args: []any{sqlbind.FragmentOf("SELECT ?", 1), sqlbind.FragmentOf("SELECT ?", 2)},
+			want: "SELECT $1 UNION SELECT $2", bound: []any{1, 2}},
+		{name: "a fragment with no arguments", query: "SELECT * FROM (?) x WHERE x.a = ?", args: []any{sqlbind.FragmentOf("SELECT 1 AS a"), 1},
+			want: "SELECT * FROM (SELECT 1 AS a) x WHERE x.a = $1", bound: []any{1}},
+		{name: "a fragment whose count is wrong", query: "SELECT ?", args: []any{sqlbind.FragmentOf("SELECT ?, ?", 1)},
+			err: sqlbind.ErrArgumentCount},
+		{name: "a fragment that numbers its own", query: "SELECT ?", args: []any{sqlbind.FragmentOf("SELECT $1", 1)},
+			err: sqlbind.ErrNumberedFragment},
+		{name: "the fragment counts as one argument", query: "SELECT ?, ?", args: []any{sub},
+			err: sqlbind.ErrArgumentCount},
+	})
+	runRebind(t, sqlbind.MySQL, []rebindCase{
+		{name: "kept positional", query: "SELECT * FROM u WHERE z = ? AND id IN (?)", args: []any{"before", sub},
+			want:  "SELECT * FROM u WHERE z = ? AND id IN (SELECT id FROM t WHERE a = ? AND b IN (?, ?) AND c ? 'k')",
+			bound: []any{"before", "x", 1, 2}},
+	})
+	if err := sqlbind.Check(sqlbind.SQLite, "SELECT * FROM (?) x WHERE a = ?", []any{sub, 1}); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if err := sqlbind.Check(sqlbind.SQLite, "SELECT * FROM (?) x", []any{sqlbind.FragmentOf("SELECT ?")}); !errors.Is(err, sqlbind.ErrArgumentCount) {
+		t.Fatalf("Check of a fragment short of arguments: %v", err)
+	}
+}

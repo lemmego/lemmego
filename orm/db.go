@@ -143,13 +143,17 @@ func (db *DB) Logger() Logger { return db.logger }
 // is touched. A statement written with $1… and no bare ? is sent as it is.
 // See RawQuery.
 func (db *DB) Raw[T any](query string, args ...any) *RawQuery[T] {
-	return &RawQuery[T]{executor: db.executor(), dialect: db.dialect, query: query, args: append([]any(nil), args...)}
+	return &RawQuery[T]{executor: db.executor(), dialect: db.dialect, db: db, query: query, args: append([]any(nil), args...)}
 }
 
 // Exec runs a hand-written statement. Its placeholders are written ? on
 // every database, as Raw's are.
 func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	query, args, err := rebind(db.dialect, query, args)
+	args, err := spliced(handle{db: db, exec: db.executor(), sink: db}, args)
+	if err != nil {
+		return nil, err
+	}
+	query, args, err = rebind(db.dialect, query, args)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +282,7 @@ func (tx *Tx) executor() executor {
 }
 
 func (tx *Tx) Raw[T any](query string, args ...any) *RawQuery[T] {
-	return &RawQuery[T]{executor: tx.executor(), dialect: tx.db.dialect, query: query, args: append([]any(nil), args...)}
+	return &RawQuery[T]{executor: tx.executor(), dialect: tx.db.dialect, db: tx.db, query: query, args: append([]any(nil), args...)}
 }
 
 func (tx *Tx) Dialect() Dialect { return tx.db.dialect }
@@ -287,11 +291,16 @@ func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	if tx.closed {
 		return nil, ErrClosed
 	}
-	query, args, err := rebind(tx.db.dialect, query, args)
+	exec := tx.executor()
+	args, err := spliced(handle{db: tx.db, exec: exec, sink: tx}, args)
 	if err != nil {
 		return nil, err
 	}
-	result, err := tx.executor().ExecContext(ctx, query, args...)
+	query, args, err = rebind(tx.db.dialect, query, args)
+	if err != nil {
+		return nil, err
+	}
+	result, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, tx.db.dialect.ClassifyError(err)
 	}
