@@ -3,9 +3,11 @@ package ormconnector
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
+	"lemmego.org/db/dbconfig"
 	"lemmego.org/orm"
 )
 
@@ -188,5 +190,80 @@ func TestIntegrationMaxExecutionTimeOnEveryRead(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Inside a PostgreSQL transaction the budget bounds the caller's time, not
+// only the server's. statement_timeout stops the server; a result it was
+// streaming has by then sent rows the client would read and scan to the end
+// before it saw the error — seconds, for a race-instrumented client — so a
+// deadline past the budget ends the read too. On a pool of one connection:
+//
+//   - the streamed read returns ErrStatementTimeout well inside a second, the
+//     Transaction returns that error rather than a rollback's, and the pool's
+//     next query succeeds on a connection of its own;
+//   - a statement the server stops by itself (pg_sleep) is stopped there,
+//     inside the grace, so the transaction is rolled back and the connection
+//     kept: the next query runs on the same backend.
+func TestIntegrationMaxExecutionTimeInAPostgresTransactionBoundsTheCaller(t *testing.T) {
+	dsn := os.Getenv("ORM_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set ORM_POSTGRES_DSN to run the postgres integration tests")
+	}
+	db, err := Connect(dbconfig.Connection{Driver: "postgres", URL: dsn, MaxOpenConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	const budget = 200 * time.Millisecond
+	backend := func() int64 {
+		t.Helper()
+		pid, err := db.Raw[int64]("SELECT pg_backend_pid()").First(ctx)
+		if err != nil {
+			t.Fatalf("a query on the pool after the budgeted transaction: %v", err)
+		}
+		return *pid
+	}
+
+	started := time.Now()
+	err = db.Transaction(ctx, func(tx *orm.Tx) error {
+		_, err := tx.Raw[int64]("SELECT generate_series(1, 2000000000)").MaxExecutionTime(budget).All(ctx)
+		return err
+	})
+	took := time.Since(started)
+	if !errors.Is(err, orm.ErrStatementTimeout) {
+		t.Fatalf("the streamed read in a transaction: got %v, want ErrStatementTimeout", err)
+	}
+	if took > time.Second {
+		t.Fatalf("a %s budget on a streamed read in a transaction took %s", budget, took)
+	}
+	t.Logf("a %s budget on a streamed read in a transaction took %s", budget, took)
+	before := backend()
+
+	started = time.Now()
+	err = db.Transaction(ctx, func(tx *orm.Tx) error {
+		_, err := tx.Raw[int64]("SELECT 1 FROM pg_sleep(3)").MaxExecutionTime(budget).All(ctx)
+		if !errors.Is(err, orm.ErrStatementTimeout) {
+			t.Errorf("pg_sleep in a transaction: got %v, want ErrStatementTimeout", err)
+		}
+		if _, next := tx.Raw[int64]("SELECT 1").First(ctx); next == nil {
+			t.Error("the transaction ran a statement after its budgeted one was stopped; want it aborted")
+		}
+		return err
+	})
+	if !errors.Is(err, orm.ErrStatementTimeout) {
+		t.Fatalf("the Transaction returned %v, want the budget's ErrStatementTimeout", err)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("a %s budget on pg_sleep in a transaction took %s", budget, took)
+	}
+	if after := backend(); after != before {
+		t.Fatalf("the server's own stop cost the connection: backend %d before, %d after", before, after)
+	}
+	setting, err := db.Raw[string]("SELECT current_setting('statement_timeout')").First(ctx)
+	if err != nil || *setting != "0" {
+		t.Fatalf("statement_timeout on the pooled connection = %v, %v; want 0", setting, err)
 	}
 }
