@@ -60,7 +60,7 @@ func resolve(ctx context.Context, read bool) (handle, error) {
 	case a == nil:
 		return handle{}, ErrNoConnection
 	case a.tx != nil:
-		if a.tx.closed {
+		if a.tx.closed.Load() {
 			return handle{}, fmt.Errorf("%w: the transaction in this context has finished", ErrClosed)
 		}
 		return handle{db: a.tx.db, exec: a.tx.executor(), sink: a.tx}, nil
@@ -583,8 +583,11 @@ func ContextEntry(conn *DB) (*ctxkey.Key, any) {
 // dropped with it.
 //
 // A transaction belongs to one goroutine: do not hand fn's ctx — or c,
-// while fn runs — to goroutines that query concurrently. Postgres, MySQL, MariaDB, SQLite and
-// libSQL all keep savepoints.
+// while fn runs — to goroutines that query concurrently. A transaction is
+// one connection running one statement at a time, and a statement started
+// on it while another of its statements runs is refused with
+// ErrConcurrentTx. Postgres, MySQL, MariaDB, SQLite and libSQL all keep
+// savepoints.
 func Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
 	current := ambientOf(ctx)
 	switch {
@@ -632,23 +635,27 @@ func Transaction(ctx context.Context, fn func(ctx context.Context) error) error 
 // savepoint runs fn inside tx as a savepoint, released when fn succeeds and
 // rolled back to when it fails or panics.
 func savepoint(ctx context.Context, tx *Tx, fn func(ctx context.Context) error) error {
-	if tx.closed {
+	if tx.closed.Load() {
 		return fmt.Errorf("%w: the transaction in this context has finished", ErrClosed)
 	}
+	tx.mu.Lock()
 	tx.savepoints++
 	name := "orm_savepoint_" + strconv.Itoa(tx.savepoints)
 	changes, callbacks := len(tx.changes), len(tx.afterCommit)
+	tx.mu.Unlock()
 	if err := tx.Savepoint(ctx, name); err != nil {
 		return err
 	}
 	undo := func() {
-		if tx.closed {
+		if tx.closed.Load() {
 			return
 		}
 		_ = tx.RollbackTo(context.WithoutCancel(ctx), name)
 		_ = tx.ReleaseSavepoint(context.WithoutCancel(ctx), name)
-		tx.changes = tx.changes[:changes]
-		tx.afterCommit = tx.afterCommit[:callbacks]
+		tx.mu.Lock()
+		tx.changes = tx.changes[:min(changes, len(tx.changes))]
+		tx.afterCommit = tx.afterCommit[:min(callbacks, len(tx.afterCommit))]
+		tx.mu.Unlock()
 	}
 	finished := false
 	defer func() {

@@ -1278,9 +1278,11 @@ func (ir *InertiaResponse) Render(w io.Writer) error {
 		ctx = gonertia.SetProps(ctx, toGonertiaProps(props))
 	}
 	r = r.WithContext(ctx)
+	// Inside a transaction the props take turns; see props_serial.go.
+	r, props := propsOneAtATime(r, ir.gProps, ir.inner.SharedProps())
 	return ir.guardedRender(w.(http.ResponseWriter), r, ir.filePath,
 		func(target http.ResponseWriter) error {
-			return ir.inner.Render(target, r, ir.filePath, ir.gProps)
+			return ir.inner.Render(target, r, ir.filePath, props)
 		})
 }
 

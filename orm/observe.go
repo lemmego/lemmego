@@ -129,7 +129,9 @@ func (db *DB) emit(ctx context.Context, change Change) { db.dispatch(ctx, change
 
 // emit on a Tx holds the change until the commit succeeds.
 func (tx *Tx) emit(_ context.Context, change Change) {
+	tx.mu.Lock()
 	tx.changes = append(tx.changes, change)
+	tx.mu.Unlock()
 }
 
 // dispatch calls every observer, each under its own recover().

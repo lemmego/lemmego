@@ -235,7 +235,7 @@ func (tx *Tx) TenantValue() (any, bool) {
 // created or resolved the tenant inside it. The configured tenant-enter hook
 // runs before tenant-scoped ORM queries are allowed to execute.
 func (tx *Tx) BindTenant(ctx context.Context, value any) error {
-	if tx.closed {
+	if tx.closed.Load() {
 		return ErrClosed
 	}
 	if value == nil {

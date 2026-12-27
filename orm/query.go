@@ -1239,11 +1239,11 @@ func (q *queryState) insert(ctx context.Context, query string, args []any, info 
 		query += " RETURNING " + q.dialect.Quote(info.PrimaryKey.Column)
 		destination, finish := scanDestination(key)
 
-		rows, err := q.executor.QueryContext(ctx, query, args...)
+		rows, done, err := queryRows(ctx, q.executor, query, args...)
 		if err != nil {
 			return nil, q.dialect.ClassifyError(err)
 		}
-		defer rows.Close()
+		defer done()
 
 		if !rows.Next() {
 			if rowsErr := rows.Err(); rowsErr != nil {
@@ -1481,6 +1481,8 @@ func executorIdentity(exec executor) uintptr {
 		return executorIdentity(wrapped.db)
 	case cachedTx:
 		return executorIdentity(wrapped.tx)
+	case *guardedTx:
+		return executorIdentity(wrapped.inner)
 	}
 	value := reflect.ValueOf(exec)
 	if !value.IsValid() || value.Kind() != reflect.Pointer || value.IsNil() {
@@ -1667,11 +1669,11 @@ func (q *queryState) insertIgnoreReturning(ctx context.Context, entity any, conf
 	if err != nil {
 		return false, err
 	}
-	rows, err := q.executor.QueryContext(ctx, query+" "+clause+" RETURNING "+q.dialect.Quote(conflict[0]), args...)
+	rows, done, err := queryRows(ctx, q.executor, query+" "+clause+" RETURNING "+q.dialect.Quote(conflict[0]), args...)
 	if err != nil {
 		return false, q.dialect.ClassifyError(err)
 	}
-	defer rows.Close()
+	defer done()
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
 			return false, q.dialect.ClassifyError(err)

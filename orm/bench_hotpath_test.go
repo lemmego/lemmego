@@ -134,3 +134,41 @@ func BenchmarkReadRawGet100(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkTxReadFind and BenchmarkTxExecRaw run inside one transaction,
+// through the context as a request switched with orm.UseTx does: the cost a
+// transaction adds per statement — its guard against a second statement
+// started while one runs (ErrConcurrentTx) — shows against BenchmarkReadFind
+// and BenchmarkWriteExecRaw.
+func BenchmarkTxReadFind(b *testing.B) {
+	db := openBenchDB(b)
+	tx, err := db.Begin(context.Background())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx := orm.WithTx(context.Background(), tx)
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		item, err := orm.Model[benchItem]().Find(ctx, int64(i%benchRows+1))
+		if err != nil || item.ID == 0 {
+			b.Fatal(item, err)
+		}
+	}
+}
+
+func BenchmarkTxExecRaw(b *testing.B) {
+	db := openBenchDB(b)
+	tx, err := db.Begin(context.Background())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx := orm.WithTx(context.Background(), tx)
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if _, err := orm.Exec(ctx, "UPDATE bench_items SET price = ? WHERE id = ?", i, i%benchRows+1); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

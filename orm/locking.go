@@ -163,6 +163,8 @@ func inTransaction(exec executor) bool {
 		return inTransaction(wrapped.executor)
 	case *loggingExecutor:
 		return inTransaction(wrapped.inner)
+	case *guardedTx:
+		return true
 	case cachedTx:
 		return wrapped.tx != nil
 	case interface{ Commit() error }:

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"lemmego.org/clock"
@@ -235,9 +237,21 @@ func (db *DB) WrapTx(tx *sql.Tx) *Tx {
 }
 
 type Tx struct {
-	db          *DB
-	tx          *sql.Tx
-	closed      bool
+	db     *DB
+	tx     *sql.Tx
+	closed atomic.Bool
+
+	// busy is set while one of the transaction's statements runs: a
+	// transaction is one connection, which runs one statement at a time,
+	// and a second started meanwhile — from another goroutine — is refused
+	// with ErrConcurrentTx rather than left to race. See tx_guard.go.
+	busy  atomic.Bool
+	guard atomic.Pointer[guardedTx]
+
+	// mu guards afterCommit, savepoints and changes, which a misuse from
+	// two goroutines would otherwise race on before ErrConcurrentTx could
+	// say so.
+	mu          sync.Mutex
 	afterCommit []func(context.Context) error
 
 	// tenant is the tenant every query built from this transaction is
@@ -250,9 +264,7 @@ type Tx struct {
 	savepoints int
 
 	// changes are held until the commit succeeds, and discarded by a
-	// rollback. Unguarded, like closed and afterCommit beside it: a *Tx is a
-	// unit of work owned by one goroutine, and the statements it issues are
-	// serialised by database/sql anyway.
+	// rollback.
 	changes []Change
 }
 
@@ -274,11 +286,7 @@ func (tx *Tx) Model[T any]() *Query[T] {
 // attached here reaches all of them — which is why adding multi-tenancy did
 // not require changing any other signature in this package.
 func (tx *Tx) executor() executor {
-	var inner executor = tx.tx
-	if tx.db.statements != nil {
-		inner = cachedTx{tx: tx.tx, cache: tx.db.statements}
-	}
-	return bindTenant(withLogging(inner, tx.db.logger), tx.tenant)
+	return bindTenant(withLogging(tx.guarded(), tx.db.logger), tx.tenant)
 }
 
 func (tx *Tx) Raw[T any](query string, args ...any) *RawQuery[T] {
@@ -288,7 +296,7 @@ func (tx *Tx) Raw[T any](query string, args ...any) *RawQuery[T] {
 func (tx *Tx) Dialect() Dialect { return tx.db.dialect }
 
 func (tx *Tx) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if tx.closed {
+	if tx.closed.Load() {
 		return nil, ErrClosed
 	}
 	exec := tx.executor()
@@ -312,10 +320,9 @@ func (tx *Tx) Commit() error {
 }
 
 func (tx *Tx) CommitContext(ctx context.Context) error {
-	if tx.closed {
+	if !tx.closed.CompareAndSwap(false, true) {
 		return ErrClosed
 	}
-	tx.closed = true
 	if err := tx.tx.Commit(); err != nil {
 		return err
 	}
@@ -324,15 +331,17 @@ func (tx *Tx) CommitContext(ctx context.Context) error {
 	// consequence of the writes — a search index, a cache — and a callback is
 	// what this caller wants done afterwards, so the index is up to date
 	// before anything is told to go and look at it.
-	changes := tx.changes
+	tx.mu.Lock()
+	changes, callbacks := tx.changes, tx.afterCommit
 	tx.changes = nil
+	tx.mu.Unlock()
 	tx.db.dispatch(ctx, changes...)
 
 	// Every callback runs, and their errors are joined rather than the first
 	// one returned. Stopping at the first would silently skip the rest, which
 	// for work registered after a commit means it simply never happens.
 	var failures []error
-	for _, callback := range tx.afterCommit {
+	for _, callback := range callbacks {
 		if err := callback(ctx); err != nil {
 			failures = append(failures, err)
 		}
@@ -351,11 +360,13 @@ func (tx *Tx) CommitContext(ctx context.Context) error {
 // AfterCommit registers a callback that runs only once the database commit
 // has succeeded. It cannot roll the transaction back.
 func (tx *Tx) AfterCommit(callback func(context.Context) error) error {
-	if tx.closed {
+	if tx.closed.Load() {
 		return ErrClosed
 	}
 	if callback != nil {
+		tx.mu.Lock()
 		tx.afterCommit = append(tx.afterCommit, callback)
+		tx.mu.Unlock()
 	}
 	return nil
 }
@@ -381,7 +392,7 @@ func (tx *Tx) ReleaseSavepoint(ctx context.Context, name string) error {
 }
 
 func (tx *Tx) savepointStatement(ctx context.Context, keyword, name string) error {
-	if tx.closed {
+	if tx.closed.Load() {
 		return ErrClosed
 	}
 	if err := CheckIdentifier(name); err != nil {
@@ -392,13 +403,14 @@ func (tx *Tx) savepointStatement(ctx context.Context, keyword, name string) erro
 }
 
 func (tx *Tx) Rollback() error {
-	if tx.closed {
+	if !tx.closed.CompareAndSwap(false, true) {
 		return nil
 	}
-	tx.closed = true
 	// Discarded, which is the point: nothing happened, so nothing is
 	// announced. A change dispatched here would tell an observer about a row
 	// that does not exist.
+	tx.mu.Lock()
 	tx.changes = nil
+	tx.mu.Unlock()
 	return tx.tx.Rollback()
 }

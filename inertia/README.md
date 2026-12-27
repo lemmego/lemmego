@@ -88,6 +88,16 @@ Everything in the map is sent on the first load. These wrappers change that:
 ones. `Optional` is for data a page needs only sometimes, so a partial reload
 can ask for it by name.
 
+A lazy prop — a closure, or one of these wrapping a closure — is resolved in
+a goroutine of its own, so several slow props cost the slowest rather than
+their sum. Inside a transaction (a tenant middleware's `orm.UseTx`) they take
+turns instead: every query of every prop runs on the transaction's one
+connection, which runs one statement at a time. Which props are resolved is
+decided as before; only their order changes. A prop that opens a transaction
+of its own outside one should pass the `ctx` it is given to
+`orm.Transaction`, not `c`: given `c`, the transaction switches the whole
+request to itself while its sibling props are still running.
+
 ### Shared props, and the ordering trap
 
 ```go

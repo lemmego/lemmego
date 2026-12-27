@@ -71,6 +71,11 @@ func (q *queryState) budget() budget {
 // Close's own error is not reported, since by then the rows were read to the
 // end — which leaves any error in rows.Err — or scan stopped on its own answer.
 func (b budget) read(ctx context.Context, query string, args []any, scan func(*sql.Rows) error) error {
+	ctx, held, err := holdTx(ctx, b.exec)
+	if err != nil {
+		return err
+	}
+	defer releaseTx(held)
 	query, ctx, after, err := b.prepare(ctx, query, true)
 	if err != nil {
 		return err

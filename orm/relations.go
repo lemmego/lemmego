@@ -229,12 +229,12 @@ func fetchByKeys(ctx context.Context, exec executor, dialect Dialect, info *Mode
 			args = append(args, binding.Value)
 		}
 
-		rows, err := exec.QueryContext(ctx, query, args...)
+		rows, done, err := queryRows(ctx, exec, query, args...)
 		if err != nil {
 			return reflect.Value{}, dialect.ClassifyError(err)
 		}
 		batch, err := scanRowsInto(rows, info)
-		rows.Close()
+		done()
 		if err != nil {
 			return reflect.Value{}, err
 		}
@@ -733,14 +733,14 @@ func fetchPivotLinks(ctx context.Context, exec executor, dialect Dialect, plan p
 			" WHERE " + dialect.Quote(plan.parentKey) +
 			" IN (" + strings.Join(placeholders, ", ") + ")"
 
-		rows, err := exec.QueryContext(ctx, query, chunk...)
+		rows, done, err := queryRows(ctx, exec, query, chunk...)
 		if err != nil {
 			return nil, nil, dialect.ClassifyError(err)
 		}
 		for rows.Next() {
 			var parent, target any
 			if err := rows.Scan(&parent, &target); err != nil {
-				rows.Close()
+				done()
 				return nil, nil, err
 			}
 			parentKey, parentOK := normalizeScanned(parent)
@@ -755,7 +755,7 @@ func fetchPivotLinks(ctx context.Context, exec executor, dialect Dialect, plan p
 			}
 		}
 		err = rows.Err()
-		rows.Close()
+		done()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1087,11 +1087,11 @@ func (h *RelationHandle[Parent, Child]) pivotKeys(ctx context.Context, plan pivo
 		" FROM " + h.dialect.Quote(plan.table) +
 		" WHERE " + h.dialect.Quote(plan.parentKey) + " = " + nextPlaceholder(h.dialect, &next)
 
-	rows, err := h.executor.QueryContext(ctx, query, parentKey)
+	rows, done, err := queryRows(ctx, h.executor, query, parentKey)
 	if err != nil {
 		return nil, h.dialect.ClassifyError(err)
 	}
-	defer rows.Close()
+	defer done()
 
 	keys := make(map[any]bool)
 	for rows.Next() {

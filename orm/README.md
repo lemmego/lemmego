@@ -754,6 +754,15 @@ if err := tx.CommitContext(ctx); err != nil {
 }
 ```
 
+A transaction is one connection, which runs one statement at a time. A
+statement started on it while another of its statements is still running —
+from another goroutine handed the transaction's context — is refused with
+`ErrConcurrentTx` before anything is sent, rather than interleaving with the
+first on the wire and racing on the changes and callbacks the commit reads.
+Run such work one statement after another, or give each goroutine a
+transaction or the connection of its own. The check is an atomic flag per
+statement: no measurable cost (`BenchmarkTxReadFind`, `BenchmarkTxExecRaw`).
+
 Savepoint names are written into the SQL text rather than bound as parameters,
 so they are validated as plain identifiers; anything else returns
 `ErrInvalidIdentifier`. `CheckIdentifier` is exported for callers that build
