@@ -443,13 +443,28 @@ import (
 )
 
 var _ = migration.Add("20261226120000_create_remember_tokens_table",
-    migration.SQLFor(auth.RememberTokensTable),
+    migration.Steps(
+        migration.SQLFor(auth.RememberTokensTable),
+        migration.Alter("remember_tokens", func(t *migration.Table) { t.Index("expires_at") }),
+    ),
     migration.SQL(`DROP TABLE IF EXISTS remember_tokens`),
 )
 ```
 
 `migration.SQLFor` hands `RememberTokensTable` the database being migrated —
-MariaDB as `mysql`, libSQL as `sqlite` — so the same file serves each.
+MariaDB as `mysql`, libSQL as `sqlite` — so the same file serves each. The
+index on `expires_at` is what makes [deleting expired
+tokens](#deleting-expired-tokens) cheap.
+
+If your table was created before v0.8.4 without that index, add it with a
+migration of its own:
+
+```go
+var _ = migration.Add("20261228090000_index_remember_tokens_expires_at",
+    migration.Alter("remember_tokens", func(t *migration.Table) { t.Index("expires_at") }),
+    migration.Alter("remember_tokens", func(t *migration.Table) { t.DropIndex("remember_tokens_expires_at_index") }),
+)
+```
 
 The cookie, `remember_token`, holds two random values: a **selector** that
 finds the row, and a **validator** that proves the cookie is genuine. The
@@ -527,6 +542,37 @@ if err := auth.Forget(c, userID); err != nil {
     return err
 }
 ```
+
+### Deleting expired tokens
+
+A token is deleted when it is used, replaced or revoked. A token whose browser
+never comes back stays in the table after it expires — one row for each
+sign-in nobody returned from. It signs nobody in, but the table keeps growing.
+
+Schedule `auth.PruneRememberTokens` to delete them, once a day is plenty:
+
+```go
+&queue.Provider{Tasks: func(s *scheduler.Schedule) {
+    s.Call("auth:prune-remember-tokens", auth.PruneRememberTokens(s.App())).Daily().OnOneRunner()
+}}
+```
+
+It deletes every token that expired by the application's clock, a thousand
+rows per statement, so a large backlog never holds the table's locks for long.
+To run it yourself, call `auth.Get(app).PruneRememberTokens(ctx, now)`, which
+reports how many it deleted.
+
+A store of your own can do the same by implementing `auth.RememberPruner`:
+
+```go
+type RememberPruner interface {
+    PruneExpired(ctx context.Context, now time.Time) (int64, error)
+}
+```
+
+If your store doesn't implement it, the task fails with
+`auth.ErrRememberPruneUnsupported`, so the scheduler reports the problem
+instead of silently doing nothing.
 
 ## Signing in without a password
 

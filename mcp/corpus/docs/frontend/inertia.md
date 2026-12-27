@@ -343,6 +343,35 @@ inertia.Respond(c, "Posts/Index", map[string]any{
 })
 ```
 
+### Props and transactions
+
+A prop given as a function — on its own or inside one of the wrappers above —
+runs when the page is rendered, each in a goroutine of its own. Three slow
+props cost you the slowest of them, not all three added up.
+
+Inside a transaction they take turns instead. If a middleware runs the request
+in a transaction and switches `c` to it with `orm.UseTx`, as a tenant
+middleware does, every query of every prop runs on that transaction's one
+connection, and a connection runs one statement at a time. Don't worry about
+arranging this: the props of a request in a transaction run one after another,
+and which props run at all — on a partial reload, or for a deferred prop — is
+decided exactly as before.
+
+One case is yours to handle. Outside a transaction, a prop that opens one of
+its own should pass the `ctx` it is given to `orm.Transaction`, not `c`. Given
+`c`, the transaction switches the whole request to itself while the other
+props are still running:
+
+```go
+"stats": func(ctx context.Context) (any, error) {
+    var stats Stats
+    err := orm.Transaction(ctx, func(ctx context.Context) error { // ctx, not c
+        return loadStats(ctx, &stats)
+    })
+    return stats, err
+},
+```
+
 ## Validation errors
 
 A validation error your handler returns reaches the page as

@@ -247,7 +247,9 @@ func TestRememberMeSurvivesABrowserRestart(t *testing.T) {
 ```
 
 `a.ForgetCookies("name", ...)` drops the cookies you name, for anything
-narrower. A token's 30-day lifetime is judged by the App's clock, so
+narrower. Both forget the cookies on every host the App has talked to — its
+own and each one you sent a request to with `.Host(…)` — so an application
+with a console and a portal on two hosts restarts as one browser would. A token's 30-day lifetime is judged by the App's clock, so
 `a.Travel(31 * 24 * time.Hour)` before a request shows it expiring; see
 [Time](#time).
 
@@ -515,7 +517,8 @@ func TestAnInviteExpiresAfterADay(t *testing.T) {
 ```
 
 Each App has its own clock, so freezing it never reaches a test running
-beside this one. `a.Clock()` is the `*clock.Clock` itself — `Freeze`,
+beside this one. `a.Now()` reads it — what a handler's `c.Now()` would say at
+that moment. `a.Clock()` is the `*clock.Clock` itself — `Freeze`,
 `TravelTo`, `Travel`, `Resume`, `Reset`, and `Save`/`Restore` of its state.
 Your own code reads it with `c.Now()` in a handler and `app.Now(ctx)`
 anywhere with a context; outside a test both are `time.Now()`, at the cost of

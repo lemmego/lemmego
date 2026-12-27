@@ -256,6 +256,11 @@ run in the request's tenant transaction, filtered by its tenant.
   Outside a transaction the ORM runs the statement again; inside one it
   returns the error, because Postgres has already aborted the transaction.
 - A context kept after its transaction finished fails with `orm.ErrClosed`.
+- A transaction runs one statement at a time, on one goroutine. A statement
+  started while another of its statements is still running — from a goroutine
+  you handed the transaction's context — fails with `orm.ErrConcurrentTx`
+  before anything is sent. Run that work one statement after another, or give
+  each goroutine its own transaction or the connection.
 
 ## Ordering and pages
 
@@ -280,6 +285,17 @@ its SQL:
 ```go
 text, args := orm.Model[models.Post]().On(db).Where(orm.Eq("id", 1)).SQL()
 ```
+
+Or render it for the connection a context carries, with the error `SQL()`
+leaves out:
+
+```go
+text, args, err := orm.SQLOf(c, orm.Model[models.Post]().Where(orm.Eq("id", 1)))
+```
+
+To put a query inside hand-written SQL, pass it to `Raw` or `Exec` as
+`orm.Sub(q)` rather than splicing this text — see [a built query inside your
+SQL](/docs/orm/raw-sql#a-built-query-inside-your-sql).
 
 A subquery built with `orm.Model` and used inside another query is rendered
 with that query's connection when it runs, so it joins the same transaction

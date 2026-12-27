@@ -21,6 +21,70 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.8.4 — subqueries in hand-written SQL, one statement at a time on a transaction, queue times in UTC
+
+Run `go get lemmego.org@v0.8.4`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing breaks; a few things you may want to act on.
+
+**A built query can go inside `Raw` and `Exec`.** Pass it as `orm.Sub(q)` —
+`orm.SubProjection(p)` for one made with `.As[R]()` — and write the
+parentheses: `LEFT JOIN (?) x`, `IN (?)`, `? UNION ?`. It is rendered on the
+statement's own connection or transaction, with its tenant, and its
+placeholders are numbered with the statement's. If you splice `q.SQL()` text
+and argument slices together by hand today, this replaces it; see [a built
+query inside your SQL](/docs/orm/raw-sql#a-built-query-inside-your-sql).
+`orm.SQLOf(ctx, q)` renders an `orm.Model` query for a context's connection.
+
+**A transaction refuses a second statement started while one is running.**
+If two goroutines query on one transaction at once — the transaction's
+context handed to an errgroup, say — the second now gets
+`orm.ErrConcurrentTx` instead of interleaving with the first on the
+connection. A transaction always belonged to one goroutine; this reports the
+misuse instead of letting it race.
+
+**Inertia props take turns inside a transaction.** If a middleware runs the
+request in a transaction with `orm.UseTx`, the page's function props now run
+one after another rather than at once, so their queries no longer collide on
+the transaction's connection. Outside a transaction nothing changes. A prop
+that opens a transaction of its own should pass its `ctx` to
+`orm.Transaction`, not `c`; see [props and
+transactions](/docs/frontend/inertia#props-and-transactions).
+
+**The SQL queue driver writes every time in UTC.** Claims, leases and
+scheduler locks now hold whatever time zone your machine, application or
+database session runs in. Before, a PostgreSQL queue on a machine ahead of
+UTC (`Asia/Dhaka`, say) claimed nothing for that many hours, and one behind
+it (`America/New_York`) ran jobs early. There is no migration: the columns
+stay as they are. A job already queued by an older release on such a machine
+was stored in local time and runs early or late by your zone's offset, once.
+
+**Add an index for remember-me tokens, and prune them.** Expired tokens whose
+browser never came back used to stay in `remember_tokens` forever. Schedule
+the new task:
+
+```go
+s.Call("auth:prune-remember-tokens", auth.PruneRememberTokens(s.App())).Daily().OnOneRunner()
+```
+
+New projects get an index on `expires_at` in their `remember_tokens`
+migration. In an existing project, add it with a migration of its own:
+
+```go
+var _ = migration.Add("20261228090000_index_remember_tokens_expires_at",
+    migration.Alter("remember_tokens", func(t *migration.Table) { t.Index("expires_at") }),
+    migration.Alter("remember_tokens", func(t *migration.Table) { t.DropIndex("remember_tokens_expires_at_index") }),
+)
+```
+
+Don't change your existing `create_remember_tokens_table` migration:
+`auth.RememberTokensTable` still creates the same table, so this migration
+adds the index on new databases and old ones alike. A custom
+`auth.RememberStore` can implement `auth.RememberPruner` to be pruned too.
+
+**Tests.** `a.Now()` reads the App's clock. `a.RestartBrowser()` and
+`a.ForgetCookies(…)` now forget cookies on every host the App has talked to,
+not only its base URL.
+
 ### Framework v0.8.3 — a 5xx's own message stays in the logs in production; remember-me and transaction budgets fixed
 
 Run `go get lemmego.org@v0.8.3`, then `lemmego upgrade` and

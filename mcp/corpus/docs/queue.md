@@ -526,6 +526,13 @@ when it detects one.
 
 Default driver. Stores jobs in a `tasker_jobs` table with atomic claiming using `SELECT ... FOR UPDATE SKIP LOCKED`. Supports all SQL databases.
 
+Every time the driver stores or compares — when a job is due, a lease, a
+lock's expiry — is written in UTC from your application's clock, never read
+from the database's `NOW()`. Your server, your application and your database
+session can each run in any time zone. Before v0.8.4, a PostgreSQL queue on a
+machine ahead of UTC claimed nothing until the difference had passed; see the
+[upgrade notes](/docs/appendix/upgrading/).
+
 ### Redis
 
 Alternative driver for node coordination, leader election, and distributed locking (job queue implementation uses database).

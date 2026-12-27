@@ -161,6 +161,53 @@ array, which is what `= ANY(?)` wants:
 orm.Raw[Post]("SELECT * FROM posts WHERE id = ANY(?)", ids) // PostgreSQL only
 ```
 
+## A built query inside your SQL
+
+Sometimes the builder can write most of a query but not the statement around
+it — a `LEFT JOIN` to a derived table, a `UNION`, two sums in one round trip.
+Keep the builder for the inner query and pass it to `Raw` or `Exec` with
+`orm.Sub`. Its `SELECT` is written in place of the `?`, so write the
+parentheses yourself:
+
+```go
+submissions := orm.Model[Submission]().Select("id", "survey_id").Where(orm.Gte("score", 3))
+
+rows, err := orm.Raw[SurveyRow](`SELECT s.id, s.title, COUNT(x.id) AS responses
+    FROM surveys s
+    LEFT JOIN (?) x ON x.survey_id = s.id
+    WHERE s.tenant_id = ?
+    GROUP BY s.id, s.title`, orm.Sub(submissions), tenantID).All(c)
+// PostgreSQL: … LEFT JOIN (SELECT "id", "survey_id" FROM "submissions" WHERE "score" >= $1) x … WHERE s.tenant_id = $2
+```
+
+You don't render anything yourself. The query is rendered when the statement
+runs, on the same connection or transaction, so:
+
+- a query built with `orm.Model[T]()` needs no `.On(conn)`;
+- inside a transaction it reads what the transaction wrote;
+- a tenant-scoped model is filtered by the statement's tenant, and fails with
+  `orm.ErrNoTenant` when there is none;
+- its arguments are bound where it stands, and PostgreSQL's `$1, $2, …` run on
+  through it, whatever comes before or after.
+
+| Where | Write |
+| --- | --- |
+| a derived table | `FROM (?) t`, `JOIN (?) x ON …` |
+| a list of values | `id IN (?)` |
+| a compound | `? UNION ?` — no parentheses, which SQLite does not take there |
+
+A query read into a row type of its own (`.As[R]()`) goes in with
+`orm.SubProjection(p)`. An alias belongs in your SQL, not on the query:
+`orm.Sub(q).As("x")` is refused here.
+
+To see a query's SQL as it would run with a context, use `orm.SQLOf`. Prefer
+`orm.Sub` for putting a query inside a statement: it numbers placeholders for
+you.
+
+```go
+sql, args, err := orm.SQLOf(c, submissions)
+```
+
 ## Fragments in a built query
 
 When most of a query fits the builder and one piece doesn't, keep the builder
