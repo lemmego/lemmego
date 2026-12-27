@@ -16,10 +16,24 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.2`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.3`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### Framework v0.8.3 — a 5xx's own message stays in the logs in production
+
+Run `go get lemmego.org@v0.8.3`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing to change in your code.
+
+In production, `c.InternalServerError(err)` — and any other `5xx` that carries
+a message of its own — now answers with the status's standard message,
+`Internal Server Error`, and logs the cause with the request. It used to send
+`server error: <cause>` to the client, which could show a database address or
+a file path. Outside production the message is shown as before. `4xx`
+messages, such as `c.NotFound(err)`'s, are unchanged.
+
+The `review-code` MCP tool now reports functions over 40 lines, not 20.
 
 ### Framework v0.8.2 — `As` returns an `*orm.Projection[R]`
 
