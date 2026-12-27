@@ -254,16 +254,50 @@ func (a *Auth) forgetRemember(c app.Context) {
 // signs that account in, so the rest of the visit runs on the session. A
 // missing, expired or revoked token is an anonymous request (false), not an
 // error; only a store that cannot answer is one.
-func (a *Auth) fromRemember(c app.Context) (Account, bool, error) {
-	if a.remember == nil || a.users == nil {
-		return Account{}, false, nil
+//
+// A token is spent only where its replacement can be sent. On a Context with
+// no response writer — NewContext(a, nil, r) — the request is anonymous and
+// the store is not touched: replacing the token there deleted the one the
+// browser holds and lost the cookie naming the new one, so the request that
+// could have sent it found neither and signed the reader out.
+//
+// And it is spent once per request. The answer is kept on the request (see
+// app.Memo), so a second Context built from it — a hook's, a wrapped
+// handler's — gets the account the first one signed in, rather than looking
+// up the token the first just replaced, finding it gone and expiring the
+// cookie the first had set. fresh is false for that second answer, which
+// signs the account in without announcing a second LoggedIn.
+func (a *Auth) fromRemember(c app.Context) (account Account, remembered, fresh bool, err error) {
+	if a.remember == nil || a.users == nil || c.ResponseWriter() == nil {
+		return Account{}, false, false, nil
 	}
 	cookie, err := c.Request().Cookie(RememberCookie)
 	if err != nil || cookie.Value == "" {
-		return Account{}, false, nil
+		return Account{}, false, false, nil
 	}
+	loaded := false
+	answer, err := app.Memo(c, "auth:remember:"+cookie.Value, func() (rememberAnswer, error) {
+		loaded = true
+		account, remembered, err := a.useRemember(c, cookie.Value)
+		return rememberAnswer{account: account, remembered: remembered}, err
+	})
+	if err != nil {
+		return Account{}, false, false, err
+	}
+	return answer.account, answer.remembered, loaded, nil
+}
+
+// rememberAnswer is what one request's remember-me cookie came to.
+type rememberAnswer struct {
+	account    Account
+	remembered bool
+}
+
+// useRemember checks the token value names and, when it is good, replaces
+// it: fromRemember's work, done once per request.
+func (a *Auth) useRemember(c app.Context, value string) (Account, bool, error) {
 	forget := func() { c.SetCookie(a.cookie(RememberCookie, "", -1)) }
-	selector, validator, ok := parseRememberCookie(cookie.Value)
+	selector, validator, ok := parseRememberCookie(value)
 	if !ok {
 		forget()
 		return Account{}, false, nil

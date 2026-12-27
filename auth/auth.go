@@ -398,7 +398,7 @@ func (a *Auth) Check(c app.Context) error {
 		if err != nil {
 			// No session and no token: a remember-me cookie may still sign
 			// the request in, starting a session for the rest of the visit.
-			account, remembered, rememberErr := a.fromRemember(c)
+			account, remembered, fresh, rememberErr := a.fromRemember(c)
 			if rememberErr != nil {
 				c.Set(loadErrorKey, rememberErr)
 				return rememberErr
@@ -408,6 +408,9 @@ func (a *Auth) Check(c app.Context) error {
 			}
 			if res := a.establish(c, account); res.Err != nil {
 				return res.Err
+			}
+			if !fresh {
+				return nil
 			}
 			if err := dispatch(c, LoggedIn{ID: account.ID, User: account.User, Remembered: true}); err != nil {
 				return err

@@ -680,6 +680,7 @@ func (a *application) registerRoutes() error {
 	// ErrNotFound is: the error map's entry, or the built-in 404 page.
 	a.router.mux.HandleFunc("/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := &Ctx{app: a, request: r, writer: w, handlers: notFoundChain, index: -1, slots: a.ctxSeed()}
+		routing(ctx)
 		if err := ctx.Next(); err != nil {
 			a.handleError(ctx, err)
 		}
@@ -702,6 +703,7 @@ func (a *application) routeHandler(route *Route) http.HandlerFunc {
 			return
 		}
 		ctx := &Ctx{app: a, request: r, writer: w, handlers: chain, index: -1, slots: a.ctxSeed()}
+		routing(ctx)
 		defer ctx.cleanupMultipartForm()
 		if err := ctx.Next(); err != nil {
 			a.handleError(ctx, err)

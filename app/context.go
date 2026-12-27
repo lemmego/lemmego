@@ -287,8 +287,18 @@ func (c *Ctx) Next() error {
 	return nil
 }
 
-// SetCookie sets a cookie on the response writer
+// SetCookie sets a cookie on the response writer.
+//
+// A Context with no writer — NewContext(a, nil, r) — has no response to set
+// it on: the cookie is not sent, and a warning naming it is logged, rather
+// than a panic in code that may not know which kind of Context it holds.
+// Code whose cookie must arrive — a token replaced by the one it sets —
+// checks ResponseWriter() for nil before changing anything.
 func (c *Ctx) SetCookie(cookie *http.Cookie) CookieGetSetter {
+	if c.writer == nil {
+		slog.Warn("app: a cookie was set on a Context with no response writer, so it is not sent", "cookie", cookie.Name)
+		return c
+	}
 	http.SetCookie(c.writer, cookie)
 	return c
 }

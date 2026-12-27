@@ -267,7 +267,7 @@ func (p *Provider) Negotiate() app.HTTPMiddleware {
 			}
 
 			resolved.Source = source
-			translator := catalog.Deferred(resolved, p.lateLocale(r))
+			translator := catalog.Deferred(resolved, p.lateLocale(w, r, catalog.In(resolved.Locale)))
 
 			// On both keys, and that is not belt-and-braces.
 			//
@@ -332,10 +332,23 @@ func (p *Provider) fromCountry(r *http.Request, neg *i18n.Negotiator, header str
 // lateLocale adapts UserLocale into the hook the translator calls on first
 // use.
 //
-// It builds an app.Context at that point, which is after the handler has run
-// its own authentication, which is the whole reason this is not resolved in
-// the middleware.
-func (p *Provider) lateLocale(r *http.Request) func() (string, bool) {
+// UserLocale is handed a Context for the request as it stands when the hook
+// runs — the router's, with what the route's middleware set (a tenant, the
+// user Protected loaded) and the response writer that answers the request —
+// because it is application code that may sign the reader in. auth.Check
+// with a remember-me cookie replaces the token and sends the new one in a
+// cookie; on a Context with no writer the token was replaced and its cookie
+// lost, so the next request found neither and signed the reader out.
+//
+// A Context of its own rather than the router's itself, for one reason: its
+// translator. The hook runs while the request's translator settles its
+// locale, so a translation from inside it — a listener of the sign-in that
+// mails the reader — would wait on itself. Its translator is the one the
+// cheap sources settled (provisional), which is the locale the reader had
+// before their stored preference was known. Before the router has built a
+// Context, in an http.Handler middleware, the request and writer are the
+// middleware's own.
+func (p *Provider) lateLocale(w http.ResponseWriter, r *http.Request, provisional *i18n.Translator) func() (string, bool) {
 	if p.UserLocale == nil {
 		return nil
 	}
@@ -349,7 +362,13 @@ func (p *Provider) lateLocale(r *http.Request) func() (string, bool) {
 				slog.Error("i18n: reading the reader's locale panicked", "panic", problem)
 			}
 		}()
-		return p.UserLocale(app.NewContext(p.app, nil, r))
+		request, writer := r, w
+		if routed, ok := app.ContextOf(r.Context()); ok {
+			request, writer = routed.Request(), routed.ResponseWriter()
+		}
+		ctx := app.ContextWithTranslator(request.Context(), provisional)
+		ctx = i18n.With(ctx, provisional)
+		return p.UserLocale(app.NewContext(p.app, writer, request.WithContext(ctx)))
 	}
 }
 

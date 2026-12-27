@@ -17,6 +17,10 @@ import (
 type requestMemo struct {
 	mu     sync.Mutex
 	values map[string]any
+
+	// routed is the router's Context for the request, once the router has
+	// built it; see ContextOf.
+	routed *Ctx
 }
 
 type requestMemoKey struct{}
@@ -91,6 +95,40 @@ func ForgetMemo(ctx context.Context, key string) {
 	if memo := memoFrom(ctx); memo != nil {
 		memo.mu.Lock()
 		delete(memo.values, key)
+		memo.mu.Unlock()
+	}
+}
+
+// ContextOf returns the router's Context for the request ctx belongs to: the
+// one its middleware and handler run on, with the request as they have set it
+// and the response writer that answers it. False before the router has built
+// one — in an http.Handler middleware, say — and outside a request.
+//
+// It is for a hook handed only the request's context.Context or
+// *http.Request, which runs during the request and must act on it rather
+// than on a Context of its own: i18n's late locale hook, whose reader
+// lookup may sign a reader in with a remember-me cookie and has to send the
+// cookie that replaces it. A Context built with NewContext instead has no
+// writer unless given one, and does not see what the route's middleware set.
+// Like the Context itself, it belongs to the request and is not kept past it.
+func ContextOf(ctx context.Context) (Context, bool) {
+	memo := memoFrom(ctx)
+	if memo == nil {
+		return nil, false
+	}
+	memo.mu.Lock()
+	defer memo.mu.Unlock()
+	if memo.routed == nil {
+		return nil, false
+	}
+	return memo.routed, true
+}
+
+// routing records c as the router's Context for its request.
+func routing(c *Ctx) {
+	if memo := memoFrom(c.request.Context()); memo != nil {
+		memo.mu.Lock()
+		memo.routed = c
 		memo.mu.Unlock()
 	}
 }

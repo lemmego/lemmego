@@ -20,6 +20,8 @@ import (
 	ormconnector "lemmego.org/connectors/orm"
 	"lemmego.org/db"
 	"lemmego.org/event"
+	"lemmego.org/i18n"
+	i18nprovider "lemmego.org/i18n/provider"
 	"lemmego.org/migration"
 	"lemmego.org/orm"
 	sessionprovider "lemmego.org/providers/session"
@@ -63,11 +65,11 @@ type events struct{ loggedIn, remembered, failed, loggedOut int }
 // newApp boots an application on a scratch SQLite database with sessions,
 // auth over ormauth, and one member, ada@example.com, whose hash was made at
 // cost 5 while BCRYPT_ROUNDS asks for 4.
-func newApp(t *testing.T) (*apptest.App, *events, *member) {
+func newApp(t *testing.T, more ...apptest.Option) (*apptest.App, *events, *member) {
 	t.Helper()
 	t.Setenv("BCRYPT_ROUNDS", "4")
 	seen := &events{}
-	a := apptest.New(t,
+	a := apptest.New(t, append([]apptest.Option{
 		apptest.WithEnv(map[string]string{
 			"DB_CONNECTION": "sqlite", "DB_DRIVER": "sqlite", "DB_URL": "", "DB_DATABASE": "./storage/unused.sqlite",
 			"SESSION_DRIVER": "memory",
@@ -109,6 +111,16 @@ func newApp(t *testing.T) (*apptest.App, *events, *member) {
 				}
 				return c.JSON(app.M{"email": user.Email})
 			})
+			// The locale read before the route's authentication, as a
+			// middleware that shares it with every page does.
+			readsLocale := func(c app.Context) error { c.Locale(); return c.Next() }
+			r.Get("/me/localised", readsLocale, auth.Protected, func(c app.Context) error {
+				user, ok := auth.UserAs[*member](c)
+				if !ok {
+					return c.Forbidden()
+				}
+				return c.JSON(app.M{"email": user.Email, "locale": c.Locale()})
+			})
 			r.Post("/logout", func(c app.Context) error {
 				auth.Logout(c)
 				return c.JSON(app.M{"ok": true})
@@ -124,7 +136,7 @@ func newApp(t *testing.T) (*apptest.App, *events, *member) {
 				return c.JSON(app.M{"ok": true})
 			})
 		}),
-	)
+	}, more...)...)
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), 5)
 	if err != nil {
 		t.Fatal(err)
@@ -294,4 +306,63 @@ func TestByIDReadsAStaleIDAsNoUser(t *testing.T) {
 	if _, err := ormauth.Users[member](ormauth.Login("nickname")).ByLogin(a.Ctx(), "x"); err == nil || !strings.Contains(err.Error(), "nickname") {
 		t.Errorf("a missing login column = %v; want it named", err)
 	}
+}
+
+// A remember-me cookie signs a restarted browser in when the application's
+// locale hook asks auth who the reader is before the route's own Protected
+// does. The hook ran on a Context with no response writer: Check replaced the
+// token there, its cookie could not be sent, and Protected then found the
+// browser's token gone, expired the cookie and answered 401 — so no remembered
+// reader of such an application was ever signed back in. The reader is
+// signed in, in their stored language, and receives exactly one replacement
+// cookie; the token it names is the only one stored.
+func TestRememberMeSignsInWhenTheLocaleHookAsksFirst(t *testing.T) {
+	cat, err := i18n.NewCatalog("en", "fr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooked := 0
+	a, seen, _ := newApp(t, apptest.WithProviders(&i18nprovider.Provider{
+		Catalog: cat,
+		UserLocale: func(c app.Context) (string, bool) {
+			hooked++
+			if err := auth.Check(c); err != nil {
+				return "", false
+			}
+			if _, ok := auth.UserAs[*member](c); !ok {
+				return "", false
+			}
+			return "fr", true
+		},
+	}))
+	first := cookie(t, login(a, "ada@example.com", password, true).AssertStatus(200), auth.RememberCookie)
+	if first == nil {
+		t.Fatal("signing in with remember issued no cookie")
+	}
+
+	restart(a)
+	hooked = 0
+	r := a.Get("/me/localised").Send()
+	r.AssertStatus(200).AssertJSONPath("email", "ada@example.com").AssertJSONPath("locale", "fr")
+	var replacements []*http.Cookie
+	for _, c := range r.Cookies() {
+		if c.Name == auth.RememberCookie {
+			replacements = append(replacements, c)
+		}
+	}
+	if len(replacements) != 1 || replacements[0].Value == first.Value || replacements[0].MaxAge <= 0 {
+		t.Fatalf("remember cookies sent = %+v; want exactly one, replacing %q", replacements, first.Value)
+	}
+	if hooked != 1 {
+		t.Errorf("the locale hook ran %d times; want once", hooked)
+	}
+	if seen.remembered != 1 {
+		t.Errorf("LoggedIn{Remembered: true} dispatched %d times; want 1", seen.remembered)
+	}
+	selector, _, _ := strings.Cut(replacements[0].Value, ":")
+	a.AssertDatabaseCount("remember_tokens", 1, nil)
+	a.AssertDatabaseHas("remember_tokens", map[string]any{"selector": selector})
+
+	// The session the remembered sign-in started carries the next request.
+	a.Get("/me").Send().AssertStatus(200)
 }

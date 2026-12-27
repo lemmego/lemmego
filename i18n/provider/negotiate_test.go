@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lemmego.org/app"
 	"lemmego.org/i18n"
@@ -384,5 +385,49 @@ func TestTheSearchStopsAtTheModule(t *testing.T) {
 	if got := cat.In("en").Get("page.hello"); got != "page.hello" {
 		t.Errorf("page.hello = %q; the inner module read the outer project's "+
 			"catalogue", got)
+	}
+}
+
+// The hook's Context answers the request: it has the response writer, so
+// application code in it that sets a cookie — auth.Check replacing a
+// remember-me token — sends it, where a Context with no writer panicked and
+// the cookie was lost. And a translation from inside the hook is in the
+// locale the cheap sources settled, rather than waiting on the translator
+// whose locale the hook is settling.
+func TestTheHookAnswersTheRequestAndMayTranslate(t *testing.T) {
+	var inHook string
+	p := &provider.Provider{
+		Catalog: testCatalog(t),
+		UserLocale: func(c app.Context) (string, bool) {
+			if c.ResponseWriter() == nil {
+				return "", false
+			}
+			c.SetCookie(&http.Cookie{Name: "from_the_hook", Value: "1"})
+			inHook = c.T().Get("page.hello")
+			return "fr", true
+		},
+	}
+
+	done := make(chan struct{})
+	var got string
+	var response *http.Response
+	go func() {
+		defer close(done)
+		got, response = drive(t, p, func(r *http.Request) { r.Header.Set("Accept-Language", "de") })
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a translation from inside the hook waited on the hook")
+	}
+	if got != "Bonjour" || inHook != "Hallo" {
+		t.Fatalf("the page got %q and the hook %q; want the reader's French, and German inside the hook", got, inHook)
+	}
+	var sent bool
+	for _, c := range response.Cookies() {
+		sent = sent || c.Name == "from_the_hook"
+	}
+	if !sent {
+		t.Fatal("the cookie the hook set was not sent")
 	}
 }
