@@ -257,7 +257,7 @@ func (r *Request) Send() *Response {
 	result.Body.Close()
 
 	if cookies := result.Cookies(); len(cookies) > 0 {
-		r.app.jar.SetCookies(target, cookies)
+		r.app.setCookies(target, cookies)
 	}
 
 	return &Response{t: r.app.t, Response: result, Body: body, request: request}

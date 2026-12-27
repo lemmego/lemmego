@@ -58,7 +58,7 @@ func (a *App) Client() *http.Client {
 	a.t.Helper()
 
 	return &http.Client{
-		Jar: &bridgedJar{jar: a.jar, base: a.baseURL},
+		Jar: &bridgedJar{app: a, base: a.baseURL},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -73,14 +73,14 @@ func (a *App) Client() *http.Client {
 // application in one test is one cookie identity regardless of how the bytes
 // reached it, so the mapping is the honest behaviour rather than a shortcut.
 type bridgedJar struct {
-	jar  http.CookieJar
+	app  *App
 	base *url.URL
 }
 
 func (b *bridgedJar) Cookies(*url.URL) []*http.Cookie {
-	return b.jar.Cookies(b.base)
+	return b.app.jar.Cookies(b.base)
 }
 
 func (b *bridgedJar) SetCookies(_ *url.URL, cookies []*http.Cookie) {
-	b.jar.SetCookies(b.base, cookies)
+	b.app.setCookies(b.base, cookies)
 }

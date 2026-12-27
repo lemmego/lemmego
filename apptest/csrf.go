@@ -64,7 +64,7 @@ func (a *App) csrfToken(target *url.URL) string {
 	}
 	a.handler.ServeHTTP(recorder, probe)
 	if cookies := recorder.Result().Cookies(); len(cookies) > 0 {
-		a.jar.SetCookies(root, cookies)
+		a.setCookies(root, cookies)
 	}
 
 	return a.cookieValue(target, csrfCookie)

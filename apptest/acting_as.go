@@ -3,6 +3,7 @@ package apptest
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 
@@ -95,18 +96,64 @@ func subjectOf(user any) (string, error) {
 // browser drops its session cookies when it restarts:
 //
 //	a.ForgetCookies("lemmego_session", "jwt") // a remember-me cookie stays
+//
+// It forgets them on every host the App has been answered from — its base
+// URL, and each host a request was sent to with Request.Host — with the
+// domain and path each was set with, as a browser forgets a cookie
+// wherever it keeps it.
 func (a *App) ForgetCookies(names ...string) *App {
+	forget := make(map[string]bool, len(names))
 	expired := make([]*http.Cookie, len(names))
 	for i, name := range names {
+		forget[name] = true
 		expired[i] = &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1}
 	}
 	a.jar.SetCookies(a.baseURL, expired)
+	a.cookiesMu.Lock()
+	set := append([]setCookie(nil), a.cookieSet...)
+	a.cookiesMu.Unlock()
+	for _, cookie := range set {
+		if forget[cookie.name] {
+			a.jar.SetCookies(cookie.url, []*http.Cookie{{Name: cookie.name, Domain: cookie.domain, Path: cookie.path, MaxAge: -1}})
+		}
+	}
 	return a
+}
+
+// setCookie is a cookie the App's jar was given: the URL whose response set
+// it, and the name, domain and path it was set with, which are what the jar
+// keeps it under and what forgetting it has to name.
+type setCookie struct {
+	url                *url.URL
+	name, domain, path string
+}
+
+// setCookies hands the jar the cookies a response to u set, recording each
+// for ForgetCookies.
+func (a *App) setCookies(u *url.URL, cookies []*http.Cookie) {
+	a.cookiesMu.Lock()
+	for _, cookie := range cookies {
+		seen := setCookie{url: u, name: cookie.Name, domain: cookie.Domain, path: cookie.Path}
+		known := false
+		for _, earlier := range a.cookieSet {
+			if earlier.name == seen.name && earlier.domain == seen.domain && earlier.path == seen.path &&
+				earlier.url.Scheme == u.Scheme && earlier.url.Host == u.Host && (seen.path != "" || earlier.url.Path == u.Path) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			a.cookieSet = append(a.cookieSet, seen)
+		}
+	}
+	a.cookiesMu.Unlock()
+	a.jar.SetCookies(u, cookies)
 }
 
 // RestartBrowser drops the cookies a browser forgets when it restarts — the
 // session cookie and auth's JWT cookie, neither of which carries an expiry —
-// and keeps the rest, a remember-me cookie among them:
+// and keeps the rest, a remember-me cookie among them. It drops them on
+// every host the App has been answered from, as ForgetCookies does:
 //
 //	a.Post("/api/login").JSON(map[string]any{…, "remember": true}).Send()
 //	a.RestartBrowser()

@@ -135,7 +135,10 @@ a.RestartBrowser()
 a.Get("/api/me").Send().AssertStatus(200) // signed back in by the token
 ```
 
-`a.ForgetCookies(names...)` drops the cookies you name.
+`a.ForgetCookies(names...)` drops the cookies you name. Both forget them on
+every host the App has been answered from — its base URL and each host a
+request was sent to with `.Host(…)` — under the path and domain each was set
+with.
 
 ## Factories and database assertions
 
@@ -152,7 +155,8 @@ and `NotNull` any value.
 
 `a.FreezeTime()` (now, to the microsecond) or `a.FreezeTime(at)` stops this
 App's clock, `a.Travel(d)` and `a.TravelTo(at)` move it, and the state is put
-back when the test ends. `a.Clock()` is the `*clock.Clock`. The ORM's and
+back when the test ends. `a.Now()` reads it, and `a.Clock()` is the
+`*clock.Clock`. The ORM's and
 GORM's timestamps, signed links, rate-limit windows, memory and file session
 and cache expiry, the Faker's `Past`/`Future` and the queue fake read it, and
 so does code that calls `c.Now()` or `app.Now(ctx)`.

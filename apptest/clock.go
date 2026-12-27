@@ -12,6 +12,13 @@ import (
 // freezing it never reaches a test running beside this one.
 func (a *App) Clock() *clock.Clock { return a.engine.Clock() }
 
+// Now is the time by this App's clock — frozen, travelled or running — the
+// one the application's handlers read with c.Now():
+//
+//	a.Travel(31 * 24 * time.Hour)
+//	n, err := auth.Get(a.App()).PruneRememberTokens(ctx, a.Now())
+func (a *App) Now() time.Time { return a.Clock().Now() }
+
 // FreezeTime stops this App's clock at at — or, given nothing, at its
 // current reading, truncated to the microsecond so that it survives a round
 // trip through any database's timestamp column — and returns the instant it

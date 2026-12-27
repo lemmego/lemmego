@@ -29,7 +29,7 @@ func TestBridgedJarUsesTheAppsCookieIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	base, _ := url.Parse("http://apptest.local")
-	bridge := &bridgedJar{jar: jar, base: base}
+	bridge := &bridgedJar{app: &App{jar: jar}, base: base}
 	cookieURL, _ := url.Parse("http://127.0.0.1:50000")
 	bridge.SetCookies(cookieURL, []*http.Cookie{{Name: "session", Value: "abc", Path: "/"}})
 

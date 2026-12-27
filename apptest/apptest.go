@@ -69,6 +69,9 @@ type App struct {
 	seed                 *uint64          // WithSeed's seed, when given
 	actingAs             string           // ActingAs's subject, sent with every request
 	clockSaved           bool             // the clock's state is recorded, to put back at the end
+
+	cookiesMu sync.Mutex
+	cookieSet []setCookie // every cookie the jar was given, as given, for ForgetCookies
 }
 
 type options struct {
