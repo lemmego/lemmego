@@ -133,10 +133,13 @@ func (w *notFoundWatcher) Write(b []byte) (int, error) {
 }
 
 // Flush passes through unless a 404 is being held, which is never streamed.
+// A flush before any status sends 200, as net/http does, so a stream (an
+// event source) is decided then and its later writes pass straight through.
 func (w *notFoundWatcher) Flush() {
 	if w.held {
 		return
 	}
+	w.decided = true
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

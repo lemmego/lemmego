@@ -2,6 +2,8 @@ package seo
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -92,5 +94,44 @@ func TestRedirectsOnlyLookUpA404(t *testing.T) {
 	a.Post("/f/old-name").Host("acme.example.com").Send().AssertStatus(404)
 	if lookups.Load() != before {
 		t.Fatal("a POST was looked up")
+	}
+}
+
+// streamWriter is a ResponseWriter that, like net/http's, sends a 200 when
+// it is flushed before any status, and counts a status written after that.
+type streamWriter struct {
+	header      http.Header
+	sent        bool
+	superfluous int
+}
+
+func (w *streamWriter) Header() http.Header { return w.header }
+func (w *streamWriter) Write(b []byte) (int, error) {
+	w.sent = true
+	return len(b), nil
+}
+func (w *streamWriter) WriteHeader(int) {
+	if w.sent {
+		w.superfluous++
+	}
+	w.sent = true
+}
+func (w *streamWriter) Flush() { w.sent = true }
+
+// A stream that flushes before it writes — an event source — goes straight
+// through: flushing decides the response, so no second status follows it.
+func TestRedirectsPassAStreamThrough(t *testing.T) {
+	stream := Redirects(func(context.Context, string, string) (string, bool) { return "/elsewhere", true })(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.(http.Flusher).Flush()
+			_, _ = w.Write([]byte("data: hello\n\n"))
+		}))
+	w := &streamWriter{header: http.Header{}}
+	stream.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/events", nil))
+	if w.superfluous != 0 {
+		t.Fatalf("%d status lines written after the stream was flushed", w.superfluous)
+	}
+	if w.header.Get("Location") != "" {
+		t.Fatal("a stream was redirected")
 	}
 }
