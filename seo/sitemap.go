@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,11 @@ type URL struct {
 	LastMod    time.Time
 	ChangeFreq string
 	Priority   float64
+	// Alternates are the same page in other languages, written as
+	// <xhtml:link rel="alternate" hreflang="…"> inside the entry. List every
+	// version including this one, as Meta.Alternates does; Href may be a
+	// path, made absolute like Loc.
+	Alternates []Alternate
 }
 
 // Source yields the URLs of one kind of page, a page at a time.
@@ -49,18 +56,58 @@ type Sitemap struct {
 	// It also names that base's /sitemap.xml in robots.txt when
 	// Robots.SitemapURL is empty. An empty result falls back to the
 	// default base.
+	//
+	// When it is nil and Defaults.PerRequest is set, the base PerRequest
+	// gives is used the same way, so one hook serves canonicals and
+	// sitemaps alike.
 	BaseURL func(c app.Context) string
 }
 
 // Robots is the robots.txt body.
 type Robots struct {
-	// DisallowAll blocks everything. Set it outside production: a staging
-	// deploy indexed alongside production splits its own ranking.
+	// DisallowAll blocks everything, for every crawler: Groups are left out,
+	// because a group naming Googlebot would otherwise let it back in. Set
+	// it outside production: a staging deploy indexed alongside production
+	// splits its own ranking.
 	DisallowAll bool
-	Disallow    []string
+	// Allow and Disallow are the rules for every crawler (User-agent: *).
+	// A crawler applies the longest matching path, so an Allow can open a
+	// path inside a disallowed one.
+	Allow    []string
+	Disallow []string
+	// Groups are rules for particular crawlers, each written after the
+	// rules for every crawler. A crawler obeys only the most specific group
+	// that names it, so a group replaces the * rules for its agents rather
+	// than adding to them — repeat the paths it should still avoid.
+	//
+	//	Groups: []seo.RobotsGroup{{UserAgents: []string{"GPTBot", "CCBot"}, Disallow: []string{"/"}}}
+	Groups []RobotsGroup
 	// SitemapURL should be absolute. Crawlers accept a relative one
 	// inconsistently.
 	SitemapURL string
+
+	// PerRequest adjusts the rules for one request, on a copy, before they
+	// are rendered: a host that should not be crawled at all (a tenant that
+	// has not opted in, a preview domain) sets DisallowAll, and a host can
+	// add paths of its own.
+	//
+	//	PerRequest: func(r *http.Request, robots *seo.Robots) {
+	//	    if !indexable(r.Host) {
+	//	        robots.DisallowAll = true
+	//	    }
+	//	}
+	//
+	// The slices are copies, so appending to them changes this request
+	// only. Render ignores it; the /robots.txt route applies it.
+	PerRequest func(r *http.Request, robots *Robots)
+}
+
+// RobotsGroup is the rules for one or more named crawlers.
+type RobotsGroup struct {
+	UserAgents []string
+	Allow      []string
+	// Disallow empty and Allow empty means the agents may crawl everything.
+	Disallow []string
 }
 
 // Render returns the robots.txt body.
@@ -70,17 +117,54 @@ func (r Robots) Render() []byte {
 	if r.DisallowAll {
 		b.WriteString("Disallow: /\n")
 	} else {
-		if len(r.Disallow) == 0 {
-			b.WriteString("Disallow:\n")
-		}
-		for _, path := range r.Disallow {
-			b.WriteString("Disallow: " + path + "\n")
+		writeRules(&b, r.Allow, r.Disallow)
+		for _, group := range r.Groups {
+			agents := 0
+			for _, agent := range group.UserAgents {
+				if agent = robotsValue(agent); agent != "" {
+					if agents == 0 {
+						b.WriteString("\n")
+					}
+					b.WriteString("User-agent: " + agent + "\n")
+					agents++
+				}
+			}
+			if agents > 0 {
+				writeRules(&b, group.Allow, group.Disallow)
+			}
 		}
 	}
-	if r.SitemapURL != "" {
-		b.WriteString("\nSitemap: " + r.SitemapURL + "\n")
+	if sitemap := robotsValue(r.SitemapURL); sitemap != "" {
+		b.WriteString("\nSitemap: " + sitemap + "\n")
 	}
 	return []byte(b.String())
+}
+
+// writeRules writes one group's Allow and Disallow lines, and an empty
+// Disallow when it has neither, which is how robots.txt says "everything".
+func writeRules(b *strings.Builder, allow, disallow []string) {
+	rules := 0
+	for _, path := range allow {
+		if path = robotsValue(path); path != "" {
+			b.WriteString("Allow: " + path + "\n")
+			rules++
+		}
+	}
+	for _, path := range disallow {
+		if path = robotsValue(path); path != "" {
+			b.WriteString("Disallow: " + path + "\n")
+			rules++
+		}
+	}
+	if rules == 0 {
+		b.WriteString("Disallow:\n")
+	}
+}
+
+// robotsValue keeps a value on its own line: a newline in a path or an agent
+// name would otherwise start a rule nobody wrote.
+func robotsValue(s string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(s))
 }
 
 func (s *Sitemap) maxPerFile() int {
@@ -141,20 +225,16 @@ func (s *Sitemap) everything(ctx context.Context, base string) (urlSet, error) {
 				break
 			}
 			for _, u := range page {
-				set.URLs = append(set.URLs, sitemapURL{
-					// Absolute, the same way the shard handler writes them.
-					// A sitemap carrying relative URLs is rejected outright.
-					Loc:        absolute(base, u.Loc),
-					LastMod:    formatLastMod(u.LastMod),
-					ChangeFreq: u.ChangeFreq,
-					Priority:   formatPriority(u.Priority),
-				})
+				// Absolute, the same way the shard handler writes them.
+				// A sitemap carrying relative URLs is rejected outright.
+				set.URLs = append(set.URLs, entry(base, u))
 			}
 			if len(page) < limit {
 				break
 			}
 		}
 	}
+	set.declareXHTML()
 	return set, nil
 }
 
@@ -194,19 +274,61 @@ type sitemapIndexRef struct {
 }
 
 type urlSet struct {
-	XMLName xml.Name     `xml:"urlset"`
-	XMLNS   string       `xml:"xmlns,attr"`
-	URLs    []sitemapURL `xml:"url"`
+	XMLName xml.Name `xml:"urlset"`
+	XMLNS   string   `xml:"xmlns,attr"`
+	// XHTML declares the prefix of the alternates, and only when an entry
+	// has one, so a sitemap without them is byte-for-byte what it was.
+	XHTML string       `xml:"xmlns:xhtml,attr,omitempty"`
+	URLs  []sitemapURL `xml:"url"`
+}
+
+// declareXHTML declares the xhtml namespace when any entry uses it.
+func (set *urlSet) declareXHTML() {
+	for _, u := range set.URLs {
+		if len(u.Alternates) > 0 {
+			set.XHTML = xhtmlNS
+			return
+		}
+	}
 }
 
 type sitemapURL struct {
-	Loc        string `xml:"loc"`
-	LastMod    string `xml:"lastmod,omitempty"`
-	ChangeFreq string `xml:"changefreq,omitempty"`
-	Priority   string `xml:"priority,omitempty"`
+	Loc        string           `xml:"loc"`
+	LastMod    string           `xml:"lastmod,omitempty"`
+	ChangeFreq string           `xml:"changefreq,omitempty"`
+	Priority   string           `xml:"priority,omitempty"`
+	Alternates []sitemapXHTMLLn `xml:"xhtml:link"`
 }
 
-const sitemapNS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+type sitemapXHTMLLn struct {
+	Rel      string `xml:"rel,attr"`
+	Hreflang string `xml:"hreflang,attr"`
+	Href     string `xml:"href,attr"`
+}
+
+// entry is one URL as the sitemap writes it, made absolute against base.
+func entry(base string, u URL) sitemapURL {
+	out := sitemapURL{
+		Loc:        absolute(base, u.Loc),
+		LastMod:    formatLastMod(u.LastMod),
+		ChangeFreq: u.ChangeFreq,
+		Priority:   formatPriority(u.Priority),
+	}
+	for _, alt := range u.Alternates {
+		if alt.Hreflang == "" || alt.Href == "" {
+			continue
+		}
+		out.Alternates = append(out.Alternates, sitemapXHTMLLn{
+			Rel: "alternate", Hreflang: alt.Hreflang, Href: absolute(base, alt.Href),
+		})
+	}
+	return out
+}
+
+const (
+	sitemapNS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+	xhtmlNS   = "http://www.w3.org/1999/xhtml"
+)
 
 // Routes registers /sitemap.xml, /sitemap-{name}-{n}.xml and /robots.txt.
 //
@@ -217,7 +339,7 @@ func (s *Sitemap) Routes(a app.App) {
 
 	a.Router().Get("/robots.txt", func(c app.Context) error {
 		c.SetHeader("Content-Type", "text/plain; charset=utf-8")
-		_, err := c.Write(s.robotsFor(s.requestBase(c, fallback)))
+		_, err := c.Write(s.robotsFor(c.Request(), s.requestBase(c, fallback), s.perRequestBase(c)))
 		return err
 	})
 
@@ -294,13 +416,9 @@ func (s *Sitemap) Routes(a app.App) {
 			}
 			set := urlSet{XMLNS: sitemapNS}
 			for _, u := range urls {
-				set.URLs = append(set.URLs, sitemapURL{
-					Loc:        absolute(base, u.Loc),
-					LastMod:    formatLastMod(u.LastMod),
-					ChangeFreq: u.ChangeFreq,
-					Priority:   formatPriority(u.Priority),
-				})
+				set.URLs = append(set.URLs, entry(base, u))
 			}
+			set.declareXHTML()
 			return writeXML(c, set)
 		}
 		return c.NotFound()
@@ -308,22 +426,54 @@ func (s *Sitemap) Routes(a app.App) {
 }
 
 // requestBase is the base this request's sitemap is built against: the
-// BaseURL hook's answer when there is one, else the boot-time default.
+// BaseURL hook's answer when there is one, else Defaults.PerRequest's, else
+// the boot-time default.
 func (s *Sitemap) requestBase(c app.Context, fallback string) string {
 	if s.BaseURL != nil {
 		if base := strings.TrimRight(s.BaseURL(c), "/"); base != "" {
 			return base
 		}
+		return fallback
+	}
+	if c != nil {
+		if d := requestDefaults(c); d.PerRequest != nil {
+			if base := strings.TrimRight(d.BaseURL, "/"); base != "" {
+				return base
+			}
+		}
 	}
 	return fallback
 }
 
-// robotsFor renders robots.txt for one base. With a per-request base and no
-// explicit SitemapURL, it names that base's sitemap, so each host points
-// crawlers at its own.
-func (s *Sitemap) robotsFor(base string) []byte {
+// perRequestBase reports whether the base can differ from one request to
+// the next, which is when robots.txt names the host's own sitemap.
+func (s *Sitemap) perRequestBase(c app.Context) bool {
+	if s.BaseURL != nil {
+		return true
+	}
+	if defaults, ok := c.Services().Lookup[*Defaults](); ok && defaults != nil {
+		return defaults.PerRequest != nil
+	}
+	return false
+}
+
+// robotsFor renders robots.txt for one request: Robots.PerRequest applied to
+// a copy, and, with a per-request base and no explicit SitemapURL, that
+// base's sitemap named, so each host points crawlers at its own.
+func (s *Sitemap) robotsFor(r *http.Request, base string, perRequestBase bool) []byte {
 	robots := s.Robots
-	if robots.SitemapURL == "" && s.BaseURL != nil && base != "" {
+	if robots.PerRequest != nil && r != nil {
+		robots.Allow = slices.Clone(robots.Allow)
+		robots.Disallow = slices.Clone(robots.Disallow)
+		robots.Groups = slices.Clone(robots.Groups)
+		for i := range robots.Groups {
+			robots.Groups[i].UserAgents = slices.Clone(robots.Groups[i].UserAgents)
+			robots.Groups[i].Allow = slices.Clone(robots.Groups[i].Allow)
+			robots.Groups[i].Disallow = slices.Clone(robots.Groups[i].Disallow)
+		}
+		robots.PerRequest(r, &robots)
+	}
+	if robots.SitemapURL == "" && perRequestBase && base != "" {
 		robots.SitemapURL = base + "/sitemap.xml"
 	}
 	return robots.Render()

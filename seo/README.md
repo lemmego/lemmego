@@ -1,7 +1,8 @@
 # lemmego/seo
 
-Meta tags, JSON-LD, sitemaps, robots.txt and slugs for Lemmego applications —
-with the document head rendered **in Go**, so it survives an SSR outage.
+Meta tags, JSON-LD, sitemaps, robots.txt, RSS and Atom feeds, redirects for
+moved pages and slugs for Lemmego applications — with the document head
+rendered **in Go**, so it survives an SSR outage.
 
 ```go
 import "lemmego.org/seo"
@@ -96,6 +97,76 @@ undo.
 `Canonical` may be a path; `BaseURL` is prepended. A relative canonical is
 ignored by some crawlers and a wrong absolute one is worse than none.
 
+## A base URL per request
+
+A multi-tenant application serves each tenant on its own host —
+`acme.example.com`, `feedback.acme.com` — and a canonical resolved against
+`APP_URL` sends every tenant's pages to the platform's host. `PerRequest`
+adjusts a copy of the defaults for each request:
+
+```go
+&seo.Provider{Configure: func(d *seo.Defaults, _ *app.ConfigContext) {
+    d.PerRequest = func(r *http.Request, d *seo.Defaults) {
+        if t, ok := tenants.FromRequest(r); ok {
+            d.BaseURL = t.PrimaryURL() // the verified custom domain, if any
+            d.SiteName = t.Name
+            d.NoIndex = d.NoIndex || !t.Indexable
+        }
+    }
+}}
+```
+
+`Share`, `Middleware`, `seo.AbsoluteURL(c, path)` and — when `Sitemap.BaseURL`
+is not set — the sitemap and `robots.txt` all read the adjusted copy.
+
+The request's own `Host` is **not** used by default. It is whatever the client
+sent, so copying it into a canonical lets anybody choose your canonical host.
+Set `BaseURL` to a host your application knows it serves.
+
+## Keeping a page out of search
+
+```go
+a.Router().Get("/login", auth.ShowLogin).UseBefore(seo.NoIndex())
+a.Router().Group("/reset-password").UseBefore(seo.NoIndex())
+```
+
+`seo.NoIndex()` makes the head say `noindex,follow` whatever the handler's
+`Meta` asks for, and sets `X-Robots-Tag: noindex` for responses that have no
+head. `seo.MarkNoIndex(c)` does the same from inside a handler, and
+`Meta{NoIndex: true}` for one `Share`. Sign-in, sign-up, password-reset,
+verification and unsubscribe pages want it. `Defaults.NoIndex` still wins, so
+outside production every page is `noindex,nofollow`.
+
+## Languages, feeds and articles
+
+```go
+seo.Share(c, seo.Meta{
+    Title:     article.Title,
+    Canonical: "/de/hilfe/" + article.Slug,
+    Alternates: []seo.Alternate{
+        {Hreflang: "en", Href: "/en/help/" + article.SlugEN},
+        {Hreflang: "de", Href: "/de/hilfe/" + article.Slug},
+        {Hreflang: "x-default", Href: "/en/help/" + article.SlugEN},
+    },
+    Links: []seo.Link{{Rel: "alternate", Type: "application/atom+xml",
+        Title: "Changelog", Href: "/changelog.atom"}},
+    Type:          "article",
+    PublishedTime: article.PublishedAt,
+    ModifiedTime:  article.UpdatedAt,
+    Image:         article.Cover, ImageWidth: 1200, ImageHeight: 630,
+    ImageAlt:      article.CoverAlt,
+    SiteName:      workspace.Name,
+    Locale:        "de_DE",
+})
+```
+
+`Alternates` become `<link rel="alternate" hreflang>`; list every language,
+this page's own included, and `x-default`, because hreflang that is not
+reciprocated is ignored. A sitemap `URL` takes the same `Alternates` and
+writes them as `xhtml:link`. `article:published_time` and
+`article:modified_time` are written only when `Type` is `"article"`. Every
+href is made absolute like `Canonical`, and every attribute is escaped.
+
 ## JSON-LD without a schema.org model
 
 ```go
@@ -116,6 +187,28 @@ so a new schema type never waits on a release here.
 `JSONLD` escapes so a value cannot break out of the script element — there is
 a test named for exactly that, because `</script>` inside a string is the one
 way this becomes an XSS hole rather than a formatting bug.
+
+For the types most public pages need there are small builders, which marshal
+to a complete object, `@context` included, through the same escaping:
+
+```go
+JSONLD: []any{
+    seo.Breadcrumbs([]seo.Crumb{
+        {Name: "Help", URL: seo.AbsoluteURL(c, "/help")},
+        {Name: topic.Name, URL: seo.AbsoluteURL(c, "/help/"+topic.Slug)},
+        {Name: article.Title},
+    }),
+    seo.Article{Type: "TechArticle", Headline: article.Title, URL: canonical,
+        Published: article.PublishedAt, Modified: article.UpdatedAt,
+        Authors: []seo.Person{{Name: author.Name}}},
+}
+```
+
+`Organization`, `WebSite` (with a `SearchURL` for the site search box),
+`Article` (`Type` `"TechArticle"`, `"BlogPosting"`, `"NewsArticle"`),
+`DiscussionForumPosting` (votes and replies), `ItemList` and `Person`. Each has
+`Extra` for a property it does not name. Make their URLs absolute —
+`seo.AbsoluteURL(c, path)` resolves against the request's base.
 
 Attribute values are escaped too. A name containing a quote produces a
 correct tag, not a broken one.
@@ -138,13 +231,12 @@ What gets served:
 
 | Path | Contents |
 |---|---|
-| `/sitemap.xml` | Always an **index**, even for one small source |
-| `/sitemap-profiles-1.xml` | One shard of one source |
+| `/sitemap.xml` | Every URL while they fit in one file, an index of shards once they do not |
+| `/sitemap/profiles-1.xml` | One shard of one source |
 | `/robots.txt` | `Robots`, rendered |
 
-It is always an index because the shape of `/sitemap.xml` is then stable: a
-site that outgrows one file does not change the URL it has already submitted
-to every search engine.
+The shards keep serving whether or not the index names them, so a crawler
+that fetched one before the site changed shape is never sent to a 404.
 
 An empty source serves an **empty sitemap, not a 404** — a source with nothing
 in it yet is a normal state, and a 404 on a submitted sitemap URL is reported
@@ -152,6 +244,26 @@ as an error for as long as it lasts.
 
 `CacheTTL` bounds staleness. Leave it zero in development, where a cached
 sitemap is only confusing.
+
+### `robots.txt`
+
+```go
+Robots: seo.Robots{
+    Disallow: []string{"/admin", "/api/"},
+    Allow:    []string{"/api/public"},
+    Groups:   []seo.RobotsGroup{{UserAgents: []string{"GPTBot", "CCBot"}, Disallow: []string{"/"}}},
+    PerRequest: func(r *http.Request, robots *seo.Robots) {
+        if !indexable(r.Host) {
+            robots.DisallowAll = true
+        }
+    },
+},
+```
+
+A crawler obeys only the most specific group that names it, so a group
+replaces the `*` rules for its agents rather than adding to them. `DisallowAll`
+leaves the groups out, because a group naming Googlebot would otherwise let it
+back into a host that is meant to be closed. `PerRequest` works on a copy.
 
 **`Sources` is a function, not a field**, because a source almost always needs
 a repository, a repository needs a connection, and neither exists where a
@@ -183,6 +295,60 @@ Make `taken` return true for **reserved** slugs as well as taken ones. A slug
 is derived rather than typed, so no validator can reject it, and a reserved
 word reaches the database as a constraint violation at insert time — long
 after the person has finished writing.
+
+## Feeds: `seo/feed`
+
+```go
+a.Router().Get("/changelog.atom", feed.Atom(func(c app.Context) (feed.Feed, error) {
+    f := feed.Feed{
+        Title:   workspace.Name + " changelog",
+        Link:    seo.AbsoluteURL(c, "/changelog"),
+        FeedURL: seo.AbsoluteURL(c, "/changelog.atom"),
+    }
+    for _, e := range entries {
+        f.Items = append(f.Items, feed.Item{Title: e.Title, Link: seo.AbsoluteURL(c, "/changelog/"+e.Slug),
+            Published: e.PublishedAt, Updated: e.UpdatedAt, Content: e.HTML})
+    }
+    return f, nil
+}))
+```
+
+`feed.RSS` and `feed.Atom` serve one `Feed` as RSS 2.0
+(`application/rss+xml`) or Atom 1.0 (`application/atom+xml`); `Feed.RSS()` and
+`Feed.Atom()` return the bytes. Every value is escaped by `encoding/xml`, HTML
+content included, and a character XML cannot carry is replaced rather than
+written. An item's `ID` must never change, or readers show it again as new —
+it defaults to its `Link`. Announce the feed with a `Meta.Links` entry.
+
+## Redirects for moved pages
+
+```go
+a.Router().Use(seo.Redirects(func(ctx context.Context, host, path string) (string, bool) {
+    return slugHistory.Lookup(ctx, host, path) // your table
+}))
+```
+
+`Redirects` answers **301** when a GET or HEAD would otherwise be a 404 and the
+lookup knows where the path went — a renamed slug, an article moved to another
+topic. It runs after routing rather than before, so a route that answers is
+never looked up (the lookup costs nothing on a request that succeeds, and a
+new page reusing an old path wins over its history), and it watches the
+response rather than the routing table, so a matched route whose handler
+answers `c.NotFound()` is covered as well as a path no route matches. `host`
+is lower-case without a port, the query string is carried over, and a target
+equal to the request's path is ignored. The application owns the history; this
+package adds no table.
+
+## Checking that pages render on the server
+
+`inertia.SSRPageCheck` is an opt-in health check that requests a real page
+through the application and reports **degraded** when the document lacks
+`data-server-rendered="true"` — the fallback that answers 200:
+
+```go
+a.HealthChecker().RegisterCheck("ssr:help",
+    inertia.SSRPageCheck(a, inertia.SSRPage{Path: "/help", Host: "acme.example.com"}))
+```
 
 ## Reading somebody else's metadata: `seo/opengraph`
 
@@ -242,8 +408,10 @@ and the parser is a tokenizer that stops at `</head>` rather than a tree.
 
 ## Limitations
 
-No OG image generation, no hreflang, no AMP. Each is a project rather than a
-feature, and none of them is needed for a public page to be indexed correctly.
+No OG image generation, no locale-prefixed routing, no IndexNow, no AMP. Each
+is a project rather than a feature. Hreflang is declared (`Meta.Alternates`,
+`URL.Alternates`) but which pages are translations of which is the
+application's to know.
 
 ## Testing
 
@@ -253,6 +421,9 @@ GOWORK=off go test ./...   # as a published module
 ```
 
 Notable cases: metadata escapes its attribute values, JSON-LD cannot break
-out of the script element, `NoIndex` overrides whatever a page asks for, the
-sitemap always serves an index, an empty source is not a 404, shards appear at
-the limit, and an unknown source or page is refused rather than served empty.
+out of the script element, `NoIndex` overrides whatever a page asks for, a
+canonical follows the request's base and never its raw `Host`, an empty source
+is not a 404, shards appear at the limit, an unknown source or page is refused
+rather than served empty, a closed host's `robots.txt` lets no group back in,
+feeds parse back to the values they were given, and a redirect is looked up
+only for a 404.

@@ -74,6 +74,9 @@ func (d Defaults) merge(code Defaults) Defaults {
 	if code.NoIndex {
 		d.NoIndex = true
 	}
+	if code.PerRequest != nil {
+		d.PerRequest = code.PerRequest
+	}
 	return d
 }
 

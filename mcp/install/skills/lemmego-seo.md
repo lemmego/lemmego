@@ -1,7 +1,7 @@
 ## When to use this skill
 
-When a page needs a title, a description, Open Graph tags, JSON-LD, a sitemap
-or a slug.
+When a page needs a title, a description, Open Graph tags, JSON-LD, a sitemap,
+a feed, a redirect for a changed slug, or a slug — or must stay out of search.
 
 ## Render the head in Go, not in the page component
 
@@ -40,6 +40,32 @@ configuration — `BaseURL` from `APP_URL`, `SiteName` from `APP_NAME`, `NoIndex
 outside production — then non-empty fields of `Provider.Defaults`, then
 `Provider.Configure`. Do not read `APP_URL` yourself to fill them.
 
+## One host per tenant: `Defaults.PerRequest`
+
+A canonical resolved against `APP_URL` sends every tenant's pages to the
+platform's host. Set `PerRequest` in `Configure` and fill the request's copy:
+
+    d.PerRequest = func(r *http.Request, d *seo.Defaults) {
+        if t, ok := tenantFor(r); ok {
+            d.BaseURL, d.SiteName = t.PrimaryURL(), t.Name
+        }
+    }
+
+Never copy `r.Host` in unchecked — it is whatever the client sent. `Share`,
+`Middleware`, `seo.AbsoluteURL(c, path)` and the sitemap (when
+`Sitemap.BaseURL` is nil) all read the adjusted copy. Build JSON-LD and feed
+URLs with `seo.AbsoluteURL`, not by concatenating `APP_URL`.
+
+## Pages that must not be indexed
+
+`seo.NoIndex()` as route middleware (`.UseBefore(seo.NoIndex())`) on sign-in,
+sign-up, password-reset, verification and unsubscribe routes: the head says
+`noindex,follow` whatever the handler shares, and `X-Robots-Tag: noindex` is
+set. `seo.MarkNoIndex(c)` from a handler that decides itself (an empty
+listing, a tenant not opted in); `Meta{NoIndex: true}` for one page. A page
+that does nothing is `index,follow` in production — the default, not a
+decision.
+
 ## JSON-LD without a schema.org model
 
     seo.JSONLD(map[string]any{
@@ -52,8 +78,33 @@ It returns `template.HTML` and escapes for a `<script>` context, which is not
 the same as HTML escaping — a `</script>` inside a string value would
 otherwise end the block. Do not build the JSON yourself with `fmt.Sprintf`.
 
-There are no generated schema.org structs, and that is the intended shape: the
-vocabulary is enormous, mostly optional, and changes without warning.
+For the common types there are small builders that marshal through the same
+escaping, `@context` included: `seo.Breadcrumbs([]seo.Crumb{…})`,
+`seo.Organization`, `seo.WebSite` (with `SearchURL`), `seo.Article` (`Type`:
+`"TechArticle"`, `"BlogPosting"`), `seo.DiscussionForumPosting`,
+`seo.ItemList`, `seo.Person`, each with `Extra`. For anything else pass a map:
+the package does not model schema.org, and that is deliberate.
+
+## Languages, articles, feeds
+
+`Meta.Alternates` (hreflang, list every language and `x-default`),
+`Meta.Links` (announce an RSS/Atom feed), `Type: "article"` with
+`PublishedTime`/`ModifiedTime`, `ImageWidth`/`ImageHeight`/`ImageAlt`, and
+`SiteName`/`Locale` per page. `seo.URL.Alternates` writes `xhtml:link` in the
+sitemap. Feeds come from `lemmego.org/seo/feed`: `feed.Atom(build)` and
+`feed.RSS(build)` handlers over one `feed.Feed`; never template XML by hand.
+
+## robots.txt
+
+`Robots.Groups` for named crawlers (a group replaces the `*` rules for its
+agents), `Robots.PerRequest` to close one host (`robots.DisallowAll = true`).
+`DisallowAll` drops the groups so none lets a crawler back in.
+
+## Changed slugs
+
+`a.Router().Use(seo.Redirects(lookup))` 301s a GET that would 404 when your
+lookup knows where the path went. It runs after routing, so keep the history
+in your own table and do not look it up in handlers.
 
 ## Sitemaps do not load the table into memory
 
@@ -75,12 +126,20 @@ it rather than storing an empty string.
 Store the slug. Re-deriving it on read means a renamed title silently breaks
 every existing link.
 
+## Server rendering
+
+A page that falls back to client rendering answers 200 with an empty body for
+crawlers. Register `inertia.SSRPageCheck(a, inertia.SSRPage{Path: "/"})` with
+`a.HealthChecker().RegisterCheck` for a public page or two: it reports
+degraded when the document lacks `data-server-rendered="true"`.
+
 ## Limits
 
-No locale-prefixed URLs (`/fr/...`) and no `hreflang` alternates. `i18n`
-resolves a locale without redirects; a URL prefix needs every redirect in the
-application to re-prefix itself, and a `Location` rewriter that mishandles a
-cross-origin target is an open redirect.
+No locale-prefixed routing (`/fr/...`): `i18n` resolves a locale without
+redirects; a URL prefix needs every redirect in the application to re-prefix
+itself, and a `Location` rewriter that mishandles a cross-origin target is an
+open redirect. Hreflang alternates are declared, but which pages translate
+which is the application's to know.
 
 `seo/opengraph` reads **somebody else's** metadata, for link previews. Do not
 confuse it with emitting your own.

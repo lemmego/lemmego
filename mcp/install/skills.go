@@ -180,8 +180,8 @@ var skillTemplates = map[string]skillTemplate{
 	},
 	"seo": {
 		name:        "lemmego-seo",
-		when:        "adding page metadata, JSON-LD, a sitemap or a slug",
-		description: "Meta tags and structured data: why the head is rendered in Go rather than in the page component, and how slugs and streamed sitemaps work.",
+		when:        "adding page metadata, JSON-LD, a sitemap, a feed or a slug, keeping a page out of search, or redirecting a changed slug",
+		description: "Meta tags and structured data: why the head is rendered in Go rather than in the page component, a base URL per tenant host, noindex routes, hreflang, feeds, redirects for changed slugs, and how slugs and streamed sitemaps work.",
 	},
 	"pay": {
 		name:        "lemmego-pay",

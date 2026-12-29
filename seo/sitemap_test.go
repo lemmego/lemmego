@@ -182,7 +182,7 @@ func TestRobotsNamesTheRequestingHostsSitemap(t *testing.T) {
 		Robots:  Robots{Disallow: []string{"/admin"}},
 		BaseURL: func(app.Context) string { return "https://acme.example.com" },
 	}
-	body := string(s.robotsFor("https://acme.example.com"))
+	body := string(s.robotsFor(nil, "https://acme.example.com", s.BaseURL != nil))
 	if !strings.Contains(body, "Sitemap: https://acme.example.com/sitemap.xml") {
 		t.Fatalf("robots.txt does not name the host's sitemap:\n%s", body)
 	}
@@ -191,12 +191,12 @@ func TestRobotsNamesTheRequestingHostsSitemap(t *testing.T) {
 	}
 
 	s.Robots.SitemapURL = "https://cdn.example.com/sitemap.xml"
-	if body := string(s.robotsFor("https://acme.example.com")); !strings.Contains(body, "Sitemap: https://cdn.example.com/sitemap.xml") || strings.Contains(body, "acme") {
+	if body := string(s.robotsFor(nil, "https://acme.example.com", s.BaseURL != nil)); !strings.Contains(body, "Sitemap: https://cdn.example.com/sitemap.xml") || strings.Contains(body, "acme") {
 		t.Fatalf("an explicit SitemapURL was replaced:\n%s", body)
 	}
 
 	s.Robots.SitemapURL, s.BaseURL = "", nil
-	if body := string(s.robotsFor("https://example.com")); strings.Contains(body, "Sitemap:") {
+	if body := string(s.robotsFor(nil, "https://example.com", s.BaseURL != nil)); strings.Contains(body, "Sitemap:") {
 		t.Fatalf("robots.txt gained a Sitemap line without a per-request base:\n%s", body)
 	}
 }

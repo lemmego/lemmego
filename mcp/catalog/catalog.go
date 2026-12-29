@@ -146,7 +146,7 @@ var All = []Module{
 	{Name: "search", Category: Application, Docs: "search", Scaffold: true, Provider: true,
 		Summary: "Full-text search with a pluggable engine: Postgres tsvector columns, Meilisearch or Typesense, with optional semantic and hybrid retrieval."},
 	{Name: "seo", Category: Application, Docs: "seo", Scaffold: true, Provider: true,
-		Summary: "Meta tags, JSON-LD, sitemaps, robots.txt and slugs."},
+		Summary: "Meta tags, JSON-LD, sitemaps, robots.txt, RSS and Atom feeds, redirects for moved pages, and slugs, with a base URL per request for multi-tenant hosts."},
 	{Name: "pay", Category: Application, Docs: "payments", Scaffold: true, Provider: true,
 		Summary: "Checkout and subscription billing: one checkout call and one signed webhook, over Stripe or Paddle, and reading Paddle's product catalogue."},
 	{Name: "ratelimit", Category: Application, Docs: "ratelimit", Scaffold: true, Provider: true,
