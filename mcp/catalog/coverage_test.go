@@ -31,6 +31,8 @@ var exemptFromASkill = map[string]string{
 		"doc comments are the whole contract, and module-api shows them",
 	"netguard": "one small package — Client, CheckURL, Check and Control — whose " +
 		"doc comments are the whole contract, and module-api shows them",
+	"emailcheck": "one small package — NotDisposable, ReceivesMail and a provider " +
+		"configured from EMAILCHECK_* — whose doc comments are the whole contract, and module-api shows them",
 	"tasker": "covered by lemmego-queue. An application uses queue; tasker is " +
 		"the engine underneath and is not what you call",
 

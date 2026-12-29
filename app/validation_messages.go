@@ -105,6 +105,12 @@ var builtinMessages = map[string]string{
 	"validation.unique":       "This :attribute is already taken",
 	"validation.exists":       "This :attribute does not exist",
 
+	// Reported by lemmego.org/emailcheck's rules, which return the key to
+	// Check rather than rendering it, so the English lives here with the
+	// rest.
+	"validation.email_not_disposable": "Please use a permanent email address",
+	"validation.email_receives_mail":  "This email domain doesn't receive mail",
+
 	// The eight standard HTTP messages, keyed by status.
 	//
 	// The sentinels in errors.go are package-level singletons shared across

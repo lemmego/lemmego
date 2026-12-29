@@ -1,0 +1,18 @@
+disposable_domains.txt.gz is derived from disposable_email_blocklist.conf in
+https://github.com/disposable-email-domains/disposable-email-domains
+at commit 5eb01f8b3f0a3b350f0a6100a70e99347e38e656, which carries the licence below.
+
+CC0 1.0 Universal (CC0 1.0)
+Public Domain Dedication
+
+No Copyright
+
+The person who associated a work with this deed has dedicated 
+the work to the public domain by waiving all of his or her rights
+to the work worldwide under copyright law, including all related
+and neighboring rights, to the extent allowed by law.
+
+You can copy, modify, distribute and perform the work, even 
+for commercial purposes, all without asking permission.
+
+Details: https://creativecommons.org/publicdomain/zero/1.0/legalcode

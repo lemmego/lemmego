@@ -169,6 +169,8 @@ var All = []Module{
 		Summary: "An audit log: who did what to which record and when, with the fields it changed, scoped by tenant, kept in your own database (MySQL, Postgres, SQLite) and listed newest first."},
 	{Name: "netguard", Category: Application, Docs: "security/outbound-requests",
 		Summary: "Keeps requests to URLs your users give off your own network: an HTTP client that checks every address it dials, after DNS, against loopback, private, link-local and cloud-metadata ranges (SSRF protection)."},
+	{Name: "emailcheck", Category: Application, Docs: "http/request-handling", Provider: true,
+		Summary: "Email address checks for sign-up forms: a validation rule refusing disposable (throwaway) domains from an embedded list, and one requiring that the domain receives mail (MX, or A/AAAA), failing open when DNS cannot answer."},
 	{Name: "webhook", Category: Application,
 		Summary: "Outbound webhooks to URLs your users give: Standard Webhooks signing and verification, secrets, and a sender that refuses private addresses and says whether a failure is worth retrying."},
 	{Name: "fsys", Category: Application, Docs: "filesystem", Provider: true,

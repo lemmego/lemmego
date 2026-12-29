@@ -75,5 +75,8 @@
   "check_failed": "This field could not be validated",
   "uncheckable": "This value could not be checked",
   "unique": "This :attribute is already taken",
-  "exists": "This :attribute does not exist"
+  "exists": "This :attribute does not exist",
+
+  "email_not_disposable": "Please use a permanent email address",
+  "email_receives_mail": "This email domain doesn't receive mail"
 }
