@@ -140,6 +140,133 @@ against an older release was never enforced. See
 [Upgrade notes](/docs/appendix/upgrading#api-v0120--min-max-and-between-enforce-on-strings).
 {{< /callout >}}
 
+### Checking an email address
+
+`Email()` checks an address's shape. It can't tell you whether anybody will
+ever read mail sent there. Two more rules, from `lemmego.org/emailcheck`, help
+on a sign-up form:
+
+- **`NotDisposable`** refuses an address at a disposable (throwaway) mail
+  service, such as `ada@mailinator.com`. These inboxes are public or expire
+  within minutes, so an account created with one can't be recovered.
+- **`ReceivesMail`** refuses an address whose domain can't receive mail: one
+  that doesn't exist (a typo like `ada@gmail.con`), one that has neither mail
+  server (MX) records nor an address (A or AAAA) to fall back on, and one that
+  says it accepts no mail at all (a "null MX" record, which `example.com`
+  publishes).
+
+Both are rules for `Check`. Pass them `c`, so they use the request's context:
+
+```go
+import "lemmego.org/emailcheck"
+
+func (i *RegisterInput) Validate(c app.Context) error {
+    v := c.Validator()
+    v.Field("email", i.Email).Required().Email().
+        Check(emailcheck.NotDisposable(c)).
+        Check(emailcheck.ReceivesMail(c))
+    return v.Validate()
+}
+```
+
+The messages are "Please use a permanent email address" and "This email
+domain doesn't receive mail", under the keys `email_not_disposable` and
+`email_receives_mail` in `validation.json`, so you can reword or translate
+them like any other rule's. An empty value, or one without an `@`, passes:
+`Required` and `Email` report those.
+
+#### How each check decides
+
+`NotDisposable` looks the domain up in a list of about 12,700 disposable
+domains that ships inside the package, taken from the open
+[disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains)
+project. It matches every parent domain too, so `ada@eu.mailinator.com` is
+refused because `mailinator.com` is listed, and it compares domains in lower
+case and in their ASCII form, so an internationalised domain matches however
+it's typed. It does no network I/O unless you turn on the mail-server check
+below. The list is unpacked the first time you check an address, in a
+couple of milliseconds, so it doesn't slow your application's start.
+
+`ReceivesMail` asks DNS for the domain's MX records, and for its A and AAAA
+records when there are none, because a domain without MX records receives
+mail at its own address. Each lookup is bounded at two seconds and stops early
+if the request is cancelled. Answers are cached in memory: an hour for a
+domain that receives mail, ten minutes for one that doesn't.
+
+#### When DNS can't answer
+
+If a lookup times out, the DNS server fails, or there's no network, the
+address **passes** and the failure is logged at debug level. A DNS outage
+never stops somebody signing up, and a failed lookup is never cached, so the
+next check asks again. Neither rule ever makes `v.Err()` non-nil.
+
+That also means `ReceivesMail` catches mistakes; it doesn't prove an address
+exists. A domain can receive mail while the mailbox you were given doesn't.
+Sending a confirmation email is the only real proof.
+
+#### Configuring the checks
+
+Add the provider to your providers to configure the checks from your `.env`:
+
+```go
+import emailcheckprovider "lemmego.org/emailcheck/provider"
+
+&emailcheckprovider.Provider{},
+```
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EMAILCHECK_ALLOW` | none | Domains never treated as disposable, comma separated, with their subdomains. Allow wins over everything else. |
+| `EMAILCHECK_BLOCK` | none | Domains to refuse as disposable, added to the built-in list. |
+| `EMAILCHECK_MX_HOSTS` | `false` | Also refuse a domain whose mail servers belong to a disposable service. |
+| `EMAILCHECK_DNS` | `true` | `false` turns every lookup off: `ReceivesMail` passes everything. |
+| `EMAILCHECK_DNS_TIMEOUT` | `2s` | How long the lookups for one domain may take. |
+| `EMAILCHECK_CACHE_TTL` | `1h` | How long a domain that receives mail is remembered. `0s` turns this off. |
+| `EMAILCHECK_NEGATIVE_CACHE_TTL` | `10m` | How long a domain that doesn't is remembered. `0s` turns this off. |
+
+Without the provider, the rules use these defaults. To set the lists in code,
+use the provider's `Configure` hook:
+
+```go
+&emailcheckprovider.Provider{Configure: func(cfg *emailcheckprovider.Config, _ *app.ConfigContext) {
+    cfg.Allow = append(cfg.Allow, "partner.example")
+}},
+```
+
+`EMAILCHECK_MX_HOSTS=true` catches a disposable service's new domains before
+the list does: a domain whose mail servers are under a listed domain, or are
+one of a few known disposable mail servers, is refused too. It costs one DNS
+lookup per domain, which `ReceivesMail` shares through the cache, and it
+passes when DNS can't answer, like `ReceivesMail`.
+
+If one form needs different settings — a check only some of your customers
+turn on, say — build a checker once and put it on the context for that form:
+
+```go
+var strictEmails = emailcheck.New(emailcheck.Options{CheckMXHosts: true})
+
+ctx := emailcheck.WithChecker(c, strictEmails)
+v.Field("email", i.Email).Check(emailcheck.NotDisposable(ctx))
+```
+
+Keep the checker rather than building one per request: its cache is what
+makes the second check of a domain free. `strictEmails.Disposable(ctx,
+address)` and `strictEmails.ReceivesMail(ctx, address)` answer the same
+questions outside a validator.
+
+#### In tests
+
+Your tests probably use addresses at `example.com`, which publishes a null MX,
+so `ReceivesMail` refuses them. With the provider listed, set
+`EMAILCHECK_DNS=false` in `.env.test` to keep the rule off the network, or
+give the provider a fake resolver: any type
+with `LookupMX` and `LookupIPAddr` methods, as `net.Resolver` has. Report a
+name that doesn't exist as a `*net.DNSError` with `IsNotFound` set.
+
+```go
+&emailcheckprovider.Provider{Resolver: myFakeResolver{}}
+```
+
 ### Changing the messages
 
 Every built-in rule ships with English the framework owns, so a validator

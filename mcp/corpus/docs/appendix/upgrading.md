@@ -21,6 +21,25 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.8.5 — email address checks
+
+Run `go get lemmego.org@v0.8.5`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing breaks, and nothing changes until you use the
+new package.
+
+**Two new validation rules for sign-up forms.** `emailcheck.NotDisposable(c)`
+refuses an address at a disposable mail service, and
+`emailcheck.ReceivesMail(c)` refuses one whose domain can't receive mail. Both
+go in `Check`, and both pass when DNS can't answer. To configure them from
+`EMAILCHECK_*`, add `&emailcheckprovider.Provider{}` from
+`lemmego.org/emailcheck/provider` to your providers. See [checking an email
+address](/docs/http/request-handling#checking-an-email-address).
+
+**Two new keys in `validation.json`:** `email_not_disposable` and
+`email_receives_mail`. If you published the catalogue with `lemmego run
+publish --tags=i18n`, your copy doesn't have them, and the rules fall back to
+the built-in English. Add them to translate or reword the messages.
+
 ### Framework v0.8.4 — subqueries in hand-written SQL, one statement at a time on a transaction, queue times in UTC
 
 Run `go get lemmego.org@v0.8.4`, then `lemmego upgrade` and
