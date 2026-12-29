@@ -613,6 +613,30 @@ server-rendered markup comes back:
 inertia.WithSSRProbeComponent("Health/Probe")
 ```
 
+### Watching a page in production
+
+A probe proves the renderer works; it doesn't prove your pages do. A page that
+throws during render falls back to client rendering, answers 200, and looks
+correct to you while a crawler sees an empty document.
+
+`inertia.SSRPageCheck` requests a real page through your application — its
+routes, middleware, props and root template — and fails when the document
+comes back without `data-server-rendered="true"`. Register it with your health
+checks for a public page or two:
+
+```go
+a.HealthChecker().RegisterCheck("ssr:home", inertia.SSRPageCheck(a, inertia.SSRPage{Path: "/"}))
+```
+
+It isn't critical, so a failure makes `/health` report **degraded** rather
+than unhealthy: the site still works for people, and nothing should restart it
+over this. If your pages are served per host, set `SSRPage.Host` to one your
+application answers on. With server-side rendering turned off the check fails
+and says so, so register it where rendering is on.
+
+`inertia.CheckSSRPage(ctx, handler, page)` runs the same check once, against
+any `http.Handler`.
+
 ## Shared props
 
 A prop every page needs — the signed-in user, the locale — is shared once

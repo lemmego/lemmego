@@ -21,6 +21,31 @@ application imports.
 
 ## Breaking changes
 
+### Framework v0.8.6 — SEO for sites on many hosts
+
+Run `go get lemmego.org@v0.8.6`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing breaks, and nothing changes until you use the
+new pieces.
+
+**A base URL per request.** If you serve customers on their own hosts, set
+`Defaults.PerRequest` in your `seo.Provider`'s `Configure` hook and give each
+request its own `BaseURL`, `SiteName` or `Locale`. Pages that never call
+`Share` then get a canonical on the host they were served on instead of
+`APP_URL`'s, and the sitemap and `robots.txt` follow it too. See [a base URL
+per host](/docs/seo#a-base-url-per-host).
+
+**Keep sign-in and token pages out of search** with `seo.NoIndex()` as route
+middleware, `seo.MarkNoIndex(c)` or `Meta{NoIndex: true}`. Without it they
+stay `index,follow` in production, as before.
+
+**New in `seo`:** `Meta.Alternates` (hreflang) and `Meta.Links`, article times
+and image sizes on `Meta`, `URL.Alternates` in sitemaps, per-crawler
+`Robots.Groups` and `Robots.PerRequest`, JSON-LD builders
+(`seo.Breadcrumbs`, `Organization`, `WebSite`, `Article`,
+`DiscussionForumPosting`, `ItemList`), `seo.AbsoluteURL`, RSS and Atom feeds in
+`lemmego.org/seo/feed`, and `seo.Redirects` for changed slugs. In `inertia`:
+`SSRPageCheck`, a health check that a real page renders on the server.
+
 ### Framework v0.8.5 — email address checks
 
 Run `go get lemmego.org@v0.8.5`, then `lemmego upgrade` and

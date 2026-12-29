@@ -8,9 +8,9 @@ sidebar:
   open: true
 ---
 
-`lemmego/seo` gives you meta tags, JSON-LD, sitemaps, `robots.txt` and slugs.
-The document head is rendered **in Go**, which is what keeps it correct when
-server-side rendering fails.
+`lemmego/seo` gives you meta tags, JSON-LD, sitemaps, `robots.txt`, RSS and
+Atom feeds, redirects for moved pages and slugs. The document head is rendered
+**in Go**, which is what keeps it correct when server-side rendering fails.
 
 ```go
 func Show(c app.Context) error {
@@ -120,6 +120,117 @@ are set rather than against the rendered head.
 `Canonical` may be a path; `BaseURL` is prepended. An already-absolute value is
 left alone, so an image on a CDN domain survives.
 
+## A base URL per host
+
+A canonical URL tells a search engine which address is the real one for a
+page. If you serve several hosts from one application — a subdomain per
+customer, custom domains — a canonical resolved against `APP_URL` sends every
+one of those pages to your platform's host, and the customer's own address
+never ranks.
+
+Give the defaults a `PerRequest` hook. It gets a copy of the defaults for each
+request, and whatever you set applies to that request only:
+
+```go
+&seo.Provider{
+    Configure: func(d *seo.Defaults, _ *app.ConfigContext) {
+        d.PerRequest = func(r *http.Request, d *seo.Defaults) {
+            tenant, ok := tenants.FromRequest(r)
+            if !ok {
+                return // the platform's own pages keep APP_URL
+            }
+            d.BaseURL = tenant.PrimaryURL() // "https://feedback.acme.com"
+            d.SiteName = tenant.Name
+        }
+    },
+}
+```
+
+Every page now gets a canonical, an `og:url` and an `og:site_name` for the
+host it was served on, including the pages that never call `Share`. The
+sitemap and `robots.txt` use the same base unless you set `Sitemap.BaseURL`.
+
+When you need an absolute URL yourself — inside JSON-LD or a feed —
+`seo.AbsoluteURL(c, "/changelog")` resolves it against the same base.
+
+{{< callout type="warning" >}}
+Don't copy `r.Host` into `BaseURL` without checking it. The `Host` header is
+whatever the client sent, so anybody could choose your canonical host. Set the
+base to a host your application knows it serves, and leave the default alone
+otherwise.
+{{< /callout >}}
+
+## Keeping a page out of search
+
+Some pages are worth nothing in a search result: sign-in, sign-up, password
+reset, email verification, unsubscribe links. Put `seo.NoIndex()` in front of
+their routes:
+
+```go
+a.Router().Get("/login", auth.ShowLogin).UseBefore(seo.NoIndex())
+a.Router().Group("/reset-password").UseBefore(seo.NoIndex())
+```
+
+Their head says `noindex,follow` whatever the handler shares, so they stay out
+of results while their links are still followed, and the response carries
+`X-Robots-Tag: noindex` for answers that have no head at all.
+
+If a handler decides for itself — an empty listing, a customer who has not
+opted in to search — call `seo.MarkNoIndex(c)`, or set `NoIndex: true` on the
+`Meta` you share. Outside production every page is `noindex,nofollow` anyway,
+because `Defaults.NoIndex` wins.
+
+## Languages, articles and images
+
+If a page exists in several languages, list every version in `Alternates`,
+this one included, plus `x-default` for readers whose language you don't
+have. Search engines ignore an alternate that the other page doesn't list
+back, so every version should share the same list:
+
+```go
+seo.Share(c, seo.Meta{
+    Title:     article.Title,
+    Canonical: "/de/hilfe/installieren",
+    Alternates: []seo.Alternate{
+        {Hreflang: "en", Href: "/en/help/installing"},
+        {Hreflang: "de", Href: "/de/hilfe/installieren"},
+        {Hreflang: "x-default", Href: "/en/help/installing"},
+    },
+    Locale: "de_DE",
+})
+```
+
+Each one becomes `<link rel="alternate" hreflang="…">`, with its path made
+absolute like the canonical. A sitemap entry takes the same list as
+`seo.URL{Alternates: …}` and writes it as `xhtml:link`.
+
+For an article, set `Type: "article"` and its dates, and describe its image so
+a shared link shows it straight away:
+
+```go
+seo.Meta{
+    Type:          "article",
+    PublishedTime: post.PublishedAt,
+    ModifiedTime:  post.UpdatedAt,
+    Image:         post.CoverURL,
+    ImageWidth:    1200,
+    ImageHeight:   630,
+    ImageAlt:      post.CoverAlt,
+    SiteName:      workspace.Name,
+}
+```
+
+`article:published_time` and `article:modified_time` are written only for
+`Type: "article"`. `SiteName` and `Locale` on a `Meta` override the defaults
+for that page.
+
+`Links` adds any other `<link>`; announce a feed with it:
+
+```go
+Links: []seo.Link{{Rel: "alternate", Type: "application/atom+xml",
+    Title: "Changelog", Href: "/changelog.atom"}},
+```
+
 ## JSON-LD
 
 ```go
@@ -142,6 +253,43 @@ Values are escaped so they cannot break out of the script element — a
 `</script>` inside a string would otherwise be an XSS hole rather than a
 formatting bug.
 
+### Builders for common types
+
+For the types most public pages need, you don't have to write the map. Each
+builder produces a complete object, `@context` included, and goes through the
+same escaping:
+
+```go
+seo.Meta{JSONLD: []any{
+    seo.Breadcrumbs([]seo.Crumb{
+        {Name: "Help", URL: seo.AbsoluteURL(c, "/help")},
+        {Name: topic.Name, URL: seo.AbsoluteURL(c, "/help/"+topic.Slug)},
+        {Name: article.Title}, // the current page needs no URL
+    }),
+    seo.Article{
+        Type:      "TechArticle",
+        Headline:  article.Title,
+        URL:       seo.AbsoluteURL(c, "/help/"+topic.Slug+"/"+article.Slug),
+        Published: article.PublishedAt,
+        Modified:  article.UpdatedAt,
+        Authors:   []seo.Person{{Name: author.Name}},
+    },
+}}
+```
+
+| Builder | Use it for |
+|---|---|
+| `seo.Breadcrumbs([]seo.Crumb)` | The trail search results show in place of the URL |
+| `seo.Organization` | The business behind the site: name, logo, profiles elsewhere |
+| `seo.WebSite` | The site itself; `SearchURL` with `{search_term_string}` offers a search box |
+| `seo.Article` | `Type` `"Article"`, `"TechArticle"`, `"BlogPosting"` or `"NewsArticle"` |
+| `seo.DiscussionForumPosting` | A post on a forum or a feedback board, with its votes and replies |
+| `seo.ItemList` | An ordered list of things on one page |
+| `seo.Person` | An author |
+
+Each has an `Extra` map for a property it doesn't name. Write absolute URLs,
+because nothing resolves a relative one inside structured data.
+
 ## Sitemaps
 
 ```go
@@ -158,13 +306,12 @@ means it never needs to.
 
 | Path | Contents |
 |---|---|
-| `/sitemap.xml` | Always an **index**, even for one small source |
-| `/sitemap-profiles-1.xml` | One shard of one source |
+| `/sitemap.xml` | Every URL while they fit in one file, an index of shards once they don't |
+| `/sitemap/profiles-1.xml` | One shard of one source |
 | `/robots.txt` | `Robots`, rendered |
 
-`/sitemap.xml` is always an index so that its shape is stable: a site that
-outgrows one file does not have to change the URL it already submitted to
-every search engine.
+The shards keep answering whether or not `/sitemap.xml` names them, so a
+crawler that fetched one before your site changed shape never gets a 404.
 
 An empty source serves an **empty sitemap rather than a 404**, because a
 source with nothing in it yet is a normal state, and a 404 on a submitted
@@ -198,6 +345,110 @@ request makes them absolute against its own host. `robots.txt` names that
 host's `/sitemap.xml` unless `Robots.SitemapURL` is set. A source reads the
 tenant from the context it is given, so `Count` and `Page` list only that
 tenant's pages.
+
+If you set `Defaults.PerRequest`, you don't need `Sitemap.BaseURL` as well: the
+sitemap uses the base `PerRequest` gives.
+
+### `robots.txt`
+
+`robots.txt` tells crawlers which paths to leave alone. Rules in `Disallow` and
+`Allow` apply to every crawler; `Groups` give particular crawlers rules of their
+own:
+
+```go
+Robots: seo.Robots{
+    Disallow: []string{"/settings", "/api/"},
+    Allow:    []string{"/api/docs"},
+    Groups: []seo.RobotsGroup{
+        {UserAgents: []string{"GPTBot", "CCBot"}, Disallow: []string{"/"}},
+    },
+},
+```
+
+A crawler follows only the most specific group that names it, so a group
+replaces the rules for every crawler rather than adding to them. Repeat the
+paths it should still avoid.
+
+To close one host entirely — a customer who hasn't opted in, a preview
+domain — set `DisallowAll` from `PerRequest`, which works on a copy for each
+request:
+
+```go
+PerRequest: func(r *http.Request, robots *seo.Robots) {
+    if !indexable(r.Host) {
+        robots.DisallowAll = true
+    }
+},
+```
+
+`DisallowAll` leaves your groups out, because a group naming Googlebot would
+otherwise let it back in.
+
+## Feeds
+
+A feed is a list of your latest entries that a reader app checks for you.
+`lemmego.org/seo/feed` writes RSS 2.0 and Atom 1.0 from one description, so
+you can offer both:
+
+```go
+import "lemmego.org/seo/feed"
+
+func changelogFeed(c app.Context) (feed.Feed, error) {
+    entries, err := changelog.Latest(c.RequestContext(), 50)
+    if err != nil {
+        return feed.Feed{}, err
+    }
+    f := feed.Feed{
+        Title:   "Changelog",
+        Link:    seo.AbsoluteURL(c, "/changelog"),
+        FeedURL: seo.AbsoluteURL(c, "/changelog.atom"),
+    }
+    for _, e := range entries {
+        f.Items = append(f.Items, feed.Item{
+            Title:     e.Title,
+            Link:      seo.AbsoluteURL(c, "/changelog/"+e.Slug),
+            Published: e.PublishedAt,
+            Updated:   e.UpdatedAt,
+            Content:   e.HTML,
+        })
+    }
+    return f, nil
+}
+
+a.Router().Get("/changelog.atom", feed.Atom(changelogFeed))
+a.Router().Get("/changelog.rss", feed.RSS(changelogFeed))
+```
+
+The handlers answer with `application/atom+xml` and `application/rss+xml`.
+If you want the bytes instead, call `f.Atom()` or `f.RSS()`.
+
+Every value is escaped, the HTML in `Content` and `Summary` included, and a
+character XML can't carry is replaced rather than breaking the feed. Keep an
+item's `ID` stable — it defaults to its `Link` — or readers show it again as
+new. Then announce the feed on your pages with a `Meta.Links` entry.
+
+## Redirecting a changed slug
+
+When you rename a post or move an article to another topic, its old URL stops
+working, and so do the links and the ranking it had. Keep a history of old
+paths in your own table and give `seo.Redirects` a lookup over it:
+
+```go
+a.Router().Use(seo.Redirects(func(ctx context.Context, host, path string) (string, bool) {
+    return slugHistory.Find(ctx, host, path) // "/posts/new-name", true
+}))
+```
+
+When a `GET` or `HEAD` would answer 404 and your lookup knows where the path
+went, the visitor gets a **301** to the new URL, with the query string carried
+over. The target can be a path or an absolute URL on another host.
+
+The lookup runs after routing, only for a 404, so it costs nothing on requests
+that succeed, and a new page that reuses an old path wins over its history. It
+covers a path no route matches and a route whose handler answers
+`c.NotFound()` — the usual case for a renamed slug. `host` is lower case
+without a port, so you can keep one history per customer. A row that points at
+its own path is ignored rather than looping.
 
 ## Slugs
 
@@ -285,9 +536,24 @@ If you have localized your application, you don't need to do anything else:
 default supplies the territory when it names the same language — so a reader
 on `en` still gets `en_US`, and a reader on `fr` gets `fr`.
 
+## Checking that pages render on the server
+
+If server-side rendering fails in production, your pages still answer 200 and
+look fine in a browser, but a crawler gets an empty document. Register a health
+check for a public page or two and you'll see it as **degraded**:
+
+```go
+a.HealthChecker().RegisterCheck("ssr:help",
+    inertia.SSRPageCheck(a, inertia.SSRPage{Path: "/help", Host: "acme.example.com"}))
+```
+
+See [watching a page in production](/docs/frontend/inertia#watching-a-page-in-production).
+
 ## Limitations
 
-No Open Graph image generation, no `hreflang`, no AMP.
+No Open Graph image generation, no locale-prefixed routing, no AMP.
+`Alternates` declares which pages translate which, but knowing that is up to
+your application.
 
 ## Next steps
 
