@@ -271,3 +271,17 @@ func TestTheSitemapHandlersRunBehindTheApplicationsMiddleware(t *testing.T) {
 	}
 	a.Get("/sitemap.xml").Host("unknown.example.com").Send().AssertStatus(404)
 }
+
+// DisallowAll set on the Robots itself — every host outside production —
+// still names each host's sitemap, as it always has: only a host
+// Robots.PerRequest closes leaves the Sitemap line out.
+func TestABootTimeDisallowAllKeepsEachHostsSitemapLine(t *testing.T) {
+	a := apptest.New(t, apptest.WithProviders(&Provider{
+		Defaults: Defaults{BaseURL: "https://platform.example.com", PerRequest: tenantBase},
+		Sitemap:  &Sitemap{Robots: Robots{DisallowAll: true}},
+	}))
+	robots := a.Get("/robots.txt").Host("acme.example.com").Send().AssertStatus(200).Text()
+	if robots != "User-agent: *\nDisallow: /\n\nSitemap: https://feedback.acme.com/sitemap.xml\n" {
+		t.Errorf("robots.txt with DisallowAll set at boot =\n%q", robots)
+	}
+}

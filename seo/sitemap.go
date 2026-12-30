@@ -509,6 +509,7 @@ func (s *Sitemap) perRequestBase(c app.Context) bool {
 // PerRequest closed the host.
 func (s *Sitemap) robotsFor(r *http.Request, base string, perRequestBase bool) []byte {
 	robots := s.Robots
+	closedAtBoot := robots.DisallowAll
 	if robots.PerRequest != nil && r != nil {
 		robots.Allow = slices.Clone(robots.Allow)
 		robots.Disallow = slices.Clone(robots.Disallow)
@@ -520,10 +521,13 @@ func (s *Sitemap) robotsFor(r *http.Request, base string, perRequestBase bool) [
 		}
 		robots.PerRequest(r, &robots)
 	}
-	// A host closed to every crawler names no sitemap of its own: the one at
-	// its base is usually closed too, and a Sitemap line sends crawlers to
-	// it anyway. A SitemapURL the application set is left as it set it.
-	if robots.SitemapURL == "" && perRequestBase && base != "" && !robots.DisallowAll {
+	// A host PerRequest closed names no sitemap of its own: its sitemap is
+	// usually closed too, and a Sitemap line sends crawlers to it anyway. A
+	// DisallowAll set on the Robots itself — every host outside production,
+	// say — keeps the line, as it always has, and a SitemapURL the
+	// application set is left as it set it.
+	closedHere := robots.DisallowAll && !closedAtBoot
+	if robots.SitemapURL == "" && perRequestBase && base != "" && !closedHere {
 		robots.SitemapURL = base + "/sitemap.xml"
 	}
 	return robots.Render()

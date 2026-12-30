@@ -286,7 +286,7 @@ handler from running. Give `robots.txt` fewer middleware than the sitemap: a
 host that is closed should still answer it, with `DisallowAll` from
 `Robots.PerRequest`, because a crawler reads a missing `robots.txt` as
 permission for everything. A host `PerRequest` closes names no sitemap of its
-own.
+own; a `DisallowAll` set on the `Robots` itself keeps each host's line.
 
 **`Sources` is a function, not a field**, because a source almost always needs
 a repository, a repository needs a connection, and neither exists where a
