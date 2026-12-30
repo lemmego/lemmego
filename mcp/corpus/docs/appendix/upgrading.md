@@ -16,10 +16,31 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.7`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.8`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### Framework v0.8.8 — error pages that need nothing else
+
+Run `go get lemmego.org@v0.8.8`, then `lemmego upgrade`. Nothing breaks; only
+what `lemmego new` generates changes.
+
+**A new project's error pages render on their own.** The 401, 403, 404, 419
+and 500 pages in `templates/` used a layout that linked
+`/static/css/dist.css`, which exists only after `pnpm build:static`, and
+`/static/js/htmx.min.js`, which nothing ships. So a new project's 404 rendered
+unstyled and requested a script that was itself a 404. The layout now carries
+its styles inline, light and dark, and loads no script, which also suits a
+Content-Security-Policy that allows inline styles only. To adopt it in an
+existing project, copy `templates/base.layout.gohtml` and the five
+`*.page.gohtml` files from a project made with `lemmego new`; your own error
+pages keep working as they are.
+
+**The templ layouts no longer load htmx.** The templ starters (plain, and with
+Inertia React or Vue) ended `base-layout.templ` with a `<script>` for the same
+missing `htmx.min.js`, and no generated page used htmx. A project that does
+not use htmx can delete that line from its own layout.
 
 ### Framework v0.8.7 — the sitemap behind your own middleware
 
