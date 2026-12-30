@@ -16,7 +16,7 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.6`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.7`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
@@ -33,10 +33,12 @@ When your sources need a tenant's middleware — its lookup, or a transaction
 bound to it — leave `Provider.Sitemap` nil and mount them yourself. See [behind
 your own middleware](/docs/seo#behind-your-own-middleware).
 
-**A host `Robots.PerRequest` closes no longer names its own sitemap.** With
-`DisallowAll` set, `robots.txt` used to add a `Sitemap:` line for the host's
-base, pointing crawlers at a sitemap that was usually closed too. It now
-leaves the line out; a `Robots.SitemapURL` you set is still written.
+**A host `Robots.PerRequest` closes no longer names its own sitemap.** When
+`PerRequest` set `DisallowAll`, `robots.txt` used to add a `Sitemap:` line for
+the host's base, pointing crawlers at a sitemap that was usually closed too.
+It now leaves the line out. A `DisallowAll` set on the `Robots` itself — every
+host outside production, say — keeps the line, and a `Robots.SitemapURL` you
+set is still written.
 
 **`auth`: an account loaded through `Populations.Users()` carries its password
 hash** when the user has `GetPassword() string`, as its documentation says.
