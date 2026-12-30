@@ -349,6 +349,29 @@ tenant's pages.
 If you set `Defaults.PerRequest`, you don't need `Sitemap.BaseURL` as well: the
 sitemap uses the base `PerRequest` gives.
 
+### Behind your own middleware
+
+`Provider.Sitemap` mounts its three routes with no route middleware. If your
+sources need something a middleware sets up — the tenant a request is for, or
+a transaction bound to it so that row-level security lets your queries see
+that tenant's rows — leave `Provider.Sitemap` nil and mount the handlers
+yourself:
+
+```go
+sitemap := &seo.Sitemap{Sources: storefrontSources(a), Robots: robots}
+h := sitemap.Handlers(a)
+a.Router().Get(seo.RobotsPath, site, h.Robots)
+a.Router().Get(seo.SitemapPath, site, live, h.Sitemap)
+a.Router().Get(seo.ShardPath, site, live, h.Shard)
+```
+
+Each handler sees the request as your middleware left it, so the `ctx` your
+sources get carries what the middleware bound, and a middleware that answers
+the request itself stops the handler from running. Give `robots.txt` fewer
+middleware than the sitemap: a host you have closed should still answer it,
+with `DisallowAll`, because a crawler reads a missing `robots.txt` as
+permission for everything.
+
 ### `robots.txt`
 
 `robots.txt` tells crawlers which paths to leave alone. Rules in `Disallow` and
@@ -382,7 +405,9 @@ PerRequest: func(r *http.Request, robots *seo.Robots) {
 ```
 
 `DisallowAll` leaves your groups out, because a group naming Googlebot would
-otherwise let it back in.
+otherwise let it back in. A host you close this way doesn't name its own
+sitemap either, since that is usually closed too. A `SitemapURL` you set is
+kept.
 
 ## Feeds
 
