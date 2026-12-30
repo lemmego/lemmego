@@ -1,10 +1,6 @@
 {{template "base" .}} {{ define "content" }}
-<div class="min-h-screen flex items-center justify-center bg-gray-100">
-    <div class="text-center">
-        <h1 class="text-6xl font-bold text-gray-300">{{ .title }}</h1>
-        <p class="text-xl text-gray-600 mt-4">{{ .message }}</p>
-        <p class="text-gray-500 mt-2">Please try again later.</p>
-        <a href="/" class="mt-6 inline-block text-indigo-600 hover:text-indigo-500">Go home</a>
-    </div>
-</div>
+<p class="status">Error {{ .status }}</p>
+<h1>Something went wrong</h1>
+<p class="message">We couldn't complete that request. Try again in a moment.</p>
+<a class="action" href="/">Go to the home page</a>
 {{ end }}

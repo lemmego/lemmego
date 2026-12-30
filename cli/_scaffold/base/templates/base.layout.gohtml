@@ -1,21 +1,38 @@
 {{define "base"}}
 <!DOCTYPE html>
-<html class="h-full bg-white">
+<html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {{block "css" .}}
-    {{end}}
-    <link rel="stylesheet" href="/static/css/dist.css">
+    <meta name="robots" content="noindex">
+    <title>{{ .title }}</title>
+    {{/*
+      Self-contained on purpose: an error page is what shows when something
+      else has gone wrong, so it depends on no stylesheet to build and no
+      script to serve — either might be what failed. Inline styles, light and
+      dark, and no JavaScript, which also keeps it inside a strict
+      Content-Security-Policy that allows inline styles only.
+    */}}
+    <style>
+      :root { color-scheme: light dark; --page: #fafafa; --card: #fff; --text: #18181b; --muted: #71717a; --edge: rgb(24 24 27 / 10%); --action: #18181b; --action-text: #fafafa; }
+      @media (prefers-color-scheme: dark) {
+        :root { --page: #0f0f12; --card: #1b1b20; --text: #f4f4f5; --muted: #a1a1aa; --edge: rgb(255 255 255 / 12%); --action: #f4f4f5; --action-text: #18181b; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 2.5rem 1rem; background: var(--page); color: var(--text);
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+      main { width: 100%; max-width: 28rem; text-align: center; }
+      .card { background: var(--card); border-radius: 1rem; box-shadow: 0 0 0 1px var(--edge), 0 18px 50px -28px rgb(0 0 0 / 28%); padding: 2.5rem 1.5rem; }
+      .status { margin: 0; font-size: .75rem; font-weight: 500; color: var(--muted); }
+      h1 { margin: .5rem 0 0; font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; }
+      p.message { margin: .5rem 0 0; color: var(--muted); }
+      a.action { display: inline-flex; align-items: center; height: 2.25rem; margin-top: 1.5rem; padding: 0 1rem; border-radius: 9999px;
+        background: var(--action); color: var(--action-text); font-weight: 500; text-decoration: none; }
+      a.action:focus-visible { outline: 3px solid color-mix(in srgb, var(--muted) 50%, transparent); outline-offset: 2px; }
+    </style>
   </head>
-  <body class="h-full">
-    {{block "content" .}}
-    {{end}}
-
-    {{block "js" .}}
-    {{end}}
-    <script src="/static/js/htmx.min.js" type="text/javascript" charset="utf-8"></script>
+  <body>
+    <main><div class="card">{{block "content" .}}{{end}}</div></main>
   </body>
 </html>
 {{end}}
