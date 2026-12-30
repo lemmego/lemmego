@@ -51,6 +51,12 @@ platform's host. Set `PerRequest` in `Configure` and fill the request's copy:
         }
     }
 
+When the sitemap's sources need the tenant's middleware (its lookup, a
+transaction bound to it), leave `Provider.Sitemap` nil and mount
+`sitemap.Handlers(a)` yourself — `seo.RobotsPath`, `seo.SitemapPath`,
+`seo.ShardPath` — behind that middleware, with `robots.txt` behind fewer of it
+so a closed host still answers `DisallowAll`.
+
 Never copy `r.Host` in unchecked — it is whatever the client sent. `Share`,
 `Middleware`, `seo.AbsoluteURL(c, path)` and the sitemap (when
 `Sitemap.BaseURL` is nil) all read the adjusted copy. Build JSON-LD and feed

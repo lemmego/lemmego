@@ -330,18 +330,63 @@ const (
 	xhtmlNS   = "http://www.w3.org/1999/xhtml"
 )
 
-// Routes registers /sitemap.xml, /sitemap-{name}-{n}.xml and /robots.txt.
+// The paths the sitemap handlers answer, for an application that mounts
+// them itself with Handlers. ShardPath's {shard} is the one path parameter
+// the shard handler reads.
+const (
+	RobotsPath  = "/robots.txt"
+	SitemapPath = "/sitemap.xml"
+	ShardPath   = "/sitemap/{shard}"
+)
+
+// Routes registers /sitemap.xml, its shards (/sitemap/{name}-{n}.xml) and
+// /robots.txt.
 //
 // All three bypass Inertia: they are not pages, they must be byte-exact, and
 // they must keep working when the SSR process does not.
+//
+// They are mounted with no route middleware. An application whose Sources
+// need something a middleware sets up — the tenant a request is for, a
+// transaction bound to it — leaves Provider.Sitemap nil and mounts Handlers
+// behind its own middleware instead.
 func (s *Sitemap) Routes(a app.App) {
-	fallback := strings.TrimRight(baseURL(a), "/")
+	h := s.Handlers(a)
+	a.Router().Get(RobotsPath, h.Robots)
+	a.Router().Get(SitemapPath, h.Sitemap)
+	a.Router().Get(ShardPath, h.Shard)
+}
 
-	a.Router().Get("/robots.txt", func(c app.Context) error {
+// SitemapHandlers are the handlers Routes mounts, one per path.
+type SitemapHandlers struct {
+	Robots  app.Handler // RobotsPath
+	Sitemap app.Handler // SitemapPath
+	Shard   app.Handler // ShardPath; reads c.Param("shard")
+}
+
+// Handlers returns the sitemap's handlers without mounting them, for an
+// application that mounts each behind route middleware of its own:
+//
+//	h := sitemap.Handlers(a)
+//	a.Router().Get(seo.RobotsPath, site, h.Robots)
+//	a.Router().Get(seo.SitemapPath, site, live, h.Sitemap)
+//	a.Router().Get(seo.ShardPath, site, live, h.Shard)
+//
+// Each handler reads its sources, Robots.PerRequest and the per-request base
+// from the request as the middleware before it left it, so a Source can use
+// the request's context — a tenant transaction bound to it, say — and a
+// middleware that answers the request itself keeps the handler from running
+// at all. robots.txt usually takes fewer middleware than the sitemap: a host
+// that is closed should still answer it, with DisallowAll from PerRequest,
+// since a crawler reads a missing robots.txt as permission for everything.
+func (s *Sitemap) Handlers(a app.App) SitemapHandlers {
+	fallback := strings.TrimRight(baseURL(a), "/")
+	var h SitemapHandlers
+
+	h.Robots = func(c app.Context) error {
 		c.SetHeader("Content-Type", "text/plain; charset=utf-8")
 		_, err := c.Write(s.robotsFor(c.Request(), s.requestBase(c, fallback), s.perRequestBase(c)))
 		return err
-	})
+	}
 
 	// Flat while the whole site fits in one file, an index once it does not.
 	//
@@ -355,7 +400,7 @@ func (s *Sitemap) Routes(a app.App) {
 	// show nine file names and not one page — so the obvious check, "is my
 	// new article in the sitemap?", answers no for anyone who looks. A format
 	// nobody can read is one nobody audits.
-	a.Router().Get("/sitemap.xml", func(c app.Context) error {
+	h.Sitemap = func(c app.Context) error {
 		base := s.requestBase(c, fallback)
 		total, err := s.total(c.RequestContext())
 		if err != nil {
@@ -386,7 +431,7 @@ func (s *Sitemap) Routes(a app.App) {
 			}
 		}
 		return writeXML(c, index)
-	})
+	}
 
 	// The shards serve whether or not /sitemap.xml currently references
 	// them. A small site is served flat and never mentions these, but a
@@ -398,7 +443,7 @@ func (s *Sitemap) Routes(a app.App) {
 	// to occupy a whole segment: "Wildcards must be full path segments". A
 	// pattern mixing a literal and a wildcard in one segment panics at
 	// registration.
-	a.Router().Get("/sitemap/{shard}", func(c app.Context) error {
+	h.Shard = func(c app.Context) error {
 		base := s.requestBase(c, fallback)
 		name, page, ok := parseShard(c.Param("shard"))
 		if !ok {
@@ -422,7 +467,8 @@ func (s *Sitemap) Routes(a app.App) {
 			return writeXML(c, set)
 		}
 		return c.NotFound()
-	})
+	}
+	return h
 }
 
 // requestBase is the base this request's sitemap is built against: the
@@ -459,7 +505,8 @@ func (s *Sitemap) perRequestBase(c app.Context) bool {
 
 // robotsFor renders robots.txt for one request: Robots.PerRequest applied to
 // a copy, and, with a per-request base and no explicit SitemapURL, that
-// base's sitemap named, so each host points crawlers at its own.
+// base's sitemap named, so each host points crawlers at its own — unless
+// PerRequest closed the host.
 func (s *Sitemap) robotsFor(r *http.Request, base string, perRequestBase bool) []byte {
 	robots := s.Robots
 	if robots.PerRequest != nil && r != nil {
@@ -473,7 +520,10 @@ func (s *Sitemap) robotsFor(r *http.Request, base string, perRequestBase bool) [
 		}
 		robots.PerRequest(r, &robots)
 	}
-	if robots.SitemapURL == "" && perRequestBase && base != "" {
+	// A host closed to every crawler names no sitemap of its own: the one at
+	// its base is usually closed too, and a Sitemap line sends crawlers to
+	// it anyway. A SitemapURL the application set is left as it set it.
+	if robots.SitemapURL == "" && perRequestBase && base != "" && !robots.DisallowAll {
 		robots.SitemapURL = base + "/sitemap.xml"
 	}
 	return robots.Render()

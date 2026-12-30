@@ -265,6 +265,29 @@ replaces the `*` rules for its agents rather than adding to them. `DisallowAll`
 leaves the groups out, because a group naming Googlebot would otherwise let it
 back into a host that is meant to be closed. `PerRequest` works on a copy.
 
+### Mounting the routes behind your own middleware
+
+`Provider.Sitemap` mounts the three routes with no route middleware. When a
+source needs something a middleware sets up — the tenant a request is for, a
+transaction bound to it — leave `Provider.Sitemap` nil and mount the handlers
+yourself:
+
+```go
+sitemap := &seo.Sitemap{Sources: storefrontSources(a), Robots: robots}
+h := sitemap.Handlers(a)
+a.Router().Get(seo.RobotsPath, site, h.Robots)
+a.Router().Get(seo.SitemapPath, site, live, h.Sitemap)
+a.Router().Get(seo.ShardPath, site, live, h.Shard)
+```
+
+Each handler reads the request as the middleware before it left it, so a
+source's `ctx` carries what they bound, and a middleware that answers keeps the
+handler from running. Give `robots.txt` fewer middleware than the sitemap: a
+host that is closed should still answer it, with `DisallowAll` from
+`Robots.PerRequest`, because a crawler reads a missing `robots.txt` as
+permission for everything. A host `PerRequest` closes names no sitemap of its
+own.
+
 **`Sources` is a function, not a field**, because a source almost always needs
 a repository, a repository needs a connection, and neither exists where a
 provider literal is written — `LoadProviders` runs before anything is

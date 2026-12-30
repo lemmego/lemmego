@@ -1,6 +1,8 @@
 package seo
 
 import (
+	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
@@ -182,4 +184,90 @@ func TestDefaultsNoIndexWinsOverAPagesNoIndex(t *testing.T) {
 	if got := (Defaults{}).apply(Meta{NoIndex: true, Robots: "index,follow"}).Robots; got != "noindex,follow" {
 		t.Fatalf("Robots = %q, want noindex,follow", got)
 	}
+}
+
+type siteKey struct{}
+
+// siteSource is a Source that, like a tenant's real one, can only answer
+// inside the request a middleware bound to its site.
+type siteSource struct{}
+
+func (siteSource) Name() string { return "products" }
+func (siteSource) Count(ctx context.Context) (int, error) {
+	if _, ok := ctx.Value(siteKey{}).(string); !ok {
+		return 0, errors.New("no site bound")
+	}
+	return 1, nil
+}
+func (siteSource) Page(ctx context.Context, offset, limit int) ([]URL, error) {
+	site, ok := ctx.Value(siteKey{}).(string)
+	if !ok {
+		return nil, errors.New("no site bound")
+	}
+	if offset > 0 {
+		return nil, nil
+	}
+	return []URL{{Loc: "/products/" + site + "-mug"}}, nil
+}
+
+// An application whose sources need the request's site mounts the handlers
+// behind its own middleware: each handler reads the request as the
+// middleware left it, a middleware that answers stops it, and robots.txt can
+// take fewer middleware than the sitemap — a closed host still answers it,
+// with DisallowAll, rather than with the gate's 404, which a crawler reads
+// as permission for everything. This is ZedCommerce's storefronts: one site
+// per host, its sitemap read inside the site's transaction, and a store that
+// is not live closed to crawlers.
+func TestTheSitemapHandlersRunBehindTheApplicationsMiddleware(t *testing.T) {
+	sites := map[string]string{"acme.example.com": "acme", "closed.example.com": "closed"}
+	sitemap := &Sitemap{
+		Sources: []Source{siteSource{}},
+		Robots: Robots{PerRequest: func(r *http.Request, robots *Robots) {
+			if r.Context().Value(siteKey{}) == "closed" {
+				robots.DisallowAll = true
+			}
+		}},
+	}
+	bind := func(c app.Context) error {
+		site, ok := sites[c.Request().Host]
+		if !ok {
+			return c.NotFound()
+		}
+		c.SetRequest(c.Request().WithContext(context.WithValue(c.RequestContext(), siteKey{}, site)))
+		return c.Next()
+	}
+	live := func(c app.Context) error {
+		if c.RequestContext().Value(siteKey{}) == "closed" {
+			return c.NotFound()
+		}
+		return c.Next()
+	}
+	perSite := func(r *http.Request, d *Defaults) {
+		if site, ok := r.Context().Value(siteKey{}).(string); ok {
+			d.BaseURL = "https://" + site + ".example.com"
+		}
+	}
+	a := apptest.New(t,
+		apptest.WithProviders(&Provider{Defaults: Defaults{BaseURL: "https://platform.example.com", PerRequest: perSite}}),
+		apptest.WithRoutes(func(a app.App) {
+			h := sitemap.Handlers(a)
+			a.Router().Get(RobotsPath, bind, h.Robots)
+			a.Router().Get(SitemapPath, bind, live, h.Sitemap)
+			a.Router().Get(ShardPath, bind, live, h.Shard)
+		}),
+	)
+
+	a.Get("/sitemap.xml").Host("acme.example.com").Send().AssertStatus(200).
+		AssertSee("<loc>https://acme.example.com/products/acme-mug</loc>")
+	a.Get("/sitemap/products-1.xml").Host("acme.example.com").Send().AssertStatus(200).
+		AssertSee("<loc>https://acme.example.com/products/acme-mug</loc>")
+	a.Get("/robots.txt").Host("acme.example.com").Send().AssertStatus(200).
+		AssertSee("Sitemap: https://acme.example.com/sitemap.xml")
+
+	a.Get("/sitemap.xml").Host("closed.example.com").Send().AssertStatus(404)
+	a.Get("/sitemap/products-1.xml").Host("closed.example.com").Send().AssertStatus(404)
+	if closed := a.Get("/robots.txt").Host("closed.example.com").Send().AssertStatus(200).Text(); closed != "User-agent: *\nDisallow: /\n" {
+		t.Errorf("the closed site's robots.txt =\n%s", closed)
+	}
+	a.Get("/sitemap.xml").Host("unknown.example.com").Send().AssertStatus(404)
 }
