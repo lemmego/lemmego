@@ -64,9 +64,11 @@ func TestAnIdleWorkerCountsAsAProcess(t *testing.T) {
 // failed against correct code.
 func age(t *testing.T, d *Driver, id string, by time.Duration) {
 	t.Helper()
+	// In UTC, as the driver writes every time: SQLite compares times as text,
+	// so a local time beside the driver's UTC ones would sort by its offset.
 	if _, err := d.db.Exec(
 		`UPDATE tasker_nodes SET last_heartbeat = ? WHERE node_id = ?`,
-		time.Now().Add(-by), id); err != nil {
+		time.Now().UTC().Add(-by), id); err != nil {
 		t.Fatal(err)
 	}
 }

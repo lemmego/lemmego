@@ -94,10 +94,13 @@ func TestARenewalMovesTheTimeEveryReaperReads(t *testing.T) {
 	if !attemptedAt.Valid || time.Since(attemptedAt.Time) > time.Minute {
 		t.Fatalf("attempted_at = %v after a renewal, want about now", attemptedAt)
 	}
-	// What the previous version's RequeueStale ran, verbatim.
+	// What the previous version's RequeueStale ran, verbatim, with its times
+	// in UTC: that version bound time.Now() as it came, so on SQLite it agreed
+	// with the stored times only in a UTC process, and this checks the
+	// renewal, not that version's zone handling.
 	result, err := d.db.Exec(`UPDATE contract_jobs SET state = 'available', node_id = NULL, scheduled_at = ?,
 		attempted_at = NULL, started_at = NULL
-		WHERE state = 'running' AND COALESCE(attempted_at, started_at) < ?`, time.Now(), time.Now().Add(-time.Minute))
+		WHERE state = 'running' AND COALESCE(attempted_at, started_at) < ?`, time.Now().UTC(), time.Now().UTC().Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

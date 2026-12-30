@@ -182,7 +182,8 @@ func TestSQLiteTransitionsFiltersStaleAndPrune(t *testing.T) {
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("reclaim: jobs=%d err=%v", len(claimed), err)
 	}
-	old := time.Now().Add(-time.Hour)
+	// In UTC, as the driver writes every time (SQLite compares them as text).
+	old := time.Now().UTC().Add(-time.Hour)
 	if _, err := d.db.Exec(`UPDATE contract_jobs SET attempted_at = ?, started_at = ? WHERE id = ?`, old, old, job.ID); err != nil {
 		t.Fatal(err)
 	}
