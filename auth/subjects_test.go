@@ -329,3 +329,25 @@ func TestPopulationsAsUsers(t *testing.T) {
 		t.Fatalf("ByLogin = %v; want ErrNoLogin", err)
 	}
 }
+
+// subjectsHashUser keeps only GetPassword of the old UserProvider, as a model
+// moved onto Users does.
+type subjectsHashUser struct{ hash string }
+
+func (u *subjectsHashUser) GetPassword() string { return u.hash }
+
+// Populations' Users reads the password hash from a user that has GetPassword
+// alone, as its documentation says: a remember-me token is tied to it.
+func TestPopulationsUsersReadTheHashFromGetPasswordAlone(t *testing.T) {
+	kinds := subject.MustKinds("member")
+	users := Subjects(kinds).MustRegister("member", func(app.Context, string) (any, error) {
+		return &subjectsHashUser{hash: "$2a$10$hash"}, nil
+	}).Users()
+	account, err := users.ByID(newCheckContext(nil, nil), "member:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account.ID != "member:7" || account.PasswordHash != "$2a$10$hash" {
+		t.Fatalf("account = %+v, want the id and the hash GetPassword returns", account)
+	}
+}

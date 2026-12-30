@@ -153,14 +153,20 @@ func (e *CredentialsError) As(target any) bool {
 
 // LoaderUsers adapts a v0.7 UserLoader to Users, for an application moving
 // over. ByID calls the loader; ByLogin returns ErrNoLogin, so Attempt needs
-// a real Users. A user implementing UserProvider has its password hash read
-// through GetPassword, which remember-me needs.
+// a real Users. A user with a GetPassword method — a UserProvider, or a model
+// that kept only that one — has its password hash read through it, which
+// remember-me needs.
 //
 // Deprecated: implement Users, or use ormauth.Users[T](). LoaderUsers is
 // removed in v0.9.0, with UserLoader.
 func LoaderUsers(loader UserLoader) Users { return loaderUsers{loader: loader} }
 
 type loaderUsers struct{ loader UserLoader }
+
+// passwordHolder is the one method of UserProvider a hash is read through. A
+// model moved off UserProvider drops GetID and GetUsername — Users carries
+// the id and the login — and keeps GetPassword for this.
+type passwordHolder interface{ GetPassword() string }
 
 func (l loaderUsers) ByID(ctx context.Context, id string) (Account, error) {
 	c, ok := ctx.(*app.Ctx)
@@ -172,7 +178,7 @@ func (l loaderUsers) ByID(ctx context.Context, id string) (Account, error) {
 		return Account{}, err
 	}
 	account := Account{ID: id, User: user}
-	if p, ok := user.(UserProvider); ok && !isNilProvider(p) {
+	if p, ok := user.(passwordHolder); ok && !isNilUser(user) {
 		account.PasswordHash = p.GetPassword()
 	}
 	return account, nil
