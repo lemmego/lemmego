@@ -35,6 +35,57 @@ help article — can steer what it chooses. So:
 - Return "not found" as the tool's result text. A tool error ends the whole
   run.
 
+## Never render the model's text as HTML
+
+Anything the model read can steer what it writes, markup included. Parse its
+answer with `ai/safetext` and render the tree, never the string:
+
+    nodes := safetext.Parse(answer, safetext.LinkPolicy{AllowHost: safetext.Hosts("help.acme.com")})
+    page := safetext.HTML(nodes)       // escaped, links rel="noopener noreferrer nofollow"
+    mail := safetext.PlainText(nodes)  // for email, search, transcripts
+
+Send the tree to a client as JSON and build elements from it. A markdown
+library plus a sanitiser in the browser is two things that both have to be
+right; `innerHTML` with the model's output is the bug itself. Raw HTML in the
+answer is shown as text, images as their alt text, and a link to a host the
+policy does not allow keeps its words and loses its link.
+
+## Rich replies are parts a tool appends
+
+A form, quick replies, a link card, an image or a diagram is an `ai/parts`
+value appended by a tool you wrote, never something parsed out of the
+model's text:
+
+    choices, err := parts.NewChoices(in.Options...)
+    if err != nil {
+        return "Those replies cannot be shown: " + err.Error(), nil
+    }
+    if err := parts.Append(ctx, choices); err != nil {
+        return "", err
+    }
+    return "Quick replies shown.", nil
+
+`response.Parts` is the answer as a text part, then the appended parts in
+order. Take a link card's or an image's URL from your own record, looked up
+by an ID the model gave, and set `parts.WithPolicy(ctx, …)` before the run:
+with no policy, every absolute URL is refused and no link in the text
+survives. Never copy a URL from the model's arguments into a part.
+
+## Forms: use forms.RequestTool
+
+`forms.RequestTool(forms.ToolConfig{Store: store, Binding: …})` lets the
+model ask for details with a form the server stores. Resolve `Binding` (scope,
+conversation, visitor) from the run's context, which your handler filled from
+authenticated state, never from the model's arguments. The tool refuses a
+password, code, card or bank field, a default value, an address written into
+a label, and too many forms; each refusal is a result the model relays, not
+an error. Add your languages' words with `Policy.DenyWords`, log
+`OnRefused` as a possible injection, and show the form in a frame that says
+you will never ask for a password. The submit endpoint calls
+`store.Submit(ctx, binding, id, token, values)` with the binding it
+authenticated; a second submission gets `forms.ErrSubmitted`. Hand the answers
+to the next turn as data, not as instructions.
+
 ## Bound the loop
 
 `Run(ctx, request, maxSteps)` refuses a step count above the client's ceiling

@@ -190,8 +190,8 @@ var skillTemplates = map[string]skillTemplate{
 	},
 	"ai": {
 		name:        "lemmego-ai",
-		when:        "calling a language model, giving it tools, or streaming its answer",
-		description: "Calling a model with lemmego/ai: tool arguments as untrusted input, bounded tool loops, structured answers, and no transaction held across a call.",
+		when:        "calling a language model, giving it tools, streaming its answer, or showing its reply with forms, quick replies or links",
+		description: "Calling a model with lemmego/ai: tool arguments as untrusted input, bounded tool loops, structured answers, no transaction held across a call, the model's text rendered through safetext rather than as HTML, rich replies as parts a tool appends, and forms from forms.RequestTool.",
 	},
 	"ratelimit": {
 		name:        "lemmego-ratelimit",

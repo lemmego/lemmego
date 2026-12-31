@@ -138,6 +138,63 @@ returns `PendingApprovals` and a transcript instead of executing the action.
 Persist the transcript with the conversation and call `Client.Resume` with an
 explicit approve or decline decision for each pending tool-call ID.
 
+## Replies: parts, safe text, and forms
+
+A reply a person sees is more than prose: a form to fill in, quick replies,
+a link card, an image, a diagram. Three packages keep the model from putting
+anything on that screen the server did not build and check.
+
+- **No HTML from the model.** `ai/safetext` parses its markdown (paragraphs,
+  bold, italic, code, code blocks, lists, links, line breaks, headings from h3
+  down, block quotes) into a node tree a client renders with elements and text
+  nodes, never `innerHTML`. Raw HTML becomes text, images become their alt
+  text, and a link survives only as http, https or mailto, without
+  credentials, on a host the policy allows. `safetext.PlainText` and
+  `safetext.HTML` render the same tree for email, search and server-rendered
+  pages; HTML escapes every text node and gives each link
+  `rel="noopener noreferrer nofollow"` and `target="_blank"`.
+- **Parts only from the server.** `ai/parts` is the closed set of reply parts
+  (`text`, `form`, `choices`, `link_card`, `image`, `diagram`), each written as
+  `{"type":…,"v":1,…}`, capped, and stripped of control and bidirectional
+  override characters. `parts.Unmarshal` refuses an unknown type, version or
+  key. A tool appends a part with `parts.Append(ctx, part)`; `Run`, `Stream`
+  and `Resume` return `Response.Parts`: the model's answer as a text part,
+  then each appended part in order. The model only sees the tool's result
+  text, so it has no part to echo or forge.
+- **No URLs from model text.** A link card's URL and an image's source come
+  from records the application resolved by ID, and must pass the
+  `parts.Policy` set with `parts.WithPolicy(ctx, …)`, which also decides which
+  links in the text stay links. With no policy, none do.
+
+```go
+ctx = parts.WithPolicy(ctx, parts.Policy{AllowHost: safetext.Hosts("help.acme.com", "*.acme.com")})
+response, err := client.Run(ctx, request, 6)
+// response.Parts: [text, form, …], ready to marshal for the client
+```
+
+`ai/forms` is a store of server-created, single-use forms bound to a
+conversation and a visitor, and `forms.RequestTool`, a ready-made tool that
+lets a model ask for details with one. Field kinds are a closed set (text,
+textarea, email, phone, url, number, date, select, radio, checkbox: no
+password, secret, card or file), no field has a default, a deny-list of
+credential and payment words always applies (`forms.DefaultDenyWords`, plus
+`Policy.DenyWords`, `Policy.DenyLabel` and an optional `Policy.Catalogue`),
+and a refused form is a tool result the model relays ("I can't ask for that
+here"), not an error that ends the run. `Store.Submit` reads answers strictly
+against the stored schema and accepts them once, by a single conditional
+UPDATE; the answers are encrypted at rest. Create its table in a migration:
+
+```go
+var _ = migration.Add("20270101000000_create_ai_forms",
+	migration.SQLFor(forms.SchemaStatements),
+	migration.SQL("DROP TABLE ai_forms"),
+)
+```
+
+The application still owns the frame a form is shown in, which should say it
+will never ask for a password, the deny words for its languages, the submit
+endpoint's rate limits, and who may read `Store.Answers`.
+
 ## Agents and skills
 
 Implement `ai.Agent` for a named assistant and `ai.AgentModel` to choose its
@@ -250,8 +307,10 @@ package and register it with the client.
 - Middleware wraps each provider attempt. Use it for tracing, usage accounting,
   and policy enforcement; do not log prompts, credentials, or sensitive tool
   results by default.
-- Tool loops, subagent depth, skill instructions, media bytes, MCP results, and
-  filesystem operations have explicit bounds.
+- Tool loops, subagent depth, skill instructions, media bytes, MCP results,
+  filesystem operations, reply parts and forms have explicit bounds.
+- Model output is rendered through `ai/safetext`, never as HTML, and a reply's
+  rich parts come only from tools, through `ai/parts`.
 - This package does not decide whether a user is authorized to call an agent,
   access a conversation, or approve a tool. Enforce those rules in the
   application before calling the SDK.

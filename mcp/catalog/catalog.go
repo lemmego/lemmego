@@ -154,7 +154,7 @@ var All = []Module{
 	{Name: "i18n", Category: Application, Docs: "localization", Scaffold: true, Provider: true,
 		Summary: "Translation and localization: a JSON catalogue, CLDR plurals, locale negotiation from a cookie, the visitor's country or Accept-Language, a remembered language choice, shared with the browser."},
 	{Name: "ai", Category: Application, Docs: "ai", Provider: true,
-		Summary: "Provider-neutral text generation: one request type, one client, and a bounded tool loop over typed, validated tools."},
+		Summary: "Provider-neutral text generation: one request type, one client, and a bounded tool loop over typed, validated tools; replies as typed parts (forms, quick replies, link cards, diagrams), the model's markdown rendered without HTML, and server-stored, single-use forms."},
 	{Name: "cache", Category: Application, Docs: "cache", Provider: true,
 		Summary: "Memory, file, Redis and null stores behind one API, with typed access, atomic locks, tags and events."},
 	{Name: "queue", Category: Application, Docs: "queue", Provider: true,
