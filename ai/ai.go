@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"lemmego.org/ai/parts"
 )
 
 // Role identifies who produced a message.
@@ -258,6 +260,14 @@ type Response struct {
 	Transcript       []Message
 	Usage            Usage
 	StopReason       string
+	// Parts is the reply as a client shows it: a text part holding Content
+	// parsed as safetext under the context's parts.Policy, when the model
+	// wrote any and the request asked for no structured Output, then every
+	// part a tool appended with parts.Append, in the order they were
+	// appended. The model writes none of them: a part exists only because a
+	// tool the application wrote built it. A run that stops on an error
+	// still returns what its tools appended.
+	Parts parts.List
 }
 
 // Decode parses structured JSON returned in Content. It is DecodeOutput as a

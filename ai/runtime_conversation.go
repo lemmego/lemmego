@@ -171,7 +171,11 @@ func (r *Runtime) execute(ctx context.Context, request Request, maxSteps int, on
 		if err := validateRequest(prepared); err != nil {
 			return Response{}, err
 		}
-		return provider.Stream(ctx, prepared, onText)
+		response, err := provider.Stream(ctx, prepared, onText)
+		if err != nil {
+			return response, err
+		}
+		return withParts(ctx, prepared, response, nil), nil
 	}
 	if len(request.Tools) == 0 {
 		return r.client.Generate(ctx, request)

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"lemmego.org/ai/parts"
 )
 
 const (
@@ -194,13 +196,16 @@ func (c *Client) Generate(ctx context.Context, request Request) (Response, error
 		return Response{}, err
 	}
 	response, _, err := c.call(ctx, request, nil)
-	return response, err
+	if err != nil {
+		return response, err
+	}
+	return withParts(ctx, request, response, nil), nil
 }
 
 // Run lets the model use only the tools explicitly attached to the request.
 // Tool arguments are bounded and checked as JSON before dispatch.
 func (c *Client) Run(ctx context.Context, request Request, maxSteps int) (Response, error) {
-	return c.run(ctx, request, maxSteps, nil)
+	return c.run(ctx, request, maxSteps, nil, nil)
 }
 
 // Stream runs the same bounded tool loop as Run and sends text deltas to onText.
@@ -211,12 +216,19 @@ func (c *Client) Stream(ctx context.Context, request Request, maxSteps int, onTe
 	if onText == nil {
 		return Response{}, fmt.Errorf("%w: stream callback is required", ErrInvalidInput)
 	}
-	return c.run(ctx, request, maxSteps, onText)
+	return c.run(ctx, request, maxSteps, onText, nil)
 }
 
-func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText func(string) error) (Response, error) {
+// run is the tool loop. collector gathers the parts the run's tools append;
+// nil starts a new one, so each run's reply holds its own parts and a
+// delegated agent's never reach its parent's reply.
+func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText func(string) error, collector *parts.Collector) (Response, error) {
 	if ctx == nil {
 		return Response{}, fmt.Errorf("%w: context is required", ErrInvalidInput)
+	}
+	if collector == nil {
+		collector = parts.NewCollector(parts.PolicyFrom(ctx))
+		ctx = parts.WithCollector(ctx, collector)
 	}
 	_, request, err := c.prepare(request)
 	if err != nil {
@@ -235,7 +247,7 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 	// failed is what a run that stops on an error still reports: the tokens
 	// already spent and the turns already taken, so a caller can bill them.
 	failed := func(err error) (Response, error) {
-		return Response{Usage: totalUsage, Transcript: cloneMessages(transcript)}, err
+		return Response{Usage: totalUsage, Transcript: cloneMessages(transcript), Parts: collector.Parts()}, err
 	}
 	for step := 0; step < steps; step++ {
 		if err := validateRequest(request); err != nil {
@@ -251,7 +263,7 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 		if len(response.ToolCalls) == 0 {
 			response.Usage = totalUsage
 			response.Transcript = cloneMessages(transcript)
-			return response, nil
+			return withParts(ctx, request, response, collector), nil
 		}
 		assistantTurn := Message{
 			Role: RoleAssistant, Content: response.Content, ToolCalls: response.ToolCalls,
@@ -278,7 +290,7 @@ func (c *Client) run(ctx context.Context, request Request, maxSteps int, onText 
 			response.PendingApprovals = append([]ToolCall(nil), pending...)
 			response.Usage = totalUsage
 			response.Transcript = cloneMessages(transcript)
-			return response, nil
+			return withParts(ctx, request, response, collector), nil
 		}
 		if step+1 == steps {
 			return failed(ErrMaxSteps)
@@ -322,6 +334,10 @@ func (c *Client) Resume(ctx context.Context, request Request, maxSteps int, deci
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	// Approved tools run before the loop resumes, under the same collector,
+	// so the parts they append lead the reply.
+	collector := parts.NewCollector(parts.PolicyFrom(ctx))
+	ctx = parts.WithCollector(ctx, collector)
 	var transcript []Message
 	for _, id := range ids {
 		call := pending[id]
@@ -340,9 +356,25 @@ func (c *Client) Resume(ctx context.Context, request Request, maxSteps int, deci
 			transcript = append(transcript, toolResult)
 		}
 	}
-	response, err := c.Run(ctx, request, maxSteps)
+	response, err := c.run(ctx, request, maxSteps, nil, collector)
 	response.Transcript = append(transcript, response.Transcript...)
 	return response, err
+}
+
+// withParts sets a finished response's Parts: the answer as a text part,
+// unless the request asked for structured output, then what tools appended.
+func withParts(ctx context.Context, request Request, response Response, collector *parts.Collector) Response {
+	var appended parts.List
+	policy := parts.PolicyFrom(ctx)
+	if collector != nil {
+		appended, policy = collector.Parts(), collector.Policy()
+	}
+	answer := response.Content
+	if request.Output != nil {
+		answer = ""
+	}
+	response.Parts = parts.Reply(answer, policy, appended)
+	return response
 }
 
 func unresolvedApprovals(messages []Message, tools map[string]Tool) (map[string]ToolCall, error) {
