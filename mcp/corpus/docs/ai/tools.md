@@ -2,7 +2,7 @@
 title: Tools
 type: docs
 prev: docs/ai/generating-text
-next: docs/ai/agents
+next: docs/ai/rich-replies
 weight: 139
 sidebar:
   open: true

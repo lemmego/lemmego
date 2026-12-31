@@ -3,7 +3,7 @@ title: Background jobs
 type: docs
 prev: docs/ai/reliability
 next: docs/localization/
-weight: 148
+weight: 149
 sidebar:
   open: true
 ---

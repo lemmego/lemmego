@@ -16,10 +16,29 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.8`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.9`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### Framework v0.8.9 — rich replies and forms for agents
+
+Run `go get lemmego.org@v0.8.9`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing breaks.
+
+**Replies carry parts.** `ai.Response` gains `Parts`: the model's answer as a
+safetext text part, then whatever your tools appended with `parts.Append`.
+Existing code that reads `Content` is unaffected. A text part keeps a link
+only for a host your `parts.Policy` allows, and with no policy it keeps none,
+so set `parts.WithPolicy` before the run if you render `Parts` and want links.
+See [Rich replies and forms](/docs/ai/rich-replies).
+
+**New packages.** `lemmego.org/ai/safetext` renders a model's markdown as a
+node tree, plain text or escaped HTML; `lemmego.org/ai/parts` defines the
+reply parts; `lemmego.org/ai/forms` stores single-use forms and provides
+`forms.RequestTool`. To use forms, add a migration creating their table from
+`forms.SchemaStatements`. `lemmego.org` now requires `github.com/yuin/goldmark`,
+which `go get` adds for you.
 
 ### Framework v0.8.8 — error pages that need nothing else
 

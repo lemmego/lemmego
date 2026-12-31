@@ -1,9 +1,9 @@
 ---
 title: Agents
 type: docs
-prev: docs/ai/tools
+prev: docs/ai/rich-replies
 next: docs/ai/conversations
-weight: 140
+weight: 141
 sidebar:
   open: true
 ---

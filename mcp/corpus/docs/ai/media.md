@@ -3,7 +3,7 @@ title: Images, audio and files
 type: docs
 prev: docs/ai/retrieval
 next: docs/ai/reliability
-weight: 146
+weight: 147
 sidebar:
   open: true
 ---

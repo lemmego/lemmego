@@ -3,7 +3,7 @@ title: File tools
 type: docs
 prev: docs/ai/mcp-tools
 next: docs/ai/retrieval
-weight: 144
+weight: 145
 sidebar:
   open: true
 ---

@@ -3,7 +3,7 @@ title: Embeddings and retrieval
 type: docs
 prev: docs/ai/file-tools
 next: docs/ai/media
-weight: 145
+weight: 146
 sidebar:
   open: true
 ---
