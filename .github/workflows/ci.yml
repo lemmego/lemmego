@@ -78,6 +78,11 @@ jobs:
       TENANCY_OWNER_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
       TENANCY_APP_DSN: postgres://lemmego_test_app:lemmego_test_app@127.0.0.1:5432/postgres?sslmode=disable
       TASKER_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      # ai/forms runs its store suite on SQLite always, and on each server
+      # named here, in tables of its own that it drops afterwards.
+      AIFORMS_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      AIFORMS_MYSQL_DSN: root:mysql@tcp(127.0.0.1:3306)/lemmego_test
+      AIFORMS_MARIADB_DSN: root:mariadb@tcp(127.0.0.1:3307)/lemmego_test
       # The ORM's and the OAuth2 store's integration tests drop and create
       # their tables, so they have a database of their own, created below.
       ORM_POSTGRES_DSN: postgres://postgres:postgres@127.0.0.1:5432/lemmego_orm_test?sslmode=disable
