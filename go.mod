@@ -44,6 +44,7 @@ require (
 	github.com/uptrace/bun/dialect/sqlitedialect v1.3.0
 	github.com/uptrace/bun/driver/pgdriver v1.3.0
 	github.com/uptrace/bun/extra/bundebug v1.3.0
+	github.com/yuin/goldmark v1.8.8
 	go.mongodb.org/mongo-driver v1.17.10
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.49.0
