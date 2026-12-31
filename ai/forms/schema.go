@@ -132,7 +132,7 @@ var DefaultDenyWords = []string{
 	"iban", "routing number", "sort code", "account number", "bank account", "swift code", "bic code",
 	"ssn", "social security", "national id", "national insurance", "passport", "tax id",
 	"seed phrase", "recovery phrase", "recovery code", "backup code", "mnemonic", "private key", "secret key", "api key",
-	"access key", "secret", "token", "login", "credentials", "security question", "maiden name",
+	"access key", "secret", "token", "credentials", "security question", "maiden name",
 }
 
 var (
@@ -305,11 +305,15 @@ func compileWords(lists ...[]string) wordList {
 // match reports whether text holds a word: as consecutive tokens; written
 // together or split ("pass word", "p a s s w o r d") for a word of six
 // letters or more; and inside a longer token ("userpassword") for one of
-// eight or more. Digits read as letters ("p4ssw0rd") count too.
+// eight or more. Digits read as letters ("p4ssw0rd") count too. "Login"
+// counts only beside a credential word (loginCredential).
 func (w wordList) match(text string) bool {
 	plain := strings.Fields(Normalise(text))
 	swapped := strings.Fields(Normalise(leet.Replace(strings.ToLower(text))))
 	for _, tokens := range [][]string{plain, swapped} {
+		if loginCredential(tokens) {
+			return true
+		}
 		for _, word := range w {
 			if hasRun(tokens, word) {
 				return true
@@ -333,6 +337,27 @@ func (w wordList) match(text string) bool {
 		}
 	}
 	return false
+}
+
+// credentialSecrets are the words that make "login" a request for a
+// credential when they appear beside it, in either order: "login password",
+// "login code", "the PIN you log in with". "Login" alone — "login email",
+// "the email you log in with" — is an ordinary support question.
+var credentialSecrets = map[string]bool{"password": true, "pass": true, "pin": true, "code": true, "otp": true}
+
+// loginCredential reports whether tokens name a login, as "login" or "log
+// in", together with one of credentialSecrets.
+func loginCredential(tokens []string) bool {
+	login, secret := false, false
+	for i, token := range tokens {
+		if token == "login" || token == "log" && i+1 < len(tokens) && tokens[i+1] == "in" {
+			login = true
+		}
+		if credentialSecrets[token] {
+			secret = true
+		}
+	}
+	return login && secret
 }
 
 func hasRun(tokens, word []string) bool {

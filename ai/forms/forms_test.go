@@ -207,7 +207,13 @@ func TestTheDenyListAlwaysApplies(t *testing.T) {
 	label("a", "Social Security number")
 	label("a", "Wallet seed phrase")
 	label("userpassword", "Confirm")
-	label("a", "Your login")
+	label("a", "Your login password")
+	label("a", "Login code")
+	label("a", "Login PIN")
+	label("a", "The code to log in")
+	label("a", "Pass for logging in? Your login pass")
+	label("login_otp", "Sent to your phone")
+	label("a", "L0gin c0de")
 	label("a", "API key")
 	label("a", "2FA")
 	label("a", "Bank SWIFT code")
@@ -236,7 +242,7 @@ func TestTheDenyListAlwaysApplies(t *testing.T) {
 		}
 	}
 	for _, text := range []string{"Shipping address", "Order number", "Company name", "Your Pinterest profile", "Secretary's name",
-		"Phone number", "Account email", "Which plan are you on?", "Describe the problem", "Opinion", "Spinach or kale", "Swift or Kotlin?"} {
+		"Phone number", "Account email", "Which plan are you on?", "Describe the problem", "Opinion", "Spinach or kale", "Swift or Kotlin?", "Login email", "Email you log in with", "Your login", "Login URL slug", "Postcode", "Discount code"} {
 		if _, _, err := store.Create(ctx, alice, forms.Schema{Purpose: "To help you", Fields: []forms.Field{{Key: "a", Kind: forms.Text, Label: text}}}, 0); err != nil {
 			t.Errorf("%q was refused: %v", text, err)
 		}
@@ -498,6 +504,53 @@ func TestExpiryCancelAndPrune(t *testing.T) {
 			h.clock.Advance(time.Hour)
 			if n, err := h.store.Prune(ctx, h.clock.Now().Add(-time.Minute)); err != nil || n != 2 {
 				t.Errorf("Prune = %d, %v", n, err)
+			}
+		})
+	}
+}
+
+// Prune removes finished forms — submitted, cancelled, expired — created
+// before the cutoff, and never one still open, however old.
+func TestPruneKeepsOpenForms(t *testing.T) {
+	for _, h := range databases(t, forms.WithLimits(forms.Limits{MaxPending: -1, MaxPerHour: -1, MaxTTL: 72 * time.Hour})) {
+		t.Run(h.name, func(t *testing.T) {
+			create := func(ttl time.Duration) (forms.Form, string) {
+				t.Helper()
+				form, token, err := h.store.Create(ctx, alice, orderForm(), ttl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return form, token
+			}
+			open, _ := create(48 * time.Hour)
+			expired, _ := create(time.Hour)
+			submitted, token := create(48 * time.Hour)
+			if _, err := h.store.Submit(ctx, alice, submitted.ID, token, json.RawMessage(validAnswers())); err != nil {
+				t.Fatal(err)
+			}
+			cancelled, _ := create(48 * time.Hour)
+			if err := h.store.Cancel(ctx, "acme", cancelled.ID); err != nil {
+				t.Fatal(err)
+			}
+			h.clock.Advance(2 * time.Hour)
+			recent, recentToken := create(48 * time.Hour)
+			if _, err := h.store.Submit(ctx, alice, recent.ID, recentToken, json.RawMessage(validAnswers())); err != nil {
+				t.Fatal(err)
+			}
+			// The cutoff is after the first four were created and before the last.
+			n, err := h.store.Prune(ctx, h.clock.Now().Add(-time.Minute))
+			if err != nil || n != 3 {
+				t.Errorf("Prune = %d, %v; want the expired, submitted and cancelled forms", n, err)
+			}
+			for _, form := range []forms.Form{expired, submitted, cancelled} {
+				if _, err := h.store.Get(ctx, "acme", form.ID); !errors.Is(err, forms.ErrNotFound) {
+					t.Errorf("a finished form older than the cutoff was kept: %v", err)
+				}
+			}
+			for _, form := range []forms.Form{open, recent} {
+				if _, err := h.store.Get(ctx, "acme", form.ID); err != nil {
+					t.Errorf("an open form, or one newer than the cutoff, was pruned: %v", err)
+				}
 			}
 		})
 	}

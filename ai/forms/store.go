@@ -623,11 +623,13 @@ func (s *Store) Expire(ctx context.Context) (int64, error) {
 	return result.RowsAffected()
 }
 
-// Prune deletes every form created before cutoff, answers and all, and
-// returns how many: answers are personal data, kept no longer than the
-// application needs them.
+// Prune deletes the finished forms created before cutoff — submitted,
+// cancelled, or past their expiry — answers and all, and returns how many:
+// answers are personal data, kept no longer than the application needs
+// them. A form still open is never pruned, however old.
 func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	result, err := s.exec(ctx, "DELETE FROM "+s.t()+" WHERE created_at < ?", s.millis(cutoff))
+	result, err := s.exec(ctx, "DELETE FROM "+s.t()+" WHERE created_at < ? AND (status <> ? OR expires_at <= ?)",
+		s.millis(cutoff), string(parts.FormPending), s.millis(s.now()))
 	if err != nil {
 		return 0, fmt.Errorf("ai/forms: prune: %w", err)
 	}
