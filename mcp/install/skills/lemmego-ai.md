@@ -120,3 +120,12 @@ channel authorised for the asking user — `private-tenant.{tenant}.….{user}` 
 then return the final answer from the handler. Tag deltas with a request ID
 the page generated, so two tabs asking at once do not interleave. Returning an
 error from `onText` stops the run.
+
+## Translating
+
+Use `ai/translate` rather than a prompt of your own: `translate.Translate`
+for strings and HTML (an HTML fragment's words go as placeholders and come
+back into the original tree, so links and code never pass through the
+model), `translate.Detect` for a message's language. Both treat the text as
+untrusted and check the answer. Bill `Output.Usage`, and sanitise the HTML
+you store.

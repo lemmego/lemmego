@@ -2,7 +2,7 @@
 title: Rich replies and forms
 type: docs
 prev: docs/ai/tools
-next: docs/ai/agents
+next: docs/ai/translating
 weight: 140
 sidebar:
   open: true

@@ -195,6 +195,17 @@ The application still owns the frame a form is shown in, which should say it
 will never ask for a password, the deny words for its languages, the submit
 endpoint's rate limits, and who may read `Store.Answers`.
 
+## Translating text and HTML
+
+`ai/translate` translates strings and HTML fragments (`translate.Translate`)
+and tells which language a text is in (`translate.Detect`). The text is
+untrusted: the instructions say so, and each answer is checked — one
+translation per string, URLs, emails and key-like tokens unchanged, and an
+HTML fragment's inline elements sent as numbered placeholders and rebuilt
+from the original tree, so links, attributes and code never pass through the
+model. A chunk that fails its checks is asked once more, then
+`ErrMismatch`. Sanitise translated HTML before storing it.
+
 ## Agents and skills
 
 Implement `ai.Agent` for a named assistant and `ai.AgentModel` to choose its

@@ -25,6 +25,7 @@ chose. On top of that it gives you the pieces a real feature needs:
 | Let the model call your Go functions | `ai.NewTool`, `Client.Run` | [Tools](/docs/ai/tools) |
 | Pause before a tool runs until a person approves it | `ai.WithApprovalRequired`, `Client.Resume` | [Tools](/docs/ai/tools#tools-that-need-approval) |
 | Show the model's markdown safely, or reply with forms, quick replies and link cards | `ai/safetext`, `ai/parts`, `ai/forms` | [Rich replies and forms](/docs/ai/rich-replies) |
+| Translate text or HTML, or tell which language a message is in | `ai/translate` | [Translating text and HTML](/docs/ai/translating) |
 | Define a named assistant once and call it from anywhere | `ai.Agent`, `ai.Runtime` | [Agents](/docs/ai/agents) |
 | Keep a chat history per user | `Runtime.StartConversation`, `ai/sqlstore` | [Conversations](/docs/ai/conversations) |
 | Hand a subtask to another agent, or add domain instructions | `ai.NewSubagentTool`, `ai.Skill` | [Subagents and skills](/docs/ai/subagents-and-skills) |
