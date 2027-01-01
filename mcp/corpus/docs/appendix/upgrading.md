@@ -16,10 +16,30 @@ it the rest of the time.
 Before v0.3.0, framework packages were versioned independently; the older
 entries below retain those historical version numbers. From v0.3.0 onward,
 they share one Go module and one version tag. Upgrade with
-`go get lemmego.org/<package>@v0.8.9`; Go compiles only the packages your
+`go get lemmego.org/<package>@v0.8.10`; Go compiles only the packages your
 application imports.
 
 ## Breaking changes
+
+### Framework v0.8.10 — translating text and HTML
+
+Run `go get lemmego.org@v0.8.10`, then `lemmego upgrade` and
+`lemmego mcp:install`. Nothing breaks.
+
+**New package.** `lemmego.org/ai/translate` translates strings and HTML
+fragments with a model (`translate.Translate`) and tells which language a
+text is in (`translate.Detect`). An HTML fragment's words go as numbered
+placeholders and come back into a copy of the original tree, so links,
+attributes and code never pass through the model, and every answer is
+checked before you get it. See
+[Translating text and HTML](/docs/ai/translating).
+
+**Anthropic answers up to 4,096 tokens by default.** A request to the
+`anthropic` adapter without `MaxTokens` used to send 1024, which cut off long
+answers and any structured answer of more than a page. It now sends 4,096,
+which every Claude model can answer. You are billed for the tokens the model
+writes, not the cap; set `MaxTokens: 1024` on a request to keep the old
+limit.
 
 ### Framework v0.8.9 — rich replies and forms for agents
 

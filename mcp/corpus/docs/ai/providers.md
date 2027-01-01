@@ -236,7 +236,7 @@ provider's documentation for the model you pick.
 ## Behaviour and limits
 
 - `MaxTokens` caps how much the model writes. Left at zero, the `anthropic`
-  adapter sends 1024, because Anthropic's API requires a value; the others
+  adapter sends 4,096, because Anthropic's API requires a value; the others
   leave it to the model provider.
 - The `google` adapter uses API-key access to Gemini. Vertex AI credentials
   are not supported.

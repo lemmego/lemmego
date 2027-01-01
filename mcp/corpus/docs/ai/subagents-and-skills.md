@@ -3,7 +3,7 @@ title: Subagents and skills
 type: docs
 prev: docs/ai/conversations
 next: docs/ai/mcp-tools
-weight: 143
+weight: 144
 sidebar:
   open: true
 ---

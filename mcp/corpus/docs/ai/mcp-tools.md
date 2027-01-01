@@ -3,7 +3,7 @@ title: MCP tools
 type: docs
 prev: docs/ai/subagents-and-skills
 next: docs/ai/file-tools
-weight: 144
+weight: 145
 sidebar:
   open: true
 ---
