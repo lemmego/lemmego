@@ -40,7 +40,7 @@ func TestAnthropicProviderGeneratesThroughGenkit(t *testing.T) {
 	if response.Content != "hello" || response.Model != "claude-sonnet-4-5" {
 		t.Fatalf("response = %+v", response)
 	}
-	if request["max_tokens"] != float64(1024) {
+	if request["max_tokens"] != float64(4096) {
 		t.Fatalf("request max_tokens = %v", request["max_tokens"])
 	}
 }

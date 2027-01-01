@@ -20,7 +20,9 @@
 // A chunk whose answer fails a check is asked once more; a second failure is
 // ErrMismatch. Long inputs are split into chunks of about ChunkRunes
 // characters, one call each, and Output.Usage is what they all used
-// together, for the caller to bill.
+// together, for the caller to bill. A chunk is made of whole strings and
+// whole HTML blocks: one plain string, or one paragraph, longer than
+// ChunkRunes goes in a call of its own.
 //
 // The translated text is text: a plain string comes back as a string and an
 // HTML fragment as a fragment whose only new content is text nodes. It is
@@ -52,8 +54,10 @@ var (
 )
 
 const (
-	// DefaultChunkRunes is how many characters of source one call sends.
-	DefaultChunkRunes = 6000
+	// DefaultChunkRunes is how many characters of source one call sends:
+	// small enough that the answer, in any language, fits the 4,096 tokens
+	// a provider answers with when Request.MaxTokens is zero.
+	DefaultChunkRunes = 3000
 	// DefaultMaxRunes is the most one Translate call accepts in all.
 	DefaultMaxRunes = 200_000
 	// maxAttempts is how many times a chunk is asked before ErrMismatch.
@@ -76,9 +80,11 @@ type Request struct {
 	// keep the register. Optional.
 	About string
 	// ChunkRunes and MaxRunes bound one call and the whole translation;
-	// zero means DefaultChunkRunes and DefaultMaxRunes.
+	// zero means DefaultChunkRunes and DefaultMaxRunes. A chunk's answer
+	// must fit in MaxTokens: raise both together.
 	ChunkRunes, MaxRunes int
-	// MaxTokens caps each call's answer; zero leaves it to the provider.
+	// MaxTokens caps each call's answer; zero leaves it to the provider,
+	// which answers at least 4,096 tokens, enough for a default chunk.
 	MaxTokens int
 	// OnProgress, when set, is called after each chunk with how many are
 	// done and how many there are.

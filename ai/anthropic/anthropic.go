@@ -21,7 +21,11 @@ import (
 )
 
 const defaultBaseURL = "https://api.anthropic.com"
-const defaultMaxTokens = 1024
+
+// defaultMaxTokens is sent when a request sets no MaxTokens, because the
+// Anthropic API requires a value. It is what every Claude model can answer,
+// and enough for a structured answer of a few pages, which 1024 was not.
+const defaultMaxTokens = 4096
 
 // Config configures one Anthropic API endpoint.
 type Config struct {

@@ -254,6 +254,21 @@ func TestDetect(t *testing.T) {
 	if detection, _ = Detect(context.Background(), client(t, m), Request{Model: "m"}, "asdf qwer"); detection.Language != "" || detection.Confident {
 		t.Fatalf("und: %+v", detection)
 	}
+	// Longer than ChunkRunes: told from its start, and not translated, since
+	// a translation of the part sent would pass for the whole message.
+	m = &model{scripted: []string{`{"language":"es","confident":true,"translation":"The first part"}`}}
+	long := strings.Repeat("Hola, necesito ayuda con mi pedido. ", 10)
+	detection, err = Detect(context.Background(), client(t, m), Request{Model: "m", To: "en", ChunkRunes: 40}, long)
+	if err != nil || detection.Language != "es" || detection.Translation != "" {
+		t.Fatalf("long text: %+v, %v; want the language and no translation", detection, err)
+	}
+	if sent := m.requests[0].Messages[0].Content; len([]rune(sent)) > 40+len(`{"text":""}`) {
+		t.Errorf("sent %d characters, want at most ChunkRunes of text", len([]rune(sent)))
+	}
+	if strings.Contains(m.requests[0].Instructions, "translated into") {
+		t.Error("a truncated text was still asked to be translated")
+	}
+
 	// No letters: no call.
 	m = &model{}
 	if _, err := Detect(context.Background(), client(t, m), Request{Model: "m"}, "👍 !!"); err != nil || len(m.requests) != 0 {
